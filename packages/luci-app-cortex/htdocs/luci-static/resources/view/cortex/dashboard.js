@@ -8,10 +8,11 @@
 'require cortex.hw as hw';
 'require cortex.chart as chart';
 'require cortex.vlanui as vui';
+'require cortex.speedtest as speedtest';
 
 /*
  * Cortex dashboard: a console column (this router, device counts, key
- * figures) and widgets (throughput history from collectd's rrd files, top
+ * figures, the speed test from cortex/speedtest.js) and widgets (throughput history from collectd's rrd files, top
  * clients by traffic, ports, Wi-Fi), and a banner while a dual-slot board
  * runs a one-shot trial boot. Licensed to the public under the Apache
  * License 2.0.
@@ -41,6 +42,11 @@ return view.extend({
 		this.live = null;
 
 		this.console = E('div', { 'class': 'u-dcol' });
+
+		/* speed test (cortex/speedtest.js): its button sits under the
+		 * throughput row, which shows the test while one runs */
+		this.speed = speedtest.widget({ onMode: (on) => { this.testing = on; this.draw(); } });
+		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.widgets = E('div', { 'class': 'u-dgrid' });
 
@@ -210,8 +216,10 @@ return view.extend({
 				])),
 				E('div', { 'class': 'u-console-kv' }, cui.kv([
 					[ _('Data Usage'), haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
-					[ _('Throughput'), E('span', { 'id': 'u-live' }, this.live ? this.rate2(this.live) : [ '-' ]) ]
-				]))
+					this.testing ? [ _('Speed Test'), this.speed.values ] :
+						[ _('Throughput'), E('span', { 'id': 'u-live' }, this.live ? this.rate2(this.live) : [ '-' ]) ]
+				])),
+				this.speed.node
 			]),
 			E('section', { 'class': 'u-box u-console' }, [
 				E('div', { 'class': 'u-widget-h' }, [ E('span', {}, [ _('System') ]) ]),

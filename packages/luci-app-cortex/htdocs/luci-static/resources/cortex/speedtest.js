@@ -1,0 +1,344 @@
+'use strict';
+'require baseclass';
+'require dom';
+'require rpc';
+'require cortex.data as data';
+
+/*
+ * Internet speed test (package cortex-speedtest, rpcd object
+ * cortex.speedtest), as UniFi has it in the throughput section:
+ *
+ * - widget(): for the dashboard console. A "Run Speed Test" button puts
+ *   the throughput row into test mode: live ↓/↑ Mbps, a small live line,
+ *   the phase and the server, then the result ("Test Again"); after 15 s
+ *   it returns to live throughput. Below the button: when the last test
+ *   ran and what it measured.
+ * - settings(): Settings › Internet: schedule (staged in uci, applied with
+ *   Save & Apply) and the history.
+ *
+ * The test runs on the router: it measures the router's own path to the
+ * internet (egress interface and gateway are shown with each result).
+ * Licensed to the public under the Apache License 2.0.
+ */
+
+const callStart = rpc.declare({ object: 'cortex.speedtest', method: 'start', params: [ 'server' ], expect: { '': {} } });
+const callStatus = rpc.declare({ object: 'cortex.speedtest', method: 'status', expect: { '': {} } });
+const callCancel = rpc.declare({ object: 'cortex.speedtest', method: 'cancel', expect: { '': {} } });
+const callHistory = rpc.declare({ object: 'cortex.speedtest', method: 'history', params: [ 'limit' ], expect: { 'results': [] } });
+const callGetSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'get_schedule', expect: { '': {} } });
+const callSetSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'set_schedule',
+	params: [ 'enabled', 'interval', 'hours', 'time', 'weekday' ], expect: { '': {} } });
+
+const POLL_MS = 400;
+const PHASE = {
+	start: _('Starting'),
+	select: _('Finding a server'),
+	latency: _('Measuring latency'),
+	download: _('Download'),
+	upload: _('Upload')
+};
+
+const mbps = (v) => v == null ? '-' : `${v >= 100 ? Math.round(v) : (+v).toFixed(1)} Mbps`;
+const short = (v) => v == null ? '-' : String(v >= 100 ? Math.round(v) : (+v).toFixed(1));
+
+function ago(t) {
+	const s = Math.max(0, Date.now() / 1000 - t);
+	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+
+	if (s < 60) return _('just now');
+	if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
+	if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+
+	return rtf.format(-Math.round(s / 86400), 'day');
+}
+
+function when(t) {
+	return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(t * 1000));
+}
+
+function server(s) {
+	if (!s) return null;
+
+	return [ s.sponsor, s.name ].filter(Boolean).join(' · ') || s.id;
+}
+
+/* "br-lan via 192.168.1.1" */
+function path(r) {
+	return r?.iface ? (r.gateway ? _('%s via %s').format(r.iface, r.gateway) : r.iface) : null;
+}
+
+/* live line: download and upload Mbps per 250 ms sample, both on one scale */
+function spark(live) {
+	const W = 240, H = 48, N = 40;
+	const d = (live?.down || []).filter((v) => v != null), u = (live?.up || []).filter((v) => v != null);
+	const top = Math.max(1, ...d, ...u) * 1.1;
+	const n = Math.max(N, d.length, u.length);
+	const pts = (a) => a.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - 1 - v / top * (H - 2)).toFixed(1)}`).join(' ');
+	const svg = (tag, attrs) => {
+		const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+
+		Object.keys(attrs).forEach((k) => el.setAttribute(k, attrs[k]));
+
+		return el;
+	};
+	const root = svg('svg', { 'viewBox': `0 0 ${W} ${H}`, 'preserveAspectRatio': 'none', 'class': 'u-st-spark', 'aria-hidden': 'true' });
+
+	if (d.length > 1) root.appendChild(svg('polyline', { 'points': pts(d), 'class': 'down' }));
+	if (u.length > 1) root.appendChild(svg('polyline', { 'points': pts(u), 'class': 'up' }));
+
+	return root;
+}
+
+const Widget = baseclass.extend({
+	/* o: { onMode(testing) } */
+	__init__(o) {
+		this.o = o || {};
+		this.testing = false;
+		this.st = null;
+		this.last = null;
+		this.timer = null;
+		this.back = null;
+		this.spoken = 0;
+
+		this.values = E('span', { 'class': 'u-st-val' });
+		this.sr = E('span', { 'class': 'u-cx-sr', 'aria-live': 'polite', 'aria-atomic': 'true' });
+		this.panel = E('div', { 'class': 'u-st-panel', 'hidden': '' });
+		this.lastLine = E('div', { 'class': 'u-st-last' });
+		this.button = E('button', { 'type': 'button', 'class': 'btn u-st-btn', 'click': () => this.press() });
+		this.node = E('div', { 'class': 'u-st', 'hidden': '' }, [ this.panel, this.sr, this.button, this.lastLine ]);
+	},
+
+	/* resolves once the object answered; the widget stays hidden without it */
+	load() {
+		return Promise.all([ callStatus().catch(() => null), callHistory(1).catch(() => null) ]).then(([ st, h ]) => {
+			if (!st) return false;
+
+			this.node.hidden = false;
+			this.last = (h || [])[0] || null;
+			this.st = st;
+
+			if (st.state == 'running')
+				this.enter(true);
+			else
+				this.draw();
+
+			return true;
+		});
+	},
+
+	press() {
+		if (this.st?.state == 'running')
+			return callCancel().then(() => this.poll());
+
+		if (this.testing && this.st?.state != 'running' && this.st?.state != 'start')
+			return this.leave();
+
+		this.st = { state: 'start', phase: 'start', live: {} };
+		this.enter(false);
+
+		return callStart().then((r) => {
+			if (!r?.ok && r?.error != 'running')
+				this.st = { state: 'failed', error: r?.error || _('Could not start the test.') };
+
+			this.poll();
+		}, (e) => {
+			this.st = { state: 'failed', error: e.message };
+			this.draw();
+		});
+	},
+
+	enter(poll) {
+		window.clearTimeout(this.back);
+		this.testing = true;
+		this.o.onMode?.(true);
+		this.draw();
+
+		if (poll) this.poll();
+	},
+
+	leave() {
+		window.clearTimeout(this.back);
+		window.clearTimeout(this.timer);
+		this.testing = false;
+		this.o.onMode?.(false);
+		this.draw();
+	},
+
+	poll() {
+		window.clearTimeout(this.timer);
+
+		return callStatus().then((st) => {
+			const was = this.st?.state;
+
+			this.st = st;
+
+			if (st.state == 'running' || (was == 'start' && st.state == 'idle')) {
+				if (document.body.contains(this.node) || !this.node.isConnected)
+					this.timer = window.setTimeout(() => this.poll(), POLL_MS);
+			}
+			else if (st.state == 'done') {
+				return callHistory(1).then((h) => {
+					this.last = (h || [])[0] || this.last;
+					this.say(_('Speed test finished: download %s, upload %s, latency %s ms.').format(mbps(st.down), mbps(st.up), st.latency ?? '-'));
+					this.back = window.setTimeout(() => this.leave(), 15000);
+				});
+			}
+			else if (st.state == 'failed' || st.state == 'cancelled') {
+				this.say(st.state == 'failed' ? _('Speed test failed.') : _('Speed test cancelled.'));
+				this.back = window.setTimeout(() => this.leave(), st.state == 'failed' ? 8000 : 3000);
+			}
+		}).catch(() => {
+			this.timer = window.setTimeout(() => this.poll(), POLL_MS * 4);
+		}).finally(() => this.draw());
+	},
+
+	say(text) {
+		dom.content(this.sr, text);
+		this.spoken = Date.now();
+	},
+
+	/* the throughput row's value while testing: ↓ / ↑ */
+	draw() {
+		const st = this.st || {};
+		const run = st.state == 'running' || st.state == 'start';
+		const down = st.phase == 'download' && run ? st.mbps : st.down;
+		const up = st.phase == 'upload' && run ? st.mbps : st.up;
+
+		dom.content(this.values, [
+			E('span', { 'class': down != null ? 'u-down' : 'u-muted' }, [ '↓ ', mbps(down) ]), ' ',
+			E('span', { 'class': up != null ? 'u-up' : 'u-muted' }, [ '↑ ', mbps(up) ])
+		]);
+
+		/* screen readers: the live value at most every 3 s, phase changes at once */
+		if (run && st.phase != this.phase) {
+			this.phase = st.phase;
+			this.say(PHASE[st.phase] || '');
+		}
+		else if (run && st.mbps != null && Date.now() - this.spoken > 3000)
+			this.say(`${PHASE[st.phase] || ''} ${mbps(st.mbps)}`);
+
+		this.panel.hidden = !this.testing;
+
+		if (this.testing) {
+			let line;
+
+			if (run)
+				line = [ st.server ? _('Server: %s').format(server(st.server)) : E('span', {}, [ PHASE[st.phase] || PHASE.start, '…' ]),
+					st.latency != null ? E('span', { 'class': 'u-muted' }, [ ` · ${_('Latency')} ${st.latency} ms` ]) : '' ];
+			else if (st.state == 'done')
+				line = [ _('Latency %s ms · Jitter %s ms').format(st.latency ?? '-', st.jitter ?? '-'), ' · ',
+					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.press() }, [ _('Test Again') ]) ];
+			else if (st.state == 'failed')
+				line = [ E('span', { 'class': 'u-bad' }, [ _('Speed Test Failed') ]), st.error ? E('span', { 'class': 'u-muted' }, [ ` · ${st.error}` ]) : '' ];
+			else if (st.state == 'cancelled')
+				line = [ E('span', { 'class': 'u-muted' }, [ _('Cancelled') ]) ];
+
+			dom.content(this.panel, [
+				run && !st.server ? E('div', { 'class': 'u-st-load' }) : '',
+				spark(st.live),
+				E('div', { 'class': 'u-st-progress', 'role': 'progressbar', 'aria-label': _('Speed test progress'),
+					'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round((run ? st.progress || 0 : st.state == 'done' ? 1 : 0) * 100)) },
+					E('i', { 'style': `width:${Math.round((run ? st.progress || 0 : st.state == 'done' ? 1 : 0) * 100)}%` })),
+				E('div', { 'class': 'u-st-line' }, line || '')
+			]);
+		}
+
+		dom.content(this.button, run ? [ data.icon('x'), _('Cancel') ] : this.testing ? [ _('Close') ] : [ data.icon('gauge'), _('Run Speed Test') ]);
+		this.button.classList.toggle('run', run);
+
+		const l = this.last;
+
+		/* flat list: dom.content prints nested arrays as text */
+		const what = !l ? [ _('No speed test yet') ] : l.error ? [ _('Last test %s failed').format(ago(l.time)) ] : [
+			E('span', { 'title': when(l.time) }, [ _('Last tested %s').format(ago(l.time)) ]), ' · ',
+			E('span', { 'class': 'u-down' }, [ '↓ ', short(l.down) ]), ' ',
+			E('span', { 'class': 'u-up' }, [ '↑ ', short(l.up) ]), ' Mbps'
+		];
+
+		dom.content(this.lastLine, [ ...what, ' · ', E('a', { 'href': `${L.url('admin/settings/internet')}#speedtest` }, [ _('History') ]) ]);
+	}
+});
+
+const DAYS = [ _('Sunday'), _('Monday'), _('Tuesday'), _('Wednesday'), _('Thursday'), _('Friday'), _('Saturday') ];
+
+return baseclass.extend({
+	widget: (o) => new Widget(o),
+	history: (n) => callHistory(n || 0).catch(() => null),
+	schedule: () => callGetSchedule().catch(() => null),
+	fmt: { mbps, ago, when, server, path },
+
+	/*
+	 * Settings › Internet: schedule form and history table.
+	 * set: the cortex.set module (Form, box, table); onStaged() after a change was staged.
+	 */
+	settings(set, sched, hist, onStaged) {
+		const f = new set.Form();
+		const time = (sched.time || '03:00');
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
+		const pad = (n) => String(n).padStart(2, '0');
+
+		f.check('enabled', _('Automatic Speed Test'), !!sched.enabled, _('Run a speed test on a schedule'));
+		f.select('interval', _('Repeat'), sched.interval || 'daily', [ [ 'daily', _('Every day') ], [ 'weekly', _('Every week') ], [ 'hours', _('Every few hours') ] ],
+			{ show: (v) => v.enabled });
+		f.select('weekday', _('Day'), String(sched.weekday ?? 0), DAYS.map((d, i) => [ String(i), d ]), { show: (v) => v.enabled && v.interval == 'weekly' });
+		f.input('time', _('Time'), time, { type: 'time', show: (v) => v.enabled && v.interval != 'hours',
+			help: sched.minute != null && sched.hour != null && sched.interval != 'hours' ?
+				_('Starts at %s:%s, a few minutes after the chosen time, so routers do not all test at once.').format(pad(sched.hour), pad(sched.minute)) :
+				_('Starts up to 14 minutes after the chosen time, so routers do not all test at once.'),
+			validate: (v) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? null : _('Enter a time (HH:MM).') });
+		f.select('hours', _('Every'), String(sched.hours || 6), [ 1, 2, 3, 4, 6, 8, 12 ].map((h) => [ String(h), h == 1 ? _('hour') : _('%d hours').format(h) ]),
+			{ show: (v) => v.enabled && v.interval == 'hours',
+				help: sched.minute != null && sched.interval == 'hours' ? _('At %s minutes past the hour.').format(sched.minute) : null });
+
+		const init = JSON.stringify(f.values());
+
+		btn.addEventListener('click', () => {
+			msg.className = 'u-ebar-msg';
+
+			if (!f.validate()) return;
+
+			const v = f.values();
+
+			if (JSON.stringify(v) == init) {
+				dom.content(msg, _('Nothing changed.'));
+				return;
+			}
+
+			btn.disabled = true;
+			callSetSchedule(!!v.enabled, v.interval, +v.hours, v.time, +v.weekday).then((r) => {
+				if (!r?.ok) throw new Error(r?.error || _('The router refused the change.'));
+
+				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
+				msg.className = 'u-ebar-msg u-ok';
+				onStaged?.();
+			}).catch((e) => {
+				dom.content(msg, e.message);
+				msg.className = 'u-ebar-msg u-bad';
+			}).finally(() => { btn.disabled = false; });
+		});
+		f.refresh();
+
+		const last = hist[0];
+		const via = last ? path(last) : null;
+
+		return [
+			set.info(via ?
+				_('Tests run on this router and measure its own path to the internet: last time out through %s. A slower link on that path (for example a 100 Mbit/s port) caps the result.').format(via) :
+				_('Tests run on this router and measure its own path to the internet, to the nearest speedtest.net server. A slower link on that path caps the result.')),
+			f.node,
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ]),
+			E('div', { 'class': 'u-fhead' }, [ _('History') ]),
+			set.table([
+				[ _('Time'), (r) => E('span', { 'title': new Date(r.time * 1000).toLocaleString() }, [ when(r.time) ]) ],
+				[ _('Download'), (r) => r.error ? E('span', { 'class': 'u-bad' }, [ _('Failed') ]) : E('span', { 'class': 'u-down' }, [ '↓ ', mbps(r.down) ]) ],
+				[ _('Upload'), (r) => r.error ? E('span', { 'class': 'u-muted' }, [ r.error ]) : E('span', { 'class': 'u-up' }, [ '↑ ', mbps(r.up) ]) ],
+				[ _('Latency'), (r) => r.latency != null ? `${r.latency} ms` : '-' ],
+				[ _('Jitter'), (r) => r.jitter != null ? `${r.jitter} ms` : '-', 'hide-sm' ],
+				[ _('Server'), (r) => server(r.server), 'hide-sm' ],
+				[ _('Path'), (r) => path(r), 'hide-sm' ],
+				[ _('Started By'), (r) => r.trigger == 'schedule' ? _('Schedule') : _('Manual'), 'hide-sm' ]
+			], hist.slice(0, 20), null, _('No speed tests yet. Run one from the dashboard.'))
+		];
+	}
+});

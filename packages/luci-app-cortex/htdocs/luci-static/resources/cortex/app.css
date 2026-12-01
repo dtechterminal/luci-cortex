@@ -406,3 +406,26 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-cx-card .u-chart-title strong { font-size: 13px; }
 .u-cx-card .u-chart-box > .u-empty { min-height: inherit; padding: 16px; }
 .u-card:has(> .u-cx-card[hidden]) { display: none; }
+
+/* speed test (cortex/speedtest.js): UniFi's "ISP Speed Test" in the throughput section */
+.u-st { margin-top: 8px; }
+.u-st[hidden], .u-st-panel[hidden] { display: none; }
+.u-st-panel { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 4px 0 8px; }
+.u-st-spark { display: block; width: 100%; height: 48px; overflow: visible; }
+.u-st-spark polyline { fill: none; stroke: var(--u-down); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.u-st-spark polyline.up { stroke: var(--u-up); }
+.u-st-progress { height: 2px; border-radius: 1px; background: var(--u-n02); overflow: hidden; }
+.u-st-progress > i { display: block; height: 100%; background: var(--u-blue); transition: width .3s linear; }
+.u-st-line { min-height: 20px; font-size: 12px; line-height: 20px; color: var(--u-t2); text-align: center; overflow-wrap: anywhere; }
+.u-st-line .u-link { font-size: 12px; }
+.u-st-line .u-bad { color: var(--u-red); }
+/* UniFi's sliding line while it connects */
+.u-st-load { position: absolute; top: 0; left: 0; width: 100%; height: 1px; background: var(--u-down); animation: u-st-load 5s ease-in-out infinite; }
+@keyframes u-st-load { 0% { transform: translateX(-100%); } 45%, 55% { transform: translateX(0); } 90%, 100% { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .u-st-load { animation: none; opacity: .6; } .u-st-progress > i { transition: none; } }
+.u-st-btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 32px; border: 0 !important;
+	background: var(--u-blue-tint) !important; color: var(--u-blue) !important; font-weight: 400; }
+.u-st-btn:hover { filter: brightness(.96); }
+.u-st-btn .cx-icon { width: 16px; height: 16px; }
+.u-st-last { margin-top: 6px; font-size: 12px; line-height: 20px; color: var(--u-t3); text-align: center; font-variant-numeric: tabular-nums; }
+.u-st-val { font-variant-numeric: tabular-nums; white-space: nowrap; }

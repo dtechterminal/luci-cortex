@@ -7,13 +7,16 @@
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
 'require cortex.hw as hw';
+'require cortex.speedtest as speedtest';
+'require ui';
 
 /*
  * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of
  * this router, optionally VLAN-tagged, in the "wan" firewall zone, and the
  * fibre (GPON) port: its status, the ONT identity from flash and the
- * bring-up progress (read-only). Edits are staged as UCI changes. Licensed
- * to the public under the Apache License 2.0.
+ * bring-up progress (read-only), and the speed test schedule and history
+ * (cortex/speedtest.js). Edits are staged as UCI changes. Licensed to the
+ * public under the Apache License 2.0.
  */
 
 const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
@@ -21,12 +24,16 @@ const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DH
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+			speedtest.schedule(), speedtest.history(20) ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist ]) {
 		const fibre = location.hash == '#fibre';
+		const speed = location.hash == '#speedtest';
 
+		this.sched = sched;
+		this.hist = hist || [];
 		this.gpon = gpon;
 		this.gst = gst;
 		this.live = {};
@@ -36,8 +43,8 @@ return view.extend({
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null); else this.list();
 
-		if (fibre)
-			requestAnimationFrame(() => document.getElementById('u-fibre')?.scrollIntoView());
+		if (fibre || speed)
+			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : 'u-speedtest')?.scrollIntoView());
 
 		return this.root;
 	},
@@ -80,6 +87,9 @@ return view.extend({
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
 			])), [ [ _('Create New'), () => this.edit(null) ] ]),
 			this.fibre(),
+			/* speed test (package cortex-speedtest): only when it is installed */
+			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
+				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
 			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
 		]);
 	},
