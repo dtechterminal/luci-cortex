@@ -128,7 +128,7 @@ let txid = 1 + (time() % 30000);
 let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0 };
 let out_dirty = false, out_timer = null, persist_dirty = false, persist_last = 0;
 let last_mdns = -MDNS_MIN_GAP, last_browse = -MDNS_BROWSE, last_sweep = 0, last_refresh = -60;
-let ps = null, us = null, ms = null, ubus = null;
+let ps = null, us = null, ds = null, ms = null, ubus = null;
 
 function next_id() {
 	txid = (txid % 65000) + 1;
@@ -610,11 +610,10 @@ function on_packet() {
 
 function send_rdns(r) {
 	const id = next_id();
-	const server = net.dns[0];
 
 	pending[id] = { kind: 'rdns', mac: r.mac, ip: r.ip, t: mono() };
 	stats.rdns_sent++;
-	us.send(dns.ptr_query(id, r.ip), 0, { family: socket.AF_INET, address: server, port: 53 });
+	ds.send(dns.ptr_query(id, r.ip));
 }
 
 function send_nb(ip, mac) {
@@ -629,10 +628,10 @@ function send_nb(ip, mac) {
 	us.send(dns.nbstat_query(id), 0, { family: socket.AF_INET, address: ip, port: 137 });
 }
 
-function on_unicast() {
+function on_unicast(sock) {
 	for (let i = 0; i < 32; i++) {
 		const addr = {};
-		const data = us.recv(1500, 0, addr);
+		const data = sock.recv(1500, 0, addr);
 
 		if (data == null || !length(data))
 			break;
@@ -645,7 +644,7 @@ function on_unicast() {
 
 		delete pending[id];
 
-		if (p.kind == 'rdns' && addr.port == 53) {
+		if (p.kind == 'rdns' && sock == ds) {
 			const name = dns.ptr_answer(dns.parse(data));
 			const r = clients[p.mac];
 
@@ -662,7 +661,7 @@ function on_unicast() {
 				changed(r);
 			}
 		}
-		else if (p.kind == 'nb' && addr.port == 137 && addr.address == p.ip) {
+		else if (p.kind == 'nb' && sock == us && addr.port == 137 && addr.address == p.ip) {
 			const n = dns.nbstat_names(dns.parse_nbstat(data));
 
 			if (!n.host)
@@ -809,7 +808,7 @@ function tick() {
 		if (!r.ip)
 			continue;
 
-		if (cfg.rdns && us && (r.t.rdns == null || now - r.t.rdns >= (r.t.rdns_ok ? RDNS_REFRESH : RDNS_RETRY))) {
+		if (cfg.rdns && ds && (r.t.rdns == null || now - r.t.rdns >= (r.t.rdns_ok ? RDNS_REFRESH : RDNS_RETRY))) {
 			r.t.rdns = now;
 			send_rdns(r);
 			budget--;
@@ -1039,12 +1038,31 @@ function open_sockets() {
 		ps = null;
 	}
 
+	// Listen on the LAN only: both UDP sockets are tied to the LAN device,
+	// so nothing on a WAN or VLAN zone can reach them.
 	us = socket.create(socket.AF_INET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
 
-	if (us)
-		uloop.handle(us, on_unicast, uloop.ULOOP_READ);
-	else
+	if (us && us.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, net.dev) &&
+	    us.bind({ family: socket.AF_INET, address: net.ip, port: 0 }))
+		uloop.handle(us, () => on_unicast(us), uloop.ULOOP_READ);
+	else {
 		log('udp socket:', socket.error());
+		us?.close();
+		us = null;
+	}
+
+	// Reverse DNS goes to the configured resolver, which may be local
+	// (127.0.0.1) or upstream, so this socket isn't tied to the LAN;
+	// connecting it means it only accepts replies from that resolver.
+	ds = socket.create(socket.AF_INET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
+
+	if (ds && ds.connect({ family: socket.AF_INET, address: net.dns[0], port: 53 }))
+		uloop.handle(ds, () => on_unicast(ds), uloop.ULOOP_READ);
+	else {
+		log('dns socket:', socket.error());
+		ds?.close();
+		ds = null;
+	}
 
 	if (!cfg.mdns)
 		return;
@@ -1056,10 +1074,19 @@ function open_sockets() {
 		return;
 	}
 
+	if (!ms.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, net.dev)) {
+		log('mdns socket:', socket.error());
+		ms.close();
+		ms = null;
+		return;
+	}
+
 	ms.setopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1);
 	ms.setopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096);
 
-	// Port 5353 gets multicast answers everyone can hear; if another
+	// Port 5353 gets multicast answers everyone can hear (the wildcard
+	// address is needed to receive 224.0.0.251; SO_BINDTODEVICE above keeps
+	// it to the LAN); if another
 	// responder holds it exclusively, ask from an ephemeral port (legacy
 	// unicast answers, still captured by the packet socket).
 	if (!ms.bind({ family: socket.AF_INET, address: '0.0.0.0', port: 5353 }))
