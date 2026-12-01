@@ -5,6 +5,10 @@
 //   set_alias { mac, name?, icon?, class?, note? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
 //   schema                             -> { classes, icons }
+//   get_settings                       -> { device_icons }
+//   set_settings { device_icons: bool } -> { device_icons }
+//             "Device icons from ui.com" (uci cortex.ui.device_icons,
+//             on unless "0")
 //   history   { mac, range: 1h|1d }    -> { mac, range, step, start, rx: [..], tx: [..], span }
 //             bytes per slot (1 min / 5 min), oldest first, null = not recorded
 //
@@ -15,6 +19,10 @@
 // The collector daemon writes /tmp/cortex-clientid/clients.json; aliases
 // from uci "cortex" (config client: mac, name, icon, class, note) are laid
 // over it on every call, so they apply at once and always win.
+//
+// Entries may carry dev_id, dev_name, dev_vendor_id, dev_vendor and
+// dev_match: the client's device in Ubiquiti's public device list, for
+// images from static.ui.com (see cortex.clientid.fingerprint).
 'use strict';
 
 import { readfile, writefile, access } from 'fs';
@@ -87,6 +95,12 @@ function apply_alias(e, a) {
 	}
 
 	return out;
+}
+
+function device_icons(c) {
+	c.load('cortex');
+
+	return c.get('cortex', 'ui', 'device_icons') != '0';
 }
 
 function daemon_call(method, args) {
@@ -242,6 +256,36 @@ const methods = {
 	schema: {
 		call: function() {
 			return { classes: CLASSES, icons: ICONS };
+		}
+	},
+
+	get_settings: {
+		call: function() {
+			return { device_icons: device_icons(cursor()) };
+		}
+	},
+
+	set_settings: {
+		args: { device_icons: false },
+		call: function(req) {
+			const v = req.args?.device_icons;
+
+			if (type(v) != 'bool')
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			ensure_config();
+
+			const c = cursor();
+
+			c.load('cortex');
+
+			if (c.get('cortex', 'ui') == null)
+				c.set('cortex', 'ui', 'ui');
+
+			c.set('cortex', 'ui', 'device_icons', v ? '1' : '0');
+			c.commit('cortex');
+
+			return { device_icons: device_icons(c) };
 		}
 	}
 };

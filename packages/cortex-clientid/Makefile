@@ -16,7 +16,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-clientid
 PKG_VERSION:=1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -27,7 +27,7 @@ define Package/cortex-clientid
   CATEGORY:=Network
   TITLE:=Client identification (names, vendors, device types) for Cortex
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uloop +ucode-mod-ubus \
-	+ucode-mod-uci +ucode-mod-rtnl +ucode-mod-digest +rpcd +rpcd-mod-ucode
+	+ucode-mod-uci +ucode-mod-rtnl +ucode-mod-digest +rpcd +rpcd-mod-ucode +uclient-fetch
   PKGARCH:=all
 endef
 
@@ -37,7 +37,10 @@ define Package/cortex-clientid/description
  queries), reverse DNS through the upstream resolver, NetBIOS node status
  and an offline IEEE OUI vendor table. Derives a display name, device
  class, OS, model and icon, and serves them with user aliases through the
- rpcd object cortex.clientid. Nothing is sent to online lookup services.
+ rpcd object cortex.clientid. No client data is sent anywhere. With
+ "Device icons from ui.com" on (the default), Ubiquiti's public device
+ list is downloaded once a day into /tmp to match clients to product
+ images, which browsers load from static.ui.com.
 endef
 
 define Build/Prepare

@@ -11,6 +11,13 @@
 // changes), persisted facts in /etc/cortex-clientid/cache.json (at most
 // every 10 minutes, only when facts changed).
 //
+// Device images: with "Device icons from ui.com" on (uci cortex.ui
+// device_icons, the default), Ubiquiti's public device list is downloaded
+// at most once a day into RUNDIR and each client is matched to one of its
+// devices in a child process (cortex.clientid.fingerprint); the output
+// gets dev_id, dev_name and dev_vendor for the browser's static.ui.com
+// images. Nothing of it is kept on flash.
+//
 // Traffic history: once a minute the per-MAC byte counters of nlbwmon
 // are sampled into in-RAM ring buffers (cortex.clientid.history; 1 h at
 // 1 min, 24 h at 5 min, 64 clients), served by the ubus method history.
@@ -29,6 +36,7 @@ import * as mdns from 'cortex.clientid.mdns';
 import * as oui from 'cortex.clientid.oui';
 import { identify } from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
+import * as fp from 'cortex.clientid.fingerprint';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
 
 const RUNDIR = '/tmp/cortex-clientid';
@@ -40,6 +48,13 @@ if (ARGV[0] == 'unpack-oui') {
 	fs.mkdir(RUNDIR);
 	exit(oui.unpack(oui.PACK, RUNDIR) ? 0 : 1);
 }
+
+// children of the device image matching (see "fingerprints" below)
+if (ARGV[0] == 'fp-fetch')
+	exit(fp.fetch(RUNDIR) ? 0 : 1);
+
+if (ARGV[0] == 'fp-match')
+	exit(fp.run(RUNDIR) ? 0 : 1);
 
 /* ------------------------------------------------------------ config */
 
@@ -53,6 +68,7 @@ const cfg = {
 	dhcp: true,
 	sweep_interval: 1800,     // NetBIOS sweep of the subnet (0 = off)
 	persist_interval: 600,    // minimum seconds between flash writes
+	fingerprint: false,       // device images from ui.com: fp_enabled()
 	debug: false
 };
 
@@ -828,6 +844,109 @@ function tick() {
 	mdns_round(false);
 }
 
+/* ------------------------------------------------------------ fingerprints */
+
+const FP_MAX_AGE = 86400;     // refresh the device list once a day
+const FP_RETRY = 3600;        // after a failed download
+
+let fp_answers = {};          // query signature -> match result or false
+let fp_wanted = {};           // signatures without an answer yet
+let fp_asked = {};            // signatures the matcher is working on
+let fp_busy = false, fp_ok = false, fp_last_try = -FP_RETRY;
+
+function fp_enabled() {
+	const v = cursor().get('cortex', 'ui', 'device_icons');
+
+	return (v == null || v == '1' || v == 'true' || v == 'on');
+}
+
+// dev_id, dev_name, dev_vendor_id, dev_vendor, dev_match of a client
+// (an empty object until known)
+function fp_view(id) {
+	if (!cfg.fingerprint || !fp_ok)
+		return {};
+
+	const q = fp.query(id);
+	const sig = md5(sprintf('%J', q));
+	const a = fp_answers[sig];
+
+	if (a == null && !fp_asked[sig] && length(fp_wanted) < 1024)
+		fp_wanted[sig] = q;
+
+	return a || {};
+}
+
+function fp_child(arg, done) {
+	fp_busy = true;
+	uloop.process('/usr/sbin/cortex-clientid', [ arg ], { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, (code) => {
+		fp_busy = false;
+		done(code);
+		mark_out(true);
+	});
+}
+
+// Every 30 s, one step at most, in a child process: download the list when
+// it is missing or a day old, else answer the queries seen since the last
+// round. The setting is read each time, so it applies without a restart.
+function fp_step() {
+	const on = fp_enabled();
+
+	if (on != cfg.fingerprint) {
+		cfg.fingerprint = on;
+		mark_out(true);
+	}
+
+	if (!on || fp_busy)
+		return;
+
+	const idx = RUNDIR + '/' + fp.INDEX;
+	const st = fs.stat(idx);
+	const now = mono();
+
+	if ((!st || time() - st.mtime >= FP_MAX_AGE) && now - fp_last_try >= FP_RETRY) {
+		fp_last_try = now;
+		fp_child('fp-fetch', (code) => {
+			dbg('device list', code == 0 ? 'updated' : 'download failed');
+			fp_ok = !!fs.access(idx);
+
+			if (code == 0) {
+				fp_answers = {};
+				uloop.timer(1000, fp_step);
+			}
+		});
+		return;
+	}
+
+	if (!!st != fp_ok) {
+		fp_ok = !!st;
+		mark_out(true);    // public_view() collects the queries
+	}
+
+	if (!fp_ok || !length(fp_wanted))
+		return;
+
+	const qs = fp_asked = fp_wanted;
+
+	fp_wanted = {};
+	fs.writefile(RUNDIR + '/fp-query.json', sprintf('%J', qs));
+	fp_child('fp-match', (code) => {
+		let a = null;
+
+		if (code == 0) {
+			try { a = json(fs.readfile(RUNDIR + '/fp-answer.json') ?? 'null'); }
+			catch (e) { a = null; }
+		}
+
+		for (let sig in keys(qs))
+			fp_answers[sig] = a?.[sig] ?? false;
+
+		fp_asked = {};
+
+		fs.unlink(RUNDIR + '/fp-query.json');
+		fs.unlink(RUNDIR + '/fp-answer.json');
+	});
+}
+
 /* ------------------------------------------------------------ output */
 
 function public_view(r) {
@@ -835,6 +954,7 @@ function public_view(r) {
 
 	return {
 		...r.id,
+		...fp_view(r.id),
 		ipaddr: r.ip,
 		first_seen: r.first,
 		last_seen: r.last
@@ -1018,7 +1138,8 @@ function publish() {
 		},
 		status: {
 			call: (req) => ({
-				...counts(), stats: stats, cpu_ms: prof, history: { clients: length(traffic.rings), bytes: hist.size(traffic), last: traffic.last }, oui_ready: oui_ready, device: net.dev, address: net.ip,
+				...counts(), stats: stats, cpu_ms: prof,
+				fingerprint: { enabled: cfg.fingerprint, ready: fp_ok, answers: length(fp_answers), pending: length(fp_wanted) }, history: { clients: length(traffic.rings), bytes: hist.size(traffic), last: traffic.last }, oui_ready: oui_ready, device: net.dev, address: net.ip,
 				gateway: net.gw, dns: net.dns, rss_kb: +(match(fs.readfile('/proc/self/status') ?? '', /VmRSS:\s+(\d+)/)?.[1] ?? 0)
 			})
 		}
@@ -1165,6 +1286,9 @@ if (fs.access(NLBW, 'x')) {
 uloop.interval(60000, timed('neigh', poll_neigh));
 uloop.interval(600000, read_net);
 uloop.interval(60000, () => { prune_services(); persist(false); });
+
+uloop.timer(15000, fp_step);
+uloop.interval(30000, fp_step);
 uloop.timer(3000, () => { mdns_round(true); tick(); });
 
 const stop = () => {

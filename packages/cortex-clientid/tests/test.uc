@@ -11,6 +11,7 @@ import * as mdns from 'cortex.clientid.mdns';
 import * as oui from 'cortex.clientid.oui';
 import * as cls from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
+import * as fp from 'cortex.clientid.fingerprint';
 import { be16, ip4bytes, normmac, is_private_mac, clean } from 'cortex.clientid.wire';
 
 let failed = 0, passed = 0, group = '';
@@ -553,6 +554,114 @@ section('history');
 	hist.sample(big, T0 + 60, rows);
 	eq(length(big.rings), 64, 'at most 64 rings');
 	ok(hist.size(big) < 1024 * 1024, 'about 1 MB at most: ' + hist.size(big));
+}
+
+/* ------------------------------------------------------------ fingerprint */
+
+// A made-up device list in the format of Ubiquiti's devicelist.json: the
+// real one is downloaded on the router and never kept in this tree.
+section('fingerprint');
+{
+	const tmp = '/tmp/cortex-fp-test-' + time();
+
+	fs.mkdir(tmp);
+
+	const dev = (name, v, fam, typ) => ({ name: name, vendor_id: v, os_name_id: '1', os_class_id: '1', dev_type_id: typ, family_id: fam, fb_id: null, tm_id: null, ctag_id: null });
+	const list = {
+		dev_ids: {
+			'1': dev('Fruit Phone', '10', '9', '6'), '2': dev('Fruit Phone 14 Pro', '10', '9', '6'),
+			'3': dev('Fruit Phone 14 Pro Max', '10', '9', '6'), '4': dev('Fruit Phone 14', '10', '9', '6'),
+			'5': dev('Fruit Book Pro 16" M1 Pro', '10', '13', '1'), '6': dev('Fruit Pad', '10', '10', '30'),
+			'7': dev('Acme Vision SmartTV', '11', '14', '31'), '8': dev('Acme Vision Theater Quad Speakers', '11', '18', '37'),
+			'9': dev('Windows PC', '12', '13', '1'), '10': dev('Android Phone', '1', '9', '6'),
+			'11': dev('Widget Hub', '13', '7', '2'), '12': dev('Acme LaserPrint M553', '11', '24', '11'),
+			'13': dev('Home Assistant', '14', '7', '56'), '14': dev('Gizmo Mini (2nd Gen)', '15', '18', '37'),
+			'15': dev('Gizmo Mini (1st Gen)', '15', '18', '37'), '16': dev('Fruit Watch', '10', '11', '36'),
+			'17': dev('Bad\ttab', '10', '9', '6'), 'x': dev('not an id', '10', '9', '6')
+		},
+		vendor_ids: { '1': 'Others', '10': 'Fruit, Inc.', '11': 'Acme Corporation', '12': 'Microsoft Corp.', '13': 'Widget Networks',
+		              '14': 'Home Assistant', '15': 'Gizmo Inc.' },
+		family_ids: { '7': 'Network & Peripheral', '9': 'Smartphone', '10': 'Tablet', '11': 'Smart Watch', '13': 'Desktop/Laptop',
+		              '14': 'SmartTV', '18': 'Smart Speaker', '24': 'Printer' },
+		dev_type_ids: { '1': 'Desktop/Laptop', '2': 'Router', '6': 'Smartphone', '11': 'Printer', '30': 'Tablet', '31': 'SmartTV',
+		                '36': 'Smart Watch', '37': 'Smart Speaker', '56': 'Server' }
+	};
+
+	fs.writefile(tmp + '/list.json', sprintf('%J', list));
+	eq(fp.build(tmp + '/list.json', tmp + '/fp.idx'), 17, 'index built, bad ids skipped');
+	ok(index(fs.readfile(tmp + '/fp.idx'), 'Bad tab') > 0, 'control characters flattened');
+	fs.writefile(tmp + '/bad.json', '{"dev_ids": []}');
+	eq(fp.build(tmp + '/bad.json', tmp + '/bad.idx'), null, 'not a device list');
+	ok(!fs.access(tmp + '/bad.idx'), 'no index for a bad list');
+
+	const db = fp.load(tmp + '/fp.idx');
+	const m = (q) => {
+		const r = fp.match(db, q);
+
+		return r ? [ r.dev_id, r.dev_match, r.dev_name ] : null;
+	};
+
+	ok(db && length(db.devs) == 17, 'index loads');
+	eq(fp.tokens('Galaxy S8+ (2nd Generation)'), [ 'galaxy', 's8', 'plus', '2nd', 'gen' ], 'tokens');
+	eq(fp.vendor_id(db, 'Acme'), '11', 'vendor by first word');
+	eq(fp.vendor_id(db, 'Fruit'), '10', 'vendor with corporate suffix');
+	eq(fp.vendor_id(db, 'Nobody'), null, 'unknown vendor');
+
+	// model strings, as identify() reports them
+	eq(m({ model: 'Fruit Phone 14 Pro', brand: null, class: 'phone' }), [ 2, 'model', 'Fruit Phone 14 Pro' ], 'exact model');
+	eq(m({ model: 'Phone 14 Pro Max', vendor: 'Fruit', class: 'phone' }), [ 3, 'model', 'Fruit Phone 14 Pro Max' ], 'model without the brand');
+	eq(m({ model: 'Book Pro 16" (M1 Pro)', class: 'laptop' }), [ 5, 'model', 'Fruit Book Pro 16" M1 Pro' ], 'punctuation ignored');
+	eq(m({ model: 'Vision Theatre Quad', class: 'speaker' }), [ 8, 'model', 'Acme Vision Theater Quad Speakers' ], 'theatre/theater, filler words');
+	eq(m({ model: 'Gizmo Mini', class: 'speaker' })?.[0], 15, 'the higher id of equal fits');
+	eq(m({ model: 'LaserPrint M553dn', class: 'printer' }), [ 12, 'model', 'Acme LaserPrint M553' ], 'model suffix letters');
+	eq(m({ model: 'Fruit Phone 15', class: 'phone' }), [ 1, 'family', 'Fruit Phone 15' ], 'unknown number: family image, own name');
+	eq(m({ model: 'Vision 4K X90', vendor: 'Hon Hai', class: 'tv' }), [ 7, 'family', 'Vision 4K X90' ], 'TV family by class');
+	eq(m({ model: 'Vision 4K X90', class: 'phone' }), null, 'family must agree with the class');
+	eq(m({ model: 'Vision 4K X90', brand: 'apple', class: 'tv' })?.[0], 7, 'a wrong brand guess does not hide the model');
+
+	// generic devices and vendors
+	eq(m({ icon: 'windows-pc', class: 'desktop', os: 'Windows' }), [ 9, 'generic', 'Windows PC' ], 'Windows PC');
+	eq(m({ icon: 'android-phone', class: 'phone', os: 'Android' }), [ 10, 'generic', 'Android Phone' ], 'Android phone');
+	eq(m({ icon: 'server', class: 'server', services: [ '_home-assistant._tcp' ] }), [ 13, 'generic', 'Home Assistant' ], 'Home Assistant by service');
+	eq(fp.match(db, { vendor: 'Widget', class: 'network', icon: 'router' }), { dev_id: null, dev_name: null, dev_vendor_id: 13, dev_vendor: 'Widget Networks', dev_match: 'vendor' }, 'vendor logo');
+	eq(m({ vendor: 'Intel', class: 'laptop', icon: 'laptop' }), null, 'module makers get no logo');
+	eq(m({ class: 'unknown', icon: 'generic' }), null, 'nothing known');
+	eq(fp.query({ vendor: 'Acme', brand: null, class: 'tv', os: null, icon: 'tv', model: 'X', services: [ '_ssh._tcp', '_home-assistant._tcp' ], name: 'n' }),
+		{ vendor: 'Acme', brand: null, class: 'tv', os: null, icon: 'tv', model: 'X', services: [ '_home-assistant._tcp' ] }, 'query keeps only what matching uses');
+
+	// batch run as the daemon's child does it
+	fs.rename(tmp + '/fp.idx', tmp + '/' + fp.INDEX);
+	fs.writefile(tmp + '/fp-query.json', sprintf('%J', { a: { model: 'Fruit Phone 14', class: 'phone' }, b: { class: 'unknown' } }));
+	ok(fp.run(tmp), 'batch run');
+
+	const ans = json(fs.readfile(tmp + '/fp-answer.json'));
+
+	eq([ ans.a.dev_id, ans.b ], [ 4, false ], 'batch answers');
+
+	// bounded cost: a large synthetic list
+	const big = { dev_ids: {}, vendor_ids: { '1': 'Others' }, family_ids: { '9': 'Smartphone' }, dev_type_ids: {} };
+
+	for (let i = 1; i <= 8000; i++)
+		big.dev_ids['' + i] = dev(sprintf('Brand%d Model %d X%d', i % 200, i, i % 37), '1', '9', '6');
+
+	fs.writefile(tmp + '/big.json', sprintf('%J', big));
+	eq(fp.build(tmp + '/big.json', tmp + '/big.idx'), 8000, 'large list indexed');
+
+	const bdb = fp.load(tmp + '/big.idx');
+	const t0 = clock(true);
+
+	for (let i = 0; i < 100; i++)
+		fp.match(bdb, { model: sprintf('Brand%d Model %d', i, i * 7), class: 'phone' });
+
+	const t1 = clock(true);
+	const ms = (t1[0] - t0[0]) * 1000 + (t1[1] - t0[1]) / 1000000;
+
+	ok(ms < 2000, sprintf('100 matches on 8000 devices: %d ms', ms));
+
+	for (let f in fs.lsdir(tmp))
+		fs.unlink(tmp + '/' + f);
+
+	fs.rmdir(tmp);
 }
 
 /* ------------------------------------------------------------ done */

@@ -857,6 +857,7 @@ export function identify(rec) {
 		fqdn: rec.rdns?.fqdn ?? dhcp.fqdn ?? (md.host ? md.host + '.local' : null),
 		vendor: vendor ?? null,
 		vendor_source: rec.oui?.source ?? null,
+		brand: brand,
 		class: cls,
 		os: os ?? null,
 		model: model,
