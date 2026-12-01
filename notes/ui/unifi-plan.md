@@ -1,0 +1,770 @@
+# Cortex → UniFi-style LuCI: research and implementation plan
+
+Date: 2026-12-01. Status: plan only, nothing built or installed on the box.
+
+Owner verdict on the current `luci-theme-cortex` / `luci-app-cortex`: "the ui looks nothing like unifi".
+This note records what the real UniFi Network UI looks like (measured, not guessed), where the current
+Cortex UI differs, what the G-2425G can actually feed into each UniFi screen, and an ordered,
+screenshot-verifiable build plan.
+
+---
+
+## 0. How the reference was obtained (read this first)
+
+- **demo.ui.com is gone.** Every path (`/`, `/network/...`, `/manage/...`) answers `301 → https://ui.com/...`
+  at the HTTP level (curl, and Chromium following the redirect), so it is not bot-blocking that another
+  browser could get around. `unifi.ui.com/demo` needs a UI account login.
+- Instead the **official UniFi Network Application 10.6.109** (self-hosted Linux zip, from Ubiquiti's public
+  firmware API `fw-update.ui.com/api/firmware-latest?...product~~unifi-controller`) was run **locally in its
+  built-in simulation mode**, which is what demo.ui.com used to run:
+  `data/system.properties`: `is_simulation=true`, `demo.mode=true`, `demo.num_ugw=1`, `demo.num_usw=3`,
+  `demo.num_uap=6`, `demo.num_sta_per_ap=8` (portable Temurin JRE 25 + MongoDB 7.0 tarball, no sudo; mongod
+  wrapped to drop the over-long unix-socket path). This gives the real React UI with 10 simulated devices
+  (USG 3P gateway, 3 switches, 6 APs) and 78 simulated (wired) clients.
+- Screens were driven with Playwright headless Chromium at **1440×900** (DPR 1) and **412×915** (DPR 2,
+  mobile+touch), with the app's own Theme setting switched to "System" so `prefers-color-scheme` picks
+  **light/dark**. Design tokens were read from the live DOM with `getComputedStyle` (custom properties
+  resolved on the themed root element, plus per-element measurements). Nothing was sent anywhere; the
+  router was not involved.
+- Everything copyrighted stays outside the repo, in the session scratchpad:
+  - screenshots: `$SCRATCH/unifi-ref/*.png` (67 files)
+  - raw measurements: `$SCRATCH/unifi-ref/m-<screen>-<size>-<mode>.json`, token dumps
+    `$SCRATCH/unifi-ref/vars-light.json`, `vars-dark.json` (1288 custom properties each)
+  - side-by-side reference vs current: `$SCRATCH/compare/*.png`
+  - repro scripts: `$SCRATCH/uiscripts/` (`u.py` harness, `full.py` per-route capture+measure,
+    `inter.py` panels/tooltips, `measure.js`, `vars.py`, `unifi-run.sh`)
+  - `$SCRATCH` = `/tmp/claude-1000/-home-ankur-g2425g-openwrt-port/158c0daf-2220-44a1-af43-427318b5f5ea/scratchpad`
+    (tmpfs; it disappears on reboot. Re-running `uiscripts/unifi-run.sh` + `u.py full.py` recreates it in
+    about 10 minutes.)
+
+### Caveats of this reference
+1. It is the **self-hosted "classic" chrome**: a 50 px app header and a 50 px nav rail. On UniFi OS consoles
+   (UDM/UCG/UX, the thing most people picture) the same Network React app sits under the UniFi OS header.
+   The token set carries both variants: `--sizing-appheader-classic: 50px` vs `--sizing-appheader-standard: 56px`,
+   and `--sizing-width-mainnav-classic: 50px` vs `--sizing-width-mainnav-regular: 44px`. Everything *inside*
+   the frame (tables, panels, filters, forms, tokens) is the same component library.
+2. Network 11 / 11.1 for consoles shipped on 2026-10-12 / 2026-11-24. The self-hosted line is still 10.6, so
+   small Network 11 changes may be missing. The design tokens (UI component library) are shared.
+3. The simulator makes **wired clients only**, and it has no internet history. So the Wi-Fi columns
+   (signal, channel) are "-", and the dashboard's internet chart shows its "Needs More Data" empty state.
+   That is still useful, because our router has the same limits today (radios off, no WAN).
+4. Font: the app renders in **Inter** (`--font-family: Inter, Lato, Arial, sans-serif`). We already bundle
+   Inter (OFL), so the type matches exactly without touching Ubiquiti's own font files.
+
+---
+
+## 1. Reference inventory: what makes each screen recognisably UniFi
+
+Reference screenshots referred to below are under `$SCRATCH/unifi-ref/`.
+
+### 1.1 Global frame (every screen)
+`dashboard-desktop-{light,dark}.png`, `rail-hover2-desktop-light.png`
+
+- **App header, 50 px**, full width, flat `neutral-02` (#f4f5f6 light / #282b2f dark), no bottom border.
+  - Left: a **50×50 brand tile** in solid blue (sampled #0059d5→#003c9e), holding the white app mark.
+  - Then the app name ("Network") at **19 px / 28 px, weight 400, text-3 colour** (#808893). It is a quiet
+    label, not a bold title.
+  - Right: one 24 px outline **avatar icon** (user menu). There is no breadcrumb, no page title and no
+    status pills.
+- **Nav rail, 50 px** (51 px with its 1 px right divider `rgba(33,35,39,.07)`), same background as the page
+  (white / #131416). It is **not** a dark slab in light mode.
+  - Items are **40×40 hit areas at a 44 px pitch** starting at y=50, holding **24 px thin-stroke outline
+    icons**.
+  - Idle icon colour neutral-09 (#676f79 light / #cbced2 dark). **Active = the icon turns blue**
+    (#006eff / #4797ff). There is no pill, no background and no indicator bar.
+  - Top group, in order: Dashboard, Topology, UniFi Devices, Client Devices, Ports, AirView, Insights,
+    Admins.
+  - Bottom group, after a short 1 px divider line: **Settings (gear)**, then **Logs** (list icon).
+  - **Hover tooltip** to the right of the rail at x=61: dark bubble #2b2b2b, text #e0e0e0, **11/16 px**,
+    padding 8 × 16, radius 4, shadow-low. Labels: Dashboard, Topology, UniFi Devices, Client Devices,
+    Ports, AirView, Insights, Admins, Settings, Logs.
+- **Second-level "side panel", 277 px** (x 51→328, 1 px right divider), used by Topology, UniFi Devices,
+  Client Devices, Ports, Insights and Logs. Contents have 12 px gutters (inner width 248) and hold:
+  - an optional **capsule tab switch** at the top (e.g. "Main | 👁 | 🌐", "Topology | Infrastructure",
+    "Flows | Activity"). Capsule: bg neutral-02, radius 8, padding 2, height 32. Segments are 28 px high
+    with radius 6. Active segment: white (dark #34383d), blue label, icon + text.
+  - a **search box**: 32 px, background is a 4 % ink tint (`color-mix(#212327 4%)`), no border, radius 4,
+    16 px magnifier, placeholder "Search".
+  - **collapsible filter groups**: header 30 px at 11/16 w600 text-1 with a chevron on the right; items
+    28 px, each a 16 px checkbox + 13 px label in text-2 + "(count)". Toggles (e.g. "WiFi Usage Diagram").
+    Range sliders with tick labels. Groups are separated by 1 px dividers.
+  - a footer of **plain blue text links**: "Clear Filters" (disabled tint until a filter is set),
+    "Customize Columns", "Add Client", and so on.
+  - a **collapse button "←|"** (16×32, bordered) hanging on the panel's right edge at y≈62. It folds the
+    panel so the table can use the full width.
+- **Main content** sits on the same flat page colour (white / #131416). **There are no grey canvas or
+  floating cards in list views.** The table starts right at the panel edge with 16 px padding.
+- **Typography**: body 13/20 w400; captions 11/16; header cells 13/20 w600. The type scale is
+  9 / 11 / 13 / 15 / 19 / 23 / 27 / 35 px. Numerals use `font-variant-numeric: slashed-zero` (the
+  slashed 0 everywhere is very characteristic). `-webkit-font-smoothing: antialiased`.
+- Overall feel: dense, quiet, almost monochrome grey text with **blue used only for links, the active
+  nav, selected states and primary buttons**. Status is shown with small coloured dots and coloured
+  words, not with filled badges.
+
+### 1.2 Dashboard
+`dashboard-desktop-{light,dark}.png`, `dashboard-phone-dark.png`
+
+- A **left column 280 px wide** (x 63→343) of stacked info blocks:
+  - a notice bar (4 % tint, radius 8, warning icon, text with a blue "Learn more");
+  - a **console card**: product image + name, a **device-count chain** "⛀ 1 — ▤ 3 ⋯ ◎ 6 ⋯ ▭ 78"
+    (gateway, switches, APs, clients, with solid/dotted connectors), then key/value rows (Gateway IP,
+    System Uptime, Network version, Monthly Data Usage, Throughput ↓ 0 bps ↑ 0 bps);
+  - "Default WiFi Speeds" with chip rows of channel widths;
+  - a "Dashboard Widgets" link.
+- **Main area**: widgets in **bordered boxes** (1 px divider colour, radius 8, no shadow, same background
+  as the page):
+  - a big time-series chart with a toolbar: capsule "Internet | WiFi", select "All ISPs",
+    "Internet Activity" select, checkbox legend chips (Avg. Latency, Packet Loss, Connections) and a
+    range capsule "1h · 1D · 1W · 1M";
+  - "Top APs" / "Top Clients" rows of **40 px rounded-square device tiles** with a blue 2 px ring and
+    9 px labels under them;
+  - "AP Radio TX Retries" and "WiFi Connectivity" stacked bars;
+  - a signal histogram strip running red → green from -90 to -30.
+- Chart styling: fine grid lines in the divider colour, 9 px axis labels, area fill as a soft green/teal
+  gradient. **Download is aqua #44c6fd and upload is purple #a354e3** (`--color-data-down/up`); these two
+  colours are a UniFi signature.
+- **Empty state**: centred bar-chart pictogram, bold 13 px "Needs More Data" plus a one-line explanation.
+- At phone width the layout collapses to one column (the left column first, then widgets).
+
+### 1.3 Client Devices
+`clients_main-desktop-{light,dark}.png`, `client-panel-desktop-{light,dark}.png`, `clients_main-phone-dark.png`, `client-panel-phone-dark.png`
+
+- Side panel: capsule tabs **Main / (eye) / (globe-list)**, Search, then filter groups Status (Online n),
+  Connection (Wired n / WiFi n), WiFi Usage Diagram toggle, Groups (+Create New), VLANs, Vendors,
+  Link Speeds (FE/GbE), Signal range slider (-90…-30 dBm), 24h Usage slider, then the links Clear Filters,
+  Add Client, Customize Columns.
+- **Table columns in this order**: (status dot) · **Name** (device icon + name) · Vendor · Connection
+  (e.g. "USW-16-PoE Port 11" or "SSID · AP") · Network · WiFi · Experience · Technology · Channel ·
+  IP Address · Activity · Download · Upload (more off-screen; "Customize Columns" chooses them).
+- Table metrics: header row 28 px, 13/20 **w600 text-1**, no background, no rule under it; the sorted
+  column header is blue. **Rows are 33 px** (32 + 1 px divider), 13/20 w400 text-2, cell padding 4 px.
+  The first cell is a 20 px column holding a **6 px status dot** (green #38cc65 online, grey offline).
+  - Hover background: 2 % ink. **Selected row: blue at 20 % alpha** (`rgba(0,111,255,.2)` / dark
+    `rgba(71,151,255,.2)`).
+  - Coloured text values: Experience "Excellent" in green; Technology "FE" green, "GbE" green; Activity
+    in text-2; Download in aqua with ↓, Upload in purple with ↑.
+- Footer: a pager "‹ ›" bordered button pair, "1-78 of 78 Client Devices", "Rows Per Page: [100 ▾]".
+- **Properties panel** (clicking a row):
+  - slides in from the right, **400 px wide**, full height under the header. Background is depth-bg-0
+    (#f9fafa light / #131416 dark) with shadow-high-left (`-4px 0 48px rgba(33,35,39,.12)`). The table
+    stays visible and interactive on the left.
+  - Header 52 px: centred name at 13 px w600, close "×" at the right.
+  - Then an **icon tab bar** in a capsule (bg white / #1c1e21, radius 8, 40 px): binoculars (Overview),
+    bar chart (Insights), gear (Settings); the active tab icon is blue on a neutral-02 segment.
+  - Content is a stack of **white cards (radius 8, padding 16)**:
+    - an identity block: device image, name, MAC, blue uplink link "USW-16-PoE Port 11", green "FE";
+    - a full-width outlined blue button "Open Observability";
+    - **key/value rows 32 px**: label in text-2 on the left, value in text-3 right-aligned (IP Address,
+      Network, 24H Internet Activity, Manufacturer…).
+  - At phone width the panel covers the whole viewport below the header.
+
+### 1.4 UniFi Devices
+`devices-desktop-{light,dark}.png`, `device-panel-desktop-{light,dark}.png`, `gateway-panel-desktop-{light,dark}.png`
+
+- Side panel: Search, an update notice ("7 devices have updates. Update All"), toggles (Sort by Topology,
+  Bulk Update Management), filter groups (Status, UniFi Devices: Gateway/Switch/Access Point, Models,
+  Uptime), then the links Clear Filters, Device Updates & Settings, Customize Columns.
+- Columns: (dot) · Type (product thumbnail) · Name · Application · Status (blue link "Update Available ⎘",
+  or grey "Offline") · IP Address · Uplink (GbE/FE) · Parent Device · Ch. 2.4 GHz · Ch. 5 GHz ·
+  Ch. 6 GHz · Connected….
+  - Offline rows are drawn entirely in text-4 (greyed out).
+- Device panel, same 400 px shell and the same 3 icon tabs:
+  - identity card: thumbnail, name, "Connected To <blue link>";
+  - for switches, a **port map**: a grid of small squares coloured by link speed (FE yellow-green,
+    GbE green, 10 GbE blue, disconnected grey, disabled outline) with a legend (FE/GbE/10 GbE,
+    Disconnected/Disabled, PoE+/24V Passive, Uplink/Aggregating, Mirror);
+  - a filled blue **Update** button and an outlined **Port Manager** button (32 px, radius 4);
+  - a key/value card (Device Version, IP, Network, MAC, Uptime);
+  - collapsible sections ("WAN": Down/Up Activity) and a connected-clients table with a "Show All" link.
+
+### 1.5 Topology
+`topology-desktop-{light,dark}.png`, `topology-phone-dark.png`
+
+- Side panel: capsule **Topology | Infrastructure**, a "Show Internet Traffic" toggle, Device Status
+  filter, Client Devices toggle + Wired/WiFi filters, Labels checkboxes (SSID, Signal, Channel, WiFi,
+  Wired, STP Priority), Navigation Mode (pointer/hand segmented), Clear Filters.
+- Canvas: a plain page background (no dot grid, no boxes around nodes).
+  - A **vertical, top-down tree**: internet/gateway at the top, switches below, APs/clients at the leaves.
+  - Each node is a **product image with an 11 px label underneath**; no card.
+  - Links are **2 px light-blue lines** (sampled #c0dbff in light) with orthogonal elbows.
+  - Every fan-out point has a **solid blue junction dot ~20 px** (#006eff) with a "−" glyph to
+    collapse/expand that branch.
+  - Warning triangles (orange) appear under nodes that have issues.
+  - Unconnected/offline devices float in a row at the top.
+- A floating **vertical zoom toolbar** at bottom-left (reset/recenter/+/−) on a white chip with
+  shadow-low.
+
+### 1.6 Ports
+`ports-desktop-{light,dark}.png`
+
+- Side panel: "All Ports" selector, Time Machine toggle, Stats toggle, 24h Anomaly Score slider, filter
+  groups (Native VLAN, Status: In Use / Not Connected / Warning, PoE, Link Speed…), then Reset Stats,
+  Clear Last Seen Device, Clear Filters, Customize Columns.
+- A narrow **timeline column** ("Last 24h (n Events)", LIVE marker, vertical time ticks), then the table:
+  checkbox · **port state icon** (a green square with a ⚡/link glyph, amber ⚠, or grey) · Port # ·
+  device · Name · Anomaly (coloured number) · STP · Connection (client icon + name) · Operation ·
+  PoE Mode….
+- This screen maps almost 1:1 onto our 4 LAN ports.
+
+### 1.7 Insights
+`insights_flows-desktop-{light,dark}.png`, `insights_activity-desktop-light.png`
+
+- Side panel: capsule **Flows | Activity**, Search + refresh button, Risk segmented (3 coloured mini-bars),
+  a time range capsule (1h/1D/1W/1M + calendar), Flows radio (Blocked/Threats), a Direction segmented
+  (↓ ↑ ↔), then many collapsible filter groups (Source/Destination Zone/Network/MAC/IP/Port/Region),
+  then Clear Filters, Download, Customize Columns.
+- **Empty state** in the content area: top-left, bold 13 px title "No Blocked Flows" plus one text-2 line.
+  There is no illustration.
+
+### 1.8 Settings
+`settings_settings_overview-desktop-{light,dark}.png`, `settings_wifi-…`, `settings_networks-…`, `settings_internet-…`, `probe-general.png` (System › General)
+
+- Instead of the filter panel there is a **settings nav column 220 px** (x 51→270, 1 px divider):
+  - "Search Settings" input at the top (32 px);
+  - list items 36 px: a 16 px icon + 13 px label (Overview; WiFi, Networks, Internet, VPN, CyberSecure,
+    High Availability; a "Policy Engine" caption with 3 icon-only shortcuts; System);
+  - **active item: neutral-02 rounded background (radius 4) with a blue icon and blue label**;
+  - small groups separated by 1 px dividers;
+  - a footer link "Submit Support Ticket" (11 px blue) and the version in 11 px.
+- Content: sections are **bordered boxes** (1 px divider, radius 4, padding 16) for tables. Forms use a
+  **two-column layout**:
+  - the label column is 256 px wide (x 303→559): 13 px text-2 label + a blue ⓘ info icon;
+  - the control column holds inputs 345 px wide and 32 px high (4 % tint background, no border, radius 4;
+    focus shows a 1 px blue border);
+  - the row pitch is 40 px.
+  - Radios, checkboxes and segmented chip groups (20/40/80/160) are used heavily.
+  - Section headings are 13 px w600 ("Global Switch Settings").
+  - Info strips: bg #f9fafa, radius 4, padding 8, with a blue ⓘ icon.
+  - Actions are blue text links ("Create New", "IP Table", "Manage") separated by thin vertical dividers.
+- Capsule tabs at the top of a page (System: **General | Backups**).
+- Overview page: one bordered box per area (Networks table, VPN Server table) with chevron collapse.
+- Saving: an "Apply Changes" bar appears only when the form is dirty.
+
+### 1.9 Logs
+`syslog_main-desktop-light.png`
+
+- Side panel: Search + refresh, an info strip, a time capsule (1D 3D 1W 2W 1M + calendar), a severity
+  segmented control (4 bar glyphs), General/Audit radios, filter groups with counts, then the links Push
+  Notification Settings and Export to SIEM Server.
+- Table: Category · Event · Description · **Severity (4-segment mini bar: green/yellow/orange/red)** ·
+  Date / Time ("Today at 8:45:54 AM").
+- **Dense rows, 24 px.**
+
+### 1.10 Phone (412 px)
+`*-phone-{dark,light}.png`
+
+- Same 50 px header (brand tile 50 px, "Network", avatar).
+- The rail turns into a **horizontal icon strip under the header** (y 50→95, 32 px icon boxes at a 40 px
+  pitch, the Settings/Logs group after a vertical divider). It scrolls horizontally.
+- Side panels keep their 264 px width and push the table to the right (poor on phones, but that is what
+  the web app does).
+- The properties panel becomes a full-screen sheet.
+- UniFi's real phone experience is the native app, so for phones we follow the web pattern (icon strip)
+  but default the side panel to collapsed (see 5.6).
+
+### 1.11 Login (from the first-run screenshots; not re-measured)
+- Full-bleed vertical gradient from navy (top) to near-black (bottom).
+- Centred light-grey wordmark, then a version number in 11 px grey.
+- A 340 px form with labels above **bordered** inputs (34 px), a "Remember me" checkbox with an ⓘ icon,
+  and a full-width blue **"SIGN IN"** button (uppercase 11 px).
+
+---
+
+## 2. Measured design tokens
+
+All values were read from the running app (light = Theme "Light/System-light", dark = "System-dark").
+The names below are ours (`--u-*`); the values are measurements. Component colours in UniFi's library
+mix the "ink" colour (#212327 light / #f9fafa dark) at a percentage. We do the same with `color-mix()`,
+which Chromium 111+, Firefox 113+ and Safari 16.2+ all support.
+
+### 2.1 Colour roles
+
+| Role | Light | Dark | Notes / where measured |
+|---|---|---|---|
+| Page / main body | `#ffffff` | `#131416` | body of every list view, rail background |
+| Header bar | `#f4f5f6` (neutral-02) | `#282b2f` | 50 px app header |
+| Side-panel surface | `#ffffff` | `#131416` | same as page, separated by divider |
+| Properties panel | `#f9fafa` (depth-bg-0) | `#131416` | 400 px right panel |
+| Panel card | `#ffffff` (depth-bg-1) | `#1c1e21` | cards inside the panel |
+| Elevated / menu | `#ffffff` | `#282b2f` | dropdowns, menus |
+| Capsule background | `#f4f5f6` | `#1c1e21` (tabcapsule) / `#282b2f` | segmented control track |
+| Capsule active segment | `#ffffff` | `#34383d` | measured on the "Main" tab |
+| Text 1 (strong) | `#212327` | `#f9fafa` | table headers, titles |
+| Text 2 (body) | `#50565e` | `#dee0e3` | cells, labels |
+| Text 3 (muted) | `#808893` | `#b7bcc2` | header title, values in k/v rows |
+| Text 4 (disabled) | `#c2c6cb` | `#737c87` | offline rows, placeholders |
+| Icon neutral (rail idle) | `#676f79` | `#cbced2` | |
+| Divider | `rgba(33,35,39,.07)` | `rgba(249,250,250,.07)` | every 1 px rule and box border |
+| Input background | ink 4 % | ink 4 % | hover 7 %, disabled 2 % |
+| Input border (focus) | `#006eff` | `#4797ff` | |
+| Checkbox border idle | `#c2c6cb` | `#737c87` | 16 px box |
+| Table row hover | ink 2 % | ink 2 % | |
+| Table row selected | `#006eff` @ 10–20 % | `#4797ff` @ 10–20 % | 20 % measured on click |
+| Chip neutral | ink 6 % | ink 6 % | |
+| Primary blue (ublue-06) | `#006eff` | `#4797ff` | links, active nav, primary buttons |
+| Blue hover / active | `#0058cc` / `#0049a8` | `#80b7ff` | |
+| Blue tint (ublue-01) | `#e5f1ff` | `#05254d` | icon subtone, selected chips |
+| Focus ring | `#66a8ff` | — | |
+| Green (online / excellent) | `#38cc65` | `#37be5f` | dots, "Excellent", FE/GbE |
+| Good (lime) | `#afd322` | `#a0bd28` | experience "Good" |
+| Orange (warning) | `#f5a524` | `#e79913` | |
+| Red (error / poor) | `#f0383b` | `#ee6368` | |
+| Notice yellow | `#ffdd1a` | `#dfbd16` | |
+| Data download | `#44c6fd` | `#63bde3` | ↓ values, chart series |
+| Data upload | `#a354e3` | `#b47cde` | ↑ values, chart series |
+| Tooltip | `#2b2b2b` bg, `#e0e0e0` text | same | rail tooltip |
+| Toast / inline modal | `#383838` | — | |
+| Dimmer (modal backdrop) | `rgba(0,0,0,.4)` | — | |
+| Brand tile | blue gradient ≈ `#0059d5 → #003c9e` | same | we use our own mark in it |
+
+The full neutral ramps are also in the dump.
+- Light neutral-00…12: `#fff #f9fafa #f4f5f6 #eeeff1 #dee0e3 #cdd1d5 #c2c6cb #9fa5ad #808893 #676f79 #50565e #3b3f45 #212327`
+- Dark neutral-00…12: `#131416 #1c1e21 #282b2f #34383d #42474d #50565e #737c87 #99a0a8 #b7bcc2 #cbced2 #dee0e3 #ecedef #f9fafa`
+
+### 2.2 Typography
+
+| Token | Value |
+|---|---|
+| Family | Inter (we ship InterVariable, OFL; it has `zero`, `tnum`, `cv11`, `ss01`, `case`; opsz + wght axes) |
+| Body | 13 px / 20 px, w400 |
+| Caption | 11 px / 16 px (w400, w600 for filter group titles) |
+| Micro | 9 px / 14 px (chart axes, tile labels) |
+| Large | 15 px; xlarge 19 / 23 / 27 / 35 px |
+| Header app title | 19 px / 28 px w400, text-3 |
+| Table header | 13 px / 20 px w600, text-1 (settings tables 13/16 w600) |
+| Weights | 400 regular, 600 semibold, 700 bold |
+| Line heights | 16 tight, 20 snug, 24 normal, 28 relaxed, 32 loose |
+| Numerals | `font-variant-numeric: slashed-zero`, `font-feature-settings: "kern"` |
+| Smoothing | `-webkit-font-smoothing: antialiased` |
+
+### 2.3 Size, spacing, radius, elevation, motion
+
+| Token | Value |
+|---|---|
+| App header height | 50 px (console "standard" variant 56 px) |
+| Nav rail width | 50 px + 1 px divider (console "regular" variant 44 px) |
+| Rail item | 40×40 box, 44 px pitch, 24 px icon |
+| Side (filter) panel | 277 px incl. divider; 12 px gutters; 248 px inner |
+| Settings nav column | 220 px incl. divider; items 36 px |
+| Properties panel | 400 px; header 52 px; tab capsule 40 px; card padding 16 |
+| Phone icon strip | 45 px high under the header; 32 px icon boxes at 40 px pitch |
+| Table header / row | 28 px / 33 px (32 + 1 divider); log tables 24 px; settings tables 32 px |
+| Cell padding | 4 px (first status column 20 px wide, 6 px dot) |
+| Controls | input 32 px (small 24, large 40); button 32 px (small 24, large 40); checkbox 16 px; icon 16/20/24 |
+| Spacing scale | 2, 4, 8, 12, 16, 20, 24, 32, 40, 48, 56, 64 |
+| Settings form | label column 256 px, control 345 px, 40 px row pitch, section gap 24 |
+| Radius | 4 px default (inputs, buttons, chips, boxes); 8 px cards/modals/toasts/capsules; 6 px capsule segments; 50 % dots/avatars |
+| Shadows (light) | superlow `0 4px 12px rgba(33,35,39,.08), 0 0 1px rgba(33,35,39,.08)`; low `0 8px 24px …08`; high `0 12px 48px rgba(33,35,39,.12), 0 0 1px …08`; panel = high-left `-4px 0 48px …12` |
+| Shadows (dark) | same geometry, colour `rgba(0,0,0,.4)` (low/high use solid black) + `0 0 1px rgba(249,250,250,.08)` |
+| Motion | durations 100 / 200 / 400 ms; ease-in-out `cubic-bezier(.4,0,.2,1)`, ease-out `(0,0,.2,1)`, ease-in `(.4,0,1,1)`; measured opacity fades 0.1–0.25 s ease; collapsible height 0.15 s ease-in-out; chevron rotate 0.15 s `cubic-bezier(.4,0,0,1.4)` |
+| z-index | panel 5000, local nav 6000, global nav 6500, dimmer 7000, modal 7500, toast 9000 |
+
+---
+
+## 3. Gap analysis vs the current Cortex theme/app
+
+Side-by-sides: `$SCRATCH/compare/{clients-desktop-dark,clients-desktop-light,dashboard-desktop-dark,topology-desktop-light,settings-vs-network-desktop-dark,clients-phone-dark,dashboard-phone-dark,panel-desktop-dark}.png`.
+
+### 3.1 Frame (theme)
+
+| Aspect | UniFi | Cortex today | Action |
+|---|---|---|---|
+| Header | 50 px grey bar; brand tile flush top-left; quiet 19 px app name; avatar right | 52 px white bar, breadcrumbs "host › Page", "Refreshing" pill, device pill | **Rewrite**: drop breadcrumbs and pills; tile + hostname/app label + user menu |
+| Rail | 50 px, page-coloured (white in light), thin grey icons, blue icon when active, dark tooltip labels; Settings + Logs pinned at the bottom | 60 px dark slab in both modes, filled blue square for active, left indicator bar | **Rewrite** CSS + markup |
+| Section nav | per-screen 277 px filter panel / 220 px settings list | 228 px "section sub-nav" listing LuCI children with a title | Keep the mechanism, restyle it as the Settings nav (icons, active neutral pill + blue text) |
+| Page background | flat white / #131416; no page titles; boxes only where grouping is needed | grey canvas (#f3f4f6 / #101113), big H2 page titles, rounded white cards (r = 10) everywhere | **Rewrite**: flat surfaces, divider-bordered boxes r4/r8, no H2 on app screens |
+| Type | Inter 13/20, captions 11/16, slashed zero | Inter, ~14 px, bigger headings, monospace for IP/MAC | Re-tune to 13/20; **drop monospace** (UniFi uses Inter with slashed zero for IP/MAC) |
+| Colour | text-1/2/3 greys, blue only for interaction, green dots | similar blue but more tinted chips/pills, amber banner block | Replace token set with §2 values |
+| Alerts | slim 4 % tint bar, radius 8, small icon | tall amber block with a left border and a heavy button | Restyle `.alert-message` |
+| Mobile | horizontal icon strip under the header | burger drawer | Replace the drawer with the icon strip (§5.6) |
+
+### 3.2 Dashboard (`view/cortex/dashboard.js`)
+
+| UniFi | Cortex today | Action |
+|---|---|---|
+| left 280 px console column (image, device-count chain, k/v rows) + bordered widgets | full-width hero card with big numbers, donut gauges, coloured icon tiles | **Rewrite the layout**. Keep the data calls |
+| main time-series chart with range capsule, aqua/purple series, grid | small throughput sparkline with ↓/↑ pills | Rewrite the chart: an SVG area chart, axis labels at 9 px, 1h live buffer, 1D/1W from collectd rrd (M5) |
+| "Top Clients" tile row | "Clients: 2 connected" with a progress bar | Rewrite as a top-clients tile row (nlbwmon bytes) |
+| Wi-Fi radios widget | 2.4/5 GHz rows with "Disabled" chip | Keep the content; restyle as a UniFi widget with an honest empty state |
+
+### 3.3 Clients (`view/cortex/clients.js`)
+
+| UniFi | Cortex today | Action |
+|---|---|---|
+| filter side panel (capsule tabs, search, checkbox groups with counts, links) | segmented "All/Wired/Wi-Fi/Offline" + search in a toolbar above the table | **Rewrite** into the side panel; the filters become checkbox groups with counts |
+| table flush on the page, 28 px header w600, 33 px rows, status dot column, ~12 columns, blue sorted header | table inside a rounded card, 49 px rows, avatar tiles, monospace IP/MAC, "—" placeholders | **Rewrite** the table renderer (shared component); 33 px rows; columns §4.2 |
+| 400 px right properties panel, icon tabs, white k/v cards | right drawer exists (`.cx-drawer`), different look | **Keep the drawer logic** (open/close, kick action); rewrite markup/CSS to the panel spec |
+| pager footer "1–n of n Client Devices" | none | Add (client-side paging; tiny lists in practice) |
+| "-" for missing values (hyphen) | "—" | Use a hyphen |
+
+### 3.4 Topology (`view/cortex/topology.js`)
+
+| UniFi | Cortex today | Action |
+|---|---|---|
+| vertical top-down tree, product glyph + label, 2 px light-blue elbows, blue junction dots, zoom toolbar, side panel with Topology/Infrastructure + label toggles | horizontal left-to-right row of boxed cards on a dotted canvas | **Rewrite**: SVG tree, top-down; glyph nodes, no boxes; junction dots; zoom/pan |
+
+### 3.5 Standard LuCI pages (cascade.css)
+Today: cards, a grey canvas, underline tabs, chunky filled buttons (Restart/Stop/Edit/Delete as filled
+chips), labels left of controls in the bootstrap style. UniFi Settings needs:
+- the settings nav column;
+- capsule tabs instead of underlines;
+- the two-column 256/345 form grid with 32 px tinted inputs;
+- divider-bordered section boxes;
+- text-link actions instead of a row of filled buttons;
+- a single blue primary button;
+- a sticky apply bar.
+
+This is a **near-full rewrite of cascade.css**. We keep the structural widget rules (dropdown,
+dynlist, table-to-card collapse) because LuCI depends on them.
+
+### 3.6 Keep as-is (logic)
+- `cortex/data.js`:
+  - the whole `load()` / `build()` pipeline;
+  - one device per MAC; link-local-only neighbours hidden (`llonly`);
+  - FDB → port mapping (`loadFdb`, `parseFdb`);
+  - gateway detection, uplink/WAN detection, `portLabel`, `bandOf`, `guessKind`, formatters, `kick()`.
+  - It only needs additions (§4): nlbw counters, port stats deltas, offline history, a vendor hint.
+- `header.ut`: the dark-mode bootstrap script (`cortex.mode` localStorage, `data-darkmode`) and the
+  password/initramfs banners (restyled).
+- `menu-cortex.js`: menu loading, light/dark/auto switch, drawer scrim (repurposed). The rail/sub-nav
+  rendering is rewritten.
+- `uci-defaults`, Makefiles, ACL structure, `tools/mksprite.py` (re-run with a new icon list).
+- Remove the **duplicate `icons.svg`** in luci-app-cortex (19.7 KB). The app should reference the theme's
+  sprite, with a fallback when another theme is active (see risks).
+
+---
+
+## 4. What this router can actually provide
+
+Box facts (read-only checks, 2026-12-01):
+- **LAN**: 4 ports `lan1..lan4` in `br-lan`.
+- **Internet**: no WAN yet. The upstream is the LAN gateway 192.168.1.1; GPON comes later.
+- **Wi-Fi**: radio0 (2.4 GHz, ch 1) and radio1 (5 GHz, ch 36) are both `disabled=1`.
+- **Memory**: 231 MB total, ~122 MB available. `/tmp` 113 MB.
+- **Installed**:
+  - nlbwmon (per-MAC byte/conn counters; verified with `nlbw -c json -g mac`);
+  - collectd with rrdtool (cpu, interface br-lan, load, memory, iwinfo) in `/tmp/rrd`;
+  - luci-app-statistics, sqm, upnp, ddns, adblock-fast, wireguard, firewall, package-manager.
+- **ubus**: luci-rpc, network.*, iwinfo, hostapd (no instances while radios are off), dnsmasq,
+  system, file, uci.
+
+### 4.1 Screen → data mapping
+
+| UniFi screen / element | Source on this box | Status |
+|---|---|---|
+| Header app name | `system board` hostname/model | ✅ |
+| Dashboard console card | `system board/info` (model, release, kernel, uptime, mem, load), `network.interface dump` (LAN IP, gateway, DNS) | ✅ (show the router render as our own line drawing, not a photo) |
+| Device-count chain (gw/sw/ap/clients) | gateway = 1 (this router); switch = 0; AP = number of *enabled* radios; clients from data.js | ✅ honest (AP 0 while radios are off) |
+| Throughput ↓/↑ live | `network.device status` stats on the uplink (today the LAN bridge; later the WAN/PON netdev), delta per poll | ✅ |
+| Internet chart 1h | client-side ring buffer while the page is open (as today) | ✅ |
+| Internet chart 1D / 1W | collectd rrd `interface-br-lan` (later the WAN). Needs `rrdtool fetch` via rpcd file exec, parsed client-side; `/tmp/rrd` resets at reboot | ⚠️ M5; show "Needs More Data" when the rrd is shorter than the range |
+| Latency / packet loss | nothing measures these today | ❌ omit; optional later: a tiny ping-to-gateway collector (collectd-mod-ping) |
+| Monthly Data Usage | nlbwmon period totals (`nlbw -c json -g family`) | ✅ (nlbwmon accounting period) |
+| Top Clients tiles | nlbwmon per-MAC rx+tx | ✅ |
+| Top APs, AP TX retries, WiFi connectivity, signal histogram | radios disabled | ❌ empty state "Wi-Fi is off" with a link to Settings › WiFi; show real data when radios are on (iwinfo assoclist: signal, rates, connected_time) |
+| Client Devices table | data.js (hints, DHCPv4/v6 leases, neighbours, FDB port, iwinfo assoc) | ✅ |
+| · Name / icon | lease hostname / hint name / IP; `guessKind` | ✅ |
+| · Vendor | no OUI DB on the box | ⚠️ show "Private" for locally-administered (randomised) MACs; otherwise "-". An optional tiny OUI subset is an open question |
+| · Connection | FDB port → "Port 2"; Wi-Fi → "SSID · 5 GHz" | ✅ |
+| · Network | the LAN interface name (`lan`); VLAN later | ✅ |
+| · WiFi / Channel / Signal / Technology | iwinfo assoc + radio config | ✅ when Wi-Fi is on; "-" for wired. Technology for wired = port link speed (FE/GbE) from `network.device status` |
+| · Experience | not computed by OpenWrt | ⚠️ derive: wired = "Excellent" if the port is up at full duplex; Wi-Fi from signal (≥-60 Excellent, ≥-70 Good, ≥-80 Fair, else Poor). Label it clearly in the column tooltip |
+| · IP Address | data.js `ip` | ✅ |
+| · Activity / Download / Upload | nlbwmon per-MAC bytes, rate = delta / poll interval (nlbw refresh is 30 s by default, so the rate is coarse) | ✅ coarse |
+| · Uptime / Last seen | Wi-Fi `connected_time`; wired: none reliable | ⚠️ Wi-Fi only; wired "-" |
+| Client panel Overview | all of the above + IPv6 list, lease expiry, hostname | ✅ |
+| Client panel Insights | nlbwmon per-MAC history for the period; protocols via `nlbw -g mac,proto` (port-based names from `/usr/share/nlbwmon/protocols`) | ✅ |
+| Client panel Settings | static lease (uci dhcp host), block (firewall rule), kick (hostapd del_client, already in the ACL) | ✅ M7 (writes need ACL + confirmation) |
+| UniFi Devices list | **one row: this router** (type "Gateway", model G-2425G, IP, uptime, firmware). No switches or APs exist | ✅ honest single row; the "Status" column shows "Online"; no "Update Available" (we cannot tell) |
+| Device panel port map | `luci getBuiltinEthernetPorts` + `network.device status` (carrier, speed, duplex) → a 4-square port strip (+ PON/WAN placeholder greyed "not available yet") | ✅ |
+| Device panel radios | `luci-rpc getWirelessDevices` | ✅ (shows "Disabled") |
+| Topology | Internet (cloud) → gateway 192.168.1.1 (upstream LAN router, a client of ours today) → **G-2425G** → ports → wired clients; radios → Wi-Fi clients | ✅ (today the "internet" path is via the LAN gateway; say so in the node label) |
+| Ports page | 4 LAN ports: state, speed/duplex, rx/tx bytes + rates, errors, connected client(s) via FDB | ✅; PoE / STP / anomaly columns omitted |
+| AirView | radios disabled; no spectrum data on the MT76 driver here | ❌ omit the nav item (re-add later as "Radios" if useful) |
+| Insights › Flows | OpenWrt has no flow log (firewall logging is off) | ❌ omit; Insights = **Activity** only (nlbwmon: per client, per protocol, per period) |
+| Insights › Activity | nlbwmon | ✅ |
+| Admins | `admin/system/admin` (password, SSH keys) | ✅ as a Settings item, not a rail item |
+| Logs | `log read` via luci (`admin/status/logs` syslog + dmesg) | ✅ restyled LuCI page or a small view with severity bars (syslog priority → 4-segment bar) |
+| Settings › Internet | LuCI interfaces (WAN later; GPON page later) | ✅ via CBI |
+| Settings › WiFi | LuCI wireless | ✅ via CBI |
+| Settings › Networks | LuCI interfaces + DHCP | ✅ via CBI |
+| Settings › VPN | luci-proto-wireguard | ✅ via CBI |
+| Settings › Security / "Policy Engine" | firewall (zones, rules, forwards), adblock-fast | ✅ via CBI |
+| Settings › System | system, admin, backup/flash, packages, reboot, LEDs, statistics, SQM, UPnP, DDNS | ✅ via CBI |
+| Notifications / alarms | none | ❌ omit |
+
+### 4.2 Client table columns (our order)
+(dot) · Name · Vendor · Connection · Network · WiFi · Experience · Technology · IP Address · Activity ·
+Download · Upload · Uptime (hidden by default).
+
+"Customize Columns" stores the visible set in localStorage. On phone only Name, Connection and IP show.
+
+---
+
+## 5. Implementation plan
+
+### 5.1 Principles
+- **Tokens first.** Every colour and size in §2 becomes a CSS custom property in `cascade.css`. The app
+  CSS uses only these tokens, so light and dark come for free.
+- **One frame for everything.** The theme owns the header, rail, side-panel slot and properties-panel
+  slot. App views and LuCI pages both render into it.
+- **No build step.**
+  - Plain ES modules in LuCI's `L.require` style.
+  - The icon sprite is generated on the PC by `tools/mksprite.py` from Lucide (ISC), committed to git.
+  - CSS is hand-written; `LUCI_MINIFY_CSS:=0` stays, and LuCI's JS minifier is optional.
+- **No Ubiquiti assets.**
+  - Icons: Lucide at `stroke-width: 1.25` on a 24 px grid, which reads like UniFi's thin line icons.
+  - The device "images" are our own simple line drawings (router, switch, AP disc, laptop, phone, TV,
+    generic), shipped as sprite symbols.
+  - The brand tile holds the Cortex mark.
+  - No UniFi wordmark; the header text is the hostname (or "Network").
+
+### 5.2 Navigation structure
+
+**Rail, top group** (our own icons; hover labels as in UniFi):
+
+| # | Label | Target | Notes |
+|---|---|---|---|
+| 1 | Dashboard | `admin/dashboard` | made the default landing page (menu `admin` alias + order) |
+| 2 | Topology | `admin/topology` | |
+| 3 | Devices | `admin/devices` | new view; single "this router" row (UniFi calls it "UniFi Devices"; we say "Devices") |
+| 4 | Client Devices | `admin/clients` | |
+| 5 | Ports | `admin/ports` | new view |
+| 6 | Insights | `admin/insights` | new view (nlbwmon Activity); hidden if nlbwmon is not installed |
+
+**Rail, bottom group** (after a divider):
+
+| # | Label | Target |
+|---|---|---|
+| 7 | Settings | `admin/settings` → the settings frame with every LuCI category |
+| 8 | Logs | `admin/status/logs` (restyled) |
+
+The user menu (avatar, top-right) holds Appearance (Light / Dark / System), Reboot and Log out.
+
+**Settings nav (220 px column)** is built by `menu-cortex.js` from the live LuCI menu tree, using a
+mapping table:
+
+| Settings group | LuCI nodes |
+|---|---|
+| Overview | `admin/status/overview` (restyled LuCI overview) |
+| WiFi | `admin/network/wireless` |
+| Networks | `admin/network/network`, `admin/network/dhcp`, `admin/network/dns`, `admin/network/routes` |
+| Internet | `admin/network/network` filtered to WAN (later the GPON page) |
+| VPN | `admin/network/wireguard` / proto pages, `admin/vpn/*` |
+| Security | `admin/network/firewall/*`, `admin/services/adblock-fast` |
+| Traffic | `admin/network/sqm`, `admin/services/nlbw`, `admin/statistics/*` |
+| Services | `admin/services/*` not mapped above (UPnP, DDNS…) |
+| System | `admin/system/*` (System, Administration, Software, Startup, Scheduled Tasks, LED, Backup/Flash, Reboot) |
+| Status | `admin/status/*` not mapped elsewhere (routes, processes, realtime graphs, channel analysis) |
+| Other | **anything unmapped**, automatically, so third-party apps never disappear |
+
+Third-level LuCI tabs (e.g. Interfaces / Devices / Global options) render as the capsule tab switch at
+the top of the content, as UniFi does with System "General | Backups".
+
+### 5.3 Files
+
+**luci-theme-cortex**
+
+| File | Change |
+|---|---|
+| `ucode/template/themes/cortex/header.ut` | **Rewrite the markup**: `#u-header` (brand tile, app label = hostname, `#indicators`, user-menu button); `#u-rail` (`ul` top + `ul` bottom); `#u-side` slot (settings nav or view filter panel) with a collapse handle; `#u-main` (`#maincontent`); `#u-panel` slot (properties panel); a dimmer for phone sheets. Keep the mode bootstrap script and the banners (restyled to slim alert bars). `has_sub` server logic is kept to reserve the settings column without layout jump |
+| `footer.ut` | Keep. Move the LuCI version line into the Settings nav footer (11 px, like "Network 10.6.109") |
+| `sysauth.ut` | Restyle to the UniFi login layout (gradient, centred mark, 340 px form, bordered 34 px inputs, full-width blue button). Low priority (there is no root password today, so no prompt) |
+| `htdocs/luci-static/cortex/cascade.css` | **Rewrite.** Sections: (1) tokens light/dark from §2; (2) frame (header/rail/side/panel/phone strip); (3) primitives: capsule tabs, segmented, search input, inputs/selects, checkbox/radio/toggle, buttons (primary/secondary/text-link), chips, status dot, tooltip, alert bar, empty state, bordered box, k/v row, table; (4) LuCI/CBI mapping (§5.5); (5) the bootstrap-derived structural widget rules (dropdown, dynlist, table→cards) kept |
+| `htdocs/luci-static/resources/menu-cortex.js` | **Rewrite rendering**: rail from the fixed rail map + LuCI menu (hide what is not installed), tooltips, active state from `L.env.requestpath`, the settings nav built from the mapping table + "Other", capsule tabs for level-3, user menu, phone icon strip, side-panel collapse state (localStorage). Keep `ui.menu.load()`, the mode switch and the scrim |
+| `htdocs/luci-static/cortex/icons.svg` + `tools/mksprite.py` | Regenerate: Lucide subset with rail/settings icons (gauge/dashboard, git-fork/topology, router/devices, monitor-smartphone/clients, ethernet-port/ports, chart-column/insights, settings, scroll-text/logs, wifi, network, globe, shield, lock, server-cog, user, sun, moon, monitor, x, chevrons, search, info, triangle-alert, binoculars, chart-bar, arrow-down/up, plug, ellipsis…) + **own** device glyphs (`d-router`, `d-switch`, `d-ap`, `d-laptop`, `d-phone`, `d-tv`, `d-generic`, `d-cloud`). Target ≤ 16 KB |
+| `logo.svg` | Keep the Cortex mark (it is shown white in the blue tile) |
+| `root/etc/uci-defaults/30_luci-theme-cortex` | Unchanged |
+| `Makefile` | Update the description; licences unchanged (Apache-2.0, OFL-1.1, ISC) |
+
+**luci-app-cortex**
+
+| File | Change |
+|---|---|
+| `htdocs/luci-static/resources/cortex/data.js` | **Keep**. Add: `loadNlbw()` (per-MAC rx/tx/conns, totals, per-proto on demand) with rate deltas; per-port stats deltas; a `vendorHint(mac)` (locally-administered bit → "Private"); `experience()`; `seenHistory` in sessionStorage so devices that just went offline stay listed as offline for the session. Drop `useStyles()`/`icon()` duplication (they move to `ui.js`) |
+| `cortex/ui.js` (new, ~15 KB) | Shared UniFi components: `Frame.setSide(node)`, `SidePanel` (capsule tabs, search, filter groups with counts, toggles, footer links), `Table` (columns, sort, hover/selection, status dot, pager, customise-columns, phone column set), `PropsPanel` (400 px, icon tabs, cards, k/v rows, close/Esc, focus trap on phone), `EmptyState`, `Chip`, `Dot`, `AreaChart` (SVG, aqua/purple series, grid, 9 px axes, range capsule), `Tooltip`, `fmt` helpers |
+| `cortex/app.css` | **Rewrite**: only component styles not in the theme (charts, topology, port map, tiles). Token-only |
+| `cortex/icons.svg` | **Delete** (use the theme sprite; ui.js falls back to a tiny inline set if the theme is not Cortex) |
+| `view/cortex/dashboard.js` | **Rewrite**: left console column + widgets (Internet chart, Top Clients, Ports summary, Wi-Fi state, System) |
+| `view/cortex/clients.js` | **Rewrite** with SidePanel + Table + PropsPanel; keep the filter/sort/kick logic |
+| `view/cortex/topology.js` | **Rewrite**: SVG top-down tree, glyph nodes, junction dots, zoom toolbar, side panel (Topology / Ports view, label toggles) |
+| `view/cortex/devices.js` (new) | Device list (one row) + device panel (port map, radios, system k/v, Reboot) |
+| `view/cortex/ports.js` (new) | Ports table + side filters (status, speed) + per-port panel |
+| `view/cortex/insights.js` (new) | nlbwmon Activity: period capsule, top clients / protocols tables, per-client drill-down → client panel Insights tab |
+| `root/usr/share/luci/menu.d/luci-app-cortex.json` | Add devices/ports/insights/settings nodes; make `admin` default to `admin/dashboard`; `settings` = alias to the first mapped LuCI page |
+| `root/usr/share/rpcd/acl.d/luci-app-cortex.json` | Add read: `file` exec `/usr/sbin/nlbw -c json *` (fixed argument patterns); `/usr/bin/rrdtool fetch /tmp/rrd/* *` (M5); `network.device status` is already there. Write (M7): `uci` set on `dhcp` (static leases), `luci-rpc`/`file` for block rules, existing `hostapd.*` `del_client` |
+| `Makefile` | Depends: `+luci-theme-cortex` (soft: `+nlbwmon` optional via a runtime check, not a hard dependency) |
+
+### 5.4 Shared behaviour details
+- Polling via `poll.add`: dashboard 5 s, lists 10 s; paused when `document.hidden`; nlbwmon is read at
+  most every 30 s (its own refresh).
+- The properties panel is URL-addressable (`#client=AA:BB:..`), so back/forward and refresh keep it
+  open, like UniFi's `?panel=` behaviour.
+- Keyboard: Esc closes the panel; `/` focuses search.
+- Tables are not virtualised; at most a few dozen rows on this box.
+
+### 5.5 How standard LuCI (CBI) pages are restyled
+All of this lives in `cascade.css`. LuCI markup is not changed; one small exception is in menu-cortex.js
+(see the page-actions item).
+- **Frame**: every non-app page gets the Settings layout (220 px nav column + content with 16 px padding).
+  The `h2` page title becomes 15 px w600 text-1 (UniFi shows no titles; we keep a small one because LuCI
+  pages rely on it), and `.cbi-map-descr` becomes 13 px text-3.
+- **Tabs** (`.cbi-tabmenu`, `#tabmenu` level-3, `ul.tabs`): capsule switch (bg neutral-02, r8, p2,
+  segments 28 px r6, active white + blue text).
+- **Sections** (`.cbi-section`, fieldset): bordered box (divider, r4, p16), legend/h3 → 13 px w600 text-1.
+  `.cbi-section-descr` → 11–13 px text-3.
+- **Values** (`.cbi-value`): CSS grid `256px 345px` with a 40 px min row and a centred label;
+  `.cbi-value-title` → 13 px text-2 with optional ⓘ for descriptions (desktop: description below the
+  control in 11 px text-3); phone: label stacked above the control.
+- **Inputs/selects/textarea** (`.cbi-input-*`, `select`, `.cbi-dropdown`): 32 px, 4 % ink tint, no border,
+  r4, 13 px text-1; hover 7 %; focus 1 px blue border; invalid red border.
+  - Checkbox: 16 px, border `#c2c6cb`, checked blue fill with a white tick.
+  - Radio: same colours, round.
+  - `.cbi-dynlist` rows use the same input style with text-link "add".
+- **Buttons**:
+  - `.cbi-button-apply` / `-save` / `-positive` / `.btn.primary` → filled blue 32 px r4 (white 13 px);
+  - `.cbi-button-negative` / `-remove` → text-red link style (filled red only inside confirm dialogs);
+  - `.cbi-button-edit` / `-action` / `.btn` → secondary (1 px neutral-04 border, transparent, text-2);
+  - `.cbi-button-add` → blue text link "Create New" style.
+- **Tables** (`.table`, `.cbi-section-table`): UniFi table (28 px header w600 text-1, 32 px rows, divider
+  rules, no zebra, hover 2 %). Row action buttons shrink to compact secondary buttons, or icon buttons
+  on phone. The existing table→cards collapse on phone is kept.
+- **Page actions** (`.cbi-page-actions`): a sticky bottom bar on the content (bg depth-bg-1, top divider,
+  shadow-superlow, right-aligned "Reset" text-link, "Save" secondary, "Save & Apply" primary).
+  menu-cortex.js adds a `u-dirty` class when LuCI's `uci.changes` count > 0, so the bar is emphasised,
+  mimicking UniFi's "Apply Changes".
+- **Modals** (`#modal_overlay .modal`): r8, shadow-high, 600 px (`.cbi-modal` wide 800 px), dimmer 40 %
+  black, title 15 px w600, footer right-aligned buttons.
+- **Alerts** (`.alert-message`, `.notice`, `.warning`, `.error`): slim bar (4 % ink tint, r8, p 8 × 12,
+  16 px status icon via a mask, 13 px text). The no-password banner becomes a single line with a
+  "Set password" text link.
+- **Status widgets on Overview** (`.cbi-progressbar`, `ifacebox`, `.zonebadge`, legends): progress bars
+  become 4 px rounded tracks; ifacebox becomes a bordered box with its title in 11 px w600; zone badges
+  become 4 px chips with a tinted background.
+- **Spinners/tooltips** (`.spinning`, `[data-tooltip]`): blue ring spinner; tooltip in the UniFi dark
+  bubble style.
+
+### 5.6 Phone (≤ 768 px; the exact UniFi breakpoint was not measured)
+- Header 50 px. The rail becomes a horizontal, scrollable icon strip (45 px) under it; the active icon
+  is blue.
+- The side panel is **collapsed by default** on phone. The "←|" handle becomes a "Filters (n)" button in
+  a 40 px toolbar row above the table; opening it shows the panel as a left sheet over the content.
+- Tables show 2–3 columns (Name with a sub-line "Port 2 · 192.168.1.229", plus a right value). The
+  properties panel is a full-screen sheet with a close × (as UniFi's 412 px rendering does).
+- Settings: the nav column becomes the first screen (a list); choosing an item opens the page with a
+  "‹ Settings" back row.
+- Dark mode first-class: `prefers-color-scheme` by default, with the user-menu override (unchanged
+  mechanism).
+
+### 5.7 Payload budget (raw bytes; uhttpd serves static files uncompressed)
+
+| Asset | Today | Budget |
+|---|---|---|
+| `cascade.css` | 68.6 KB | ≤ 60 KB (target 45–50) |
+| `icons.svg` (theme) + app copy | 19.7 + 19.7 KB | ≤ 16 KB, single copy |
+| Inter variable woff2 | 77.6 KB | keep (has `zero`/`tnum`); cached after first load |
+| `menu-cortex.js` | 6.7 KB | ≤ 12 KB |
+| `cortex/ui.js` (new) | – | ≤ 18 KB |
+| `cortex/data.js` | 14.3 KB | ≤ 20 KB |
+| `cortex/app.css` | 23.2 KB | ≤ 15 KB (primitives move into the theme) |
+| each view (`dashboard`/`clients`/`topology`/`devices`/`ports`/`insights`) | 4–15 KB | ≤ 15 KB each |
+| First load of an app page (theme + app, excluding LuCI core ~208 KB) | ~230 KB | ≤ 210 KB |
+
+Router-side cost: no new daemons. rpcd calls per dashboard poll stay ≈ today's (10 ubus calls + FDB
+reads), plus one `nlbw` exec every 30 s. `rrdtool fetch` runs only when a 1D/1W range is selected.
+
+### 5.8 Milestones
+Each milestone ends with screenshots from `$SCRATCH/shoot.py --local` (serves theme/app files from the
+source tree without installing) at **1440×900** and **412×915** (the reference viewport; update `SIZES`
+to add `'phone412': (412, 915)`), in light and dark, laid next to the matching `unifi-ref` shot in
+`$SCRATCH/compare/`. Pass criteria are measurable: the same `measure.js` is run on our page and the
+numbers are diffed against the reference JSON (fonts, row heights, panel widths, colours) with a small
+script (tolerance ±1 px, exact colours).
+
+1. **M1 – Tokens + frame** (theme only).
+   - `cascade.css` tokens + header/rail/side/panel slots + tooltip + user menu; `header.ut` +
+     `menu-cortex.js` rewrite; new sprite.
+   - Verify: on any page, header 50 px, rail 50+1 px, rail icon 24 px at a 44 px pitch, tooltip
+     11/16 #2b2b2b, active icon #006eff/#4797ff, page bg #fff/#131416. Phone strip 45 px.
+   - Compare against `dashboard-desktop-*.png` (frame only) and `dashboard-phone-dark.png` (header + strip).
+2. **M2 – Settings frame + CBI restyle.**
+   - Settings nav mapping + capsule tabs + form grid + inputs/buttons/tables/modals/alerts/page-action bar.
+   - Verify on `admin/network/network`, `admin/network/wireless`, `admin/system/system`,
+     `admin/network/firewall`, `admin/status/overview`, `admin/system/package-manager`, `admin/services/upnp`
+     (all exist on the box), against `settings_networks-*`, `settings_wifi-*`, `probe-general.png`.
+     Checks: label column 256 px, input 32 px 4 % tint, nav item 36 px active neutral + blue, no
+     horizontal scroll at 412 px (`HSCROLL` check already in shoot.py), no console errors.
+3. **M3 – Shared components + Clients.**
+   - `ui.js` (SidePanel, Table, PropsPanel, EmptyState), `clients.js` rewrite, data.js nlbw + vendor hint
+     + experience.
+   - Verify against `clients_main-*`, `client-panel-*`: header 28 px w600, rows 33 px, 6 px dot, selected
+     row 20 % blue, panel 400 px with shadow-high-left, 3 icon tabs, k/v rows 32 px.
+4. **M4 – Devices + Ports.**
+   - `devices.js` (single router row + panel with port strip, radios, system), `ports.js`.
+   - Verify against `devices-*`, `gateway-panel-*`, `device-panel-*`, `ports-*`.
+5. **M5 – Dashboard.**
+   - Left console column + widgets + AreaChart (1h live; 1D/1W via rrd) + Top Clients tiles + empty states.
+   - Verify against `dashboard-desktop-*`, `dashboard-phone-dark.png`.
+6. **M6 – Topology.**
+   - SVG tree top-down, glyph nodes, junction dots, zoom toolbar, side panel label toggles.
+   - Verify against `topology-desktop-*`, `topology-phone-dark.png`.
+7. **M7 – Insights + Logs + client actions.**
+   - `insights.js` (nlbwmon Activity); the Logs page restyled with severity bars; client panel Settings
+     tab (static lease, block, kick) with confirmations; ACL write rules.
+   - Verify against `insights_*`, `syslog_main-*`.
+8. **M8 – Login + polish + budget.**
+   - `sysauth.ut` restyle; motion (panel slide 200 ms ease-out, fades 100–250 ms); a11y (focus ring
+     #66a8ff, aria labels on icon-only buttons); payload check against §5.7; full crawl of every LuCI
+     menu page (existing `crawl.py`) at both sizes and both modes for console errors and h-scroll.
+   - Only then build packages (in a separate build tree or after the other agent is done; never `make` in
+     `openwrt/` while it is busy) and install on the box.
+
+---
+
+## 6. Open questions and risks
+
+1. **Fidelity vs legality.**
+   - We copy layout, information architecture, interaction patterns, type scale and colour roles (facts we
+     measured). We do **not** copy Ubiquiti's CSS files, icons, product photos, wordmark or the blue "U"
+     tile glyph.
+   - The blue brand tile is generic, but the mark inside is ours. If the owner wants even less
+     resemblance, the tile can use the neutral header colour.
+   - Device images are where UniFi's look leans most on proprietary renders. Our line glyphs will look
+     simpler. That is accepted.
+2. **Reference variant.**
+   - The captures are the self-hosted "classic" chrome (50 px header/rail). If the owner pictures the
+     console look (UniFi OS 56 px header, 44 px rail, an app switcher), M1 can switch to those two sizes
+     with token changes only.
+   - Network 11 changes on consoles were not captured.
+3. **Phone UX.** UniFi's web app is desktop-first; at 412 px it keeps the 264 px filter panel, which is
+   cramped. We deviate (collapsed filters, column reduction). The phone breakpoint (768 px) is our choice.
+4. **LuCI coupling.**
+   - Third-party LuCI apps with custom markup (e.g. statistics graphs, adblock-fast status, package
+     manager) may need targeted CSS fixes. M2 and M8 crawl every installed page to find them.
+   - The CBI grid (256/345 px) must not break pages that put wide widgets (tables, dynlists) in
+     `.cbi-value-field`: let the field span the remaining width (`minmax(345px, 1fr)` capped at 720 px).
+5. **Theme/app coupling.** If the owner switches to Bootstrap, the app views must still work. ui.js
+   therefore loads the theme tokens only when present; otherwise it applies a small fallback token block
+   + inline icons. Test once with Bootstrap in M8.
+6. **nlbwmon accuracy and cost.**
+   - Per-client rates are 30 s granular.
+   - nlbwmon's conntrack accounting adds CPU on the EN7528 MIPS; it is already installed and
+     running, so there is no new cost. If it is disabled later, the Activity/Download/Upload columns show
+     "-" and Insights hides.
+   - Exec ACLs must use fixed argument patterns (no shell).
+7. **rrd history.** `/tmp/rrd` is lost on reboot, so 1D/1W charts start empty after each boot.
+   Persisting the rrd to flash (12 MB overlay, UBI) costs writes. Default: keep it in RAM and show
+   "Needs More Data" honestly.
+8. **No WAN/GPON yet.** The "Internet" widgets describe the LAN-gateway uplink today. Once the GPON driver
+   lands, `data.js` `trafficDevice()` must pick the PON/WAN netdev, and the Internet settings group should
+   gain the GPON page. The topology's top node should then show the ONT link state.
+9. **Vendor column.** No OUI database on the box. Options: (a) "-" and "Private" only (default); (b) ship
+   a ~30–60 KB subset of common consumer OUIs; (c) an optional package with the full IEEE list (~1 MB, too
+   big for the 12 MB overlay?). Owner to decide; plan assumes (a).
+10. **Experience score.** UniFi's is proprietary (latency, retries, signal). Ours is a simple heuristic;
+    label it as such in the column header tooltip so it is not mistaken for a measurement.
+11. **Build tree contention.** Another agent uses `openwrt/`. Iterate with `shoot.py --local` (no package
+    builds) until M8; then package builds need coordination.
+12. **Reference refresh.** The scratchpad is tmpfs. To recapture after a reboot, run
+    `uiscripts/unifi-run.sh` (needs the downloaded `unifi-dl/`, `jre-dl/`, `mongo-dl/` again: ~450 MB),
+    then `u.py full.py` / `inter.py`. Keep `unifi-ref/` out of git (Ubiquiti's copyrighted UI).
