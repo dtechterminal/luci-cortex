@@ -27,7 +27,7 @@ define Package/cortex-clientid
   CATEGORY:=Network
   TITLE:=Client identification (names, vendors, device types) for Cortex
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uloop +ucode-mod-ubus \
-	+ucode-mod-uci +ucode-mod-rtnl +rpcd +rpcd-mod-ucode
+	+ucode-mod-uci +ucode-mod-rtnl +ucode-mod-digest +rpcd +rpcd-mod-ucode
   PKGARCH:=all
 endef
 

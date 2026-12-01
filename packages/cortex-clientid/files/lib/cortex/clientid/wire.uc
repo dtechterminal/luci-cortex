@@ -56,9 +56,16 @@ export function num2ip4(n) {
 // Normalise "aa-bb-cc-dd-ee-ff", "aabb.ccdd.eeff", "AABBCCDDEEFF" etc. to
 // "AA:BB:CC:DD:EE:FF"; null when it is not a MAC address.
 export function normmac(m) {
-	const h = uc(replace(m ?? '', /[^0-9A-Fa-f]/g, ''));
+	if (type(m) != 'string')
+		return null;
 
-	if (length(h) != 12 || length(replace(m ?? '', /[0-9A-Fa-f:. -]/g, '')))
+	// fast path: already "aa:bb:cc:dd:ee:ff" (what the kernel hands out)
+	if (length(m) == 17 && match(m, /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/))
+		return uc(m);
+
+	const h = uc(replace(m, /[^0-9A-Fa-f]/g, ''));
+
+	if (length(h) != 12 || length(replace(m, /[0-9A-Fa-f:. -]/g, '')))
 		return null;
 
 	return sprintf('%s:%s:%s:%s:%s:%s', substr(h, 0, 2), substr(h, 2, 2), substr(h, 4, 2),
@@ -78,17 +85,10 @@ export function clean(s, max) {
 	if (s == null)
 		return null;
 
-	s = '' + s;
+	// NUL first (regexes stop at it), then the other control bytes
+	let out = join(' ', split('' + s, chr(0)));
 
-	let out = '';
-
-	for (let i = 0; i < length(s); i++) {
-		const c = ord(s, i);
-
-		out += (c < 32 || c == 127) ? ' ' : chr(c);
-	}
-
-	out = trim(replace(out, /  +/g, ' '));
+	out = trim(replace(replace(out, /[\x01-\x1f\x7f]/g, ' '), /  +/g, ' '));
 	max ??= 64;
 
 	if (length(out) > max) {

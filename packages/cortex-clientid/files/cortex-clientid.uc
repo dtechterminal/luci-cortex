@@ -16,6 +16,7 @@ import * as uloop from 'uloop';
 import * as socket from 'socket';
 import * as fs from 'fs';
 import * as rtnl from 'rtnl';
+import { md5 } from 'digest';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as dns from 'cortex.clientid.dns';
@@ -93,6 +94,18 @@ function mono() {
 	return clock(true)[0];
 }
 
+// milliseconds spent per handler, reported by "status"
+let prof = {};
+function timed(name, fn) {
+	return (...a) => {
+		const t0 = clock(true);
+		const r = fn(...a);
+		const t1 = clock(true);
+		prof[name] = (prof[name] ?? 0) + (t1[0] - t0[0]) * 1000 + (t1[1] - t0[1]) / 1000000;
+		return r;
+	};
+}
+
 /* ------------------------------------------------------------ state */
 
 let clients = {};          // MAC -> record
@@ -107,7 +120,7 @@ let net = { dev: null, ifindex: 0, ip: null, net: 0, mask: 0, bits: 0, gw: null,
 let oui_ready = false;
 let oui_stamp = null;
 let txid = 1 + (time() % 30000);
-let stats = { dhcp: 0, mdns: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0 };
+let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0 };
 let out_dirty = false, out_timer = null, persist_dirty = false, persist_last = 0;
 let last_mdns = -MDNS_MIN_GAP, last_browse = -MDNS_BROWSE, last_sweep = 0, last_refresh = -60;
 let ps = null, us = null, ms = null, ubus = null;
@@ -178,12 +191,19 @@ function evict() {
 
 // Get (or create) the record of a MAC. seen: bump last_seen.
 function touch(mac, ip, seen) {
-	mac = normmac(mac);
+	// known clients skip the validation (this runs for every packet)
+	let r = (type(mac) == 'string') ? clients[uc(mac)] : null;
 
-	if (!mac || own_macs[mac] || mac == '00:00:00:00:00:00' || (int(substr(mac, 0, 2), 16) & 1))
-		return null;
+	if (r) {
+		mac = r.mac;
+	}
+	else {
+		mac = normmac(mac);
 
-	let r = clients[mac];
+		if (!mac || own_macs[mac] || mac == '00:00:00:00:00:00' || (int(substr(mac, 0, 2), 16) & 1))
+			return null;
+	}
+
 	const now = time();
 
 	if (!r) {
@@ -192,12 +212,13 @@ function touch(mac, ip, seen) {
 		changed(r);
 		evict();
 	}
-	else if (seen && now - r.last >= 1) {
+	else if (seen && now - r.last >= 60) {
+		// last_seen at minute resolution keeps the output file quiet
 		r.last = now;
 		mark_out(false);
 	}
 
-	if (ip && in_subnet(ip) && r.ip != ip) {
+	if (ip && r.ip != ip && in_subnet(ip)) {
 		if (r.ip && ip2mac[r.ip] == mac)
 			delete ip2mac[r.ip];
 
@@ -288,15 +309,22 @@ function read_net() {
 	}
 }
 
-const NUD_LIVE = 0x02 | 0x08 | 0x10;      // REACHABLE, DELAY, PROBE
-const NUD_KNOWN = NUD_LIVE | 0x04 | 0x80; // + STALE, PERMANENT
-
 function poll_neigh() {
-	for (let n in rtnl.request(rtnl.const.RTM_GETNEIGH, rtnl.const.NLM_F_DUMP, {}) ?? []) {
-		if (n.dev != net.dev || !n.lladdr || !(n.state & NUD_KNOWN))
+	// /proc/net/arp rather than an rtnl dump: after a sweep the table holds
+	// hundreds of failed entries, and skipping them by the flags column
+	// ("%-16s 0x%-10x0x%-10x...") is far cheaper than building objects.
+	const arp = split(fs.readfile('/proc/net/arp') ?? '', '\n');
+
+	for (let i = 1; i < length(arp); i++) {
+		const l = arp[i];
+
+		if (substr(l, 29, 3) != '0x2' && substr(l, 29, 3) != '0x6')
 			continue;
 
-		touch(n.lladdr, (n.family == socket.AF_INET) ? n.dst : null, !!(n.state & NUD_LIVE));
+		const f = split(l, /[ ]+/);
+
+		if (f[5] == net.dev)
+			touch(f[3], f[0], false);
 	}
 
 	// bridge FDB: struct __fdb_entry, 16 bytes each, little endian here
@@ -435,17 +463,36 @@ function prune_services() {
 	}
 }
 
+let seen_pkts = {}, seen_count = 0;
+
 function on_mdns(smac, sip, p) {
-	const msg = dns.parse(p);
-
-	if (!msg)
-		return;
-
 	stats.mdns++;
 
 	const sender = touch(smac, sip, true);
 
-	if (!msg.qr || !sender)
+	// Parsing costs tens of milliseconds on this CPU, so only answers are
+	// parsed, and an answer already seen from the same sender in the last
+	// 10 minutes (periodic re-announcements, reflections) is skipped.
+	if (!sender || length(p) < 12 || !(ord(p, 2) & 0x80))
+		return;
+
+	const now = mono();
+	const h = md5(smac + p);
+
+	if (seen_pkts[h] != null && now - seen_pkts[h] < 600)
+		return;
+
+	if (++seen_count > 512) {
+		seen_pkts = {};
+		seen_count = 1;
+	}
+
+	seen_pkts[h] = now;
+	stats.mdns_parsed++;
+
+	const msg = dns.parse(p);
+
+	if (!msg?.qr)
 		return;
 
 	const f = mdns.extract(msg);
@@ -530,6 +577,8 @@ function on_packet() {
 
 		if (data == null || !length(data))
 			break;
+
+		stats.captured++;
 
 		if (addr.packet_type == 4)  // our own outgoing packets
 			continue;
@@ -746,7 +795,7 @@ function tick() {
 		}
 	}
 
-	let budget = 8;
+	let budget = 16;
 
 	for (let mac, r in clients) {
 		if (budget <= 0)
@@ -925,7 +974,7 @@ function publish() {
 		},
 		status: {
 			call: (req) => ({
-				...counts(), stats: stats, oui_ready: oui_ready, device: net.dev, address: net.ip,
+				...counts(), stats: stats, cpu_ms: prof, oui_ready: oui_ready, device: net.dev, address: net.ip,
 				gateway: net.gw, dns: net.dns, rss_kb: +(match(fs.readfile('/proc/self/status') ?? '', /VmRSS:\s+(\d+)/)?.[1] ?? 0)
 			})
 		}
@@ -939,7 +988,7 @@ function open_sockets() {
 
 	if (ps && ps.setopt(socket.SOL_SOCKET, socket.SO_ATTACH_FILTER, { filter: BPF }) &&
 	    ps.bind({ family: socket.AF_PACKET, protocol: 0x0800, interface: net.dev, address: '' }))
-		uloop.handle(ps, on_packet, uloop.ULOOP_READ);
+		uloop.handle(ps, timed('packet', on_packet), uloop.ULOOP_READ);
 	else {
 		log('packet socket:', socket.error());
 		ps = null;
@@ -978,7 +1027,7 @@ function open_sockets() {
 	ms.setopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, false);
 
 	// the packet socket parses everything; just drain this one
-	uloop.handle(ms, () => { for (let i = 0; i < 64 && length(ms.recv(2048) ?? ''); i++); }, uloop.ULOOP_READ);
+	uloop.handle(ms, timed('drain', () => { for (let i = 0; i < 64 && length(ms.recv(2048) ?? ''); i++); }), uloop.ULOOP_READ);
 }
 
 /* ------------------------------------------------------------ OUI */
@@ -1030,12 +1079,12 @@ poll_neigh();
 last_sweep = mono() - cfg.sweep_interval + 20;
 
 out_timer = uloop.timer(2000, () => {
-	write_out();
+	timed('write', write_out)();
 	out_timer.set(out_dirty ? 2000 : 15000);
 });
 
-uloop.interval(10000, tick);
-uloop.interval(30000, poll_neigh);
+uloop.interval(30000, timed('tick', tick));
+uloop.interval(60000, timed('neigh', poll_neigh));
 uloop.interval(600000, read_net);
 uloop.interval(60000, () => { prune_services(); persist(false); });
 uloop.timer(3000, () => { mdns_round(true); tick(); });
