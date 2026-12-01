@@ -507,6 +507,7 @@ body.u-fold #u-side { visibility: hidden; }
 
 #maincontent { padding: 16px 16px 24px; min-width: 0; }
 body.u-k-side #maincontent { padding: 0; }
+body.u-k-side #maincontent > .alert-message { margin: 12px 16px 0; }
 
 #modemenu { display: none !important; }
 
@@ -794,7 +795,11 @@ fieldset.cbi-section {
 	position: relative;
 	min-width: 0;
 	margin: 0 0 24px;
+	padding: 0 16px;
 }
+
+.cbi-section .cbi-section,
+.modal .cbi-section { padding: 0; }
 
 .cbi-section:empty { display: none; }
 
@@ -1237,6 +1242,14 @@ button[disabled] { opacity: var(--disabled-opacity); cursor: not-allowed; }
 
 .cbi-button-reset { --b-bd: transparent; --b-fg: var(--u-t2); }
 
+/* in table rows even "important" actions stay quiet */
+.td .cbi-button.important,
+.td .cbi-button-positive {
+	--b-bg: transparent;
+	--b-bd: var(--u-n04);
+	--b-fg: var(--u-blue);
+}
+
 .btn.large { height: 40px; padding: 0 24px; }
 .btn.small { height: 24px; padding: 0 8px; font-size: 11px; }
 
@@ -1397,6 +1410,7 @@ body:has(#indicators [data-indicator="uci-changes"]) .cbi-page-actions { box-sha
 .cbi-dropdown:not(.btn):not(.cbi-button) > ul > li,
 .cbi-dropdown > ul.dropdown > li {
 	min-height: 20px;
+	line-height: 20px;
 	padding: 5px 10px;
 	color: var(--cx-text);
 }
@@ -2503,6 +2517,8 @@ body.cx-blank {
 	#view > .cbi-section > .table,
 	.cbi-section > .cbi-section-node > .table:only-child { padding: 4px 12px 8px; }
 
+	.cbi-section:not(.cbi-tblsection) { padding: 0; }
+
 	/* stacked form rows */
 	.cbi-value { display: block; padding: 6px 0; }
 	.cbi-value label.cbi-value-title,
@@ -2518,6 +2534,12 @@ body.cx-blank {
 
 	input, select, textarea,
 	.cbi-dropdown:not(.btn):not(.cbi-button) > ul > li { font-size: 16px !important; }
+
+	/* a flag sits on its label's line */
+	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) > .cbi-value-title { padding: 6px 0; }
+	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) > .cbi-value-field { width: auto; text-align: right; }
+	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) .cbi-value-description { grid-column: 1 / -1; text-align: left; }
 
 	.modal { width: 94%; margin: 4vh auto; padding: 16px; }
 	.modal .cbi-value { display: block; }

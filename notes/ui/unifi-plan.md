@@ -809,3 +809,15 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
   with a 13 px title, as in UniFi's settings.
 - The page-actions bar is pinned to the bottom of the content and gets a blue top rule while LuCI
   reports unsaved changes (`:has()` on the uci-changes indicator, no JS).
+
+### M2 – settings frame and CBI restyle
+- Flat (typed) sections are indented 16 px under the page title, like UniFi's settings forms; grid and
+  table sections keep the bordered box.
+- `.cbi-button-apply`/`-save` are filled blue **only** in the page-actions bar (LuCI uses the same
+  classes for things like "Sync with browser"); inside table rows even `important` buttons are drawn as
+  secondary buttons with blue text, so a list of wireless radios is not a wall of blue.
+- Phone: a flag (checkbox) sits on its label's line instead of under it.
+- LuCI's `ui.menu.getChildren()` replaces an alias node's children with its target's, which hid
+  "System Log | Kernel Log". The capsule tabs are built from the raw menu tree instead.
+- Crawl (49 menu pages, desktop dark and 412 px light): no console errors, no horizontal scroll. The
+  only hit was `admin/system/leds` during an rpcd reload caused by the deploy itself (transient).
