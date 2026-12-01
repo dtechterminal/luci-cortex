@@ -349,6 +349,12 @@ Implemented G01–G04, G08–G09, G12, G14, and G15 in the Cortex components (0 
 
 Reflashed-router checks passed on desktop and phone in both color modes. The fresh captures replaced the four viewport variants for Clients, Networks, Phone, and System baselines, plus Phone account and System firmware states. The comparison stayed at 16 pass, 338 fail, and 150 missing variants. Phone remained PASS (100), System remained FAIL (79) with four passing firmware variants, Clients remained FAIL (63), and Networks moved from FAIL (62) to FAIL (63). The other page verdicts and scores carried forward from the previous table. Original firmware files were backed up again after the flash, and all six deployed assets matched their source checksums. No router configuration changed.
 
+### 2026-12-02 — Dashboard A findings
+
+Implemented D01, D05, and D07 (1 P1, 2 P2). The Dashboard can select a real Internet or WiFi source, average or peak throughput, and a one-month window. A local bridge is labeled as local, and unsupported samples remain empty. The tooltip pairs real average and maximum archives at matching timestamps and shows the sample interval. Latency and loss without a corresponding per-source measurement remain unavailable. Latency sits with the throughput chart, and the probe method and speed-test engine/path are in details.
+
+The deployed Dashboard passed source, range, pointer, and keyboard smoke checks in all four viewport variants. The populated tooltip used a labeled browser-only RRD fixture because the live archives lacked enough samples after the flash. No speed test or settings action was started. Dashboard remained FAIL (58), with four additional paired states moving from missing to measured failure. All other page verdicts and scores are unchanged from the shared batch. All five deployed Dashboard assets matched their source checksums.
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 

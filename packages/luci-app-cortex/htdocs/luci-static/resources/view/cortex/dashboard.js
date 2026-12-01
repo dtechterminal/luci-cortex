@@ -39,7 +39,11 @@ return view.extend({
 		this.gpon = gpon;
 		this.gst = gst;
 		this.dev = data.trafficDevice(snap);
-		this.range = cui.store('cortex.dash.range') || '1h';
+		const savedRange = cui.store('cortex.dash.range');
+		this.range = Object.hasOwn(chart.RANGES, savedRange) ? savedRange : '1h';
+		this.chartView = cui.store('cortex.dash.source-view') == 'wifi' ? 'wifi' : 'internet';
+		this.historyRequest = 0;
+		this.historyTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 		this.live = null;
 
 		this.console = E('div', { 'class': 'u-dcol' });
@@ -49,6 +53,15 @@ return view.extend({
 		this.speed = speedtest.widget({ onMode: (on) => { this.testing = on; this.draw(); } });
 		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
+		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
+			cui.store(`cortex.dash.source.${this.chartView}`, this.sourceMenu.value);
+			this.history();
+		} });
+		this.metricMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Chart metric'), 'change': () => this.history() }, [
+			E('option', { 'value': 'avg' }, [ _('Average throughput') ]),
+			E('option', { 'value': 'peak' }, [ _('Peak throughput') ])
+		]);
+		this.updateSources();
 		/* internet latency (package cortex-latency): hidden when it is not installed */
 		this.latency = latency.widget();
 		this.latency.load();
@@ -60,9 +73,11 @@ return view.extend({
 			height: 220,
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
 			fmt: (v) => data.fmtRate(v),
+			tooltip: (d, i, hidden) => this.throughputTooltip(d, i, hidden),
 			hidden: cui.store('cortex.dash.hidden') || [],
 			onToggle: (h) => cui.store('cortex.dash.hidden', h)
 		});
+		this.chart.tip.classList.add('u-dash-tip');
 
 		const legend = this.chart.legend;
 
@@ -73,18 +88,25 @@ return view.extend({
 					E('div', { 'class': 'u-chart-bar' }, [
 						E('div', { 'class': 'u-chart-title' }, [
 							E('strong', {}, [ _('Throughput') ]),
-							E('span', { 'class': 'u-muted' }, [ this.dev ? `${this.dev.label} · ${this.dev.name}` : '-' ])
 						]),
+						cui.cap([ { id: 'internet', label: _('Internet') }, { id: 'wifi', label: _('WiFi') } ], this.chartView, (view) => {
+							this.chartView = view;
+							cui.store('cortex.dash.source-view', view);
+							this.updateSources();
+							this.history();
+						}, 'u-cap-sm'),
+						this.sourceMenu,
+						this.metricMenu,
 						legend,
-						cui.cap([ { id: '1h', label: '1h' }, { id: '1d', label: '1D' }, { id: '1w', label: '1W' } ], this.range, (r) => {
+						cui.cap(Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })), this.range, (r) => {
 							this.range = r;
 							cui.store('cortex.dash.range', r);
 							this.history();
 						}, 'u-cap-sm')
 					]),
-					this.chartBody
+					this.chartBody,
+					this.latency.node
 				], null, 'u-chart-card'),
-				this.latency.node,
 				this.widgets
 			])
 		]);
@@ -103,7 +125,12 @@ return view.extend({
 		this.tick().then(() => window.setTimeout(() => this.tick(), 1500));
 
 		poll.add(() => this.tick(), 5);
-		poll.add(() => data.load().then((s) => { this.snap = s; this.draw(); }), 30);
+		poll.add(() => data.load().then((s) => {
+			this.snap = s;
+			if (this.updateSources())
+				this.history();
+			this.draw();
+		}), 30);
 		poll.add(() => this.history(), 60);
 
 		return E('div', {}, [ this.slotBox, root ]);
@@ -146,35 +173,91 @@ return view.extend({
 		];
 	},
 
+	updateSources() {
+		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({
+			name: w.l3_device || w.device, label: w.interface.toUpperCase(), clientFacing: false
+		}));
+		const fallback = this.snap.lan && {
+			name: this.snap.lan.l3_device || this.snap.lan.device,
+			label: _('Local LAN bridge'), clientFacing: true
+		};
+		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
+			name: w.ifname, label: w.ssid || w.ifname, clientFacing: w.mode != 'sta'
+		})) : wired.concat(fallback && !wired.some((source) => source.name === fallback.name) ? [ fallback ] : []);
+		this.sources = new Map(sources.filter((source) => source.name).map((source) => [ source.name, source ]));
+		const preferred = cui.store(`cortex.dash.source.${this.chartView}`);
+		const catalog = JSON.stringify(Array.from(this.sources.values()));
+		if (catalog === this.sourceCatalog)
+			return false;
+		this.sourceCatalog = catalog;
+		const options = Array.from(this.sources.values(), ({ name, label }) => E('option', { 'value': name }, [ `${label} · ${name}` ]));
+		this.sourceMenu.disabled = !options.length;
+		dom.content(this.sourceMenu, options.length ? options : E('option', { 'value': '' }, [ _('No source available') ]));
+		if (this.sources.has(preferred))
+			this.sourceMenu.value = preferred;
+		return true;
+	},
+
+	throughputTooltip(d, i, hidden) {
+		const time = d.times[i], start = d.times[i - 1] ?? (time - (d.times[i + 1] - time));
+		const date = this.historyTime;
+		const rows = [];
+		const series = [ [ _('Avg. Download'), _('Peak Download'), 'down' ], [ _('Avg. Upload'), _('Peak Upload'), 'up' ] ];
+		series.forEach(([ average, peak, cls ], k) => {
+			if (!hidden.has(k)) {
+				for (const [ label, samples ] of [ [ average, d.detail.avg ], [ peak, d.detail.peak ] ]) {
+					const value = samples[k]?.[i];
+					rows.push({ label, value: value == null ? '—' : data.fmtRate(value), cls });
+				}
+			}
+		});
+		for (const label of [ _('Avg. Latency'), _('Min. Latency'), _('Max. Latency'), _('Packet Loss') ])
+			rows.push({ label, value: '—' });
+		const title = time == null ? '' : Number.isFinite(start) && date.formatRange ? date.formatRange(start, time) : date.format(time);
+		return { title, rows };
+	},
+
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
 	history() {
 		const host = this.snap.board?.hostname;
-		const R = chart.RANGES[this.range];
+		const range = this.range, R = chart.RANGES[range];
+		const source = this.sources.get(this.sourceMenu.value);
+		const metric = this.metricMenu.value;
+		const request = ++this.historyRequest;
 
-		if (!this.dev || !host) {
+		if (!source || !host) {
 			this.chart.hide();
-			dom.content(this.chartBody, cui.empty('chart-no-axes-column', _('No traffic source')));
+			dom.content(this.chartBody, cui.empty('chart-no-axes-column', _('No traffic source'),
+				this.chartView == 'wifi' ? _('There are no active WiFi interfaces.') : _('The router has no interface with traffic counters.')));
 			return Promise.resolve();
 		}
 
-		return chart.rrd(`/tmp/rrd/${host}/interface-${this.dev.name}/if_octets.rrd`, this.range).then((d) => {
-			const lan = (this.dev.label == 'LAN');
-			const rx = d?.cols[0] || [], tx = d?.cols[1] || [];
-			const down = lan ? tx : rx, up = lan ? rx : tx;
+		const file = `/tmp/rrd/${host}/interface-${source.name}/if_octets.rrd`;
+		return Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX') ]).then(([ average, maximum ]) => {
+			if (request !== this.historyRequest)
+				return;
+			const current = metric == 'peak' ? maximum : average;
+			const times = current?.times || [];
+			const valuesFor = (sample) => {
+				const indices = new Map(sample?.times.map((time, i) => [ time, i ]));
+				return (source.clientFacing ? [ 1, 0 ] : [ 0, 1 ]).map((k) => times.map((time) => {
+					const value = sample?.cols[k]?.[indices.get(time)];
+					return value == null ? null : value * 8;
+				}));
+			};
+			const avg = valuesFor(average), peak = valuesFor(maximum);
+			const values = metric == 'peak' ? peak : avg;
 
-			if (down.filter((v) => v != null).length < 5) {
+			if (values[0].filter((v) => v != null).length < 5) {
 				this.chart.hide();
 				dom.content(this.chartBody, cui.empty('chart-no-axes-column', _('Needs More Data'),
-					d ? _('History is kept in RAM by the statistics service and starts again after each reboot.') :
-						_('The statistics service (collectd with rrdtool) is not available.')));
+					metric == 'peak' && !maximum ? _('This interface does not have a peak-rate archive.') :
+						_('The statistics service keeps available history in RAM and starts again after each reboot.')));
 				return;
 			}
 
-			const bits = (a) => a.map((v) => v == null ? null : v * 8);
-
-			this.chart.dtf = new Intl.DateTimeFormat(undefined, R.tip);
-			this.chart.update({ times: d.times, values: [ bits(down), bits(up) ],
-				labels: chart.labels(d.times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
+			this.chart.update({ times, values, detail: { avg, peak },
+				labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
 
 			if (this.chartBody.firstChild !== this.chart.node)
 				dom.content(this.chartBody, this.chart.node);

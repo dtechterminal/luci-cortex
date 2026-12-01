@@ -225,15 +225,22 @@ const Widget = baseclass.extend({
 
 		if (this.testing) {
 			let line;
+			const via = path(st) || path(this.last);
 
 			if (run)
 				line = [ st.server ? _('Server: %s').format(server(st.server)) : E('span', {}, [ PHASE[st.phase] || PHASE.start, '…' ]),
 					st.latency != null ? E('span', { 'class': 'u-muted' }, [ ` · ${_('Latency')} ${st.latency} ms` ]) : '' ];
 			else if (st.state == 'done')
 				line = [ _('Latency %s ms · Jitter %s ms').format(st.latency ?? '-', st.jitter ?? '-'), ' · ',
-					st.engine ? E('span', { 'class': 'u-muted', 'title': _('Data path of the test') }, [ _('Engine: %s').format(engine(st.engine)) ]) : '',
-					st.engine ? ' · ' : '',
-					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.press() }, [ _('Test Again') ]) ];
+					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.press() }, [ _('Test Again') ]),
+					st.engine || via ? E('details', { 'class': 'u-st-details' }, [
+						E('summary', {}, [ _('Test details') ]),
+						E('div', { 'class': 'u-muted' }, [
+							st.engine ? _('Engine: %s').format(engine(st.engine)) : '',
+							st.engine && via ? ' · ' : '',
+							via ? _('Path: %s').format(via) : ''
+						])
+					]) : '' ];
 			else if (st.state == 'failed')
 				line = [ E('span', { 'class': 'u-bad' }, [ _('Speed Test Failed') ]), st.error ? E('span', { 'class': 'u-muted' }, [ ` · ${st.error}` ]) : '' ];
 			else if (st.state == 'cancelled')

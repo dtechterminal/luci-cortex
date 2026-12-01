@@ -273,6 +273,10 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-cap-sm > * { height: 24px; padding: 0 10px; font-size: 11px; }
 .u-chart-box { min-height: 220px; }
 .u-chart-box > .u-empty { min-height: 220px; padding: 24px; }
+.u-dash .u-chart-card > .u-lat {
+	margin-top: 12px; padding: 12px 0 0; border: 0; border-top: 1px solid var(--u-div);
+	border-radius: 0; background: none; box-shadow: none;
+}
 
 .u-chart-wrap { position: relative; height: 220px; }
 .u-chart { position: absolute; top: 0; right: 0; bottom: 0; left: 56px; width: calc(100% - 56px); height: 100%; overflow: visible; }
@@ -408,6 +412,9 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	background: #2b2b2b; color: #f9fafa; font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
 	box-shadow: 0 8px 24px rgba(33, 35, 39, .08), 0 0 1px rgba(33, 35, 39, .08); will-change: transform;
 }
+.u-cx-tip.u-dash-tip { box-sizing: border-box; width: min(258px, 100%); }
+.u-dash-tip .u-cx-sw:not(.down, .up) { background: #b7bcc2; }
+.u-dash-tip .u-cx-v:not(.down, .up) { color: #dee0e3; }
 .u-cx-tt { margin-bottom: 4px; color: #dee0e3; }
 .u-cx-row { display: flex; align-items: center; gap: 4px; height: 20px; }
 .u-cx-row > span { flex: 1; margin-right: 16px; }
@@ -494,7 +501,6 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-lat-name > strong { overflow: hidden; color: var(--u-t1); font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
 .u-lat-sub { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--u-t3); font-size: 11px; line-height: 16px; }
 .u-lat-host { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.u-lat-tag { flex: none; padding: 0 4px; border: 1px solid var(--u-div); border-radius: 3px; color: var(--u-t3); font-size: 9px; line-height: 14px; letter-spacing: .02em; }
 .u-lat-spark { position: relative; min-width: 0; height: 32px; }
 .u-lat-wait { display: flex; align-items: center; height: 100%; color: var(--u-t4); font-size: 11px; }
 .u-lat-val { color: var(--u-t3); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums slashed-zero; }
@@ -560,4 +566,3 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	.u-lat-erow > .u-lat-eacts { grid-column: 3; grid-row: 2; margin-top: 16px; }
 }
 /* phones: the host name gets the room, the method stays in the details */
-@media (max-width: 420px) { .u-lat-tag { display: none; } }

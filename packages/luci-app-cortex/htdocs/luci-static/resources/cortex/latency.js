@@ -36,7 +36,6 @@ const callRefresh = rpc.declare({ object: 'cortex.latency', method: 'refresh_ico
 /* UniFi-like thresholds: latency in ms, then loss in percent can only make it worse */
 const GOOD = 50, FAIR = 150;
 const LEVEL = { good: _('Good'), fair: _('Fair'), poor: _('Poor'), none: _('No data') };
-const METHOD = { icmp: 'ICMP', tcp: 'TCP 443' };
 const METHOD_LONG = { icmp: _('ICMP echo (ping)'), tcp: _('TCP handshake to port 443 (the host does not answer ping)') };
 const PALETTE = [ '#006eff', '#38cc65', '#f5a524', '#a354e3', '#44c6fd', '#f0383b' ];
 
@@ -491,10 +490,7 @@ const Widget = baseclass.extend({
 		r.det.hidden = !this.open[t.id];
 		dom.content(r.ico, avatar(t));
 		dom.content(r.name, [ t.name ]);
-		dom.content(r.sub, [
-			E('span', { 'class': 'u-lat-host' }, [ t.host ]),
-			t.probe ? E('span', { 'class': 'u-lat-tag', 'title': METHOD_LONG[t.probe] }, [ METHOD[t.probe] || t.probe ]) : ''
-		]);
+		dom.content(r.sub, [ E('span', { 'class': 'u-lat-host' }, [ t.host ]) ]);
 
 		const tip = t.current != null || t.samples ?
 			_('Avg %s · Jitter %s · Loss %s').format(ms(t.avg), ms(t.jitter), pct(t.loss)) : _('Waiting for the first measurement');

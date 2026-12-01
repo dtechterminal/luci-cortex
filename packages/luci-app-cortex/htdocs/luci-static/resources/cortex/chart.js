@@ -46,7 +46,9 @@ const RANGES = {
 	'1d': { label: '1D', start: '-1d', res: 300, every: 14400, axis: { hour: 'numeric' },
 		tip: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } },
 	'1w': { label: '1W', start: '-1w', res: 2100, every: 86400, axis: { weekday: 'short' },
-		tip: { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } }
+		tip: { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } },
+	'1m': { label: '1M', start: '-30d', res: 2100, every: 432000, axis: { month: 'short', day: 'numeric' },
+		tip: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } }
 };
 
 function store(key, val) {
@@ -122,7 +124,7 @@ const Chart = baseclass.extend({
 	update(d) {
 		const t = this.idx != null ? this.d.times[this.idx] : null;
 
-		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [] };
+		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [], detail: d.detail };
 		this.n = Math.max(2, this.d.times.length, ...this.d.values.map((v) => v.length));
 		this.draw();
 
@@ -131,9 +133,9 @@ const Chart = baseclass.extend({
 			const ts = this.d.times;
 
 			if (t != null && ts.length && t >= ts[0] && t <= ts[ts.length - 1])
-				this.show(this.nearestTime(t));
+				this.show(this.nearestTime(t), false, true);
 			else if (t == null && this.idx < this.n)
-				this.show(this.idx);
+				this.show(this.idx, false, true);
 			else
 				this.hide();
 		}
@@ -294,7 +296,7 @@ const Chart = baseclass.extend({
 		this.show(Math.round(Math.min(1, Math.max(0, fx)) * (this.n - 1)));
 	},
 
-	show(i, announce) {
+	show(i, announce, refresh) {
 		const changed = i !== this.idx || !this.tip.firstChild;
 
 		this.idx = i;
@@ -305,7 +307,7 @@ const Chart = baseclass.extend({
 			document.addEventListener('pointerdown', this.outside, true);
 		}
 
-		if (changed || announce)
+		if (changed || announce || refresh)
 			this.content(announce);
 
 		this.place();
@@ -314,20 +316,23 @@ const Chart = baseclass.extend({
 	content(announce) {
 		const i = this.idx;
 		const t = this.d.times[i];
-		const rows = this.o.series.map((s, k) => {
+		const extra = this.o.tooltip?.(this.d, i, this.hidden);
+		const rows = extra?.rows ?? this.o.series.flatMap((s, k) => {
+			if (this.hidden.has(k))
+				return [];
 			const v = this.val(k, i);
 			const val = v == null ? '—' : this.fmt(v);
 
-			return [ s, k, `${s.arrow ? `${s.arrow} ` : ''}${val}` ];
-		}).filter(([ s, k ]) => !this.hidden.has(k));
-		const title = t != null ? this.tfmt(t) : '';
+			return [ { label: s.label, cls: s.cls, value: `${s.arrow ? `${s.arrow} ` : ''}${val}` } ];
+		});
+		const title = extra?.title ?? (t != null ? this.tfmt(t) : '');
 
 		this.tip.replaceChildren(
 			title ? E('div', { 'class': 'u-cx-tt' }, [ title ]) : '',
-			...rows.map(([ s, k, v ]) => E('div', { 'class': 'u-cx-row' }, [
-				E('i', { 'class': `u-cx-sw ${s.cls || ''}` }),
-				E('span', {}, [ s.label ]),
-				E('strong', { 'class': `u-cx-v ${s.cls || ''}` }, [ v ])
+			...rows.map(({ label, cls, value }) => E('div', { 'class': 'u-cx-row' }, [
+				E('i', { 'class': `u-cx-sw ${cls || ''}` }),
+				E('span', {}, [ label ]),
+				E('strong', { 'class': `u-cx-v ${cls || ''}` }, [ value ])
 			])),
 			E('i', { 'class': 'u-cx-arrow' })
 		);
@@ -336,7 +341,7 @@ const Chart = baseclass.extend({
 		/* screen readers: what the tooltip says, not on every mouse frame */
 		window.clearTimeout(this.sr);
 		this.sr = window.setTimeout(() => {
-			this.live.textContent = [ title ].concat(rows.map(([ s, , v ]) => `${s.label} ${v}`)).filter(Boolean).join(', ');
+			this.live.textContent = [ title ].concat(rows.map(({ label, value }) => `${label} ${value}`)).filter(Boolean).join(', ');
 		}, announce ? 0 : 400);
 	},
 
@@ -415,10 +420,10 @@ return baseclass.extend({
 	 * rrdtool fetch of a collectd file under /tmp/rrd (RAM): resolves to
 	 * { times: [ms], cols: [[value|null...] per data source] } or null.
 	 */
-	rrd(file, range) {
+	rrd(file, range, consolidation = 'AVERAGE') {
 		const R = RANGES[range];
 
-		return L.resolveDefault(callExec('/usr/bin/rrdtool', [ 'fetch', file, 'AVERAGE', '-s', R.start, '-r', String(R.res) ]), null).then((res) => {
+		return L.resolveDefault(callExec('/usr/bin/rrdtool', [ 'fetch', file, consolidation, '-s', R.start, '-r', String(R.res) ]), null).then((res) => {
 			if (!res || res.code != 0)
 				return null;
 
