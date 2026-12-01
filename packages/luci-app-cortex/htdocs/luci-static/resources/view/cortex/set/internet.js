@@ -76,25 +76,37 @@ return view.extend({
 		return dev ? `${data.portLabel(dev)} (${dev})` : '-';
 	},
 
+	/*
+	 * IT01/IT02, the 10.6 page: the WAN table (its header and Create New
+	 * stay when nothing is configured; the LAN-gateway disclosure sits
+	 * below it), the port table with each port's WAN assignment, then Flow
+	 * Control and Automatic Speed Test. Offloading, fibre bring-up, speed
+	 * test history and latency targets are under Advanced.
+	 */
 	list() {
 		history.replaceState(null, '', location.pathname);
 		const wans = this.wans();
 		const gw = this.snap?.uplink;
+		const lat = (s) => {
+			const t = this.lat?.targets?.filter((x) => x.enabled !== false && x.current != null)[0];
 
-		dom.content(this.root, [
-			set.box(null, null, set.table([
-				[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, s['.name'].toUpperCase()) ],
-				[ _('Connection'), (s) => TYPE[s.proto] || s.proto ],
-				[ _('Port'), (s) => this.portName(String(s.device || '').split('.')[0]) ],
-				[ _('VLAN'), (s) => String(s.device || '').split('.')[1] || null ],
-				[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
-				[ _('IPv6 Address'), (s) => (this.live[`${s['.name']}6`]?.['ipv6-address'] || this.live[s['.name']]?.['ipv6-address'] || []).map((a) => a.address)[0] ],
-				[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ]
-			], wans, (s) => this.edit(s), E('span', {}, [
-				_('No Internet connection is configured on this router.'), ' ',
-				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
-			])), [ [ _('Add Internet Connection'), () => this.edit(null) ] ]),
-			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
+			return this.live[s['.name']]?.up && t ? `${Math.round(t.current)} ms` : null;
+		};
+		const cols = [
+			[ _('ISP'), () => null ],
+			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, s['.name'].toUpperCase()) ],
+			[ _('Interface'), (s) => TYPE[s.proto] || s.proto ],
+			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
+			[ _('IPv6 Address'), (s) => (this.live[`${s['.name']}6`]?.['ipv6-address'] || this.live[s['.name']]?.['ipv6-address'] || []).map((a) => a.address)[0] ],
+			[ _('Port'), (s) => { const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${data.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
+			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
+			[ _('Peak Util.'), () => null ],
+			[ _('Latency'), lat ]
+		];
+		const wanOf = (dev) => wans.filter((s) => String(s.device || '').split('.')[0] == dev).map((s) => s['.name'].toUpperCase());
+		const portRows = (this.snap?.ports || []);
+		const advanced = this.advanced ??= !!location.hash;
+		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
 			this.fibre(),
 			/* speed test (package cortex-speedtest): only when it is installed */
@@ -104,6 +116,49 @@ return view.extend({
 			this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
 				latency.settings(set, this.lat), [ [ _('Dashboard'), L.url('admin/dashboard') ] ], 'internet-latency')) : '',
 			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
+		]);
+		const fold = E('button', { 'type': 'button', 'class': 'u-fold', 'aria-expanded': String(advanced), 'click': (ev) => {
+			this.advanced = adv.hidden;
+			adv.hidden = !adv.hidden;
+			ev.currentTarget.setAttribute('aria-expanded', String(!adv.hidden));
+		} }, [ _('Advanced'), data.icon('chevron-down') ]);
+		const fc = E('span', { 'class': 'u-it-fc' }, [ '…' ]);
+
+		/* Flow Control: Ethernet pause-frame negotiation, read from the WAN-capable ports */
+		Promise.all(portRows.map((p) => data.devStatus(p.device))).then((all) => {
+			const known = all.filter((d) => d?.['flow-control']);
+			const on = known.filter((d) => d['flow-control'].autoneg).length;
+
+			dom.content(fc, [ E('input', { 'type': 'checkbox', 'disabled': '', 'checked': known.length && on == known.length ? '' : null,
+				'aria-label': _('Flow Control') }), ' ', E('span', { 'class': 'u-muted' }, [ known.length ?
+				_('Pause frames are negotiated by the port hardware (%d of %d ports).').format(on, known.length) : _('Not reported by the ports.') ]) ]);
+		});
+
+		dom.content(this.root, [
+			set.box(null, null, [
+				set.table(cols, wans, (s) => this.edit(s)),
+				wans.length ? '' : E('div', { 'class': 'u-sempty u-it-none' }, [
+					_('No Internet connection is configured on this router.'), ' ',
+					gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
+				])
+			], [ [ _('Create New'), () => this.edit(null) ] ]),
+			E('div', { 'class': 'u-it-ports' }, [
+				set.table([
+					[ _('Port'), (p) => p.label ],
+					[ _('Name'), (p) => p.device ],
+					[ _('WAN Assignment'), (p) => wanOf(p.device).join(', ') || null ],
+					[ _('Speed'), (p) => p.up && p.speed ? (p.speed >= 1000 ? `${p.speed / 1000} GbE` : `${p.speed} Mbps`) : null ],
+					[ _('Connection'), (p) => p.up ? _('Connected') : _('Not Connected') ]
+				], portRows),
+				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Flow Control') ]), fc ]),
+				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Automatic Speed Test') ]), E('span', { 'class': 'u-it-fc' }, [
+					E('input', { 'type': 'checkbox', 'disabled': '', 'checked': this.sched?.enabled ? '' : null, 'aria-label': _('Automatic Speed Test') }), ' ',
+					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.')) :
+						_('The speed test is not installed.') ]) ]) ])
+			]),
+			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
+			fold,
+			adv
 		]);
 	},
 
