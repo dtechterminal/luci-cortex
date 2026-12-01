@@ -1,0 +1,202 @@
+'use strict';
+'require view';
+'require poll';
+'require dom';
+'require cortex.data as data';
+'require cortex.ui as cui';
+
+/*
+ * Cortex port list: the router's Ethernet ports with link state, speed,
+ * live rates from the interface counters, errors and the clients seen
+ * behind each port (bridge forwarding table).
+ * Licensed to the public under the Apache License 2.0.
+ */
+
+function speedName(p) {
+	if (!p.up || !p.speed) return null;
+
+	return p.speed >= 1000 ? (p.speed == 1000 ? 'GbE' : `${p.speed / 1000} GbE`) : p.speed == 100 ? 'FE' : `${p.speed} Mbps`;
+}
+
+function tone(p) {
+	return !p.up ? 'down' : p.speed > 1000 ? 'mg' : p.speed == 1000 ? 'ge' : 'fe';
+}
+
+const GROUPS = [
+	[ 'status', _('Status'), (p) => p.up ? _('In Use') : _('Not Connected') ],
+	[ 'speed', _('Link Speed'), (p) => speedName(p) ],
+	[ 'role', _('Role'), (p) => p.role == 'wan' ? 'WAN' : 'LAN' ]
+];
+
+return view.extend({
+	load() {
+		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
+	},
+
+	render(snap) {
+		this.prev = {};
+		this.rates = {};
+		this.query = '';
+		this.filters = {};
+		this.take(snap);
+
+		/* For a switch port, what the port transmits goes to the client. */
+		this.table = new cui.Table([
+			{ key: 'idx', title: _('Port'), fixed: true, phone: true, cls: 'u-c-port',
+				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ String(p.idx) ]), E('span', { 'class': 'u-name-t' }, [
+					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
+			{ key: 'device', title: _('Interface'), cls: 'u-mono' },
+			{ key: 'state', title: _('Status'), value: (p) => p.up ? 1 : 0, render: (p) => p.up ? E('span', { 'class': 'u-ok' }, [ _('Up') ]) : E('span', { 'class': 'u-muted' }, [ _('Down') ]) },
+			{ key: 'speed', title: _('Link Speed'), render: (p) => speedName(p) ? E('span', { 'class': 'u-ok' }, [ speedName(p) ]) : null },
+			{ key: 'duplex', title: _('Duplex'), render: (p) => p.up ? p.duplex : null },
+			{ key: 'conn', title: _('Connection') },
+			{ key: 'down', title: _('Download'), phone: true, value: (p) => this.rates[p.device]?.[0], render: (p) => this.rate(p, 0, 'u-down', '↓') },
+			{ key: 'up', title: _('Upload'), value: (p) => this.rates[p.device]?.[1], render: (p) => this.rate(p, 1, 'u-up', '↑') },
+			{ key: 'tx', title: _('Total ↓'), value: (p) => p.stats.tx_bytes, render: (p) => data.fmtBytes(p.stats.tx_bytes) },
+			{ key: 'rx', title: _('Total ↑'), value: (p) => p.stats.rx_bytes, render: (p) => data.fmtBytes(p.stats.rx_bytes) },
+			{ key: 'err', title: _('Errors'), value: (p) => (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0),
+				render: (p) => { const n = (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0); return E('span', { 'class': n ? 'u-bad' : '' }, [ String(n) ]); } },
+			{ key: 'drops', title: _('Drops'), hidden: true, value: (p) => (p.stats.rx_dropped || 0) + (p.stats.tx_dropped || 0) }
+		], { id: 'ports', rowKey: 'device', noun: _('Ports'), onclick: (p) => this.open(p.device) });
+
+		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
+		this.groupsBox = E('div');
+
+		const phonebar = cui.side([
+			cui.search(_('Search'), (q) => { this.query = q; this.draw(); }),
+			this.groupsBox,
+			cui.links([
+				[ _('Clear Filters'), () => { this.filters = {}; this.draw(); } ],
+				[ _('Customize Columns'), () => this.table.customize() ]
+			])
+		]);
+
+		const root = E('div', { 'class': 'u-list' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
+
+		this.draw();
+
+		const m = /port=([\w.-]+)/.exec(location.hash);
+
+		if (m)
+			window.setTimeout(() => this.open(m[1]), 0);
+
+		poll.add(() => data.load().then((s) => {
+			this.take(s);
+			this.draw();
+
+			if (this.panel.isOpen && this.table.selected)
+				this.open(this.table.selected, true);
+		}), 5);
+
+		return root;
+	},
+
+	/* Snapshot -> port rows, with rates from the previous counters. */
+	take(snap) {
+		const now = Date.now();
+
+		this.snap = snap;
+		this.ports = snap.ports.map((p, i) => {
+			const prev = this.prev[p.device];
+			const st = p.stats || {};
+
+			if (prev && now > prev.t)
+				this.rates[p.device] = [ (st.tx_bytes - prev.tx) * 8000 / (now - prev.t), (st.rx_bytes - prev.rx) * 8000 / (now - prev.t) ].map((v) => Math.max(0, v));
+
+			this.prev[p.device] = { t: now, tx: st.tx_bytes, rx: st.rx_bytes };
+
+			const names = p.clients.map((c) => c.display);
+
+			return Object.assign({}, p, {
+				idx: +(String(p.label).match(/\d+/) || [ i + 1 ])[0],
+				conn: names.length ? names[0] + (names.length > 1 ? ` +${names.length - 1}` : '') : null
+			});
+		});
+	},
+
+	rate(p, i, cls, arrow) {
+		const r = this.rates[p.device];
+
+		return (r && p.up) ? E('span', { 'class': cls }, [ E('span', { 'class': 'u-arrow' }, [ arrow ]), data.fmtRate(r[i]) ]) : null;
+	},
+
+	draw() {
+		const q = this.query;
+		const searched = this.ports.filter((p) => !q || [ p.label, p.device, p.conn ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0));
+		const rows = searched.filter((p) => GROUPS.every(([ id, , fn ]) => !this.filters[id] || this.filters[id].indexOf(fn(p)) >= 0));
+
+		dom.content(this.groupsBox, GROUPS.map(([ id, title, fn ]) => {
+			const counts = {};
+
+			searched.forEach((p) => { const v = fn(p); if (v != null) counts[v] = (counts[v] || 0) + 1; });
+
+			const keys = Object.keys(counts).sort();
+
+			return keys.length ? cui.group(`ports.${id}`, title, keys.map((k) => cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
+				const f = (this.filters[id] || []).filter((x) => x != k);
+
+				if (on) f.push(k);
+				if (f.length) this.filters[id] = f; else delete this.filters[id];
+
+				this.draw();
+			}))) : '';
+		}));
+
+		this.table.update(rows);
+	},
+
+	open(dev, refresh) {
+		const p = this.ports.filter((x) => x.device == dev)[0];
+
+		if (!p)
+			return;
+
+		this.table.select(dev);
+
+		if (!refresh)
+			history.replaceState(null, '', `#port=${dev}`);
+
+		this.panel.open(p.label, [
+			{ id: 'overview', icon: 'info', label: _('Overview'), render: () => this.overview(p) },
+			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => cui.card([ E('div', { 'class': 'u-actions' }, [
+				E('a', { 'class': 'btn u-wide', 'href': L.url('admin/network/network') }, [ _('Interfaces') ]),
+				E('a', { 'class': 'btn u-wide', 'href': L.url('admin/network/network') + '#devices' }, [ _('Devices') ])
+			]) ]) }
+		], refresh ? this.panel.active : 'overview');
+	},
+
+	overview(p) {
+		const st = p.stats || {};
+		const r = this.rates[p.device];
+
+		return [
+			cui.card([
+				E('div', { 'class': 'u-ident' }, [
+					E('span', { 'class': 'u-tile' }, [ E('i', { 'class': `u-port big ${tone(p)}` }, [ String(p.idx) ]) ]),
+					E('div', {}, [
+						E('strong', {}, [ p.label ]),
+						E('span', { 'class': 'u-muted u-mono' }, [ p.device ]),
+						E('span', { 'class': p.up ? 'u-ok' : 'u-muted' }, [ p.up ? `${speedName(p)} · ${p.duplex || ''}` : _('Not Connected') ])
+					])
+				])
+			]),
+			cui.card(cui.kv([
+				[ _('Download'), r ? E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(r[0]) ]) : '-' ],
+				[ _('Upload'), r ? E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(r[1]) ]) : '-' ],
+				[ _('Total ↓ (sent to client)'), data.fmtBytes(st.tx_bytes) ],
+				[ _('Total ↑ (from client)'), data.fmtBytes(st.rx_bytes) ],
+				[ _('Packets ↓/↑'), `${st.tx_packets ?? 0} / ${st.rx_packets ?? 0}` ],
+				[ _('Errors ↓/↑'), `${st.tx_errors ?? 0} / ${st.rx_errors ?? 0}` ],
+				[ _('Drops ↓/↑'), `${st.tx_dropped ?? 0} / ${st.rx_dropped ?? 0}` ]
+			])),
+			cui.card([ E('div', { 'class': 'u-card-t' }, [ _('Connected Clients') ]) ].concat(p.clients.length ? p.clients.map((c) =>
+				E('a', { 'class': 'u-kv u-row-link', 'href': L.url('admin/clients') + `#client=${c.mac}` }, [
+					E('span', { 'class': 'u-name' }, [ cui.glyph(c.kind), c.display ]), E('span', {}, [ c.ip || c.mac ])
+				])) : [ E('span', { 'class': 'u-muted' }, [ _('None') ]) ]))
+		];
+	},
+
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});

@@ -846,3 +846,19 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
   (sessionStorage), instead of silently disappearing.
 - One row per MAC, the link-local-only "Show" note and IPv4-first addressing are unchanged from
   data.js. The panel is addressable as `#client=<MAC>` and closes with Esc.
+
+### M4 – Devices and Ports
+- **Devices** lists exactly one row, this router (type glyph "gateway", model, OpenWrt release,
+  Online, LAN IP, uplink = the port and speed the upstream gateway is seen on, parent = that gateway,
+  2.4/5 GHz channel or "Off", client count, uptime). No "Update Available": we cannot know.
+- Device panel: identity + "Port Manager" (→ Ports), a port map (four LAN squares coloured by speed:
+  FE lime, GbE green, >1 G blue, outline = disconnected) plus a dashed **P** square for the PON/WAN
+  port that does not exist yet, firmware/kernel/IP/MAC/uptime, an Uplink card with live down/up
+  activity from the uplink device counters, and radios. Insights tab = memory/storage/tmpfs/load;
+  Settings tab = links to the LuCI pages (System, Interfaces, Wireless, Backup/Flash, Reboot). The
+  panel never reboots or changes anything by itself.
+- **Ports**: Port · Interface · Status · Link Speed · Duplex · Connection (clients behind the port from
+  the bridge FDB) · Download/Upload (rate from counter deltas, every 5 s; a switch port's TX is the
+  client's download) · totals · Errors (· Drops hidden). PoE, STP and anomaly columns are omitted (no
+  such data). Filters: Status (In Use / Not Connected), Link Speed, Role. `#port=lan1` opens a port.
+- Menu titles now match the rail: "Client Devices"; new nodes `admin/devices`, `admin/ports`.
