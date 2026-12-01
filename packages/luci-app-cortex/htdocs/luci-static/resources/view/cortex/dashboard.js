@@ -8,6 +8,7 @@
 'require cortex.slot as slot';
 'require cortex.hw as hw';
 'require cortex.chart as chart';
+'require cortex.vlanui as vui';
 
 /*
  * Cortex dashboard: a console column (this router, device counts, key
@@ -262,13 +263,15 @@ return view.extend({
 
 		dom.content(this.widgets, [
 			box(_('Top Clients'), this.topClients(s), E('a', { 'href': L.url('admin/clients') }, [ _('All') ]), 'u-w-wide'),
-			box(_('Ports'), E('div', { 'class': 'u-pstrip' }, s.ports.map((p) => E('a', {
+			box(_('Ports'), E('div', { 'class': 'u-pstrip' }, s.ports.map((p, i, all, vs = vui.summary(vui.fromSnap(s), p.device)) => E('a', {
 				'class': 'u-pstrip-i',
-				'href': L.url('admin/ports') + `#port=${p.device}`
+				'href': L.url('admin/ports') + `#port=${p.device}`,
+				'data-tip': vs?.text || null	/* VLAN port profile (cortex/vlanui.js) */
 			}, [
 				E('i', { 'class': `u-port ${!p.up ? 'down' : p.speed > 1000 ? 'mg' : p.speed == 1000 ? 'ge' : 'fe'}` }, [ String(p.label).replace(/\D+/g, '') || 'W' ]),
 				E('span', {}, [ p.label ]),
-				E('span', { 'class': 'u-muted' }, [ p.up ? `${p.speed} Mbps` : _('Down') ])
+				E('span', { 'class': 'u-muted' }, [ p.up ? `${p.speed} Mbps` : _('Down') ]),
+				vs ? E('span', { 'class': 'u-muted', 'style': 'white-space:nowrap' }, [ vs.short ]) : ''
 			])))),
 			box(_('WiFi'), s.radios.length && s.radios.some((r) => !r.disabled) ?
 				E('div', {}, cui.kv(s.radios.map((r) => [ r.band, r.disabled ? _('Disabled') : `${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}` ]))) :

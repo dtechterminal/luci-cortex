@@ -624,7 +624,9 @@ return baseclass.extend({
 			ports: ports,
 			clients: list,
 			llonly: hidden,
-			identify: d.ident != null
+			identify: d.ident != null,
+			/* raw `uci get network` (session view): port VLAN profiles, cortex/vlanui.js */
+			netcfg: d.netcfg || {}
 		};
 	},
 

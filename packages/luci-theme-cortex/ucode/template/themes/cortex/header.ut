@@ -193,6 +193,10 @@
 		    inert copy adds the Cortex stamp so views and modules are refetched
 		    after an update. The real luci.js tag follows from luci-base. -#}
 		<script type="text/plain" src="{{ resource }}/luci.js?v={{ cxv }}"></script>
+		{#- The address this page was requested from: the Port Manager finds the
+		    browser's port with it (neighbour table + bridge FDB) to warn before a
+		    change cuts this session off. -#}
+		<meta name="cx-remote" content="{{ replace(http.getenv('REMOTE_ADDR') ?? '', /[^0-9a-fA-F:.]/g, '') }}">
 		{% if (mc.luci): %}
 		<link rel="preload" href="{{ mc.luci }}" as="script">
 		{% endif %}

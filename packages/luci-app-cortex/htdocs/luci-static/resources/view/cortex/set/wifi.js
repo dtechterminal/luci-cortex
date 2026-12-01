@@ -4,6 +4,8 @@
 'require uci';
 'require cortex.data as data';
 'require cortex.set as set';
+'require cortex.vlan as vlan';
+'require cortex.vlanui as vui';
 
 /*
  * Settings > WiFi: WiFi networks (one row per name, broadcast on one or
@@ -75,7 +77,7 @@ return view.extend({
 		dom.content(this.root, [
 			set.box(null, null, set.table([
 				[ _('Name'), (g) => E('strong', {}, [ g.ssid ]) ],
-				[ _('Network'), (g) => L.toArray(g.ifaces[0].network).join(', ').toUpperCase() ],
+				[ _('Network'), (g) => L.toArray(g.ifaces[0].network).map((n) => this.netName(n)).join(', ') ],
 				[ _('Radios'), (g) => E('span', { 'class': 'u-chips-ro' }, g.ifaces.map((s) => set.chip(band(s), on(s.disabled) ? 'off' : ''))) ],
 				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}` ],
 				[ _('Clients'), (g) => String(this.clients(g)) ],
@@ -94,8 +96,18 @@ return view.extend({
 		]);
 	},
 
+	/* "GUEST (VLAN 20)": an SSID on a VLAN network joins the LAN bridge as an
+	   untagged member of that VLAN (netifd, through br-lan.N) */
+	netName(n) {
+		this.vm ??= vlan.model(vui.io);
+
+		const v = this.vm?.vidOfNet(n);
+
+		return v != null && this.vm.nets.length > 1 ? `${vui.label(n)} (VLAN ${v})` : vui.label(n);
+	},
+
 	nets() {
-		return uci.sections('network', 'interface').map((s) => s['.name']).filter((n) => n != 'loopback').map((n) => [ n, n.toUpperCase() ]);
+		return uci.sections('network', 'interface').map((s) => s['.name']).filter((n) => n != 'loopback').map((n) => [ n, this.netName(n) ]);
 	},
 
 	edit(g) {
@@ -119,7 +131,8 @@ return view.extend({
 		f.input('ssid', _('Name'), g ? g.ssid : '', { validate: (v) => v && new TextEncoder().encode(v).length <= 32 ? null : _('Enter a name of 1-32 bytes.') });
 		f.input('key', _('Password'), s0.key || '', { password: true, show: (v) => v.encryption != 'none' && v.encryption != 'owe',
 			validate: (v) => v.length >= 8 && v.length <= 63 ? null : _('Use 8-63 characters.') });
-		f.select('network', _('Network'), L.toArray(s0.network)[0] || 'lan', this.nets());
+		f.select('network', _('Network'), L.toArray(s0.network)[0] || 'lan', this.nets(), {
+			help: _('Clients of this WiFi join that network; on a VLAN network the WiFi is an untagged member of its VLAN on the LAN bridge.') });
 		f.multi('radios', _('Radios'), g ? g.ifaces.map((s) => s.device) : devs.map((d) => d['.name']),
 			devs.map((d) => [ d['.name'], `${BAND[d.band] || d.band}${on(d.disabled) ? ` (${_('radio off')})` : ''}` ]),
 			{ validate: (v) => v.length ? null : _('Select at least one radio.') });

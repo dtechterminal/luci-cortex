@@ -4,6 +4,8 @@
 'require uci';
 'require cortex.data as data';
 'require cortex.set as set';
+'require cortex.vlan as vlan';
+'require cortex.vlanui as vui';
 'require cortex.hw as hw';
 
 /*
@@ -180,8 +182,9 @@ return view.extend({
 
 		f.radios('proto', _('Connection Type'), s?.proto || 'dhcp', [ [ 'dhcp', 'DHCP' ], [ 'static', _('Static IP') ], [ 'pppoe', 'PPPoE' ] ]);
 		f.select('port', _('Port'), port || '', [ [ '', _('Select') ] ].concat(this.ports.map((p) => [ p, `${this.portName(p)}${up(p) ? ` · ${_('in use')}` : ''}` ])), {
-			validate: (v) => v ? null : _('Select the port the modem or ONT is connected to.'),
+			validate: (v, all) => !v ? _('Select the port the modem or ONT is connected to.') : (v != port && !all.override ? vui.wanGuard(this.snap, v) : null),
 			help: br.length ? _('A port used for the Internet is taken out of the LAN bridge. Do not pick the port your computer is on.') : null });
+		f.check('override', '', false, _('I have another way in; use this port anyway'), { show: (v) => v.port && v.port != port && !!vui.wanGuard(this.snap, v.port) });
 		f.input('vlan', _('VLAN ID'), vid || '', { placeholder: _('none'), validate: (v) => !v || (/^\d+$/.test(v) && +v >= 1 && +v <= 4094) ? null : _('Enter 1-4094.'),
 			help: _('Only if your provider requires a tagged VLAN.') });
 		f.input('cidr', _('IP Address'), s?.proto == 'static' ? set.cidr(s) || '' : '', { show: (v) => v.proto == 'static', placeholder: '203.0.113.2/24', validate: (v) => set.vCidr(v) });
@@ -259,8 +262,16 @@ return view.extend({
 		/* the port leaves the LAN bridge */
 		const b = this.bridge();
 
-		if (b && L.toArray(b.ports).indexOf(v.port) >= 0)
-			put('network', b['.name'], 'ports', L.toArray(b.ports).filter((p) => p != v.port));
+		if (b && L.toArray(b.ports).indexOf(v.port) >= 0) {
+			const vm = vlan.model(vui.io);	/* before the port list changes */
+			const rest = L.toArray(b.ports).filter((p) => p != v.port);
+
+			put('network', b['.name'], 'ports', rest);
+
+			/* and every bridge VLAN (cortex/vlan.js) */
+			if (vm?.filtering)
+				vlan.write(vui.io, vm, { ports: rest });
+		}
 	},
 
 	remove(n) {
@@ -281,8 +292,16 @@ return view.extend({
 		const b = this.bridge();
 		const used = uci.sections('network', 'interface').some((x) => String(x.device || '').split('.')[0] == port);
 
-		if (b && port && this.ports.indexOf(port) >= 0 && !used && L.toArray(b.ports).indexOf(port) < 0)
-			set.put('network', b['.name'], 'ports', L.toArray(b.ports).concat([ port ]));
+		if (b && port && this.ports.indexOf(port) >= 0 && !used && L.toArray(b.ports).indexOf(port) < 0) {
+			const vm = vlan.model(vui.io);
+			const all = L.toArray(b.ports).concat([ port ]);
+
+			set.put('network', b['.name'], 'ports', all);
+
+			/* back as Default untagged + Allow All */
+			if (vm?.filtering)
+				vlan.write(vui.io, vm, { ports: all });
+		}
 	},
 
 	handleSave: null,

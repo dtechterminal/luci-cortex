@@ -3,6 +3,7 @@
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.vlanui as vui';
 
 /*
  * Cortex port list: the router's Ethernet ports with link state, speed,
@@ -24,7 +25,9 @@ function tone(p) {
 const GROUPS = [
 	[ 'status', _('Status'), (p) => p.up ? _('In Use') : _('Not Connected') ],
 	[ 'speed', _('Link Speed'), (p) => speedName(p) ],
-	[ 'role', _('Role'), (p) => p.role == 'wan' ? 'WAN' : 'LAN' ]
+	[ 'role', _('Role'), (p) => p.role == 'wan' ? 'WAN' : 'LAN' ],
+	/* VLAN port profiles (cortex/vlanui.js) */
+	[ 'native', _('Native VLAN'), (p) => p.vlan?.native ]
 ];
 
 return view.extend({
@@ -49,6 +52,9 @@ return view.extend({
 			{ key: 'speed', title: _('Link Speed'), render: (p) => speedName(p) ? E('span', { 'class': 'u-ok' }, [ speedName(p) ]) : null },
 			{ key: 'duplex', title: _('Duplex'), render: (p) => p.up ? p.duplex : null },
 			{ key: 'conn', title: _('Connection') },
+			/* VLAN port profile (cortex/vlanui.js) */
+			{ key: 'native', title: _('Native VLAN'), value: (p) => p.vlan?.native },
+			{ key: 'tagged', title: _('Tagged VLANs'), value: (p) => p.vlan?.tagged },
 			{ key: 'down', title: _('Download'), phone: true, value: (p) => this.rates[p.device]?.[0], render: (p) => this.rate(p, 0, 'u-down', '↓') },
 			{ key: 'up', title: _('Upload'), value: (p) => this.rates[p.device]?.[1], render: (p) => this.rate(p, 1, 'u-up', '↑') },
 			{ key: 'tx', title: _('Total ↓'), value: (p) => p.stats.tx_bytes, render: (p) => data.fmtBytes(p.stats.tx_bytes) },
@@ -95,6 +101,7 @@ return view.extend({
 		const now = Date.now();
 
 		this.snap = snap;
+		this.vm = vui.fromSnap(snap);	/* VLAN layout, for the port profiles */
 		this.ports = snap.ports.map((p, i) => {
 			const prev = this.prev[p.device];
 			const st = p.stats || {};
@@ -108,7 +115,8 @@ return view.extend({
 
 			return Object.assign({}, p, {
 				idx: +(String(p.label).match(/\d+/) || [ i + 1 ])[0],
-				conn: names.length ? names[0] + (names.length > 1 ? ` +${names.length - 1}` : '') : null
+				conn: names.length ? names[0] + (names.length > 1 ? ` +${names.length - 1}` : '') : null,
+				vlan: vui.summary(this.vm, p.device)
 			});
 		});
 	},
@@ -152,16 +160,38 @@ return view.extend({
 
 		this.table.select(dev);
 
+		/* #port=lan1&tab=settings opens the Port Manager (links from Settings › Networks) */
+		const tab = /[#&]tab=settings/.test(location.hash) ? 'settings' : 'overview';
+
 		if (!refresh)
 			history.replaceState(null, '', `#port=${dev}`);
 
 		this.panel.open(p.label, [
 			{ id: 'overview', icon: 'info', label: _('Overview'), render: () => this.overview(p) },
-			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => cui.card([ E('div', { 'class': 'u-actions' }, [
+			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => [ this.portManager(p), cui.card([ E('div', { 'class': 'u-actions' }, [
 				E('a', { 'class': 'btn u-wide', 'href': L.url('admin/network/network') }, [ _('Interfaces') ]),
 				E('a', { 'class': 'btn u-wide', 'href': L.url('admin/network/network') + '#devices' }, [ _('Devices') ])
-			]) ]) }
-		], refresh ? this.panel.active : 'overview');
+			]) ]) ] }
+		], refresh ? this.panel.active : tab);
+	},
+
+	/* VLAN Port Manager form (cortex/vlanui.js), kept per port across the 5 s refresh */
+	portManager(p) {
+		this.pm ??= {};
+
+		return this.pm[p.device] ??= cui.card([ E('div', { 'class': 'u-card-t' }, [ _('Port Profile') ]), vui.portForm({
+			port: p.device,
+			snap: this.snap,
+			saved: () => data.load().then((s) => { this.take(s); this.draw(); })
+		}) ], 'u-pm-card');
+	},
+
+	/* "Native: Default · Tagged: All" (cortex/vlanui.js) */
+	profileCard(p) {
+		return p.vlan ? cui.card(cui.kv([
+			[ _('Native VLAN'), p.vlan.native ],
+			[ _('Tagged VLANs'), p.vlan.tagged ]
+		])) : '';
 	},
 
 	overview(p) {
@@ -179,6 +209,7 @@ return view.extend({
 					])
 				])
 			]),
+			this.profileCard(p),
 			cui.card(cui.kv([
 				[ _('Download'), r ? E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(r[0]) ]) : '-' ],
 				[ _('Upload'), r ? E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(r[1]) ]) : '-' ],

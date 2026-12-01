@@ -1175,3 +1175,60 @@ pages under a caption, so it gets no tab strip.
   `/tmp/fwtest`, ran `nft -c` on the result, then reverted through LuCI and compared
   `/etc/config/firewall` checksums. rpcd keeps a session's deltas in a directory with its own random
   name, so the session view comes from `ubus call uci get` with the session id.
+
+### VLANs (bridge VLAN filtering, UniFi networks and port profiles)
+Owner: "and no vlan support?". Before this, a network with a VLAN ID became `br-lan.N` on a bridge without
+VLAN filtering, so every port was a trunk for every VLAN. Decisions (the owner was not asked; these are
+the defaults chosen, all reversible from the UI or LuCI):
+
+- **Layout, the OpenWrt DSA way.** `config bridge-vlan` sections on `br-lan` (`'lan1:u*'` untagged +
+  PVID, `'lan2:t'` tagged); VLAN networks on `br-lan.N`. Logic in `cortex/vlan.js` (pure: reads
+  `sections()`, writes `add/put/remove`), UI in `cortex/vlanui.js`.
+- **Default (lan) stays on the bare `br-lan`**, VLAN 1, with `option local_pvid '1'` on its bridge-vlan
+  (netifd 2026-10-28 on the box supports it): the bridge itself stays the untagged PVID member of VLAN 1,
+  so the `lan` interface section is never touched and turning filtering on programs exactly what the
+  kernel has today (VLAN 1 PVID untagged on lan1-4 and on br-lan). A unit test asserts this. Chosen
+  over moving lan to `br-lan.1` (LuCI's usual layout), which restarts the lan interface; a layout made
+  in LuCI with lan on `br-lan.1` is read and edited correctly too.
+- **Migration** happens with the first VLAN change (a port profile save, or a new VLAN network): VLAN 1
+  untagged on every port, every existing `br-lan.N` network tagged on every port (the old trunk
+  behaviour). Nothing is migrated by just opening a page.
+- **Port profiles** (Ports › a port › Settings, gear tab; UniFi "Core Settings"): *Native VLAN /
+  Network* (a network, or None = tagged frames only) and *Tagged VLAN Management* Allow All / Block
+  All / Custom. Allow All also carries networks created later. The choice is kept as
+  `list cortex_tagged 'lan1:all'` on the br-lan device section (netifd ignores unknown options); the
+  actual membership is always read back from the bridge-vlan sections, so edits made in LuCI show up.
+  Ports whose profile does not change keep their entries byte-for-byte (odd LuCI flags survive).
+  Bridge VLANs without a network (L2-only, made in LuCI) are kept; a port that gets a native network
+  keeps them tagged. Unknown options on every section survive (only shown options are written).
+- **Summaries:** Ports list columns Native VLAN / Tagged VLANs and a Native VLAN filter group (UniFi has
+  both); "Native VLAN / Tagged VLANs" rows in the port panel; "Default · All" under each port on the
+  dashboard's Ports box with the full "Native: Default · Tagged: All" as its tooltip; a Port Profiles box
+  on Settings › Networks that deep-links to `ports#port=lanN&tab=settings`.
+- **Networks:** VLAN ID on create and edit (2-4094; 1 is refused as the Default network's; duplicates
+  with another network or an L2-only bridge VLAN are refused). A changed ID keeps its bridge-vlan
+  section and the ports follow; removing a network removes its VLAN and ports that had it native fall
+  back to Default. The list shows a VLAN ID column once a second VLAN exists (UniFi does the same).
+  A network the browser is using cannot be removed, and its VLAN ID only changes with an explicit
+  override.
+- **Firewall:** a new network defaults to **Isolate Network**: its own zone `net_<VLAN ID>` (input and
+  forward REJECT, output ACCEPT), a forwarding to wan when "Allow Internet Access" is ticked (default),
+  and input rules for DHCP (udp 67) and DNS (tcp/udp 53), plus DHCPv6 and the ICMPv6 ND types when IPv6
+  is on. No forwarding to or from lan, so the fw4 default (REJECT) blocks it both ways. "Join a zone"
+  keeps the old behaviour. The zone is an ordinary fw4 zone, so the Policy Engine shows and edits it;
+  removing the network removes a `net_*` zone that only held it, with its rules and forwardings.
+- **Wi-Fi:** each SSID's Network picker shows the VLAN ("GUEST (VLAN 20)"). OpenWrt semantics checked
+  in the box's netifd source (`vlandev.c` `__vlandev_hotplug_op`, `bridge.c`
+  `bridge_member_local_flags`): an SSID whose network is on `br-lan.N` joins br-lan as an untagged PVID
+  member of N (`"N:u"`); an SSID on lan (bare br-lan) joins the bridge's `local_pvid` VLAN untagged.
+  Both are exercised in the namespace test below. Radios stay off; no Wi-Fi config was staged.
+- **Lock-out guard:** the theme puts `REMOTE_ADDR` into `<meta name="cx-remote">`; the browser's port is
+  the bridge port its MAC was learned on (client list = neighbour table + `brforward`), its network the
+  one whose subnet holds the address. A port profile that would leave that port without the network
+  untagged (or tagged, if the session comes in tagged) is refused with an explanation; saving needs the
+  "I have another way in" checkbox. Settings › Internet refuses the browser's port as the WAN port the
+  same way, and moving a WAN port in or out of br-lan updates every bridge VLAN.
+- **Tests:** `packages/luci-app-cortex/tests/vlan/run.sh` (node; fixtures → staged changes → expected
+  uci, 11 cases incl. migration no-op, trunk migration, profiles, new network, ID change, removal, WAN
+  port out/in, LuCI-made layout, lock-out, firewall). `tests/vlan/netns.js <expected.uci>` turns a
+  layout into the exact bridge/ip calls netifd makes and checks reachability in network namespaces.

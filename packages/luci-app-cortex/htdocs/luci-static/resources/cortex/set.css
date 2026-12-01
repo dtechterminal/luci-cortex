@@ -178,3 +178,18 @@ button.u-zc:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -2
 .u-vbar { align-items: center; flex-wrap: wrap; }
 .u-vbar > span:nth-child(2) { flex: 1 1 280px; }
 .u-vbar .u-sacts { margin: 0; }
+
+/* VLAN Port Manager in the 400 px properties panel (cortex/vlanui.js): stacked form, label above control */
+.u-pnl .u-pm .u-form { padding: 0; }
+.u-pnl .u-pm .u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 4px 0; }
+.u-pnl .u-pm .u-flabel { padding: 4px 0 2px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-pnl .u-pm .u-fctl { padding: 0; }
+.u-pnl .u-pm .u-fhead { margin: 4px 0; }
+.u-pnl .u-pm .u-sinfo { margin-bottom: 0; }
+.u-pnl .u-pm .u-fradios { gap: 0 16px; }
+.u-pnl .u-pm .u-ebar { position: static; margin: 12px 0 0; padding: 12px 0 0; background: none; }
+.u-pnl .u-pm .u-ebar .btn { flex: 1; }
+.u-pnl .u-pm .u-ebar-msg { flex-basis: 100%; }
+.u-pnl .u-pm-card .u-card-t { margin-bottom: 4px; }
+/* VLAN column and pills on the Networks list */
+.u-vid { font-variant-numeric: tabular-nums slashed-zero; }

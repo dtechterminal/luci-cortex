@@ -3,11 +3,15 @@
 'require dom';
 'require uci';
 'require cortex.set as set';
+'require cortex.data as data';
+'require cortex.vlan as vlan';
+'require cortex.vlanui as vui';
 
 /*
  * Settings > Networks: the local networks (static interfaces outside the
- * WAN zone) with their DHCP server, IPv6 and, for new networks, a VLAN on
- * the LAN bridge and a firewall zone. Edits are staged as UCI changes.
+ * WAN zone) with their DHCP server, IPv6, VLAN ID (a bridge VLAN on the LAN
+ * bridge, cortex/vlan.js) and, for new networks, an isolated firewall zone
+ * or an existing one. Edits are staged as UCI changes.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -39,6 +43,18 @@ return view.extend({
 	/* local networks: not loopback, not WAN-type, not in the wan zone */
 	nets() {
 		return uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback' && !WAN_PROTO.test(s.proto || '') && this.zoneOf(s['.name'])?.name != 'wan');
+	},
+
+	/* the network whose subnet holds this browser's address (cx-remote), else the page's host */
+	sessNet() {
+		const ip = String(vui.remote() || '').replace(/^::ffff:/i, '');
+		const find = (a) => this.nets().filter((s) => {
+			const sb = this.sub(s), x = set.ip2n(a);
+
+			return sb && x != null && ((x & ((0xffffffff << (32 - sb.bits)) >>> 0)) >>> 0) == sb.net;
+		})[0]?.['.name'];
+
+		return find(ip) || find(location.hostname) || null;
 	},
 
 	dhcpOf(n) {
@@ -73,17 +89,27 @@ return view.extend({
 	list() {
 		history.replaceState(null, '', location.pathname);
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
+		const vm = this.vm = vlan.model(vui.io);
+		const vids = vm ? vm.nets.filter((n) => !n.def).length : 0;
 
 		dom.content(this.root, [
 			set.box(null, null, set.table([
 				[ _('Name'), (s) => E('span', {}, [ set.status(this.live[s['.name']]?.up, label(s['.name'])) ]) ],
+				/* UniFi shows the VLAN ID column once a second VLAN exists */
+				vids ? [ _('VLAN ID'), (s) => { const v = vm.vidOfNet(s['.name']); return v != null ? E('span', { 'class': 'u-vid' }, [ String(v) ]) : null; } ] : null,
 				[ _('Router'), () => host ],
 				[ _('Subnet'), (s) => this.sub(s)?.cidr ],
 				[ _('IPv6 Subnet'), (s) => { const p = (this.live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : null; } ],
 				[ _('DHCP'), (s) => { const d = this.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); } ],
 				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; } ],
 				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; } ]
-			], this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ] ]),
+			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ] ]),
+			vm ? set.box(_('Port Profiles'), 'ethernet-port', set.table([
+				[ _('Port'), (p) => E('strong', {}, [ data.portLabel(p) ]) ],
+				[ _('Native VLAN'), (p) => vui.summary(vm, p)?.native ],
+				[ _('Tagged VLANs'), (p) => vui.summary(vm, p)?.tagged ]
+			], vm.bridge.ports, (p) => location.href = L.url('admin/ports') + `#port=${p}&tab=settings`), [], 'net-ports') : '',
+			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
 			set.links([
 				[ _('Interfaces (LuCI)'), L.url('admin/network/network') ],
 				[ _('DHCP and DNS (LuCI)'), L.url('admin/network/dhcp') ],
@@ -100,9 +126,25 @@ return view.extend({
 		const taken = uci.sections('network', 'interface').map((x) => x['.name']);
 		const dns = L.toArray(d?.dhcp_option).filter((o) => /^(6|option:dns-server),/.test(o)).map((o) => o.split(',').slice(1).join(' '))[0] || '';
 		const zones = uci.sections('firewall', 'zone').map((z) => [ z.name, z.name ]);
+		const vm = vlan.model(vui.io);
+		const net = vm?.nets.filter((x) => x.name == n)[0];
+		const vidNow = net && !net.def ? net.vid : null;
+		const sess = this.sessNet();
+		const used = vm ? vm.managed.concat(vm.unmanaged).filter((x) => x != vidNow) : [];
+		const allow = vm ? vm.bridge.ports.filter((p) => vm.ports[p].mode == 'all').map((p) => data.portLabel(p)) : [];
+		const vVlan = (v, all) => {
+			if (!v) return null;
+			if (!/^\d+$/.test(v) || +v < 1 || +v > 4094) return _('Enter 2-4094.');
+			if (+v == (vm?.defVid ?? 1)) return _('VLAN %d is the Default network.').format(+v);
+			if (used.indexOf(+v) >= 0) return vm.netOf(+v) ? _('VLAN %d is used by %s.').format(+v, label(vm.netOf(+v).name)) : _('VLAN %d is already set up on the LAN bridge.').format(+v);
+			if (n && n == sess && String(v) != String(vidNow ?? '') && !all.override) return _('This browser reaches the router through this network; changing its VLAN would cut this page off.');
+
+			return null;
+		};
 		const inSub = (v, all) => {
 			const c = /^([\d.]+)\/(\d+)$/.exec(all.cidr || ''), x = set.ip2n(v);
 
+			if (!v) return null;	/* empty = auto (.100, 150 addresses), as save() writes it */
 			if (!c || x == null) return _('Enter a valid IPv4 address.');
 
 			const m = (0xffffffff << (32 - +c[2])) >>> 0;
@@ -120,10 +162,23 @@ return view.extend({
 		f.input('cidr', _('Gateway IP/Subnet'), sb ? `${sb.ip}/${sb.bits}` : '', { placeholder: '192.168.10.1/24', validate: (v) => set.vCidr(v),
 			help: _('The address of this router on the network, with the subnet size.') });
 
+		const vlanHelp = !vm ? _('Device br-lan.ID. Leave empty for a WiFi-only network.') : allow.length
+			? _('Carried tagged on the ports set to Allow All (%s); change ports under Port Profiles. Leave empty for a WiFi-only network.').format(allow.join(', '))
+			: _('No port is set to Allow All; add it to ports under Port Profiles. Leave empty for a WiFi-only network.');
+
+		if (!n || vidNow != null || (vm && !s.device)) {
+			f.input('vlan', _('VLAN ID'), vidNow != null ? String(vidNow) : '', { placeholder: _('none'), validate: vVlan, help: vlanHelp });
+			f.check('override', '', false, _('I have another way in; change it anyway'), { show: (v) => n && n == sess && String(v.vlan) != String(vidNow ?? '') });
+		}
+		else if (net?.def) {
+			f.text(_('VLAN ID'), E('span', { 'class': 'u-vid' }, [ `${net.vid} (${_('Default, untagged')})` ]));
+		}
+
 		if (!n) {
-			f.input('vlan', _('VLAN ID'), '', { placeholder: _('none'), validate: (v) => !v || (/^\d+$/.test(v) && +v >= 2 && +v <= 4094) ? null : _('Enter 2-4094.'),
-				help: _('Tagged on the LAN ports (device br-lan.ID). Leave empty for a WiFi-only network.') });
-			f.select('zone', _('Firewall Zone'), 'lan', zones, { help: _('"lan" can reach the Internet and the other local networks.') });
+			f.radios('fw', _('Firewall'), 'isolate', [ [ 'isolate', _('Isolate Network') ], [ 'zone', _('Join a zone') ] ], {
+				help: _('Isolated: its own zone (net_<VLAN ID>) that reaches the Internet but not your other networks; the router answers only DHCP and DNS. Fine-tune it in the Policy Engine.') });
+			f.check('inet', _('Internet Access'), true, _('Allow Internet Access'), { show: (v) => v.fw == 'isolate' });
+			f.select('zone', _('Firewall Zone'), 'lan', zones, { show: (v) => v.fw == 'zone', help: _('"lan" can reach the Internet and the other local networks.') });
 		}
 
 		f.radios('dhcp', _('DHCP Mode'), d && d.ignore != '1' ? 'server' : (n ? 'none' : 'server'), [ [ 'server', _('DHCP Server') ], [ 'none', _('None') ] ]);
@@ -153,7 +208,8 @@ return view.extend({
 			form: f,
 			back: () => this.list(),
 			save: (v) => this.save(n, v),
-			remove: n && n != 'lan' ? () => this.remove(n) : null,
+			note: n && n == sess ? _('This browser reaches the router through this network.') : null,
+			remove: n && n != 'lan' && n != sess ? () => this.remove(n) : null,
 			removeLabel: _('Remove Network'),
 			removeText: _('Remove the network %s, its DHCP server and its firewall zone membership?').format(n)
 		}));
@@ -164,14 +220,40 @@ return view.extend({
 		const m = /^([\d.]+)\/(\d+)$/.exec(v.cidr);
 		const bits = +m[2], net = (set.ip2n(m[1]) & ((0xffffffff << (32 - bits)) >>> 0)) >>> 0;
 		const put = set.put;
+		const vm = vlan.model(vui.io);
+		const br = vm?.bridge.name || 'br-lan';
+		const oldVid = vm?.nets.filter((x) => x.name == n && !x.def)[0]?.vid ?? null;
+		const newVid = v.vlan ? +v.vlan : null;
 
 		if (!n) {
 			uci.add('network', 'interface', name);
-			put('network', name, 'device', v.vlan ? `br-lan.${v.vlan}` : null);
+			put('network', name, 'device', newVid ? `${br}.${newVid}` : null);
 
-			const z = uci.sections('firewall', 'zone').filter((x) => x.name == v.zone)[0];
+			if (v.fw == 'isolate') {
+				vlan.isolate(vui.io, name, vlan.zoneName(vui.io, name, newVid), { internet: v.inet, v6: v.v6 == 'pd' });
+			}
+			else {
+				const z = uci.sections('firewall', 'zone').filter((x) => x.name == v.zone)[0];
 
-			if (z) put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ name ]));
+				if (z) put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ name ]));
+			}
+		}
+
+		/* the bridge VLAN: a new one goes to the Allow All ports; a changed ID keeps its section */
+		if (vm && v.vlan !== undefined && newVid != oldVid) {
+			const vd = uci.sections('network', 'device').filter((d) => d.type == '8021q' && d.name == uci.get('network', name, 'device'))[0];
+
+			if (n && vd && newVid)
+				put('network', vd['.name'], 'vid', String(newVid));
+			else if (n)
+				put('network', name, 'device', newVid ? `${br}.${newVid}` : null);
+
+			if (oldVid != null && newVid != null)
+				vlan.write(vui.io, vm, { renames: { [oldVid]: newVid } });
+			else if (oldVid != null)
+				vlan.write(vui.io, vm, { vids: vm.managed.filter((x) => x != oldVid || vm.nets.some((y) => y.vid == x && y.name != name)) });
+			else
+				vlan.write(vui.io, vlan.model(vui.io), {});
 		}
 
 		put('network', name, 'proto', 'static');
@@ -212,7 +294,16 @@ return view.extend({
 	},
 
 	remove(n) {
+		const vm = vlan.model(vui.io);
+		const vid = vm?.nets.filter((x) => x.name == n && !x.def)[0]?.vid;
+
+		vlan.unisolate(vui.io, n);
 		uci.remove('network', n);
+
+		/* its bridge VLAN goes too, unless another network shares it */
+		if (vid != null && !vm.nets.some((x) => x.vid == vid && x.name != n))
+			vlan.write(vui.io, vm, { vids: vm.managed.filter((x) => x != vid) });
+
 		uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n).forEach((d) => uci.remove('dhcp', d['.name']));
 		uci.sections('firewall', 'zone').forEach((z) => {
 			const l = L.toArray(z.network);
