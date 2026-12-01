@@ -946,8 +946,8 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
   inside its budget.
 - **Verification**: the built (minified) payload was copied to the box and every menu page crawled in
   dark/1440 and light/412 (no console errors); Save & Apply was exercised on System → Hostname
-  (changed to `g2425g-su-test-tmp`, applied, confirmed with `uci get` and `/proc/sys/kernel/hostname`,
-  set back to `g2425g-su-test` and applied again); the login page was checked with a wrong user (error
+  (changed to a temporary name, applied, confirmed with `uci get` and `/proc/sys/kernel/hostname`,
+  set back to the original name and applied again); the login page was checked with a wrong user (error
   shown) and with root (lands on the dashboard).
 - No "UniFi"/"Ubiquiti" text is left in any shipped file (the two source comments that named the plan
   file were reworded).
@@ -1066,5 +1066,74 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
   radio, LAN, a traffic rule and System → 0 changes; WiFi create (2 wifi-iface, 14 changes), network
   create (VLAN 77, DHCP range, zone list), WAN create (PPPoE on lan4.7, lan4 out of br-lan), port
   forward create; password validation. The only applied change was System → Device Name via our Apply
-  Changes button (g2425g-su-test-tmp, then back to g2425g-su-test), which showed LuCI's apply
+  Changes button (a temporary name, then back to the original), which showed LuCI's apply
   countdown and confirmed. Radios were never enabled; no network/firewall/wireless change was applied.
+
+### Performance pass (round trips and server time)
+Measured with Playwright on the LAN, Chromium emulating +100 ms per request (CDP), 3 runs, median time
+until the view has rendered. *cold*: browser cache and our module cache empty; *warm*: the same page
+again; *tab*: a new tab in the same session (the usual way the UI is opened from a bookmark).
+
+| Page | cold before → after | warm before → after | new tab before → after |
+|---|---|---|---|
+| Dashboard | 1426 → 720 ms | 1362 → 395 ms | 1925 → 625 ms |
+| Clients | 1429 → 697 ms | 1347 → 378 ms | 1927 → 624 ms |
+| Settings › WiFi | 1576 → 841 ms | 1495 → 513 ms | 2060 → 791 ms |
+| System (LuCI CBI) | 1907 → 1283 ms | 1824 → 774 ms | 2170 → 902 ms |
+
+Warm transfers fell from ~270 KB to ~25 KB per page. Findings and changes:
+- **Nothing was cached.** Chromium keeps nothing in its HTTP cache for a site whose certificate it
+  does not trust (the router's self-signed one), so every page fetched every module again, one
+  dependency level at a time (luci.js → ui/rpc/form → validation/uci/fs → view → cortex modules →
+  ubus: 5–6 sequential round trips before the first data request). Over plain HTTP the same XHRs are
+  cached, so it is the certificate, not uhttpd's headers.
+- **Module cache** (header.ut, inline before luci.js): luci.js loads every module with a GET XHR of
+  `<resources>/<name>.js?v=<version>`; the script answers those from localStorage (keyed by the full
+  versioned URL, purged when the version changes) and prefetches the missing ones in parallel at
+  once, sharing the in-flight request with luci.js. The module list for the current view is computed
+  on the server by following the `'require'` lines (cached in /tmp per version and view). A
+  `<link rel=preload as=script>` starts luci.js first. Only versioned `.js` GETs under the resource
+  path are touched; without localStorage the page still prefetches and works.
+- **Session data per tab**: LuCI keeps the menu (admin/menu, ~0.5 s of server time), the feature list
+  (luci getFeatures, ~0.6 s) and the preload list in sessionStorage, so every new tab paid ~1.2 s.
+  They are now also kept in localStorage per session (hashed id) and version and seed a new tab;
+  when the menu must be fetched, the request starts in the head instead of after ui.js.
+- **Translations** are inlined in the page instead of a separate `admin/translations` CGI request
+  (~0.2 s of server time on the critical path).
+- **Data**: one batched ubus request per page. `luci-rpc getWirelessDevices` (≈130 ms, it runs iwinfo
+  for every radio even when off) is replaced by `network.wireless status` plus `iwinfo info` for
+  running interfaces only; the bridge forwarding table goes out in the first batch, and the bridge
+  port numbers are remembered per session. Views no longer load everything twice (LuCI's poller runs
+  every function once when it starts; `data.poll` skips that run).
+- **Server**: each LuCI page is a CGI process that loads the whole dispatcher (~0.2 s CPU here). With
+  uhttpd's ucode handler (package uhttpd-mod-ucode, which LuCI supports out of the box) the same pages
+  take ~0.12 s (tested with a temporary second uhttpd instance on another port, then removed). Added
+  to the image config with a uci-defaults script; takes effect with the next firmware.
+- Not changed: uhttpd cannot send Cache-Control or gzip; TLS is 1.3 with 20 s keep-alive; LuCI's own
+  CBI pages still make 4–5 sequential ubus requests (luci-base code).
+
+### Fibre (GPON) and Phone (FXS) pages
+Both pages are read-only and say plainly what does not work yet. The data comes from a small rpcd
+ucode plugin, `cortex.hw` (luci-app-cortex `root/usr/share/rpcd/ucode/cortex-hw.uc`), which only reads
+files and never touches GPIOs, I2C, registers or `/dev/mem`.
+- **Settings › Internet › Fibre (GPON)** (also linked from a "Fibre (GPON)" row on the dashboard):
+  - A warning that fibre WAN is not supported yet. It turns into a notice once a PON netdev or the
+    xPON module shows up.
+  - The ONT identity from the factory record in the `ri` flash partition (found by name in /proc/mtd;
+    first 256 bytes, layout from `gpon/tools/ri_parse.py`): vendor ID, model, part number, hardware
+    version/ICS/variant, and whether the record checksum is valid.
+  - The GPON serial is masked (vendor ID + dots). The full value is fetched only when **Show** is
+    clicked (`gpon_serial`, a separate method). The PLOAM password, SLID, MACs, Wi-Fi keys and the
+    `bosa` calibration are never read out.
+  - A progress checklist (done / next / needs the owner / needs a fibre line), linked to the sections
+    of notes/research/gpon.md on GitHub.
+- **Settings › Phone** (new rail entry):
+  - If the `g2425g-fxs` package is missing (images older than the FXS build), an empty state says the
+    phone port arrives with the next firmware update.
+  - Otherwise it shows the service (`g2425g-fxs.main.enabled`, rc.d link), the bring-up stage
+    (`mode`), the device-tree node status, whether `reset-gpios` is present, the firmware file names
+    in /lib/firmware/airoha-voice, the voice modules from /proc/modules and any /dev/en75xx-fxs*
+    device.
+  - The bring-up checklist from notes/research/fxs.md §8 ticks off what it can see.
+  - The controls (identify test, start, start at boot) are shown disabled: "needs physical access and
+    the owner's sign-off". Each step is run over SSH as described in the notes.

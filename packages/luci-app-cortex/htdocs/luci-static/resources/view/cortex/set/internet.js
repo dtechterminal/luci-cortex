@@ -4,12 +4,14 @@
 'require uci';
 'require cortex.data as data';
 'require cortex.set as set';
+'require cortex.hw as hw';
 
 /*
  * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of
- * this router, optionally VLAN-tagged, in the "wan" firewall zone. Edits
- * are staged as UCI changes. Licensed to the public under the Apache
- * License 2.0.
+ * this router, optionally VLAN-tagged, in the "wan" firewall zone, and the
+ * fibre (GPON) port: its status, the ONT identity from flash and the
+ * bring-up progress (read-only). Edits are staged as UCI changes. Licensed
+ * to the public under the Apache License 2.0.
  */
 
 const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
@@ -17,16 +19,22 @@ const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DH
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load(), hw.gpon() ]);
 	},
 
-	render([ , , ifaces, ports, snap ]) {
+	render([ , , ifaces, ports, snap, gpon ]) {
+		const fibre = location.hash == '#fibre';
+
+		this.gpon = gpon;
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.ports = ports.map((p) => p.device).filter(Boolean);
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null); else this.list();
+
+		if (fibre)
+			requestAnimationFrame(() => document.getElementById('u-fibre')?.scrollIntoView());
 
 		return this.root;
 	},
@@ -68,8 +76,71 @@ return view.extend({
 				_('No Internet connection is configured on this router.'), ' ',
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
 			])), [ [ _('Create New'), () => this.edit(null) ] ]),
+			this.fibre(),
 			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
 		]);
+	},
+
+	/* Fibre (GPON): no driver yet; identity and progress, read-only */
+	fibre() {
+		const g = this.gpon;
+		const ri = g?.ri || {};
+		const f = new set.Form();
+		const up = !!g?.pon?.supported;
+
+		f.head(_('ONT Identity'));
+
+		if (ri.readable) {
+			f.text(_('Vendor ID'), ri.vendor_id || '-');
+			f.text(_('Model'), ri.model || '-');
+			f.text(_('Part Number'), ri.part_number || '-');
+			f.text(_('Hardware Version'), [ ri.hardware || '-', ri.ics ? ` · ICS ${ri.ics}` : '', ri.variant ? ` · ${_('Variant')} ${ri.variant}` : '' ].join(''));
+			f.text(_('GPON Serial Number'), this.serial(ri.serial_masked));
+			f.text(_('Source'), [ _('Factory record in the "ri" flash partition, read-only'), ri.checksum ? '' : ` (${_('checksum mismatch')})` ].join(''),
+				{ help: _('The PLOAM password and the optics calibration stay on the router; they are never shown.') });
+		}
+		else {
+			f.text(_('ONT Identity'), g ? _('This firmware does not expose the "ri" flash partition.') : _('Not available.'));
+		}
+
+		return E('div', { 'id': 'u-fibre' }, set.box(_('Fibre (GPON)'), 'cable', [
+			E('div', { 'class': `u-sinfo${up ? '' : ' warn'}` }, [
+				data.icon(up ? 'info' : 'triangle-alert'),
+				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is still experimental.')
+					: _('Fibre WAN is not supported yet: this firmware has no driver for the fibre port. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
+			]),
+			f.node,
+			E('div', { 'class': 'u-fhead' }, [ _('Progress') ]),
+			hw.steps(hw.gponSteps())
+		], [ [ _('GPON notes on GitHub'), `${hw.NOTES}gpon.md` ] ], 'net-fibre'));
+	},
+
+	/* masked serial with a Show/Hide toggle; the full value is fetched on demand only */
+	serial(masked) {
+		if (!masked)
+			return _('Not set');
+
+		const val = E('span', { 'class': 'u-mono' }, [ masked ]);
+		const label = (shown) => [ data.icon(shown ? 'eye-off' : 'eye'), shown ? _('Hide') : _('Show') ];
+		const btn = E('button', { 'type': 'button', 'class': 'u-link u-reveal', 'aria-pressed': 'false' }, label(false));
+
+		btn.addEventListener('click', () => {
+			if (btn.getAttribute('aria-pressed') == 'true') {
+				val.textContent = masked;
+				btn.setAttribute('aria-pressed', 'false');
+				dom.content(btn, label(false));
+				return;
+			}
+
+			hw.gponSerial().then((s) => {
+				if (!s) return;
+				val.textContent = s;
+				btn.setAttribute('aria-pressed', 'true');
+				dom.content(btn, label(true));
+			});
+		});
+
+		return E('span', {}, [ val, btn ]);
 	},
 
 	edit(s) {

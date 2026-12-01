@@ -1,0 +1,187 @@
+// rpcd ucode plugin: object "cortex.hw", read-only status for the Cortex
+// settings pages (Internet › Fibre, Phone).
+//
+//   gpon        -> { ri: { partition, readable, checksum, vendor_id, model,
+//                          part_number, hardware, ics, variant, serial_masked },
+//                    pon: { supported } }
+//   gpon_serial -> { serial }      the GPON serial number, on request only
+//   fxs         -> { installed, enabled, boot, mode, dt: {...}, reset_gpios,
+//                    firmware: [names], modules: { name: loaded }, devices,
+//                    asterisk }
+//
+// Everything here only reads files: /proc/mtd, the first 256 bytes of the
+// "ri" flash partition, /proc/device-tree, /proc/modules, /lib/firmware and
+// UCI. Nothing touches GPIOs, I2C, registers or /dev/mem. The ri record also
+// holds the PLOAM password and other per-unit secrets; only the fields named
+// below leave this file, and the optics calibration ("bosa") is never read.
+// Field layout: gpon/tools/ri_parse.py and notes/research/gpon.md §4.
+'use strict';
+
+import { readfile, open, lsdir, access } from 'fs';
+import { cursor } from 'uci';
+
+const RI = {
+	vendor_id: [ 0x02, 4 ],		// MfrID: GPON vendor ID, serial bytes 0..3
+	hardware: [ 0x08, 12 ],		// HardwareVersion
+	ics: [ 0x14, 2 ],
+	model: [ 0x30, 8 ],		// Mnemonic, continued in Mnemonic2
+	part_number: [ 0x64, 12 ],
+	variant: [ 0x6e, 2 ]
+};
+const RI_MODEL2 = [ 0x4a, 4 ];		// Mnemonic2
+const RI_VSSN = [ 0x58, 4 ];		// G984Serial: serial bytes 4..7
+
+const DT = '/proc/device-tree';
+const FXS_DT = { pcm: 'pcm@1fbd0000', csi: 'spi@1fbd1000', dxs: 'dxs-fxs' };
+const FXS_MODULES = [ 'en75xx-lec', 'en75xx-pcm', 'en75xx-voice', 'en75xx-isi-spi', 'drv_tapi_dxs', 'en75xx-slic-dxs' ];
+
+function mtd_dev(name) {
+	for (let l in split(readfile('/proc/mtd') ?? '', '\n')) {
+		const m = match(l, /^(mtd[0-9]+): [0-9a-f]+ [0-9a-f]+ "([^"]*)"/);
+
+		if (m && m[2] == name)
+			return m[1];
+	}
+
+	return null;
+}
+
+/* printable ASCII up to the first NUL/0xff */
+function ascii(buf, f) {
+	let s = '';
+
+	for (let i = f[0]; i < f[0] + f[1]; i++) {
+		const c = ord(buf, i);
+
+		if (c == 0 || c == 0xff) break;
+		if (c >= 0x20 && c < 0x7f) s += chr(c);
+	}
+
+	return trim(s) || null;
+}
+
+function hex(buf, f) {
+	let s = '';
+
+	for (let i = f[0]; i < f[0] + f[1]; i++)
+		s += sprintf('%02X', ord(buf, i));
+
+	return s;
+}
+
+function blank(buf, f) {
+	for (let i = f[0]; i < f[0] + f[1]; i++)
+		if (ord(buf, i) != 0 && ord(buf, i) != 0xff)
+			return false;
+
+	return true;
+}
+
+/* Checksum@0x7c = -(sum of bytes 0x00..0x7b) & 0xffff, little endian */
+function checksum_ok(buf) {
+	let sum = 0;
+
+	for (let i = 0; i < 0x7c; i++)
+		sum += ord(buf, i);
+
+	return ((0x10000 - (sum & 0xffff)) & 0xffff) == (ord(buf, 0x7c) | (ord(buf, 0x7d) << 8));
+}
+
+function read_ri() {
+	const dev = mtd_dev('ri');
+
+	if (!dev)
+		return { dev: null };
+
+	const fh = open(`/dev/${dev}`, 'r');
+	const buf = fh ? fh.read(0x100) : null;
+
+	fh?.close();
+
+	return { dev, buf: (buf && length(buf) == 0x100) ? buf : null };
+}
+
+function dt_status(path) {
+	if (!access(`${DT}/${path}`))
+		return 'absent';
+
+	const s = readfile(`${DT}/${path}/status`);
+
+	return s == null ? 'okay' : replace(s, /\0/g, '');
+}
+
+const methods = {
+	gpon: {
+		call: function() {
+			const r = read_ri();
+			const ri = { partition: r.dev, readable: !!r.buf };
+
+			if (r.buf) {
+				ri.checksum = checksum_ok(r.buf);
+
+				for (let k, f in RI)
+					ri[k] = ascii(r.buf, f);
+
+				if (ri.model)
+					ri.model += ascii(r.buf, RI_MODEL2) ?? '';
+
+				ri.serial_masked = blank(r.buf, RI_VSSN) ? null : `${ri.vendor_id ?? '????'}••••••••`;
+			}
+
+			/* no GPON driver in this firmware: no PON netdev, no xpon module */
+			const pon = { supported: access('/sys/class/net/pon0') || access('/sys/module/airoha_xpon') ? true : false };
+
+			return { ri, pon };
+		}
+	},
+
+	gpon_serial: {
+		call: function() {
+			const r = read_ri();
+
+			if (!r.buf || blank(r.buf, RI_VSSN))
+				return { serial: null };
+
+			return { serial: `${ascii(r.buf, RI.vendor_id) ?? ''}${hex(r.buf, RI_VSSN)}` };
+		}
+	},
+
+	fxs: {
+		call: function() {
+			const installed = !!(access('/etc/init.d/g2425g-fxs') && access('/etc/config/g2425g-fxs'));
+			const out = { installed, enabled: false, boot: false, mode: null, dt: {}, reset_gpios: false, firmware: [], modules: {}, devices: [] };
+
+			if (installed) {
+				const c = cursor();
+
+				c.load('g2425g-fxs');
+				out.enabled = c.get('g2425g-fxs', 'main', 'enabled') == '1';
+				out.mode = c.get('g2425g-fxs', 'main', 'mode') ?? 'identify';
+				out.boot = length(filter(lsdir('/etc/rc.d') ?? [], (n) => match(n, /^S[0-9]+g2425g-fxs$/))) > 0;
+			}
+
+			for (let k, p in FXS_DT)
+				out.dt[k] = dt_status(p);
+
+			out.reset_gpios = access(`${DT}/${FXS_DT.csi}/slic@0/reset-gpios`) ? true : false;
+			out.firmware = sort(filter(lsdir('/lib/firmware/airoha-voice') ?? [], (n) => !match(n, /^\./)));
+
+			const loaded = {};
+
+			for (let l in split(readfile('/proc/modules') ?? '', '\n')) {
+				const m = match(l, /^([^ ]+) /);
+				if (m) loaded[m[1]] = true;
+			}
+
+			for (let n in FXS_MODULES)
+				out.modules[n] = !!loaded[replace(n, /-/g, '_')];
+
+			out.asterisk = !!access('/usr/sbin/asterisk');
+			out.devices = sort(filter(lsdir('/dev') ?? [], (n) => match(n, /^en75xx-fxs/)));
+
+			return out;
+		}
+	}
+};
+
+return { 'cortex.hw': methods };

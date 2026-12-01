@@ -48,7 +48,7 @@ const SEP_AFTER = { overview: 1, traffic: 1 };
 
 /* Native settings pages (luci-app-cortex, admin/settings/*): icons. When
    they exist, every other page moves under "Advanced (LuCI)". */
-const NATIVE_ICON = { overview: 'layout-grid', wifi: 'wifi', networks: 'network', internet: 'globe', security: 'shield', system: 'server-cog' };
+const NATIVE_ICON = { overview: 'layout-grid', wifi: 'wifi', networks: 'network', internet: 'globe', security: 'shield', phone: 'phone', system: 'server-cog' };
 
 function media() {
 	return document.body.getAttribute('data-media') || '';

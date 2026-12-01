@@ -1,0 +1,109 @@
+'use strict';
+'require baseclass';
+'require rpc';
+'require cortex.data as data';
+
+/*
+ * Fibre (GPON) and phone (FXS) status for the Cortex pages, from the
+ * read-only rpcd object cortex.hw (root/usr/share/rpcd/ucode/cortex-hw.uc),
+ * plus the bring-up checklists. Nothing here changes the router. Licensed
+ * to the public under the Apache License 2.0.
+ */
+
+const callGpon = rpc.declare({ object: 'cortex.hw', method: 'gpon', expect: { '': {} } });
+const callSerial = rpc.declare({ object: 'cortex.hw', method: 'gpon_serial', expect: { 'serial': '' } });
+const callFxs = rpc.declare({ object: 'cortex.hw', method: 'fxs', expect: { '': {} } });
+
+const NOTES = 'https://github.com/dtechterminal/g2425g-openwrt-port/blob/main/notes/research/';
+
+/* state -> [ icon, chip text ] */
+const STATE = {
+	done: [ 'circle-check', _('Done') ],
+	next: [ 'circle-dashed', _('Next') ],
+	owner: [ 'lock', _('Needs the owner') ],
+	fibre: [ 'clock', _('Needs a fibre line') ]
+};
+
+function quiet(p) {
+	return Promise.resolve(p).then((r) => r && Object.keys(r).length ? r : null).catch(() => null);
+}
+
+return baseclass.extend({
+	NOTES: NOTES,
+
+	gpon: () => quiet(callGpon()),
+	gponSerial: () => Promise.resolve(callSerial()).then((s) => s || null).catch(() => null),
+	fxs: () => quiet(callFxs()),
+
+	/* items: [{ state, title, text, href }] */
+	steps(items) {
+		return E('ol', { 'class': 'u-steps' }, items.map((s) => E('li', { 'class': s.state }, [
+			data.icon(STATE[s.state][0]),
+			E('div', {}, [
+				E('strong', {}, [
+					s.href ? E('a', { 'href': s.href, 'target': '_blank', 'rel': 'noopener' }, [ s.title ]) : s.title,
+					E('span', { 'class': `u-chip${s.state == 'done' ? '' : ' off'}` }, [ STATE[s.state][1] ])
+				]),
+				s.text ? E('span', {}, [ s.text ]) : ''
+			])
+		])));
+	},
+
+	gponSteps() {
+		const g = (a) => `${NOTES}gpon.md${a ? `#${a}` : ''}`;
+		const plan = g('93-order-of-work-maps-onto-port_plan-m9');
+
+		return [
+			{ state: 'done', title: _('Hardware surveyed'), href: g('3-register-map'),
+				text: _('The fibre MAC, PHY and optics of this board are mapped from the stock firmware.') },
+			{ state: 'done', title: _('Driver base chosen'), href: g('91-recommended-path-adopt-the-gpl-sirherobrine-stack-path-a'),
+				text: _('An open-source (GPL-2.0) xPON stack for this chip family.') },
+			{ state: 'done', title: _('Identity and calibration data understood'), href: g('41-where-they-are-stored-ri-partition'),
+				text: _('The ONT identity and the optics calibration are read from this unit\'s own flash.') },
+			{ state: 'done', title: _('Optics calibration tool'), href: g('75-offline-register-image-generator-gpontoolsux3320_emupy'),
+				text: _('Builds the laser driver settings from the calibration data, offline (prototype).') },
+			{ state: 'next', title: _('Driver package for this firmware'), href: plan,
+				text: _('Build the optics and I2C drivers for the OpenWrt kernel.') },
+			{ state: 'owner', title: _('Read-only optics check on a test firmware'), href: plan,
+				text: _('First access to the optics chip; needs the owner\'s go-ahead.') },
+			{ state: 'owner', title: _('Laser-off check with a power meter'), href: plan,
+				text: _('Proves the laser stays off before anything is connected.') },
+			{ state: 'fibre', title: _('Receive-only test on the fibre'), href: plan,
+				text: _('Downstream sync with the provider, laser still off.') },
+			{ state: 'fibre', title: _('Registration and Internet over fibre'), href: plan,
+				text: _('Laser on, registration with the provider\'s equipment (PLOAM, OMCI), then traffic.') }
+		];
+	},
+
+	/* f: the cortex.hw fxs result */
+	fxsSteps(f) {
+		const n = (a) => `${NOTES}fxs.md#${a}`;
+		const run = n('85-bring-up-stages-each-one-needs-the-owners-go-ahead-at-that-moment');
+		const dtOn = !!f && Object.values(f.dt || {}).every((s) => s == 'okay');
+		const fw = (x) => (f?.firmware || []).indexOf(x) >= 0;
+		const or = (ok, st) => ok ? 'done' : st;
+
+		return [
+			{ state: or(f?.installed, 'next'), title: _('Phone port software'), href: n('81-what-ships'),
+				text: _('Drivers, the g2425g-fxs service and a test tool, off by default. Part of the next firmware.') },
+			{ state: or(dtOn, f?.installed ? 'next' : 'owner'), title: _('Firmware with the phone port enabled'), href: n('84-build-an-fxs-capable-image-step-1-build-host-only'),
+				text: _('A private build with the PCM, CSI and SLIC device-tree nodes switched on.') },
+			{ state: or(fw('DXS_FW.bin') && fw('DXS_BBD_IBB12.bin'), 'owner'), title: _('Voice chip firmware files'), href: n('83-firmware-never-committed-never-downloaded'),
+				text: _('Copied from the owner\'s own backup; never downloaded or published.') },
+			{ state: or(f?.modules?.drv_tapi_dxs, 'owner'), title: _('Read-only pre-check'), href: run,
+				text: _('Device tree, firmware and module state; the reset line level.') },
+			{ state: or(f?.modules?.drv_tapi_dxs, 'owner'), title: _('Identify test'), href: run,
+				text: _('Talks to the SLIC over CSI only: no firmware, no line voltage.') },
+			{ state: or(f?.reset_gpios, 'owner'), title: _('Release the SLIC from reset (GPIO2)'), href: run,
+				text: _('Only if the identify test fails. GPIO2 is also the power-fail line, so this needs explicit sign-off.') },
+			{ state: or(f?.devices?.length, 'owner'), title: _('Staged start up to voice'), href: run,
+				text: _('Firmware, start, BBD, calibration (puts voltage on the line), then the voice device.') },
+			{ state: 'owner', title: _('Line checks and PCM slots'), href: run,
+				text: _('With en75xx-test, before a phone is connected.') },
+			{ state: or(f?.boot, 'owner'), title: _('Start at boot'), href: run,
+				text: _('Only once every stage above works.') },
+			{ state: or(f?.asterisk, 'owner'), title: _('Asterisk and SIP'), href: run,
+				text: _('Installed from the same build, then the line and SIP account are configured.') }
+		];
+	}
+});

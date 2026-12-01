@@ -12,7 +12,8 @@
 				"iwinfo": [ "info", "assoclist", "freqlist", "txpowerlist" ],
 				"file": [ "read", "list", "exec" ],
 				"uci": [ "get", "changes" ],
-				"cortex.clientid": [ "list" ]
+				"cortex.clientid": [ "list" ],
+				"cortex.hw": [ "gpon", "gpon_serial", "fxs" ]
 			},
 			"file": {
 				"/sys/devices/system/cpu/online": [ "read" ],

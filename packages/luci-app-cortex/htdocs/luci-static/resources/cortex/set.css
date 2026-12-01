@@ -92,3 +92,22 @@
 }
 .u-stabs { margin-bottom: 16px; }
 .u-stab > .u-sinfo, .u-stab > p { max-width: 601px; }
+
+/* hardware pages: bring-up checklist (cortex/hw.js), serial reveal */
+.u-steps { margin: 0; padding: 0; list-style: none; max-width: 601px; }
+.u-steps > li { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--u-div); font-size: 13px; line-height: 20px; }
+.u-steps > li:first-child { border-top: 0; }
+.u-steps > li > .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--u-t3); }
+.u-steps > li.done > .cx-icon { color: var(--u-green); }
+.u-steps > li.next > .cx-icon { color: var(--u-blue); }
+.u-steps > li.owner > .cx-icon { color: var(--u-orange); }
+.u-steps strong { display: block; color: var(--u-t1); font-weight: 400; }
+.u-steps strong a { color: var(--u-t1); text-decoration: none; }
+.u-steps strong a:hover { color: var(--u-blue); text-decoration: underline; }
+.u-steps strong .u-chip { margin-left: 8px; vertical-align: 1px; }
+.u-steps li > div > span { color: var(--u-t3); }
+.u-mono { font-family: var(--u-mono); }
+.u-reveal { display: inline-flex; align-items: center; gap: 4px; margin-left: 12px; color: var(--u-blue); }
+.u-reveal .cx-icon { width: 14px; height: 14px; }
+.u-sacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.u-sinfo.warn { background: rgba(var(--u-orange-rgb), .08); }
