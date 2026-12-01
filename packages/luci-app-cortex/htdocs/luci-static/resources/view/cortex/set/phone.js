@@ -76,11 +76,14 @@ return view.extend({
 		const dtOn = Object.values(f.dt).every((s) => s == 'okay');
 		const mods = Object.keys(f.modules);
 		const loaded = mods.filter((m) => f.modules[m]);
+		const fwMissing = f.firmware_missing ?? [];
 		const chips = (keys, on, name) => E('span', { 'class': 'u-chips-ro' }, keys.map((k) => set.chip(name(k), on(k) ? '' : 'off')));
 		let state;
 
 		if (!dtOn)
 			state = _('Off in this firmware: the phone port\'s device-tree nodes are disabled, so no driver can start. The first bring-up step is a firmware built with them enabled.');
+		else if (fwMissing.length && !f.devices.length)
+			state = _('Firmware missing: the voice chip needs %s, which this firmware does not ship. Extract it from the stock firmware with fxs/tools/extract-dxs-firmware.sh and copy it to /lib/firmware/airoha-voice/ (see the README, Phone port).').format(fwMissing.join(', '));
 		else if (f.devices.length)
 			state = _('The phone line device is up (%s). Calls also need Asterisk and a SIP account.').format(f.devices.map((d) => `/dev/${d}`).join(', '));
 		else if (loaded.length)
@@ -92,7 +95,7 @@ return view.extend({
 		fm.text(_('Bring-up Stage'), STAGE[f.mode] || f.mode || '-');
 		fm.text(_('Device Tree'), chips(Object.keys(DT), (k) => f.dt[k] == 'okay', (k) => `${DT[k]} ${f.dt[k] == 'okay' ? _('enabled') : f.dt[k] == 'absent' ? _('absent') : _('disabled')}`));
 		fm.text(_('SLIC Reset (GPIO2)'), f.reset_gpios ? _('Driven by the voice driver when it loads') : _('Not used by this firmware'));
-		fm.text(_('Voice Firmware'), f.firmware.length ? f.firmware.join(', ') : _('Not present'));
+		fm.text(_('Voice Firmware'), fwMissing.length ? _('Missing: %s').format(fwMissing.join(', ')) : f.firmware.join(', '));
 		fm.text(_('Drivers'), loaded.length ? chips(mods, (m) => f.modules[m], (m) => MOD[m] || m) : _('None loaded'));
 		fm.text(_('Line Device'), f.devices.length ? f.devices.map((d) => `/dev/${d}`).join(', ') : _('None'));
 

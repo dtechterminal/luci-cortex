@@ -6,7 +6,9 @@
 //                    pon: { supported } }
 //   gpon_serial -> { serial }      the GPON serial number, on request only
 //   fxs         -> { installed, enabled, boot, mode, dt: {...}, reset_gpios,
-//                    firmware: [names], modules: { name: loaded }, devices,
+//                    firmware: [names], firmware_missing: [required names
+//                    not in /lib/firmware/airoha-voice; release images ship
+//                    none], modules: { name: loaded }, devices,
 //                    bound: { csi, slic, pcm, dxs },
 //                    last: { mode, result, time, rom, fw, line } | null,
 //                    asterisk, asterisk_running }
@@ -165,7 +167,7 @@ const methods = {
 	fxs: {
 		call: function() {
 			const installed = !!(access('/etc/init.d/g2425g-fxs') && access('/etc/config/g2425g-fxs'));
-			const out = { installed, enabled: false, boot: false, mode: null, dt: {}, reset_gpios: false, firmware: [], modules: {}, devices: [], bound: {}, last: null };
+			const out = { installed, enabled: false, boot: false, mode: null, dt: {}, reset_gpios: false, firmware: [], firmware_missing: [], modules: {}, devices: [], bound: {}, last: null };
 
 			if (installed) {
 				const c = cursor();
@@ -181,6 +183,8 @@ const methods = {
 
 			out.reset_gpios = access(`${DT}/${FXS_DT.csi}/slic@0/reset-gpios`) ? true : false;
 			out.firmware = sort(filter(lsdir('/lib/firmware/airoha-voice') ?? [], (n) => !match(n, /^\./)));
+			/* the owner extracts these from the stock image (README, Phone port) */
+			out.firmware_missing = filter([ 'DXS_FW.bin', 'DXS_BBD_IBB12.bin' ], (n) => !(n in out.firmware));
 
 			const loaded = {};
 
