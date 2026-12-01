@@ -5,7 +5,7 @@
 -#}
 
 {%
-	import { getuid, getspnam } from 'luci.core';
+	import { getuid, getspnam, get_translations } from 'luci.core';
 
 	/* Cache key for every Cortex asset: changes whenever any theme or app
 	   file is replaced (package upgrade or hand copy). The browser would
@@ -26,6 +26,71 @@
 		}
 
 	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', cxsum % 0xffffffff)}`;
+
+	/* Modules this page will L.require, found by following the 'require'
+	   lines from luci.js's own (ui, rpc, form), the menu script and the
+	   view. The module cache below fetches the missing ones in parallel
+	   right away instead of one dependency level at a time. The list and
+	   the luci.js URL are kept in /tmp per asset version and view. */
+	const cachef = '/tmp/luci-cortex-mods.json';
+	const vkey = dispatched?.action?.type == 'view' && !blank_page ? dispatched.action.path : '';
+	let mc = null;
+
+	try { mc = json(fs.readfile(cachef) ?? 'null'); } catch (e) { mc = null; }
+
+	if (mc?.v != cxv) {
+		/* luci-base's header (a precompiled template) holds the luci.js URL */
+		const lb = fs.readfile('/usr/share/ucode/luci/template/header.ut') ?? '';
+		const li = index(lb, '/luci.js?v=');
+		const m = li >= 0 ? match(substr(lb, li + 11, 64), /^[^"{ \t\r\n]*-/) : null;
+
+		mc = { v: cxv, luci: m ? `${resource}/luci.js?v=${m[0]}${pkgs_update_time}` : null, mods: {} };
+	}
+
+	let preload = mc.mods[vkey];
+
+	if (!preload) {
+		const BUILTIN = { baseclass: 1, dom: 1, poll: 1, request: 1, session: 1, view: 1 };
+		const seen = {};
+		let queue = [ 'ui', 'rpc', 'form', 'menu-cortex' ];
+
+		preload = [];
+
+		if (vkey)
+			push(queue, `view.${replace(vkey, /\//g, '.')}`);
+
+		for (let depth = 0; depth < 5 && length(queue); depth++) {
+			const next = [];
+
+			for (let name in queue) {
+				if (seen[name] || BUILTIN[name]) continue;
+				seen[name] = true;
+
+				const rel = `${replace(name, /\./g, '/')}.js`;
+				const fh = fs.open(`${docroot}${resource}/${rel}`, 'r');
+				if (!fh) continue;
+
+				const head = fh.read(2048) ?? '';
+				fh.close();
+				push(preload, rel);
+
+				for (let m in match(head, /["']require ([A-Za-z0-9_.-]+)/g) ?? [])
+					push(next, m[1]);
+			}
+
+			queue = next;
+		}
+
+		mc.mods[vkey] = preload;
+
+		const tmpf = `${cachef}.${join('', clock())}`;
+		if (fs.writefile(tmpf, sprintf('%J', mc)))
+			fs.rename(tmpf, cachef);
+	}
+
+	/* the translation catalog, inline instead of a separate CGI request */
+	const tr = [];
+	get_translations((k, v) => push(tr, sprintf('"%08x":%J', k, v)));
 
 	const boardinfo = ubus.call('system', 'board') ?? {};
 	const hostname = boardinfo.hostname ?? '?';
@@ -87,6 +152,97 @@
 		    inert copy adds the Cortex stamp so views and modules are refetched
 		    after an update. The real luci.js tag follows from luci-base. -#}
 		<script type="text/plain" src="{{ resource }}/luci.js?v={{ cxv }}"></script>
+		{% if (mc.luci): %}
+		<link rel="preload" href="{{ mc.luci }}" as="script">
+		{% endif %}
+		{#- Module and menu cache. luci.js loads every module (L.require) with
+		    a GET XHR of <resources>/<name>.js?v=<version>. Browsers do not
+		    cache anything from a site whose certificate they do not trust
+		    (the router's self-signed one), so each page used to download
+		    every module again, one dependency level per round trip. This
+		    keeps the module sources of the current version in localStorage
+		    and answers those XHRs from it; modules not stored yet are
+		    fetched in parallel right here and shared with luci.js's request.
+		    The menu tree (admin/menu, ~0.5 s of server time) is kept per
+		    tab by LuCI; it is also kept here per session and version so a
+		    new tab does not fetch it again, and when it must be fetched it
+		    starts now instead of after ui.js. Only GETs of versioned .js
+		    files under the resource path and of admin/menu are touched;
+		    without localStorage it still deduplicates and prefetches. -#}
+		<script>
+		(function(V, P, M, MU, S) {
+			var ls = null, mem = {}, wait = {}, X = XMLHttpRequest.prototype, open = X.open, send = X.send;
+			var SK = 'luci-session-store', MH = V + ':' + hash(S), MK = 'cxm:/session';
+			function hash(s) { for (var h = 2166136261, i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }
+			try {
+				ls = window.localStorage;
+				if (ls.getItem('cxm.v') != V) {
+					for (var i = ls.length - 1; i >= 0; i--) { var k = ls.key(i); if (k && k.slice(0, 4) == 'cxm:') ls.removeItem(k); }
+					ls.setItem('cxm.v', V);
+				}
+			} catch (e) { ls = null; }
+			function get(u) { if (u in mem) return mem[u]; try { return ls ? ls.getItem('cxm:' + u) : null; } catch (e) { return null; } }
+			function put(u, t) { mem[u] = t; try { if (ls) ls.setItem('cxm:' + u, t); } catch (e) {} }
+			function serve(x, u, t, ct) {
+				var d = { readyState: 4, status: 200, statusText: 'OK', responseText: t, response: t, responseURL: location.origin + u };
+				for (var k in d) Object.defineProperty(x, k, { value: d[k], configurable: true });
+				x.getAllResponseHeaders = function() { return 'content-type: ' + ct + '\r\n'; };
+				x.getResponseHeader = function(h) { return /^content-type$/i.test(h) ? ct : null; };
+				Promise.resolve().then(function() { ['readystatechange', 'load', 'loadend'].forEach(function(e) { x.dispatchEvent(new Event(e)); }); });
+			}
+			/* LuCI keeps the menu tree, the system feature list (luci getFeatures,
+			   ~0.6 s), the preload class list and the rpc URL per tab; keep them per
+			   session and version too, and seed a new tab's copy from it */
+			var KEEP = [ 'menu', 'features', 'preload', 'rpcBaseURL' ], menuNeeded = false;
+			try {
+				var st = JSON.parse(sessionStorage.getItem(SK) || 'null');
+				var c = ls && JSON.parse(ls.getItem(MK) || 'null');
+				if (!st || typeof st[S] != 'object' || !st[S]) { st = {}; st[S] = {}; }
+				if (c && c.h == MH && c.d) {
+					KEEP.forEach(function(k) { if (st[S][k] == null && c.d[k] != null) st[S][k] = c.d[k]; });
+					sessionStorage.setItem(SK, JSON.stringify(st));
+				}
+				menuNeeded = !st[S].menu;
+				var keep = function() {
+					var st = JSON.parse(sessionStorage.getItem(SK) || 'null'), d = {};
+					if (!ls || !st || !st[S]) return;
+					KEEP.forEach(function(k) { if (st[S][k] != null) d[k] = st[S][k]; });
+					ls.setItem(MK, JSON.stringify({ h: MH, d: d }));
+				};
+				addEventListener('pagehide', keep);
+				document.addEventListener('visibilitychange', function() { if (document.visibilityState == 'hidden') keep(); });
+			} catch (e) {}
+			X.open = function(m, u) {
+				var a = null;
+				try { a = new URL(u, location.href); } catch (e) {}
+				this._cxm = null;
+				if (a && String(m).toUpperCase() == 'GET' && a.origin == location.origin) {
+					if (a.pathname.indexOf(P) == 0 && /\.js$/.test(a.pathname) && a.search == '?v=' + V) this._cxm = a.pathname + a.search;
+					else if (MU && a.pathname == MU) this._cxm = MU;
+				}
+				return open.apply(this, arguments);
+			};
+			X.send = function() {
+				var x = this, u = x._cxm, args = arguments, menu = (u == MU), ct = menu ? 'application/json' : 'text/javascript', t;
+				if (!u) return send.apply(x, args);
+				if (!menu && (t = get(u)) != null) return serve(x, u, t, ct);
+				if (menu && !x._cxpre && mem[u] != null) { t = mem[u]; delete mem[u]; return serve(x, u, t, ct); }
+				if (wait[u]) { wait[u].push(function(t) { if (t != null) serve(x, u, t, ct); else send.apply(x, args); }); return; }
+				if (menu && !x._cxpre && !wait[u]) return send.apply(x, args);
+				wait[u] = [];
+				x.addEventListener('loadend', function() {
+					var t = x.status == 200 ? x.responseText : null, w = wait[u] || [];
+					if (t != null) { if (!menu) put(u, t); else if (!w.length) mem[u] = t; }
+					delete wait[u];
+					w.forEach(function(f) { f(t); });
+				});
+				return send.apply(x, args);
+			};
+			function pre(u) { var x = new XMLHttpRequest(); x.open('GET', u); x._cxpre = true; x.send(); }
+			if (menuNeeded && MU) pre(MU);
+			M.forEach(function(r) { var u = P + r + '?v=' + V; if (get(u) == null && !wait[u]) pre(u); });
+		})('{{ cxv }}', '{{ resource }}/', {{ sprintf('%J', preload) }}, {{ sprintf('%J', blank_page ? null : url('admin/menu')) }}, {{ sprintf('%J', ctx.authsession ?? '') }});
+		</script>
 		<link rel="preload" href="{{ media }}/fonts/InterVariable.woff2?v=4.001" as="font" type="font/woff2" crossorigin>
 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
 		<link rel="icon" href="{{ media }}/logo.svg?v={{ cxv }}" sizes="any">
@@ -96,7 +252,7 @@
 		{% if (css): %}
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
-		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
+		<script>window.TR={{ '{' + replace(join(',', tr), '</', '<\\/') + '}' }};</script>
 		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time ?? 0 }}"></script>
 	</head>
 

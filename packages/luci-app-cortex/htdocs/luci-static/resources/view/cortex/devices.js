@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require poll';
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
@@ -86,7 +85,7 @@ return view.extend({
 		if (/device=/.test(location.hash))
 			window.setTimeout(() => this.open(), 0);
 
-		poll.add(() => data.load().then((s) => {
+		data.poll(() => data.load().then((s) => {
 			const dev = data.trafficDevice(s);
 			const st = dev ? s.devices[dev.name]?.stats : null;
 			const now = Date.now();

@@ -1,13 +1,18 @@
 'use strict';
 'require baseclass';
 'require rpc';
+'require poll';
 
 /*
  * Shared data layer for the Cortex views. Everything comes from rpc calls
  * LuCI already exposes: system, network.interface, network.device,
- * luci-rpc (devices, wireless, host hints, DHCP leases), luci (built-in
- * ports), iwinfo (association lists) and rpcd's file object (bridge
- * forwarding table, to tell which port a wired client sits behind).
+ * network.wireless, luci-rpc (devices, host hints, DHCP leases), luci
+ * (built-in ports), iwinfo (radio state and association lists of active
+ * interfaces) and rpcd's file object (bridge forwarding table, to tell
+ * which port a wired client sits behind).
+ *
+ * Everything a page needs first goes out in one batched ubus request, so
+ * a page costs one round trip for its data (two with Wi-Fi clients).
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -16,7 +21,10 @@ const callInfo = rpc.declare({ object: 'system', method: 'info' });
 const callIfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
 const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
 const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
-const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
+/* netifd's view of the radios (~10 ms); luci-rpc getWirelessDevices adds iwinfo for every radio,
+   which costs 100+ ms each even when the radio is off. iwinfo is asked only for running interfaces. */
+const callWireless = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
+const callIwinfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
 const callPorts = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
@@ -42,6 +50,20 @@ const CLASS_GLYPH = {
 /* nlbwmon samples, to turn its byte counters into rates. */
 const nlbwPrev = {};
 let nlbwCache = null;
+
+/* Per-session memory (bridge names and member port numbers), so the bridge
+   lookups need no extra round trips after the first page. */
+function memo(key, val) {
+	try {
+		if (val === undefined)
+			return JSON.parse(sessionStorage.getItem(`cortex.${key}`) || 'null');
+
+		sessionStorage.setItem(`cortex.${key}`, JSON.stringify(val));
+	}
+	catch (e) {}
+
+	return null;
+}
 
 function quiet(p, fallback) {
 	return Promise.resolve(p).catch(() => fallback);
@@ -168,6 +190,15 @@ return baseclass.extend({
 		return `${s}s`;
 	},
 
+	/* poll.add, minus the run it makes at once when it starts the poller:
+	   the view has just loaded the same data, so that run only doubled the
+	   page's first requests */
+	poll(fn, interval) {
+		const t0 = Date.now();
+
+		return poll.add(() => Date.now() - t0 < 2000 ? Promise.resolve() : fn(), interval);
+	},
+
 	board() { return quiet(callBoard(), {}); },
 	info() { return quiet(callInfo(), {}); },
 	devStatus(name) { return quiet(callDevStatus(name), null); },
@@ -188,14 +219,20 @@ return baseclass.extend({
 			return Promise.all([
 				quiet(callRead(`${base}/brforward`, true), ''),
 				quiet(callList(`${base}/brif`), [])
-			]).then(([ fdb, ports ]) => Promise.all(ports.map((p) =>
-				quiet(callRead(`${base}/brif/${p.name}/port_no`, false), '').then((no) => [ parseInt(no, 16), p.name ])
-			)).then((pairs) => {
-				const byNo = {};
-				pairs.forEach(([ no, name ]) => { if (!isNaN(no)) byNo[no] = name; });
+			]).then(([ fdb, ports ]) => {
+				const names = ports.map((p) => p.name).sort().join(' ');
+				const known = memo(`brif.${br}`);
 
-				return parseFdb(fdb).map((e) => ({ mac: e.mac, port: byNo[e.port], bridge: br, age: e.age }));
-			}));
+				return (known?.names == names ? Promise.resolve(known.byNo) : Promise.all(ports.map((p) =>
+					quiet(callRead(`${base}/brif/${p.name}/port_no`, false), '').then((no) => [ parseInt(no, 16), p.name ])
+				)).then((pairs) => {
+					const byNo = {};
+					pairs.forEach(([ no, name ]) => { if (!isNaN(no)) byNo[no] = name; });
+					memo(`brif.${br}`, { names, byNo });
+
+					return byNo;
+				})).then((byNo) => parseFdb(fdb).map((e) => ({ mac: e.mac, port: byNo[e.port], bridge: br, age: e.age })));
+			});
 		})).then((lists) => {
 			const map = {};
 
@@ -263,6 +300,10 @@ return baseclass.extend({
 	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
 	 */
 	load() {
+		/* the bridge tables go out with the first batch, for the bridges seen last time */
+		const guess = memo('bridges') || [ 'br-lan' ];
+		const fdbGuess = quiet(this.loadFdb(guess), {});
+
 		return Promise.all([
 			this.board(),
 			this.info(),
@@ -286,10 +327,10 @@ return baseclass.extend({
 					up: !!r.up,
 					disabled: !!r.disabled || !!r.config?.disabled,
 					band: bandOf(r),
-					channel: r.iwinfo?.channel ?? r.config?.channel,
+					channel: r.config?.channel,
 					htmode: r.config?.htmode,
-					txpower: r.iwinfo?.txpower,
-					hwmodes: r.iwinfo?.hwmodes_text,
+					txpower: null,
+					hwmodes: null,
 					ifaces: []
 				};
 
@@ -298,8 +339,8 @@ return baseclass.extend({
 						radio: radio,
 						section: wi.section,
 						ifname: wi.ifname,
-						ssid: wi.iwinfo?.ssid ?? wi.config?.ssid,
-						mode: wi.iwinfo?.mode ?? wi.config?.mode,
+						ssid: wi.config?.ssid,
+						mode: wi.config?.mode,
 						network: (wi.config?.network || [])[0],
 						up: !!wi.ifname && radio.up,
 						clients: []
@@ -314,11 +355,26 @@ return baseclass.extend({
 
 			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
 
+			const same = bridges.slice().sort().join() == guess.slice().sort().join();
+
+			if (!same) memo('bridges', bridges);
+
 			return Promise.all([
-				Promise.all(wifaces.map((w) => w.ifname ? quiet(callAssoc(w.ifname), []) : [])),
-				quiet(this.loadFdb(bridges), {})
-			]).then(([ assocs, fdb ]) => {
+				Promise.all(wifaces.map((w) => w.up ? quiet(callAssoc(w.ifname), []) : [])),
+				Promise.all(wifaces.map((w) => w.up ? quiet(callIwinfo(w.ifname), {}) : {})),
+				same ? fdbGuess : quiet(this.loadFdb(bridges), {})
+			]).then(([ assocs, iw, fdb ]) => {
 				assocs.forEach((list, i) => { wifaces[i].clients = list || []; });
+				iw.forEach((x, i) => {
+					const w = wifaces[i];
+
+					if (x.ssid) w.ssid = x.ssid;
+					if (x.mode) w.mode = x.mode;
+					if (x.channel) w.radio.channel = x.channel;
+					if (x.txpower != null) w.radio.txpower = x.txpower;
+					if (x.hwmodes_text) w.radio.hwmodes = x.hwmodes_text;
+					if (x.frequency > 4900 && !w.radio.band.indexOf('2.4')) w.radio.band = x.frequency > 5900 ? '6 GHz' : '5 GHz';
+				});
 
 				return this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw, ident });
 			});

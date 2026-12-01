@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require poll';
 'require dom';
 'require uci';
 'require ui';
@@ -109,7 +108,7 @@ return view.extend({
 		if (m)
 			window.setTimeout(() => this.open(m[1].toUpperCase()), 0);
 
-		poll.add(() => data.load().then((s) => {
+		data.poll(() => data.load().then((s) => {
 			this.snap = s;
 			this.draw();
 

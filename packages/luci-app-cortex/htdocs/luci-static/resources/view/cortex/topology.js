@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require poll';
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
@@ -64,7 +63,7 @@ return view.extend({
 		window.setTimeout(() => { this.size_(); this.fit(); }, 0);
 		window.addEventListener('resize', () => this.size_());
 
-		poll.add(() => data.load().then((s) => { this.snap = s; this.draw(); }), 15);
+		data.poll(() => data.load().then((s) => { this.snap = s; this.draw(); }), 15);
 
 		return root;
 	},

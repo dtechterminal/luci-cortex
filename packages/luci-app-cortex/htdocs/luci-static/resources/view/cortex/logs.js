@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require poll';
 'require dom';
 'require fs';
 'require cortex.data as data';
@@ -115,7 +114,7 @@ return view.extend({
 		]);
 
 		this.draw();
-		poll.add(() => this.refresh(), 15);
+		data.poll(() => this.refresh(), 15);
 
 		return E('div', { 'class': 'u-list u-logs' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 	},

@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require poll';
 'require dom';
 'require fs';
 'require cortex.data as data';
@@ -72,7 +71,7 @@ return view.extend({
 		this.table = new cui.Table([], { id: 'ins' });
 
 		this.fetch();
-		poll.add(() => this.period ? Promise.resolve() : this.fetch(), 30);
+		data.poll(() => this.period ? Promise.resolve() : this.fetch(), 30);
 
 		return E('div', { 'class': 'u-list' }, [ phonebar, this.body ]);
 	},
