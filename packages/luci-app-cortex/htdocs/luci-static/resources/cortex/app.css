@@ -833,3 +833,33 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-nw-glob .u-fradios { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .u-nw-sub { display: inline-block; margin-top: 4px; font-size: 12px; }
 .u-nw-none { padding: 8px 0 0; text-align: left; }
+
+/* Settings › WiFi (WF02): Channel Plan grids and the page-wide AP rows */
+.u-cp-sub { margin: -4px 0 12px; font-size: 12px; }
+.u-cp { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 5fr); gap: 16px 32px; }
+.u-cp-h { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-size: 12px; }
+.u-cp-grid { display: grid; gap: 6px 4px; align-items: center; font-size: 10px; }
+.u-cp-w { grid-column: 1; color: var(--u-t2); font-size: 11px; white-space: nowrap; }
+.u-cp-n { color: var(--u-t3); text-align: center; font-family: var(--u-mono); }
+.u-cp-c, .u-cp-legend i { height: 14px; border: 1px solid var(--u-div); border-radius: 2px; background: var(--u-tint); }
+.u-cp-c.u-cp-na, .u-cp-legend i.u-cp-na { border-color: rgba(var(--u-orange-rgb), .5); background: rgba(var(--u-orange-rgb), .35); }
+.u-cp-c.u-cp-use, .u-cp-legend i.u-cp-use { border-color: var(--u-green); background: var(--u-green); }
+.u-cp-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px; color: var(--u-t2); font-size: 11px; }
+.u-cp-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.u-cp-legend i { display: inline-block; width: 8px; height: 8px; }
+.u-wf-glob { margin-top: 24px; }
+.u-wf-glob .u-fradios { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.u-wf-sub { margin: 12px 0 8px; color: var(--u-t2); font-size: 12px; }
+.u-wf-speeds { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 12px; }
+.u-wf-band > .u-link { display: block; margin-bottom: 4px; font-size: 11px; }
+.u-wf-ws { display: flex; gap: 4px; }
+.u-wf-w { min-width: 36px; height: 32px; padding: 0 6px; border: 1px solid var(--u-div); border-radius: 4px; background: none; color: var(--u-t3); font: 12px var(--u-mono); cursor: pointer; }
+.u-wf-w.on { border-color: var(--u-blue); color: var(--u-blue); }
+@media (max-width: 1024px) { .u-cp { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 768px) { .u-cp { overflow-x: auto; } .u-cp-grid { min-width: 560px; } }
+.u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: 256px minmax(0, 640px); }
+.u-wf-glob .u-fradios, .u-nw-glob .u-fradios { flex-wrap: nowrap; }
+@media (max-width: 768px) {
+	.u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: minmax(0, 1fr); }
+	.u-wf-glob .u-fradios, .u-nw-glob .u-fradios { flex-wrap: wrap; }
+}

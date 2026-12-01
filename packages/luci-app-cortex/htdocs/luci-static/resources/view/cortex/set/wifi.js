@@ -34,11 +34,14 @@ const personal = (v) => v == 'psk2' || v == 'sae-mixed' || v == 'sae';
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall' ]), set.radios(), data.load() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall' ]), set.radios(), data.load() ]).then((r) =>
+			Promise.all(uci.sections('wireless', 'wifi-device').map((d) => set.freqs(d['.name']))).then((f) => r.concat([ f ])));
 	},
 
-	render([ , , radios, snap ]) {
+	render([ , , radios, snap, freqs ]) {
 		this.rinfo = radios || {};
+		this.freq = {};
+		uci.sections('wireless', 'wifi-device').forEach((d, i) => this.freq[d['.name']] = (freqs || [])[i] || []);
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
 
@@ -91,16 +94,129 @@ return view.extend({
 				[ _('Clients'), (g) => String(this.clients(g)) ],
 				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}` ]
 			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url('admin/network/wireless'),
-			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Add WiFi Network'), () => this.edit(null) ] ]),
-			allOff ? set.info(_('All WiFi radios are turned off, so no WiFi network is broadcast. Turn a radio on under Radios.')) : '',
-			devs.length ? set.box(_('Radios'), 'wifi', set.table([
-				[ _('Radio'), (d) => E('span', { 'class': 'u-two' }, [ E('strong', {}, [ BAND[d.band] || d.band ]), E('small', {}, [ `${d['.name']} · ${this.rinfo[d['.name']]?.iwinfo?.hardware?.name || ''}` ]) ]) ],
-				[ _('Channel'), (d) => d.channel == 'auto' || !d.channel ? _('Auto') : String(d.channel) ],
-				[ _('Channel Width'), (d) => (/(\d+)$/.exec(d.htmode || '') || [])[1] ? `${/(\d+)$/.exec(d.htmode)[1]} MHz` : '-' ],
-				[ _('Transmit Power'), (d) => d.txpower ? `${d.txpower} dBm` : _('Auto') ],
-				[ _('Status'), (d) => set.status(!on(d.disabled)) ]
-			], devs, (d) => this.editRadio(d['.name']))) : '',
+			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/wireless') ] ]),
+			allOff ? set.info(_('All WiFi radios are turned off, so no WiFi network is broadcast. Turn a radio on from its band below.')) : '',
+			devs.length ? this.plan(devs) : '',
+			devs.length ? this.globals(devs) : '',
 			set.links([ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ])
+		]);
+	},
+
+	/*
+	 * WF02: the 10.6 Channel Plan. One grid per radio from iwinfo's
+	 * frequency list: a row per channel width with the channel blocks that
+	 * width uses. A block is "Not available" when the regulatory flags rule
+	 * it out (no_ir, no_ht40±, no_80mhz, no_160mhz); "In Use" only while the
+	 * radio is on. Channel exclusion has no OpenWrt equivalent here, so the
+	 * cells are read-only; the band label opens the radio editor.
+	 */
+	plan(devs) {
+		const grids = devs.map((d) => {
+			const fl = (this.freq[d['.name']] || []).filter((c) => c.channel);
+			if (!fl.length)
+				return E('div', { 'class': 'u-cp-band' }, [ E('div', { 'class': 'u-cp-h' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.editRadio(d['.name']) }, [ BAND[d.band] || d.band ]) ]),
+					E('div', { 'class': 'u-muted' }, [ _('The driver did not report a channel list.') ]) ]);
+
+			const info = this.rinfo[d['.name']]?.iwinfo || {};
+			const fam = (info.htmodes || []).some((m) => /^VHT/.test(m)) ? 'VHT' : 'HT';
+			const max = Math.max(20, ...(info.htmodes || [ 'HT20' ]).filter((m) => m.indexOf(fam) == 0).map((m) => +m.slice(fam.length) || 20));
+			const curW = +((/(\d+)$/.exec(d.htmode || '') || [])[1] || 20);
+			/* the same widths the radio editor offers: up to 80 MHz, plus a wider configured one */
+			const widths = [ 20, 40, 80, 160 ].filter((w) => w <= max && (w <= 80 || w == curW) && (d.band != '2g' || w <= 40));
+			const curC = d.channel && d.channel != 'auto' ? +d.channel : null;
+			const live = !on(d.disabled);
+			const flag = (c, f) => (c.flags || []).indexOf(f) >= 0;
+			const ok = (c, w) => !c.restricted && !flag(c, 'no_ir') && (w < 40 || !(flag(c, 'no_ht40+') && flag(c, 'no_ht40-'))) &&
+				(w < 80 || !flag(c, 'no_80mhz')) && (w < 160 || !flag(c, 'no_160mhz'));
+			const col = (ch) => fl.findIndex((c) => c.channel == ch);
+			const cell = (cs, w) => {
+				const avail = cs.every((c) => ok(c, w));
+				const used = live && curW == w && cs.some((c) => c.channel == curC);
+				const st = used ? 'use' : avail ? 'on' : 'na';
+				const label = cs.length > 1 ? `${cs[0].channel}-${cs[cs.length - 1].channel}` : String(cs[0].channel);
+				return E('span', { 'class': `u-cp-c u-cp-${st}`, 'style': `grid-column:${col(cs[0].channel) + 2} / span ${cs.length}`,
+					'title': `${label} · ${w} MHz · ${used ? _('In Use') : avail ? _('Enabled') : _('Not available')}` });
+			};
+			const rows = widths.map((w) => {
+				let blocks;
+				if (d.band == '2g' || w == 20)
+					blocks = fl.map((c) => [ c ]);
+				else {
+					const n = w / 20, by = {};
+					fl.forEach((c) => (by[Math.floor((c.channel - 36) / (4 * n))] ??= []).push(c));
+					blocks = Object.values(by).filter((b) => b.length == n && b.every((c, i) => !i || c.channel == b[i - 1].channel + 4));
+				}
+				return [ E('span', { 'class': 'u-cp-w' }, [ `${w} MHz` ]), ...blocks.map((b) => cell(b, w)) ];
+			});
+			const lo = Math.min(...fl.map((c) => c.mhz)), hi = Math.max(...fl.map((c) => c.mhz));
+
+			return E('div', { 'class': 'u-cp-band' }, [
+				E('div', { 'class': 'u-cp-h' }, [
+					E('button', { 'type': 'button', 'class': 'u-link', 'data-tip': _('Edit this radio'), 'click': () => this.editRadio(d['.name']) }, [ BAND[d.band] || d.band ]),
+					E('span', { 'class': 'u-muted' }, [ `${lo}-${hi} MHz` ]), live ? '' : E('span', { 'class': 'u-chip off' }, [ _('Radio Off') ]) ]),
+				E('div', { 'class': 'u-cp-grid', 'style': `grid-template-columns:56px repeat(${fl.length}, minmax(14px, 1fr))` }, [
+					E('span', { 'class': 'u-cp-w' }, [ _('Channels') ]), ...fl.map((c) => E('span', { 'class': 'u-cp-n' }, [ String(c.channel) ])),
+					...[].concat(...rows)
+				])
+			]);
+		});
+
+		return set.box(_('Channel Plan'), null, [
+			E('div', { 'class': 'u-muted u-cp-sub' }, [ _('Channel exclusion is not available on this router; pick a channel in the radio editor.') ]),
+			E('div', { 'class': 'u-cp' }, grids),
+			E('div', { 'class': 'u-cp-legend' }, [ [ 'use', _('In Use') ], [ 'on', _('Enabled') ], [ 'na', _('Not available') ] ]
+				.map(([ k, t ]) => E('span', {}, [ E('i', { 'class': `u-cp-${k}` }), t ]))),
+			E('div', { 'class': 'u-slinks' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '', 'data-tip': _('Nothing is excluded.') }, [ _('Restore to Defaults') ]) ])
+		]);
+	},
+
+	/*
+	 * WF02: the page-wide AP settings under the plan. Channel widths are the
+	 * radios' real htmode; a band opens its radio editor (channel, width,
+	 * power, on/off). Meshing, speed limits and the vendor app features have
+	 * no installed equivalent and are shown unavailable.
+	 */
+	globals(devs) {
+		const na = (t) => _('%s is not available on this router.').format(t);
+		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
+			E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
+				E('input', { 'type': 'radio', 'name': name, 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ])));
+		const check = (on_, tip, text) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
+			E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on_ ? '' : null }), text ? E('span', {}, [ text ]) : '' ]);
+		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
+		const widthsOf = (d) => {
+			const info = this.rinfo[d['.name']]?.iwinfo || {};
+			const fam = (info.htmodes || []).some((m) => /^VHT/.test(m)) ? 'VHT' : 'HT';
+			const cur = (/(\d+)$/.exec(d.htmode || '') || [])[1];
+			return (info.htmodes || [ 'HT20' ]).filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))
+				.filter((w) => +w <= 80 || w == cur);
+		};
+		const speeds = E('div', { 'class': 'u-wf-speeds' }, devs.map((d) => {
+			const cur = (/(\d+)$/.exec(d.htmode || '') || [])[1];
+			return E('div', { 'class': 'u-wf-band' }, [
+				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.editRadio(d['.name']) },
+					[ `${BAND[d.band] || d.band}${on(d.disabled) ? ` · ${_('Off')}` : ''}` ]),
+				E('div', { 'class': 'u-wf-ws' }, widthsOf(d).map((w) => E('button', { 'type': 'button',
+					'class': `u-wf-w${w == cur ? ' on' : ''}`, 'data-tip': _('Change in the radio editor'), 'click': () => this.editRadio(d['.name']) }, [ w ])))
+			]);
+		}));
+		const dfs = devs.some((d) => d.band == '5g');
+
+		return E('div', { 'class': 'u-form u-wf-glob' }, [
+			row(_('Default WiFi Speeds'), E('div', {}, [
+				radio('wf-speed', [ [ 'max', _('Maximum Speed') ], [ 'cons', _('Conservative') ], [ 'custom', _('Custom') ] ], 'custom',
+					_('Each radio keeps its own width; set it per band below.')),
+				E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width (MHz)') ]), speeds,
+				dfs ? check(false, _('DFS channels follow the regulatory domain; pick one in the 5 GHz radio editor.'), _('Extended 5 GHz Spectrum (DFS)')) : ''
+			])),
+			row(_('Wireless Meshing'), check(false, na(_('Wireless meshing')))),
+			row(_('Mesh Monitor'), radio('wf-mesh', [ [ 'gw', _('Gateway') ], [ 'ip', _('Custom IP') ] ], 'gw', na(_('Wireless meshing')))),
+			row(_('Auto-Link'), check(false, na(_('Automatic AP linking')))),
+			row(_('Companion App Support'), check(false, na(_('Companion app support')))),
+			row(_('WiFi Speed Limit'), E('div', {}, [
+				set.table([ [ _('Name'), (r) => r[0] ], [ _('Download'), (r) => r[1] ], [ _('Upload'), (r) => r[2] ] ], [ [ _('Default'), _('Unlimited'), _('Unlimited') ] ]),
+				E('div', { 'class': 'u-slinks' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '', 'data-tip': na(_('Per-WiFi speed limiting')) }, [ _('Create New') ]) ])
+			]))
 		]);
 	},
 
