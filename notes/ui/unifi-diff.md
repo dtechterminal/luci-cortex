@@ -402,6 +402,16 @@ The six A milestones address 53 findings (7 P1, 41 P2, 5 P3). Before is the arch
 
 `verify.py` still reports 16 passing, 342 failing, and 146 missing variants. Remaining measured differences include Dashboard widget controls, inventory and Topology filter labels, the Insights Flows view, the Settings control inventory, and Login's missing Remember Me control. The local authentication model has no separate Remember Me capability. The other entries in the substitute table describe hardware and data limits. Remaining measurable layouts and missing captures are open acceptance work. Re-run the full comparison against the combined classic shell and page changes once they are deployed, including the editor and phone states. The live A UI passed its functional checks and was left in place with originals under `/tmp/uibackup`. Temporary sessions were destroyed and no router config changed.
 
+The A deployment touched the following 30 router assets. At handoff, 26 still matched the A commits byte for byte. The other four (`cascade.css`, `cortex/app.css`, `cortex/ui.js`, and `view/cortex/clients.js`) also carried concurrent shell or drawer work. A follow-up read-only smoke test passed on the current shell in all four variants and checked the Clients list, Logs severity token, and Insights CSV helper.
+
+| Asset directory | Files |
+|---|---|
+| `luci-static/cortex` | `cascade.css`, `login.css` |
+| `luci-static/resources/cortex` | `app.css`, `chart.js`, `fw.js`, `latency.js`, `set.css`, `set.js`, `speedtest.js`, `ui.js`, `vlanui.js`, `voice.js` |
+| `luci-static/resources/view/cortex` | `clients.js`, `dashboard.js`, `devices.js`, `insights.js`, `logs.js`, `ports.js`, `topology.js` |
+| `luci-static/resources/view/cortex/set` | `internet.js`, `networks.js`, `overview.js`, `phone.js`, `policies.js`, `security.js`, `system.js`, `wifi.js`, `zones.js` |
+| LuCI menu and theme template | `luci-app-cortex.json`, `sysauth.ut` |
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 
