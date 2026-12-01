@@ -761,3 +761,45 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-logs-search > .u-search { flex: 1; }
 .u-logs-type { display: flex; gap: 0 20px; padding: 4px 0 8px; }
 .u-sidep-in > .u-snote { margin-bottom: 8px; }
+
+/* Dashboard (D02/D03/D06): release link, Default WiFi Speeds, the widget
+   slots with their plain empty lines, and the Dashboard Widgets drawer */
+.u-console .u-rel { display: inline-block; margin-top: 2px; color: var(--u-t3); font-size: 11px; line-height: 20px; }
+.u-wspeed-h { min-height: 28px; color: var(--u-t2); text-decoration: none; }
+.u-wspeed-h > :last-child { display: inline-flex; align-items: center; gap: 2px; color: var(--u-t3); }
+.u-wspeed-h .cx-icon { width: 14px; height: 14px; }
+.u-wspeed-l { color: var(--u-t3); font-size: 11px; line-height: 20px; }
+.u-wspeed { display: flex; align-items: center; gap: 4px; height: 20px; margin-top: 4px; font-size: 11px; }
+.u-wspeed-b { flex: none; width: 52px; color: var(--u-t3); white-space: nowrap; }
+.u-wspeed-w { flex: 1; max-width: 40px; border-radius: 2px; background: var(--u-tint); color: var(--u-t3); text-align: center; }
+.u-wspeed-w.on { background: var(--u-blue-tint); color: var(--u-blue); }
+.u-wspeed-w.off { opacity: .5; }
+.u-dgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.u-dgrid .u-widget:not(.u-w-half) { grid-column: 1 / -1; }
+.u-wempty { padding: 12px 0; color: var(--u-t1); text-align: center; }
+.u-wempty.sm { padding: 8px 0 0; color: var(--u-t3); font-size: 11px; text-align: left; }
+.u-wscale { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.u-wscale > div { display: flex; flex-direction: column; gap: 6px; color: var(--u-t2); font-size: 11px; }
+.u-wscale i { height: 14px; border-radius: 2px; }
+.u-wscale .r0 { background: rgba(var(--u-red-rgb), .15); }
+.u-wscale .r1 { background: rgba(var(--u-orange-rgb), .15); }
+.u-wscale .r2, .u-wscale .r3, .u-wscale .r4, .u-wscale .r5, .u-wscale .r6 { background: rgba(var(--u-green-rgb), .12); }
+.u-wsteps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.u-wsteps > span { overflow: hidden; height: 14px; padding: 0 4px; border-radius: 2px; background: var(--u-tint); color: var(--u-t4); font-size: 9px; line-height: 14px; white-space: nowrap; }
+.u-wsignal-bar { position: relative; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgba(var(--u-red-rgb), .25), rgba(var(--u-orange-rgb), .25) 35%, rgba(var(--u-green-rgb), .3)); }
+.u-wsignal-bar > i { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--u-blue); }
+.u-wsignal-l { display: flex; justify-content: space-between; margin-top: 8px; color: var(--u-t2); font-size: 11px; }
+.u-wpick { display: flex; align-items: center; gap: 4px; }
+.u-wpick > .u-check { flex: 1; }
+.u-wpick .u-iconbtn:disabled { opacity: .3; }
+@media (max-width: 1000px) {
+	.u-dgrid { grid-template-columns: minmax(0, 1fr); }
+}
+.u-cgrid { position: relative; height: 220px; }
+.u-cgrid-g { position: absolute; inset: 8px 0 24px; display: grid; grid-template-rows: repeat(6, 1fr); border-left: 1px solid var(--u-div); }
+.u-cgrid-g > i { border-top: 1px solid var(--u-div); }
+.u-cgrid-m { position: absolute; top: 50%; left: 50%; display: flex; align-items: flex-start; gap: 12px; width: min(380px, 90%); transform: translate(-50%, -50%); color: var(--u-t2); }
+.u-cgrid-m > .cx-icon { flex: none; width: 36px; height: 36px; color: var(--u-blue); opacity: .3; }
+.u-cgrid-m > div { display: flex; flex-direction: column; gap: 4px; }
+.u-cgrid-m strong { color: var(--u-t1); font-weight: 600; }
+.u-dcol > .u-dlink { align-self: flex-start; padding: 0 12px; }
