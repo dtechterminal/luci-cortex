@@ -9,7 +9,7 @@
 				"luci-rpc": [ "getNetworkDevices", "getWirelessDevices", "getHostHints", "getDHCPLeases" ],
 				"luci": [ "getBuiltinEthernetPorts" ],
 				"iwinfo": [ "assoclist" ],
-				"file": [ "read", "list" ],
+				"file": [ "read", "list", "exec" ],
 				"uci": [ "get" ]
 			},
 			"file": {
@@ -19,7 +19,8 @@
 				"/sys/class/net/*/brif/*/port_no": [ "read" ],
 				"/sys/devices/virtual/net/*/brforward": [ "read" ],
 				"/sys/devices/virtual/net/*/brif": [ "list" ],
-				"/sys/devices/*/brport/port_no": [ "read" ]
+				"/sys/devices/*/brport/port_no": [ "read" ],
+				"/usr/sbin/nlbw -c json -g mac": [ "exec" ]
 			},
 			"uci": [ "network" ]
 		},

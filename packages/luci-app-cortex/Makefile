@@ -15,7 +15,7 @@ LUCI_TITLE:=Cortex dashboard, clients and topology
 LUCI_DESCRIPTION:=Dashboard landing page (system health, internet/LAN, \
 	ports, Wi-Fi, clients, live throughput), a client list with details \
 	and a topology map.
-LUCI_DEPENDS:=+luci-base
+LUCI_DEPENDS:=+luci-base +luci-theme-cortex
 LUCI_PKGARCH:=all
 LUCI_MINIFY_CSS:=0
 

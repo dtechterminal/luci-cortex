@@ -24,6 +24,11 @@ const callAssoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: [
 const callList = rpc.declare({ object: 'file', method: 'list', params: [ 'path' ], expect: { 'entries': [] } });
 const callUci = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], expect: { 'values': {} } });
 const callRead = rpc.declare({ object: 'file', method: 'read', params: [ 'path', 'base64' ], expect: { 'data': '' } });
+const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
+
+/* nlbwmon samples, to turn its byte counters into rates. */
+const nlbwPrev = {};
+let nlbwCache = null;
 
 function quiet(p, fallback) {
 	return Promise.resolve(p).catch(() => fallback);
@@ -87,17 +92,35 @@ function parseFdb(b64) {
 	return out;
 }
 
+/* Device glyph (d-* in the theme sprite) guessed from the host name. */
 function guessKind(name, wireless) {
 	const n = String(name || '').toLowerCase();
 
-	if (/iphone|android|pixel|galaxy|oneplus|xiaomi|redmi|phone|oppo|vivo|realme/.test(n)) return 'smartphone';
-	if (/ipad|tablet|kindle|\btab\b/.test(n)) return 'tablet-smartphone';
+	if (/iphone|android|pixel|galaxy|oneplus|xiaomi|redmi|phone|oppo|vivo|realme/.test(n)) return 'phone';
+	if (/ipad|tablet|kindle|\btab\b/.test(n)) return 'tablet';
 	if (/macbook|laptop|notebook|thinkpad|book|\bpc\b|desktop|imac|mac-?mini|workstation/.test(n)) return 'laptop';
-	if (/tv|chromecast|roku|firestick|appletv|shield|bravia/.test(n)) return 'monitor';
+	if (/tv|chromecast|roku|firestick|appletv|shield|bravia/.test(n)) return 'tv';
 	if (/nas|server|pi\b|raspberry|proxmox|synology|qnap|unraid/.test(n)) return 'server';
 	if (/router|gateway|udm|switch|\bap\b|access-?point|mesh/.test(n)) return 'router';
 
-	return wireless ? 'smartphone' : 'monitor';
+	return wireless ? 'phone' : 'generic';
+}
+
+/* "1000" -> "GbE" the way link speeds are usually abbreviated. */
+function speedName(mbps) {
+	if (!(mbps > 0)) return null;
+	if (mbps >= 10000) return `${mbps / 1000} GbE`;
+	if (mbps > 1000) return `${(mbps / 1000).toFixed(1).replace(/\.0$/, '')} GbE`;
+	if (mbps == 1000) return 'GbE';
+	if (mbps == 100) return 'FE';
+
+	return `${mbps} Mbps`;
+}
+
+function ip4num(ip) {
+	const m = String(ip || '').match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+
+	return m ? (((+m[1] << 24) >>> 0) + (+m[2] << 16) + (+m[3] << 8) + (+m[4])) : null;
 }
 
 return baseclass.extend({
@@ -173,6 +196,56 @@ return baseclass.extend({
 	},
 
 	/*
+	 * nlbwmon per-MAC counters for the current accounting period, with a
+	 * rate per MAC derived from the last two different readings (nlbwmon
+	 * refreshes every 30 s, so rates are coarse). Resolves to null when
+	 * nlbwmon is missing or the ACL does not allow it.
+	 */
+	loadNlbw() {
+		const now = Date.now();
+
+		if (nlbwCache && now - nlbwCache.t < 10000)
+			return Promise.resolve(nlbwCache.data);
+
+		return quiet(callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ]), null).then((res) => {
+			let j = null;
+
+			try { j = (res && res.code == 0) ? JSON.parse(res.stdout) : null; }
+			catch (e) { j = null; }
+
+			if (!j || !Array.isArray(j.columns))
+				return (nlbwCache = { t: now, data: null }).data;
+
+			const col = {};
+			const out = {};
+
+			j.columns.forEach((c, i) => col[c] = i);
+
+			(j.data || []).forEach((r) => {
+				const mac = upper(r[col.mac]);
+				const e = { conns: r[col.conns], rx: r[col.rx_bytes], tx: r[col.tx_bytes], down: null, up: null };
+				const p = nlbwPrev[mac];
+
+				if (!p || p.rx != e.rx || p.tx != e.tx) {
+					if (p && now > p.t)
+						p.rate = [ Math.max(0, (e.rx - p.rx) * 8000 / (now - p.t)), Math.max(0, (e.tx - p.tx) * 8000 / (now - p.t)) ];
+
+					nlbwPrev[mac] = { t: now, rx: e.rx, tx: e.tx, rate: p?.rate };
+				}
+
+				/* No change for over a minute means idle. */
+				const q = nlbwPrev[mac];
+				if (q.rate && now - q.t < 65000) { e.down = q.rate[0]; e.up = q.rate[1]; }
+				else if (p) { e.down = 0; e.up = 0; }
+
+				out[mac] = e;
+			});
+
+			return (nlbwCache = { t: now, data: out }).data;
+		});
+	},
+
+	/*
 	 * One snapshot of everything the views draw. Each call degrades to an
 	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
 	 */
@@ -186,8 +259,9 @@ return baseclass.extend({
 			quiet(callHints(), {}),
 			quiet(callLeases(), {}),
 			quiet(callPorts(), []),
-			quiet(callUci('network'), {})
-		]).then(([ board, info, ifaces, devices, wireless, hints, leases, ports, netcfg ]) => {
+			quiet(callUci('network'), {}),
+			this.loadNlbw()
+		]).then(([ board, info, ifaces, devices, wireless, hints, leases, ports, netcfg, nlbw ]) => {
 			const radios = [];
 			const wifaces = [];
 
@@ -232,7 +306,7 @@ return baseclass.extend({
 			]).then(([ assocs, fdb ]) => {
 				assocs.forEach((list, i) => { wifaces[i].clients = list || []; });
 
-				return this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg });
+				return this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw });
 			});
 		});
 	},
@@ -332,6 +406,23 @@ return baseclass.extend({
 
 		const gw = uplink?.gateway;
 		const hidden = [];
+
+		/* IPv4 subnets of the configured interfaces, to name a client's network. */
+		const subnets = [];
+
+		d.ifaces.forEach((i) => (i['ipv4-address'] || []).forEach((a) => {
+			const n = ip4num(a.address), bits = +a.mask;
+
+			if (n != null && bits > 0 && i.interface != 'loopback')
+				subnets.push({ name: i.interface, net: (n >>> (32 - bits)), bits });
+		}));
+
+		const nets = (ip) => {
+			const n = ip4num(ip);
+			const s = (n == null) ? null : subnets.filter((x) => (n >>> (32 - x.bits)) == x.net)[0];
+
+			return s ? (s.name.length <= 4 ? s.name.toUpperCase() : s.name) : null;
+		};
 		const list = Object.keys(clients).map((mac) => {
 			const c = clients[mac];
 			const port = d.fdb[mac];
@@ -365,6 +456,20 @@ return baseclass.extend({
 				c.via = c.port ? this.portLabel(c.port) : _('Wired');
 			}
 
+			const pdev = c.port ? d.devices[c.port]?.link : null;
+			const nl = d.nlbw ? d.nlbw[mac] : null;
+
+			c.vendor = this.vendorHint(mac);
+			c.network = nets(c.ip);
+			c.tech = c.wireless ? c.wireless.iface.radio.band : speedName(pdev?.speed);
+			c.experience = this.experience(c, pdev);
+			c.rx_bytes = nl ? nl.rx : null;
+			c.tx_bytes = nl ? nl.tx : null;
+			c.down = nl ? nl.down : null;
+			c.up = nl ? nl.up : null;
+			c.activity = (c.down != null) ? c.down + c.up : null;
+			c.conns = nl ? nl.conns : null;
+
 			return c;
 		}).filter((c) => {
 			if (c.llonly)
@@ -373,6 +478,34 @@ return baseclass.extend({
 			return !c.llonly;
 		}).sort((a, b) => (b.gateway - a.gateway) || (b.online - a.online) ||
 			String(a.display).localeCompare(String(b.display), undefined, { numeric: true }));
+
+		/* Devices seen earlier in this browser session stay listed as
+		   offline after they drop out of the neighbour table. */
+		let seen = {};
+
+		try { seen = JSON.parse(sessionStorage.getItem('cortex.seen')) || {}; }
+		catch (e) { seen = {}; }
+
+		list.forEach((c) => {
+			if (c.online)
+				seen[c.mac] = { name: c.name, ip: c.ip, kind: c.kind };
+		});
+
+		Object.keys(seen).forEach((mac) => {
+			if (clients[mac])
+				return;
+
+			const o = seen[mac];
+
+			list.push({
+				mac: mac, ipaddrs: o.ip && o.ip.indexOf(':') < 0 ? [ o.ip ] : [], ip6addrs: [], ip: o.ip || '',
+				name: o.name, display: o.name || o.ip || mac, kind: o.kind || 'generic',
+				online: false, stale: true, via: '', vendor: this.vendorHint(mac)
+			});
+		});
+
+		try { sessionStorage.setItem('cortex.seen', JSON.stringify(seen)); }
+		catch (e) {}
 
 		/* Physical ports (LAN/WAN), in a stable order */
 		const ports = (d.ports || []).map((p) => {
@@ -429,28 +562,62 @@ return baseclass.extend({
 		return null;
 	},
 
+	/* No OUI database on the box: only randomised (locally administered)
+	   MACs can be named. */
+	vendorHint(mac) {
+		return (parseInt(String(mac).slice(1, 2), 16) & 2) ? _('Private') : null;
+	},
+
+	/*
+	 * A heuristic, not a measurement: wired clients on a full-duplex port
+	 * are Excellent; Wi-Fi clients are graded by signal.
+	 */
+	experience(c, link) {
+		if (c.wireless) {
+			const s = c.signal;
+
+			if (s == null) return null;
+
+			return s >= -60 ? _('Excellent') : s >= -70 ? _('Good') : s >= -80 ? _('Fair') : _('Poor');
+		}
+
+		if (link && link.carrier !== false && link.speed > 0)
+			return link.duplex == 'half' ? _('Fair') : _('Excellent');
+
+		return null;
+	},
+
+	/* Icons come from the theme sprite (luci-theme-cortex is a dependency). */
 	icon(name, cls) {
 		const ns = 'http://www.w3.org/2000/svg';
 		const svg = document.createElementNS(ns, 'svg');
 		const use = document.createElementNS(ns, 'use');
+		const base = L.env.resource.replace(/\/resources\/?$/, '/cortex');
 
 		svg.setAttribute('class', cls || 'cx-icon');
 		svg.setAttribute('aria-hidden', 'true');
-		use.setAttribute('href', `${L.resource('cortex/icons.svg')}#i-${name}`);
+		use.setAttribute('href', `${base}/icons.svg#${/^[id]-/.test(name) ? name : `i-${name}`}`);
 		svg.appendChild(use);
 
 		return svg;
 	},
 
+	/* The views' stylesheet; resolves once it has loaded, so views do not
+	   flash unstyled. */
 	useStyles() {
-		if (document.querySelector('link[data-cortex-app]'))
-			return;
+		const have = document.querySelector('link[data-cortex-app]');
 
-		document.head.appendChild(E('link', {
-			'rel': 'stylesheet',
-			'href': L.resource('cortex/app.css'),
-			'data-cortex-app': ''
-		}));
+		if (have)
+			return have.cxReady || Promise.resolve();
+
+		const link = E('link', { 'rel': 'stylesheet', 'href': L.resource('cortex/app.css'), 'data-cortex-app': '' });
+
+		link.cxReady = new Promise((resolve) => {
+			link.onload = link.onerror = () => resolve();
+		});
+		document.head.appendChild(link);
+
+		return link.cxReady;
 	},
 
 	signalBars(dbm) {

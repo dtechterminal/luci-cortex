@@ -821,3 +821,28 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
   "System Log | Kernel Log". The capsule tabs are built from the raw menu tree instead.
 - Crawl (49 menu pages, desktop dark and 412 px light): no console errors, no horizontal scroll. The
   only hit was `admin/system/leds` during an rpcd reload caused by the deploy itself (transient).
+
+### M3 – shared components and Client Devices
+- `cortex/ui.js` (Table, Panel, side panel, capsule, search, filter groups, checks, toggles, links,
+  empty state, cards, key/value rows, area chart) is shared by all views. `data.useStyles()` now
+  returns a promise and views wait for `app.css`, so nothing flashes unstyled.
+- The app's duplicate `icons.svg` is deleted; `data.icon()` uses the theme sprite at
+  `/luci-static/cortex/icons.svg` (derived from `L.env.resource`), so icons also work when another
+  theme is selected, as long as luci-theme-cortex is installed. The app now depends on it.
+- **Client table** (UniFi order): dot · Name · Vendor · Connection · Network · WiFi · Experience ·
+  Technology · IP Address · Activity · Download · Upload; Channel, MAC Address, Data Usage and Uptime
+  are available under Customize Columns (stored in localStorage, as are sort and folded groups).
+  Phone shows dot · Name (with a "Port 1 · 192.168.1.229" sub-line) · Activity.
+- **Filters** are generated from the data (Status, Connection, Networks, Ports, Vendors, Link Speeds);
+  a group only appears when it has values. Signal/usage range sliders, Groups and VLANs are omitted (no
+  data behind them on this box).
+- **Vendor**: "Private" for locally administered MACs, otherwise "-" (no OUI database, plan §6.9 (a)).
+- **Experience** is a heuristic and says so in the column's tooltip and in the panel.
+- **Activity / Download / Upload** come from nlbwmon (`nlbw -c json -g mac`, exec ACL with the fixed
+  argument list). Rates are computed from the last two *different* readings, so they step every 30 s;
+  the first load shows "-" until a second reading exists. nlbwmon only counts traffic that leaves
+  the local networks.
+- Offline devices: a MAC seen earlier in the same browser session stays listed, greyed, as offline
+  (sessionStorage), instead of silently disappearing.
+- One row per MAC, the link-local-only "Show" note and IPv4-first addressing are unchanged from
+  data.js. The panel is addressable as `#client=<MAC>` and closes with Esc.
