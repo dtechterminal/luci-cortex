@@ -157,7 +157,7 @@ return view.extend({
 	nameCell(c) {
 		const detail = [ c.gateway ? _('Gateway') : '', c.llonly ? _('IPv6 link-local only') : '' ].filter(Boolean).join(' · ');
 		return E('span', { 'class': 'u-name', 'title': detail || null }, [
-			cui.glyph(c.kind),
+			cui.client(c, 20),
 			E('span', { 'class': 'u-name-t' }, [
 				E('span', {}, [ c.display ]),
 				E('span', { 'class': 'u-sub' }, [ [ c.via, c.ip ].filter(Boolean).join(' · ') ])
@@ -292,7 +292,7 @@ return view.extend({
 		return [
 			cui.section(null, [
 				cui.ident({
-					glyph: cui.glyph(c.kind), off: !c.online,
+					glyph: cui.client(c, 64, 'cx-icon u-glyph u-dimg-l'), off: !c.online,
 					sub: c.mac, title: c.display,
 					link: via ? [ c.online ? _('Connected to') : _('Last Connected to'), ' ', via, c.tech ? E('span', { 'class': 'u-ok' }, [ ' ', c.tech ]) : '' ] : null,
 					when: c.uptime ? _('Connected for %s').format(data.fmtDuration(c.uptime)) : (c.online ? null : _('Offline')),
@@ -302,6 +302,7 @@ return view.extend({
 					[ _('IP Address'), addrs(c.ipaddrs) || _('Unknown') ],
 					[ _('Network'), c.network ],
 					[ _('Period Activity'), usage ],
+					[ _('Device'), c.dev?.name ],
 					[ _('Manufacturer'), c.vendor ]
 				])
 			]),
@@ -309,7 +310,7 @@ return view.extend({
 				[ _('Status'), E('span', {}, [ cui.dot(c.online ? 'ok' : ''), ' ', c.online ? _('Online') : _('Offline') ]) ],
 				[ _('IPv6 Address'), addrs(c.ip6addrs) ],
 				[ _('Hostname'), c.hostname || c.ident?.fqdn ],
-				[ _('Model'), c.model ],
+				[ _('Model'), c.model || c.dev?.name ],
 				[ _('Operating System'), c.os ],
 				[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : null ],
 				[ _('Signal'), w ? `${w.sta.signal} dBm${w.sta.noise ? ` (${_('noise')} ${w.sta.noise} dBm)` : ''}` : null ],

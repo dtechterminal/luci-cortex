@@ -189,7 +189,7 @@ return view.extend({
 			return parts.filter(Boolean).join(' · ');
 		};
 		const client = (c) => ({
-			id: c.mac, glyph: `d-${c.kind}`, label: c.display, sub: csub(c),
+			id: c.mac, glyph: `d-${c.kind}`, img: data.devImage(c.dev, G * 2)?.src, label: c.display, sub: csub(c),
 			href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online
 		});
 		/* Device Status › Offline keeps only what is offline */
@@ -289,6 +289,17 @@ return view.extend({
 			icon.appendChild(el('use', { 'href': sprite(n.glyph) }));
 			a.appendChild(el('rect', { 'class': 'u-tnode-hit', 'x': n.x - LEAF_W / 2 + 8, 'y': y - 4, 'width': LEAF_W - 16, 'height': G + 40, 'rx': 6 }));
 			a.appendChild(icon);
+
+			/* the device image from ui.com (for 2x) in the glyph's box; the
+			   glyph stays hidden behind it until the image fails */
+			if (n.img) {
+				const im = el('image', { 'class': 'u-tnode-img', 'x': n.x - gs / 2, 'y': y + (G - gs) / 2, 'width': gs, 'height': gs,
+					'href': n.img, 'preserveAspectRatio': 'xMidYMid meet' });
+
+				icon.style.visibility = 'hidden';
+				im.addEventListener('error', () => { im.remove(); icon.style.visibility = ''; });
+				a.appendChild(im);
+			}
 			if (n.off)
 				a.appendChild(el('circle', { 'class': 'u-tnode-unavailable', 'cx': n.x + gs / 2, 'cy': y + (G - gs) / 2 + 3, 'r': 4 }));
 

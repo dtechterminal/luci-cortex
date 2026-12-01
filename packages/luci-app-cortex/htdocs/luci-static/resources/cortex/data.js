@@ -46,6 +46,20 @@ const callIdent = rpc.declare({ object: 'cortex.clientid', method: 'list', expec
 const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note' ] });
 const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
 const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
+const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_settings', expect: { '': {} } });
+const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} } });
+
+/*
+ * Device images, as the UniFi Network app shows them: cortex-clientid
+ * matches each client to a device of Ubiquiti's public device list
+ * (dev_id) or at least to a vendor (dev_vendor_id), and the browser loads
+ * the PNG straight from Ubiquiti's server. Sizes the server has: 25, 51,
+ * 101, 129 and 257 px square. Settings > System > Appearance turns this
+ * off ("Device icons from ui.com"); the theme's glyphs are the fallback.
+ */
+const FP_BASE = 'https://static.ui.com/fingerprint/0/';
+const FP_SIZES = [ 25, 51, 101, 129, 257 ];
+let devIcons = null;
 
 /* Device class (or icon key) -> device glyph in the theme sprite. */
 const CLASS_GLYPH = {
@@ -322,7 +336,8 @@ return baseclass.extend({
 			quiet(callPorts(), []),
 			quiet(callUci('network'), {}),
 			this.loadNlbw(),
-			quiet(callIdent(), null)
+			quiet(callIdent(), null),
+			this.deviceIcons()
 		]).then(([ board, info, ifaces, devices, wireless, hints, leases, ports, netcfg, nlbw, ident ]) => {
 			const radios = [];
 			const wifaces = [];
@@ -531,6 +546,9 @@ return baseclass.extend({
 			c.kind = c.gateway ? 'router' : CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || guessKind(c.name, !!c.wireless);
 			c.os = id?.os || null;
 			c.model = id?.model || null;
+			c.dev = c.gateway ? null : this.devOf(id);
+			/* unnamed: the matched device's name, as UniFi shows it */
+			c.display = c.name || (devIcons && c.dev?.id ? c.dev.name : null) || c.ipaddrs[0] || mac;
 			c.online = !!(c.wireless || c.seen || (c.lease && (c.lease.expires == null || c.lease.expires > 0)));
 
 			if (c.wireless) {
@@ -593,7 +611,7 @@ return baseclass.extend({
 			list.push({
 				mac: mac, ipaddrs: o.ip && o.ip.indexOf(':') < 0 ? [ o.ip ] : [], ip6addrs: [], ip: o.ip || '',
 				name: name, display: name || o.ip || mac, kind: CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || o.kind || 'generic',
-				ident: id || null, os: id?.os || null, model: id?.model || null,
+				ident: id || null, os: id?.os || null, model: id?.model || null, dev: this.devOf(id),
 				online: false, stale: true, via: '', vendor: (id?.vendor_source == 'private' ? _('Private') : id?.vendor) || this.vendorHint(mac)
 			});
 		});
@@ -655,6 +673,54 @@ return baseclass.extend({
 	},
 
 	refreshIdent: (mac) => quiet(callIdentRefresh(mac), null),
+
+	/* "Device icons from ui.com": on unless turned off; asked once per
+	   session (cortex-clientid missing: off) */
+	deviceIcons() {
+		if (devIcons == null)
+			devIcons = memo('devIcons');
+
+		if (devIcons != null)
+			return Promise.resolve(devIcons);
+
+		return quiet(callIdentGetSet(), {}).then((r) => {
+			devIcons = r?.device_icons ?? false;
+			memo('devIcons', devIcons);
+
+			return devIcons;
+		});
+	},
+
+	setDeviceIcons(on) {
+		return callIdentSetSet(!!on).then((r) => {
+			devIcons = !!r?.device_icons;
+			memo('devIcons', devIcons);
+
+			return devIcons;
+		});
+	},
+
+	/* The matched device of a cortex-clientid entry: { id, vid, name, vendor } */
+	devOf(id) {
+		const ok = (n) => Number.isInteger(n) && n > 0;
+
+		return id && (ok(id.dev_id) || ok(id.dev_vendor_id))
+			? { id: ok(id.dev_id) ? id.dev_id : null, vid: ok(id.dev_vendor_id) ? id.dev_vendor_id : null, name: id.dev_name || null, vendor: id.dev_vendor || null }
+			: null;
+	},
+
+	/* Image URLs of a client's device for a box of px CSS pixels:
+	   { src, srcset } or null (no match, or device icons turned off). */
+	devImage(dev, px) {
+		if (!devIcons || !dev || !(dev.id || dev.vid))
+			return null;
+
+		const pick = (n) => FP_SIZES.filter((s) => s >= n)[0] || FP_SIZES[FP_SIZES.length - 1];
+		const url = (n) => dev.id ? `${FP_BASE}${dev.id}_${n}x${n}.png` : `${FP_BASE}vendors/${dev.vid}_${n}x${n}.png`;
+		const a = pick(px), b = pick(px * 2);
+
+		return { src: url(a), srcset: b != a ? `${url(a)} 1x, ${url(b)} 2x` : null };
+	},
 
 	portLabel(dev, role) {
 		const m = String(dev || '').match(/^(lan|wan|eth|port)(\d+)$/i);

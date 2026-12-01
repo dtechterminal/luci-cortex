@@ -430,6 +430,21 @@ return baseclass.extend({
 	Timeline: Timeline,
 	icon: (n, c) => data.icon(n, c),
 	glyph: (kind, cls) => data.icon(`d-${kind || 'generic'}`, cls || 'cx-icon u-glyph'),
+
+	/* A client's picture: the device image from ui.com for a box of px
+	   pixels (the same box as the glyph, so nothing moves when it loads),
+	   or the glyph when there is none, it is turned off or fails to load. */
+	client(c, px, cls) {
+		const glyph = () => data.icon(`d-${c?.kind || 'generic'}`, cls || 'cx-icon u-glyph');
+		const im = c?.kind != 'gateway' ? data.devImage(c?.dev, px || 20) : null;
+
+		if (!im)
+			return glyph();
+
+		return E('img', { 'class': `${cls || 'cx-icon u-glyph'} u-dimg`, 'src': im.src, 'srcset': im.srcset, 'alt': '',
+			'width': px || 20, 'height': px || 20, 'loading': 'lazy', 'decoding': 'async', 'referrerpolicy': 'no-referrer',
+			'error': (ev) => ev.currentTarget.replaceWith(glyph()) });
+	},
 	store: store,
 	svgEl: svgEl,
 

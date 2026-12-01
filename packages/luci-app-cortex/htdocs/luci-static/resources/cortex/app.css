@@ -20,6 +20,10 @@ body.u-fallback {
  * ================================================================== */
 
 .u-glyph { width: 20px; height: 20px; stroke-width: 1.25; color: var(--u-t3); }
+/* device images from ui.com take the glyph's box (cui.client) */
+img.u-dimg { flex: none; object-fit: contain; }
+.u-tile img.u-dimg-l { width: 64px; height: 64px; }
+.u-tile.off img.u-dimg { opacity: .5; }
 
 /* side filter panel */
 .u-sidep-in { display: flex; flex-direction: column; min-height: 100%; padding: 12px 18px 16px 12px; }
@@ -411,7 +415,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-tnode-l, .u-tnode-s { text-anchor: middle; fill: var(--u-t1); font-size: 11px; }
 .u-tnode-s { fill: var(--u-t3); }
 .u-tlink-l { text-anchor: start; }
-.u-tnode.off .u-tnode-g, .u-tnode.off .u-tnode-l { opacity: .45; }
+.u-tnode.off .u-tnode-g, .u-tnode.off .u-tnode-l, .u-tnode.off .u-tnode-img { opacity: .45; }
 .u-junc { cursor: pointer; }
 .u-junc circle { fill: var(--u-blue); }
 .u-junc text { fill: #fff; font-size: 11px; font-weight: 600; text-anchor: middle; pointer-events: none; }

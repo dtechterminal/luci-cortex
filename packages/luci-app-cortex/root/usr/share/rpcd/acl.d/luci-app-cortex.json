@@ -12,7 +12,7 @@
 				"iwinfo": [ "info", "assoclist", "freqlist", "txpowerlist" ],
 				"file": [ "read", "list", "exec" ],
 				"uci": [ "get", "changes" ],
-				"cortex.clientid": [ "list", "history" ],
+				"cortex.clientid": [ "list", "history", "get_settings" ],
 				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
 				"cortex.brand": [ "logo" ]
 			},
@@ -38,7 +38,7 @@
 			"ubus": {
 				"hostapd.*": [ "del_client" ],
 				"uci": [ "add", "set", "delete", "order", "rename", "revert" ],
-				"cortex.clientid": [ "refresh", "set_alias", "del_alias" ],
+				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings" ],
 				"cortex.brand": [ "logo_set", "logo_remove" ],
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ]

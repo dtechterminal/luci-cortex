@@ -460,7 +460,7 @@ return view.extend({
 			'class': 'u-tile-i',
 			'href': L.url('admin/clients') + `#client=${c.mac}`,
 			'data-tip': `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`
-		}, [ E('span', { 'class': 'u-tile-g' }, [ cui.glyph(c.kind) ]), E('span', { 'class': 'u-tile-l' }, [ c.display ]) ])));
+		}, [ E('span', { 'class': 'u-tile-g' }, [ cui.client(c, 24) ]), E('span', { 'class': 'u-tile-l' }, [ c.display ]) ])));
 	},
 
 	handleSave: null,

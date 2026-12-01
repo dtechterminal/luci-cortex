@@ -23,14 +23,15 @@ const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { r
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status() ]);
+		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons() ]);
 	},
 
-	render([ , , zones, st ]) {
+	render([ , , zones, st, devIcons ]) {
 		const fromHash = () => ({ '#password': 'password', '#firmware': this.slot ? 'firmware' : null,
 			'#maintenance': 'maintenance', '#backups': 'backups', '#branding': 'branding' })[location.hash];
 
 		this.zones = zones || {};
+		this.devIcons = devIcons;
 		this.slot = st;
 		this.root = E('div', { 'class': 'u-set' });
 		this.tab = fromHash() || (slot.isTrial(st) ? 'firmware' : 'general');
@@ -99,11 +100,22 @@ return view.extend({
 		pf.refresh();
 
 		const mode = document.documentElement.getAttribute('data-cx-mode') || 'auto';
-		const af = new set.Form(() => window.cortexSetMode?.(af.values().mode));
+		const af = new set.Form(() => {
+			const v = af.values();
+
+			window.cortexSetMode?.(v.mode);
+
+			/* applied at once, for every browser (cortex-clientid) */
+			if (v.devIcons != this.devIcons)
+				data.setDeviceIcons(v.devIcons).then((on) => { this.devIcons = on; }).catch(() => {});
+		});
 		const bf = new set.Form();
 
 		af.radios('mode', _('Theme'), mode, [ [ 'light', _('Light') ], [ 'dark', _('Dark') ], [ 'auto', _('System') ] ],
 			{ helpPopover: true, help: _('Saved in this browser.') });
+		af.check('devIcons', _('Device icons from ui.com'), this.devIcons, _('Show product pictures of clients'), {
+			help: _('Client pictures are loaded by the browser from Ubiquiti\'s server (static.ui.com); the router downloads Ubiquiti\'s device list once a day to match clients. Off: the built-in icons only, nothing is fetched.')
+		});
 		bf.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. SVG or PNG, up to 64 KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.') });
 
 		const reboot = (ev) => {

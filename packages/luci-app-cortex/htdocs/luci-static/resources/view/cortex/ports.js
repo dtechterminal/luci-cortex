@@ -391,7 +391,7 @@ return view.extend({
 			hist ? cui.section(null, [ hist ], { cls: 'u-psec-chart' }) : '',
 			cui.section(_('Connection'), p.clients.length ? p.clients.map((c) =>
 				E('a', { 'class': 'u-kv u-row-link', 'href': L.url('admin/clients') + `#client=${c.mac}` }, [
-					E('span', { 'class': 'u-name' }, [ cui.glyph(c.kind), c.display ]), E('span', {}, [ c.ip || c.mac ])
+					E('span', { 'class': 'u-name' }, [ cui.client(c, 16), c.display ]), E('span', {}, [ c.ip || c.mac ])
 				])) : [ cui.note(p.up ? _('No clients seen behind this port.') : _('Nothing is connected to this port.')) ]),
 			cui.section(_('Port Profile'), cui.kv([
 				[ _('Native VLAN'), p.vlan?.native || '-' ],
