@@ -768,3 +768,44 @@ script (tolerance ±1 px, exact colours).
 12. **Reference refresh.** The scratchpad is tmpfs. To recapture after a reboot, run
     `uiscripts/unifi-run.sh` (needs the downloaded `unifi-dl/`, `jre-dl/`, `mongo-dl/` again: ~450 MB),
     then `u.py full.py` / `inter.py`. Keep `unifi-ref/` out of git (Ubiquiti's copyrighted UI).
+
+---
+
+## 7. Build log and decisions (Phase 2, 2026-12-01)
+
+Decisions taken while building, with the owner unavailable. Each is easy to reverse.
+
+### M1 – tokens and frame
+- **CSS is now the source of truth in-tree** (`cascade.css`), hand-written. The old `--cx-*` names are kept
+  only as aliases of the new `--u-*` tokens, so the kept widget rules (dropdown, dynlist, ifacebox,
+  file browser) and third-party pages keep working. Bootstrap's variable names are still exported.
+- **Page kind is decided on the server** in `header.ut` (`u-k-app` dashboard/logs, `u-k-side` Cortex
+  views with a 277 px filter panel, `u-k-set` everything else with the 220 px settings navigation), so
+  the frame does not jump when `menu-cortex.js` runs.
+- **Sprite symbols carry no stroke attributes**; `.cx-icon` sets stroke in CSS, so the rail draws the
+  same Lucide icons at 1.25 px (UniFi's thin look) and buttons at 1.5 px. Lucide 1.84.0 subset plus our
+  own `d-*` device glyphs (gateway, router, switch, ap, laptop, phone, tablet, tv, server, generic,
+  cloud), 14.1 KB.
+- **Brand tile** is a generic blue gradient with our own white Cortex glyph (`logo.svg#glyph`). App
+  label = hostname, model in its tooltip.
+- **Rail icons**: Dashboard `gauge`, Topology `waypoints`, Devices `router`, Client Devices
+  `monitor-smartphone`, Ports `ethernet-port`, Insights `chart-column`, Settings `settings`, Logs
+  `scroll-text`. A rail item is only drawn when its menu node exists, so the rail grows as milestones
+  add views.
+- **Settings groups** (menu-cortex.js `GROUPS`): Overview, WiFi, Networks, Internet, VPN, Security,
+  Traffic, Services, System, Status, Other. "Internet" holds Diagnostics and Dynamic DNS until a
+  WAN/GPON page exists (the plan's "interfaces filtered to WAN" cannot be done without patching LuCI).
+  The active group expands to list its pages (a hybrid of UniFi's flat list and LuCI's two levels).
+  A search box filters groups and pages. LuCI and OpenWrt versions moved to the nav footer and the
+  user menu; the page footer is gone.
+- **Phone**: the settings nav is a left sheet opened from a 40 px "☰ Settings › Group › Page" bar,
+  instead of a separate list screen (no extra view needed).
+- **Forms use UniFi-style square checkboxes**, not the old toggles; toggles (`.u-toggle`) are for
+  the views' side panels.
+- **Buttons**: secondary (bordered) by default. Filled blue only for `important`, `positive`,
+  `.btn.primary` and the page-action Save & Apply; "Add"/create buttons are blue text links like
+  "Create New"; destructive buttons are red text.
+- **Table and grid sections** (`.cbi-tblsection`) sit in a bordered 8 px box; typed sections are flat
+  with a 13 px title, as in UniFi's settings.
+- The page-actions bar is pinned to the bottom of the content and gets a blue top rule while LuCI
+  reports unsaved changes (`:has()` on the uci-changes indicator, no JS).

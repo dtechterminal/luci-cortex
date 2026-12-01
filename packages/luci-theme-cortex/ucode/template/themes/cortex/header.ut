@@ -11,14 +11,21 @@
 	const hostname = boardinfo.hostname ?? '?';
 	const darkpref = (theme == 'cortex-dark' ? 'true' : (theme == 'cortex-light' ? 'false' : ''));
 
-	/* Reserve room for the section sub-navigation on the server, so the
-	   layout does not jump once the menu script has loaded. */
-	let has_sub = false;
-	if (!blank_page && length(ctx.path) >= 2) {
-		const cat = dispatcher.lookup(ctx.path[0], ctx.path[1])?.node;
-		for (let name, child in cat?.children)
-			if (child.title && !child.hidden && !cat.leaf) { has_sub = true; break; }
-	}
+	/* Page kind, decided on the server so the frame does not jump once the
+	   menu script runs:
+	   app  - a Cortex view without a side column (dashboard) or the logs
+	   side - a Cortex view with a 277 px filter panel
+	   set  - every other LuCI page: the 220 px settings navigation */
+	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, insights: true };
+	const p1 = ctx.path[1], p2 = ctx.path[2];
+	let kind = 'set';
+
+	if (blank_page || length(ctx.path) < 2 || p1 == 'dashboard' || (p1 == 'status' && p2 == 'logs'))
+		kind = 'app';
+	else if (SIDE_VIEWS[p1])
+		kind = 'side';
+
+	const url = (p) => dispatcher.build_url(p);
 
 	http.prepare_content('text/html; charset=UTF-8');
 -%}
@@ -28,6 +35,9 @@
 	<head>
 		<meta charset="utf-8">
 		<title>{{ striptags(`${hostname}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="darkreader-lock">
+		<meta name="theme-color" content="#f4f5f6">
 		<script>
 			(function() {
 				var root = document.documentElement, pref = null;
@@ -36,8 +46,11 @@
 				var mq = window.matchMedia('(prefers-color-scheme: dark)');
 				function apply() {
 					var m = pref || (forced === 'true' ? 'dark' : forced === 'false' ? 'light' : 'auto');
+					var dark = (m === 'dark' || (m === 'auto' && mq.matches));
+					var tc = document.querySelector('meta[name="theme-color"]');
 					root.setAttribute('data-cx-mode', m);
-					root.setAttribute('data-darkmode', m === 'dark' || (m === 'auto' && mq.matches) ? 'true' : 'false');
+					root.setAttribute('data-darkmode', dark ? 'true' : 'false');
+					if (tc) tc.setAttribute('content', dark ? '#282b2f' : '#f4f5f6');
 				}
 				window.cortexSetMode = function(m) {
 					pref = (m === 'auto') ? null : m;
@@ -48,9 +61,6 @@
 				apply();
 			})();
 		</script>
-		<meta name="viewport" content="width=device-width, initial-scale=1">
-		<meta name="darkreader-lock">
-		<meta name="theme-color" content="#15171b">
 		<link rel="preload" href="{{ media }}/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
 		<link rel="stylesheet" href="{{ media }}/cascade.css">
 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
@@ -64,58 +74,83 @@
 		<script src="{{ resource }}/cbi.js"></script>
 	</head>
 
-	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : '' }}{{ has_sub ? ' cx-sub' : '' }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
+	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
 		{% if (!blank_page): %}
-		<nav id="cx-rail" aria-label="{{ _('Main menu') }}">
-			<a class="cx-brand" href="{{ dispatcher.build_url() }}" title="{{ striptags(hostname) }}">
-				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
+		<header id="u-header">
+			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
+				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#glyph"/></svg>
 			</a>
-			<ul id="cx-railnav"></ul>
-			<div class="cx-rail-foot">
-				<button type="button" id="cx-mode" class="cx-rail-btn" aria-label="{{ _('Appearance') }}">
-					<svg class="cx-icon"><use href="{{ media }}/icons.svg#i-monitor"/></svg>
-				</button>
-				<ul id="cx-railfoot"></ul>
-			</div>
-		</nav>
-		<aside id="cx-subnav" aria-label="{{ _('Section menu') }}">
-			<div class="cx-subnav-head"></div>
-			<ul></ul>
-		</aside>
-		<div id="cx-scrim"></div>
-
-		<div id="cx-main">
-			<header id="cx-topbar">
-				<button type="button" id="cx-burger" aria-label="{{ _('Menu') }}">
-					<svg class="cx-icon"><use href="{{ media }}/icons.svg#i-menu"/></svg>
-				</button>
-				<div id="cx-crumbs"><span class="cx-crumb-host">{{ striptags(hostname) }}</span></div>
-				<div id="indicators"></div>
-				<div class="cx-device" title="{{ striptags(boardinfo.model ?? '') }}">
-					<span class="cx-dot"></span>
-					<span class="cx-device-name">{{ striptags(boardinfo.model ?? hostname) }}</span>
+			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">{{ striptags(hostname) }}</span>
+			<div id="indicators"></div>
+			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
+				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg#i-circle-user-round"/></svg>
+			</button>
+			<div id="u-usermenu" role="menu" hidden>
+				<div class="u-um-head">
+					<strong>{{ striptags(hostname) }}</strong>
+					<span>{{ striptags(boardinfo.model ?? '') }}</span>
 				</div>
-			</header>
+				<div class="u-um-label">{{ _('Appearance') }}</div>
+				<div class="u-cap" role="group" aria-label="{{ _('Appearance') }}">
+					<button type="button" data-mode="light">{{ _('Light') }}</button>
+					<button type="button" data-mode="dark">{{ _('Dark') }}</button>
+					<button type="button" data-mode="auto">{{ _('System') }}</button>
+				</div>
+				{% if (dispatcher.lookup('admin/system/reboot')): %}
+				<a class="u-um-item" role="menuitem" href="{{ url('admin/system/reboot') }}">
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg#i-power"/></svg>{{ _('Reboot') }}
+				</a>
+				{% endif %}
+				<a class="u-um-item" role="menuitem" href="{{ url('admin/logout') }}">
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg#i-log-out"/></svg>{{ _('Log out') }}
+				</a>
+				<div class="u-um-ver">{{ version.distname }} {{ version.distversion }} &middot; {{ version.luciname }}</div>
+			</div>
+		</header>
 
+		<nav id="u-rail" aria-label="{{ _('Main menu') }}">
+			<ul id="u-railtop"></ul>
+			<ul id="u-railbot"></ul>
+		</nav>
+
+		{% if (kind == 'set'): %}
+		<aside id="u-side" class="u-snav" aria-label="{{ _('Settings') }}">
+			<label class="u-search">
+				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg#i-search"/></svg>
+				<input type="search" id="u-snav-q" placeholder="{{ _('Search Settings') }}" aria-label="{{ _('Search Settings') }}">
+			</label>
+			<ul class="u-snav-list" id="u-snav-list"></ul>
+			<div class="u-snav-foot">
+				<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">{{ version.distname }} {{ version.distversion }} ({{ version.distrevision }})</a>
+				<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{{ version.luciname }} ({{ version.luciversion }})</a>
+				{% if (lua_active): %}<span>{{ _('Lua compatibility mode active') }}</span>{% endif %}
+			</div>
+		</aside>
+		{% elif (kind == 'side'): %}
+		<aside id="u-side" class="u-sidep" aria-label="{{ _('Filters') }}"></aside>
+		{% endif %}
+		<div id="u-scrim"></div>
+
+		<main id="u-main">
 			<div id="maincontent" class="container">
 				{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
-					<div class="alert-message warning cx-banner">
-						<h4>{{ _('No password set!') }}</h4>
-						<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
-						{% if (dispatcher.lookup("admin/system/admin")): %}
-						  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ _('Go to password configuration...') }}</a></div>
-						{% endif %}
-					</div>
+				<div class="alert-message warning u-banner">
+					<h4>{{ _('No password set!') }}</h4>
+					<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
+					{% if (dispatcher.lookup("admin/system/admin")): %}
+					<a href="{{ url("admin/system/admin") }}">{{ _('Go to password configuration...') }}</a>
+					{% endif %}
+				</div>
 				{% endif %}
 
 				{% if (boardinfo.rootfs_type == "initramfs"): %}
-					<div class="alert-message warning">
-						<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
-						<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
-						{% if (dispatcher.lookup("admin/system/flash")): %}
-						  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/flash") }}">{{ _('Go to firmware upgrade...') }}</a></div>
-						{% endif %}
-					</div>
+				<div class="alert-message warning u-banner">
+					<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
+					<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
+					{% if (dispatcher.lookup("admin/system/flash")): %}
+					<a href="{{ url("admin/system/flash") }}">{{ _('Go to firmware upgrade...') }}</a>
+					{% endif %}
+				</div>
 				{% endif %}
 
 				<noscript>

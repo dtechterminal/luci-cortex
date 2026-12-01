@@ -3,29 +3,48 @@
 'require ui';
 
 /*
- * Cortex theme navigation: icon rail (top-level sections), section
- * sub-navigation (second level), underline tabs (third level and deeper),
- * breadcrumbs, the mobile drawer and the light/dark/auto switch.
+ * Cortex theme navigation: the icon rail (Cortex views, Settings, Logs),
+ * the settings navigation that groups every other LuCI page, capsule tabs
+ * for the third menu level, the user menu and the phone side sheet.
  * Licensed to the public under the Apache License 2.0.
  */
 
-const ICONS = {
-	dashboard: 'layout-dashboard',
-	clients: 'users',
-	topology: 'network',
-	status: 'activity',
-	system: 'settings',
-	services: 'layers',
-	network: 'ethernet-port',
-	vpn: 'shield',
-	statistics: 'chart-line',
-	nlbw: 'chart-spline',
-	docker: 'box',
-	nas: 'hard-drive',
-	logout: 'log-out'
-};
+/* [ menu node under admin, icon, label, group ] */
+const RAIL = [
+	[ 'dashboard', 'gauge', _('Dashboard'), 0 ],
+	[ 'topology', 'waypoints', _('Topology'), 0 ],
+	[ 'devices', 'router', _('Devices'), 0 ],
+	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
+	[ 'ports', 'ethernet-port', _('Ports'), 0 ],
+	[ 'insights', 'chart-column', _('Insights'), 0 ],
+	[ 'settings', 'settings', _('Settings'), 1 ],
+	[ 'status/logs', 'scroll-text', _('Logs'), 1 ]
+];
 
-const MODE_ICONS = { auto: 'monitor', light: 'sun', dark: 'moon' };
+/* Nodes that are not settings pages. */
+const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, ports: 1, insights: 1, logout: 1, 'status/logs': 1 };
+
+/*
+ * Settings groups. A page goes to the first group listing its exact path
+ * ("cat/page"); failing that, to the first group listing its category
+ * ("cat"); failing that, to Other, so no installed page is ever hidden.
+ */
+const GROUPS = [
+	[ 'overview', 'layout-grid', _('Overview'), [ 'status/overview' ] ],
+	[ 'wifi', 'wifi', _('WiFi'), [ 'network/wireless', 'status/channel_analysis' ] ],
+	[ 'networks', 'network', _('Networks'), [ 'network/network', 'network/switch-vlan', 'network/switch', 'network/dhcp', 'network/dns', 'network/routes', 'network' ] ],
+	[ 'internet', 'globe', _('Internet'), [ 'network/diagnostics', 'services/ddns' ] ],
+	[ 'vpn', 'lock', _('VPN'), [ 'status/wireguard', 'vpn' ] ],
+	[ 'security', 'shield', _('Security'), [ 'network/firewall', 'services/adblock-fast', 'services/adblock', 'services/banip' ] ],
+	[ 'traffic', 'chart-line', _('Traffic'), [ 'network/sqm', 'services/nlbw', 'status/realtime', 'statistics' ] ],
+	[ 'services', 'layers', _('Services'), [ 'services' ] ],
+	[ 'system', 'server-cog', _('System'), [ 'system' ] ],
+	[ 'status', 'activity', _('Status'), [ 'status' ] ],
+	[ 'other', 'puzzle', _('Other'), [] ]
+];
+
+/* A divider follows these groups. */
+const SEP_AFTER = { overview: 1, traffic: 1 };
 
 function media() {
 	return document.body.getAttribute('data-media') || '';
@@ -44,6 +63,10 @@ function icon(name, cls) {
 	return svg;
 }
 
+function byId(id) {
+	return document.getElementById(id);
+}
+
 return baseclass.extend({
 	__init__() {
 		this.bindChrome();
@@ -52,143 +75,254 @@ return baseclass.extend({
 
 	bindChrome() {
 		const body = document.body;
-		const burger = document.getElementById('cx-burger');
-		const scrim = document.getElementById('cx-scrim');
-		const modeBtn = document.getElementById('cx-mode');
+		const user = byId('u-user');
+		const menu = byId('u-usermenu');
+		const scrim = byId('u-scrim');
+		const root = document.documentElement;
 
-		burger?.addEventListener('click', () => body.classList.toggle('cx-nav-open'));
-		scrim?.addEventListener('click', () => body.classList.remove('cx-nav-open'));
-		document.addEventListener('keydown', (ev) => {
-			if (ev.key === 'Escape')
-				body.classList.remove('cx-nav-open');
-		});
+		const closeMenu = () => {
+			if (!menu || menu.hidden)
+				return;
 
-		if (!modeBtn)
-			return;
-
-		const labels = { auto: _('Automatic'), light: _('Light'), dark: _('Dark') };
-		const order = [ 'auto', 'light', 'dark' ];
-		const current = () => document.documentElement.getAttribute('data-cx-mode') || 'auto';
-		const sync = () => {
-			const m = current();
-			modeBtn.querySelector('use').setAttribute('href', `${media()}/icons.svg#i-${MODE_ICONS[m]}`);
-			modeBtn.setAttribute('data-label', `${_('Appearance')}: ${labels[m]}`);
-			modeBtn.setAttribute('title', `${_('Appearance')}: ${labels[m]}`);
+			menu.hidden = true;
+			user.setAttribute('aria-expanded', 'false');
 		};
 
-		modeBtn.addEventListener('click', () => {
-			const next = order[(order.indexOf(current()) + 1) % order.length];
+		const syncMode = () => {
+			const m = root.getAttribute('data-cx-mode') || 'auto';
 
-			if (typeof window.cortexSetMode === 'function')
-				window.cortexSetMode(next);
+			menu?.querySelectorAll('[data-mode]').forEach((b) =>
+				b.setAttribute('aria-pressed', String(b.getAttribute('data-mode') == m)));
+		};
 
-			sync();
+		user?.addEventListener('click', (ev) => {
+			ev.stopPropagation();
+			menu.hidden = !menu.hidden;
+			user.setAttribute('aria-expanded', String(!menu.hidden));
+			syncMode();
 		});
 
-		sync();
+		menu?.addEventListener('click', (ev) => {
+			const b = ev.target.closest('[data-mode]');
+
+			ev.stopPropagation();
+
+			if (b && typeof window.cortexSetMode == 'function') {
+				window.cortexSetMode(b.getAttribute('data-mode'));
+				syncMode();
+			}
+		});
+
+		document.addEventListener('click', closeMenu);
+		scrim?.addEventListener('click', () => body.classList.remove('u-side-open'));
+		document.addEventListener('keydown', (ev) => {
+			if (ev.key == 'Escape') {
+				closeMenu();
+				body.classList.remove('u-side-open');
+			}
+		});
 	},
 
 	render(tree) {
-		const path = L.env.dispatchpath || [];
-		const modes = ui.menu.getChildren(tree);
-		const want = (L.env.requestpath && L.env.requestpath.length) ? L.env.requestpath[0] : path[0];
-		const mode = modes.filter((m) => m.name == want)[0] || modes[0];
+		const admin = ui.menu.getChildren(tree).filter((m) => m.name == 'admin')[0];
 
-		this.renderModeMenu(modes, mode);
-
-		if (!mode)
+		if (!admin)
 			return;
 
-		const railnav = document.getElementById('cx-railnav');
-		const railfoot = document.getElementById('cx-railfoot');
-		const cats = ui.menu.getChildren(mode);
-		let active = null;
+		const path = L.env.dispatchpath || [];
+		const cats = ui.menu.getChildren(admin);
+		const pages = this.settingsPages(cats);
+		const groups = this.groupPages(pages);
+		const first = groups.length ? groups[0].pages[0] : null;
+
+		this.renderRail(cats, path, first);
+
+		if (document.body.classList.contains('u-k-set'))
+			this.renderSettingsNav(groups, path);
+
+		this.renderTabs(tree, path);
+	},
+
+	/* Every LuCI page that belongs under Settings, as { key, url, title }. */
+	settingsPages(cats) {
+		const out = [];
 
 		cats.forEach((cat) => {
+			if (NOT_SETTINGS[cat.name])
+				return;
+
 			const kids = ui.menu.getChildren(cat);
-			const isActive = (path[1] == cat.name);
-			const title = _(cat.title);
-			const link = E('a', {
-				'class': 'cx-rail-item' + (isActive ? ' active' : ''),
-				'href': L.url(mode.name, cat.name),
-				'data-label': title,
-				'aria-label': title
-			}, [
-				icon(ICONS[cat.name] || 'puzzle'),
-				E('span', { 'class': 'cx-rail-label' }, [ title ])
-			]);
-			const li = E('li', { 'class': (isActive ? 'open' : '') }, [ link ]);
 
-			if (kids.length) {
-				link.appendChild(icon('chevron-down', 'cx-icon cx-rail-chev'));
-				li.appendChild(E('ul', { 'class': 'cx-rail-sub' }, kids.map((kid) =>
-					E('li', {}, E('a', {
-						'class': (isActive && path[2] == kid.name) ? 'active' : '',
-						'href': L.url(mode.name, cat.name, kid.name)
-					}, [ _(kid.title) ])))));
-
-				/* In the mobile drawer a section opens in place instead of
-				   jumping to its first page. */
-				link.addEventListener('click', (ev) => {
-					if (!document.body.classList.contains('cx-nav-open'))
-						return;
-
-					ev.preventDefault();
-					li.classList.toggle('open');
-				});
+			if (!kids.length) {
+				out.push({ key: cat.name, cat: cat.name, url: L.url('admin', cat.name), title: _(cat.title) });
+				return;
 			}
 
-			(cat.name == 'logout' ? railfoot : railnav).appendChild(li);
+			kids.forEach((kid) => {
+				const key = `${cat.name}/${kid.name}`;
 
-			if (isActive)
-				active = { node: cat, kids: kids };
+				if (!NOT_SETTINGS[key])
+					out.push({ key: key, cat: cat.name, url: L.url('admin', cat.name, kid.name), title: _(kid.title) });
+			});
 		});
 
-		const crumbs = [];
-
-		if (active) {
-			crumbs.push(_(active.node.title));
-
-			if (active.kids.length) {
-				this.renderSubnav(mode, active.node, active.kids, path[2]);
-
-				const page = active.kids.filter((k) => k.name == path[2])[0];
-
-				if (page) {
-					crumbs.push(_(page.title));
-					this.renderTabMenu(page, `${mode.name}/${active.node.name}/${page.name}`, 0, crumbs);
-				}
-			}
-		}
-
-		this.renderCrumbs(crumbs);
+		return out;
 	},
 
-	renderSubnav(mode, cat, kids, current) {
-		const aside = document.getElementById('cx-subnav');
+	groupPages(pages) {
+		const groups = GROUPS.map(([ name, ic, title, keys ]) => ({ name, icon: ic, title, keys, pages: [] }));
+		const byGroup = (p) =>
+			groups.filter((g) => g.keys.indexOf(p.key) >= 0)[0] ||
+			groups.filter((g) => g.keys.indexOf(p.cat) >= 0)[0] ||
+			groups[groups.length - 1];
 
-		if (!aside)
+		pages.forEach((p) => byGroup(p).pages.push(p));
+
+		/* Keep the order of the group's list, then the menu order. */
+		groups.forEach((g) => {
+			const rank = (p) => { const i = g.keys.indexOf(p.key); return i < 0 ? 999 : i; };
+			g.pages = g.pages.map((p, i) => [ rank(p), i, p ]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+		});
+
+		return groups.filter((g) => g.pages.length);
+	},
+
+	renderRail(cats, path, firstSettings) {
+		const top = byId('u-railtop');
+		const bot = byId('u-railbot');
+		const has = {};
+
+		if (!top || !bot)
 			return;
 
-		aside.querySelector('.cx-subnav-head').appendChild(document.createTextNode(_(cat.title)));
+		cats.forEach((c) => {
+			has[c.name] = c;
 
-		const ul = aside.querySelector('ul');
-
-		kids.forEach((kid) => {
-			ul.appendChild(E('li', {}, E('a', {
-				'class': (kid.name == current) ? 'active' : '',
-				'href': L.url(mode.name, cat.name, kid.name)
-			}, [ _(kid.title) ])));
+			if (c.name == 'status' && ui.menu.getChildren(c).some((k) => k.name == 'logs'))
+				has['status/logs'] = true;
 		});
 
-		document.body.classList.add('cx-sub');
+		RAIL.forEach(([ name, ic, label, group ]) => {
+			let href, active;
+
+			if (name == 'settings') {
+				if (!firstSettings)
+					return;
+
+				href = firstSettings.url;
+				active = document.body.classList.contains('u-k-set');
+			}
+			else if (!has[name]) {
+				return;
+			}
+			else {
+				const parts = name.split('/');
+
+				href = L.url.apply(L, [ 'admin' ].concat(parts));
+				active = parts.every((p, i) => path[i + 1] == p);
+			}
+
+			(group ? bot : top).appendChild(E('li', {}, E('a', {
+				'class': `u-rail-i${active ? ' active' : ''}`,
+				'href': href,
+				'data-label': label,
+				'aria-label': label,
+				'aria-current': active ? 'page' : null
+			}, [ icon(ic) ])));
+		});
 	},
 
-	renderTabMenu(node, url, level, crumbs) {
-		const container = document.getElementById('tabmenu');
+	renderSettingsNav(groups, path) {
+		const list = byId('u-snav-list');
+		const query = byId('u-snav-q');
+		const cur = (p) => (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}`;
+		let current = null;
+
+		if (!list)
+			return;
+
+		const draw = (q) => {
+			const nodes = [];
+
+			q = (q || '').trim().toLowerCase();
+
+			groups.forEach((g) => {
+				const hit = (p) => !q || g.title.toLowerCase().indexOf(q) >= 0 || p.title.toLowerCase().indexOf(q) >= 0;
+				const shown = g.pages.filter(hit);
+				const isCur = g.pages.some(cur);
+
+				if (!shown.length)
+					return;
+
+				if (isCur && !current)
+					current = { group: g, page: g.pages.filter(cur)[0] };
+
+				const subs = (q || isCur) && g.pages.length > 1;
+
+				nodes.push(E('li', {}, [
+					E('a', {
+						'class': `u-snav-i${isCur ? ' active' : ''}`,
+						'href': shown[0].url
+					}, [ icon(g.icon), E('span', {}, [ g.title ]) ]),
+					subs ? E('ul', { 'class': 'u-snav-sub' }, shown.map((p) => E('li', {}, E('a', {
+						'class': cur(p) ? 'active' : null,
+						'href': p.url
+					}, [ p.title ])))) : ''
+				]));
+
+				if (SEP_AFTER[g.name] && !q)
+					nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
+			});
+
+			list.replaceChildren(...nodes);
+		};
+
+		draw('');
+		query?.addEventListener('input', () => draw(query.value));
+
+		/* Phone: a bar above the page opens the navigation as a sheet. */
+		const main = byId('maincontent');
+
+		if (main) {
+			const crumbs = current ? [ current.group.title ].concat(current.page && current.group.pages.length > 1 ? [ current.page.title ] : []) : [];
+
+			main.insertBefore(E('div', { 'class': 'u-setbar' }, [
+				E('button', {
+					'type': 'button',
+					'class': 'u-setbar-btn',
+					'click': () => document.body.classList.add('u-side-open')
+				}, [ icon('menu'), _('Settings') ]),
+				crumbs.length ? E('span', {}, [ '› ', crumbs.join(' › ') ]) : ''
+			]), main.firstChild);
+		}
+
+		list.addEventListener('click', (ev) => {
+			if (ev.target.closest('a'))
+				document.body.classList.remove('u-side-open');
+		});
+	},
+
+	/* Third menu level and deeper: capsule tabs above the page. */
+	/* Walks the raw tree: getChildren() swaps an alias node's children for
+	   its target's, which would hide e.g. System Log | Kernel Log. */
+	renderTabs(tree, path) {
+		let node = tree;
+
+		for (let i = 0; node && i < 3; i++)
+			node = node.children?.[path[i]];
+
+		if (node && path.length >= 3)
+			this.renderTabMenu(node, path.slice(0, 3).join('/'), 0);
+	},
+
+	renderTabMenu(node, url, level) {
+		const container = byId('tabmenu');
 		const children = ui.menu.getChildren(node);
 		const ul = E('ul', { 'class': 'tabs' });
 		let activeNode = null;
+
+		if (!container)
+			return;
 
 		children.forEach((child) => {
 			const isActive = (L.env.dispatchpath[3 + level] == child.name);
@@ -207,36 +341,7 @@ return baseclass.extend({
 		container.appendChild(ul);
 		container.style.display = '';
 
-		if (activeNode) {
-			crumbs.push(_(activeNode.title));
-			this.renderTabMenu(activeNode, `${url}/${activeNode.name}`, level + 1, crumbs);
-		}
-	},
-
-	renderCrumbs(crumbs) {
-		const el = document.getElementById('cx-crumbs');
-
-		if (!el || !crumbs.length)
-			return;
-
-		crumbs.forEach((title, i) => {
-			el.appendChild(icon('chevron-right', 'cx-icon cx-crumb-sep'));
-			el.appendChild(E('span', { 'class': (i == crumbs.length - 1) ? 'cx-crumb-cur' : 'cx-crumb' }, [ title ]));
-		});
-	},
-
-	renderModeMenu(modes, active) {
-		const ul = document.getElementById('modemenu');
-
-		if (!ul || modes.length < 2)
-			return;
-
-		modes.forEach((child) => {
-			ul.appendChild(E('li', { 'class': (child === active) ? 'active' : '' }, [
-				E('a', { 'href': L.url(child.name) }, [ _(child.title) ])
-			]));
-		});
-
-		ul.style.display = '';
+		if (activeNode)
+			this.renderTabMenu(activeNode, `${url}/${activeNode.name}`, level + 1);
 	}
 });
