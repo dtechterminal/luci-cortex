@@ -4,6 +4,7 @@
 'use strict';
 
 import * as fs from 'fs';
+import * as socket from 'socket';
 import * as st from 'cortex.speedtest';
 
 let pass = 0, fail = 0;
@@ -20,6 +21,120 @@ function norm(v) {
 
 function eq(a, b, what) {
 	ok(norm(a) == norm(b), `${what}: got ${sprintf('%J', a)}, want ${sprintf('%J', b)}`);
+}
+
+/*
+ * A stand-in for kmod-cortex-speedtest with the driver interface of
+ * st.kernel_open(): it moves the data in this process whenever it is
+ * polled (the module does it in kernel threads), framed the same way: the
+ * request line `depth` times then a new one whenever fewer than one
+ * response is owed (down); request line + payload to `size` bytes ending
+ * in "\n" (up). fail: 'add' refuses the first socket, 'stats' stops
+ * answering after two polls.
+ */
+function fake_driver(log, fail) {
+	const S = { started: false, stopped: false, closed: false, polls: 0 };
+	const streams = [];
+	const NB = socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL;
+	let t0 = 0, t1 = 0, last = null;
+
+	function pump(ms) {
+		const end = st.now() + ms;
+
+		while (st.now() < end && !S.stopped) {
+			for (let t in streams) {
+				if (t.kind == 'down') {
+					for (let k = 0; k < 16; k++) {
+						const d = t.s.recv(65536, NB);
+
+						if (d == null || d == '') break;
+						t.bytes += length(d);
+						t.owed -= length(d);
+
+						while (t.owed <= t.size * (t.depth - 1)) {
+							t.s.send(t.req, socket.MSG_NOSIGNAL);
+							t.owed += t.size;
+						}
+					}
+				}
+				else {
+					while (t.s.recv(65536, NB)) ;	/* replies */
+
+					for (let k = 0; k < 16; k++) {
+						if (t.cur == null) {
+							if (!t.left) {
+								t.cur = t.req;
+								t.left = t.size - length(t.req);
+							}
+							else {
+								const m = min(t.left, 32768);
+
+								t.cur = m == t.left ? substr(t.pay, 0, m - 1) + '\n' : substr(t.pay, 0, m);
+								t.left -= m;
+							}
+						}
+
+						const n = t.s.send(t.cur, NB);
+
+						if (!n) break;
+						t.bytes += n;
+						if (n < length(t.cur)) { t.cur = substr(t.cur, n); break; }
+						t.cur = null;
+					}
+				}
+			}
+		}
+	}
+
+	return {
+		state: S,
+		add: function(s, kind, size, depth, req) {
+			if (S.started || fail == 'add') { last = fail == 'add' ? 'Protocol not supported' : 'busy'; return null; }
+
+			push(log, [ kind, size, depth, req ]);
+			push(streams, { s: s, kind: kind, size: size, depth: depth, req: req + '\n', bytes: 0, owed: 0, left: 0, cur: null, pay: null });
+
+			return length(streams) - 1;
+		},
+		start: function(ms) {
+			S.started = true;
+			t0 = st.now();
+
+			for (let t in streams) {
+				let p = 'p';
+
+				while (length(p) < 32768) p += p;
+				t.pay = p;
+
+				if (t.kind == 'down')
+					for (let i = 0; i < t.depth; i++) {
+						t.s.send(t.req, socket.MSG_NOSIGNAL);
+						t.owed += t.size;
+					}
+			}
+
+			return 0;
+		},
+		stats: function() {
+			if (fail == 'stats' && ++S.polls > 2) { last = 'Input/output error'; return null; }
+
+			pump(150);
+
+			const b = map(streams, (t) => t.bytes);
+			let tot = 0;
+
+			for (let x in b) tot += x;
+
+			return {
+				state: S.stopped ? 'stopped' : 'running', ns: ((S.stopped ? t1 : st.now()) - t0) * 1000000,
+				streams: length(streams), active: S.stopped ? 0 : length(streams), errors: 0, err: 0,
+				per: b, bytes: tot, dev: 'fake0', dev_rx: tot, dev_tx: tot
+			};
+		},
+		stop: function() { if (!S.stopped) { S.stopped = true; t1 = st.now(); } return 0; },
+		close: function() { S.closed = true; },
+		error: () => last
+	};
 }
 
 /* statistics */
@@ -119,6 +234,82 @@ if (port) {
 
 	c2[0].close();
 	ok(rc.cancelled && rc.ms < 2000, 'cancel stops the phase');
+	eq(rc.engine, 'userspace', 'userspace engine is recorded');
+
+	/* kernel engine against a fake driver that does what the module does */
+	const log = [];
+
+	for (let kind in [ 'down', 'up' ]) {
+		const conns = [ st.open(`127.0.0.1:${port}`), st.open(`127.0.0.1:${port}`) ];
+		const drv = fake_driver(log);
+		let ticks = 0;
+		const res = st.transfer_kernel(kind, conns, 1500, () => { ticks++; return true; }, drv);
+
+		for (let c in conns) c.close();
+		ok(!res.fallback && res.engine == 'kernel', `kernel ${kind}: engine ${res.engine}`);
+		ok(res.bytes > 1000000 && !res.error, `kernel ${kind}: ${res.bytes} bytes ${res.error}`);
+		ok(ticks >= 4, `kernel ${kind}: progress ticks ${ticks}`);
+		ok(st.throughput(res.samples) > 0, `kernel ${kind}: ${st.throughput(res.samples)} Mbit/s`);
+		ok(res.ms >= 1400 && res.ms < 3000, `kernel ${kind}: phase ${res.ms} ms`);
+		ok(drv.state.stopped && drv.state.closed, `kernel ${kind}: stopped and closed`);
+		eq(res.nic, { dev: 'fake0', bytes: res.bytes }, `kernel ${kind}: nic counters`);
+		eq(res.streams, 2, `kernel ${kind}: streams`);
+	}
+
+	eq(log, [
+		[ 'down', st.REQ_BYTES, 2, `DOWNLOAD ${st.REQ_BYTES}` ], [ 'down', st.REQ_BYTES, 2, `DOWNLOAD ${st.REQ_BYTES}` ],
+		[ 'up', st.REQ_BYTES, 1, `UPLOAD ${st.REQ_BYTES} 0` ], [ 'up', st.REQ_BYTES, 1, `UPLOAD ${st.REQ_BYTES} 0` ]
+	], 'kernel requests');
+
+	/* cancel */
+	const c3 = [ st.open(`127.0.0.1:${port}`) ];
+	const d3 = fake_driver([]);
+	let n3 = 0;
+	const r3 = st.transfer_kernel('down', c3, 5000, () => ++n3 < 3, d3);
+
+	c3[0].close();
+	ok(r3.cancelled && r3.ms < 2000 && d3.state.stopped && d3.state.closed, 'kernel: cancel stops and closes');
+
+	/* the module refuses a socket: fallback, sockets untouched, session closed */
+	const c4 = [ st.open(`127.0.0.1:${port}`) ];
+	const d4 = fake_driver([], 'add');
+	const r4 = st.transfer_kernel('down', c4, 1000, null, d4);
+
+	ok(r4.fallback && d4.state.closed && !d4.state.started, `kernel refused: ${r4.error}`);
+	ok(st.ping(c4[0], 1000) != null, 'kernel refused: socket still usable');
+	c4[0].close();
+
+	/* a device that is not the module (ioctl ENOTTY): fallback */
+	const plain = `${tmp}/notadev`;
+
+	fs.writefile(plain, '');
+
+	const c5 = [ st.open(`127.0.0.1:${port}`) ];
+	const d5 = st.kernel_open(plain);
+	const r5 = st.transfer_kernel('down', c5, 1000, null, d5);
+
+	ok(r5.fallback && match(r5.error, /kernel engine: /), `not a device: ${r5.error}`);
+	c5[0].close();
+	eq(st.kernel_open(`${tmp}/missing`), null, 'kernel_open without the device');
+
+	/* stats lost mid-phase: error, not a hang */
+	const c6 = [ st.open(`127.0.0.1:${port}`) ];
+	const d6 = fake_driver([], 'stats');
+	const r6 = st.transfer_kernel('down', c6, 3000, null, d6);
+
+	c6[0].close();
+	ok(r6.error && d6.state.closed, `kernel stats lost: ${r6.error}`);
+
+	/* the server saw well-formed requests and uploads throughout */
+	const s7 = st.open(`127.0.0.1:${port}`);
+
+	s7.send('STATS\n');
+
+	const sv = json(st.readline(s7, 2000) ?? '{}');
+
+	s7.close();
+	ok(sv.uploads > 0 && sv.downloads > 0, `server served ${sv.downloads} downloads, ${sv.uploads} uploads`);
+	eq(sv.errors, 0, `server framing errors (${sv.last_error})`);
 }
 
 system(`rm -rf ${tmp}`);

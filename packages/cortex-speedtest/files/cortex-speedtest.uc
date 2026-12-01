@@ -5,7 +5,8 @@
 //       start a test in the background (nice 10); prints {ok, job} or
 //       {ok: false, error: "running", job}
 //   cortex-speedtest run --job ID [--trigger T] [--server ID] [--host H:P]
-//       [--streams N] [--duration S] [--state DIR] [--history FILE]
+//       [--streams N] [--duration S] [--engine auto|kernel|userspace]
+//       [--state DIR] [--history FILE] [--kdev PATH (tests; no modprobe)]
 //       the test itself (what "start" spawns)
 //   cortex-speedtest cron      write the crontab entry from uci (init script)
 //   cortex-speedtest status    print the status file
@@ -14,6 +15,13 @@
 // ms while a test runs; rpcd's cortex.speedtest status only reads it).
 // Results are appended to /etc/cortex/speedtest.jsonl (last 100, one write
 // per test). Only one test runs at a time.
+//
+// Engines: "kernel" hands the connected sockets to kmod-cortex-speedtest,
+// which moves the data without copies to userspace (loaded on demand);
+// "userspace" is the ucode loop in cortex.speedtest. "auto" (uci
+// cortex-speedtest.engine.mode, the default) uses the kernel engine when
+// the module is there and falls back otherwise. Each result records the
+// engine that ran.
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -25,6 +33,7 @@ const SERVERS_URL = 'https://www.speedtest.net/api/js/servers?engine=js&limit=10
 const UA = 'cortex-speedtest/1.0';
 
 let RUN = '/tmp/cortex-speedtest';
+let KDEV = null;	/* --kdev: the module's device elsewhere, for tests */
 let HISTORY = '/etc/cortex/speedtest.jsonl';
 
 function opts(args) {
@@ -74,6 +83,27 @@ function write_status(s) {
 	s.updated = time();
 	fs.writefile(`${RUN}/status.json.tmp`, sprintf('%J', s));
 	fs.rename(`${RUN}/status.json.tmp`, `${RUN}/status.json`);
+}
+
+/* the kernel engine's driver, loading the module on demand; null without it */
+function kernel_driver() {
+	if (KDEV)
+		return st.kernel_open(KDEV);
+
+	if (!fs.access(st.KDEV)) {
+		system('modprobe cortex_speedtest >/dev/null 2>&1');
+
+		/* no devtmpfs: make the node from sysfs if hotplug has not yet */
+		const dev = trim(fs.readfile('/sys/class/misc/cortex-speedtest/dev') ?? '');
+		const m = match(dev, /^([0-9]+):([0-9]+)$/);
+
+		for (let i = 0; m && !fs.access(st.KDEV) && i < 10; i++)
+			sleep(50);
+		if (m && !fs.access(st.KDEV))
+			system(`mknod -m 600 ${st.KDEV} c ${m[1]} ${m[2]}`);
+	}
+
+	return fs.access(st.KDEV) ? st.kernel_open() : null;
 }
 
 function shq(s) {
@@ -147,10 +177,15 @@ function cmd_run(o) {
 	const cfg = config();
 	const streams = +(o.streams ?? cfg.engine.streams ?? 4);
 	const dur = +(o.duration ?? cfg.engine.duration ?? 10) * 1000;
+	let mode = o.engine ?? cfg.engine.mode ?? 'auto';
+
+	if (!(mode in [ 'auto', 'kernel', 'userspace' ])) mode = 'auto';
+
 	const S = {
 		job: o.job, state: 'running', phase: 'select', progress: 0, trigger: o.trigger ?? 'manual',
 		started: time(), mbps: null, down: null, up: null, latency: null, jitter: null,
-		server: null, iface: null, gateway: null, src: null, live: { down: [], up: [] }, error: null
+		server: null, iface: null, gateway: null, src: null, live: { down: [], up: [] }, error: null,
+		engine: null, engines: {}, nic: null
 	};
 	let sock = null;
 
@@ -172,7 +207,7 @@ function cmd_run(o) {
 				id: S.job, time: S.started, trigger: S.trigger,
 				down: S.down, up: S.up, latency: S.latency, jitter: S.jitter,
 				server: S.server, iface: S.iface, gateway: S.gateway, src: S.src,
-				streams: S.streams, bytes: S.bytes, error: err
+				streams: S.streams, bytes: S.bytes, engine: S.engine, nic: S.nic, error: err
 			}, 100);
 		}
 
@@ -277,7 +312,7 @@ function cmd_run(o) {
 			return finish('failed', `could not open ${S.phase} connections`);
 
 		const base = kind == 'down' ? 0.1 : 0.55;
-		const res = st.transfer(kind, conns, dur, (samples) => {
+		const tick = (samples) => {
 			const t = samples[length(samples) - 1][0];
 
 			S.mbps = st.live_rate(samples, 1000);
@@ -286,9 +321,39 @@ function cmd_run(o) {
 			write_status(S);
 
 			return !cancelled();
-		});
+		};
+		let res = null;
+
+		if (mode != 'userspace') {
+			const drv = kernel_driver();
+
+			if (drv) {
+				res = st.transfer_kernel(kind, conns, dur, tick, drv);
+
+				/* refused before it started: the sockets are untouched */
+				if (res.fallback) {
+					S.engine_note = res.error;
+					res = null;
+				}
+			}
+
+			if (!res && mode == 'kernel') {
+				for (let c in conns) c.close();
+				return finish('failed', S.engine_note ?? 'the kernel engine (kmod-cortex-speedtest) is not available');
+			}
+		}
+
+		res ??= st.transfer(kind, conns, dur, tick);
 
 		for (let c in conns) c.close();
+
+		S.engines[kind] = res.engine;
+		S.engine = S.engines.down && S.engines.up && S.engines.down != S.engines.up ? 'mixed' : res.engine;
+
+		if (res.nic) {
+			S.nic ??= { dev: res.nic.dev };
+			S.nic[kind] = res.ms > 0 ? st.round1(res.nic.bytes * 8 / res.ms / 1000) : null;
+		}
 
 		if (res.cancelled)
 			return finish('cancelled');
@@ -339,6 +404,7 @@ const cmd = o._[0];
 
 if (o.state) RUN = o.state;
 if (o.history) HISTORY = o.history;
+if (o.kdev) KDEV = o.kdev;
 
 if (cmd == 'start') {
 	const r = cmd_start(o);

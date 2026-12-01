@@ -38,6 +38,10 @@ const PHASE = {
 	upload: _('Upload')
 };
 
+/* which data path moved the bytes: in-kernel module or the userspace loop */
+const ENGINE = { kernel: _('kernel'), userspace: _('userspace'), mixed: _('mixed') };
+const engine = (e) => e ? (ENGINE[e] || e) : null;
+
 const mbps = (v) => v == null ? '-' : `${v >= 100 ? Math.round(v) : (+v).toFixed(1)} Mbps`;
 const short = (v) => v == null ? '-' : String(v >= 100 ? Math.round(v) : (+v).toFixed(1));
 
@@ -227,6 +231,8 @@ const Widget = baseclass.extend({
 					st.latency != null ? E('span', { 'class': 'u-muted' }, [ ` · ${_('Latency')} ${st.latency} ms` ]) : '' ];
 			else if (st.state == 'done')
 				line = [ _('Latency %s ms · Jitter %s ms').format(st.latency ?? '-', st.jitter ?? '-'), ' · ',
+					st.engine ? E('span', { 'class': 'u-muted', 'title': _('Data path of the test') }, [ _('Engine: %s').format(engine(st.engine)) ]) : '',
+					st.engine ? ' · ' : '',
 					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.press() }, [ _('Test Again') ]) ];
 			else if (st.state == 'failed')
 				line = [ E('span', { 'class': 'u-bad' }, [ _('Speed Test Failed') ]), st.error ? E('span', { 'class': 'u-muted' }, [ ` · ${st.error}` ]) : '' ];
@@ -265,7 +271,7 @@ return baseclass.extend({
 	widget: (o) => new Widget(o),
 	history: (n) => callHistory(n || 0).catch(() => null),
 	schedule: () => callGetSchedule().catch(() => null),
-	fmt: { mbps, ago, when, server, path },
+	fmt: { mbps, ago, when, server, path, engine },
 
 	/*
 	 * Settings › Internet: schedule form and history table.
@@ -337,6 +343,7 @@ return baseclass.extend({
 				[ _('Jitter'), (r) => r.jitter != null ? `${r.jitter} ms` : '-', 'hide-sm' ],
 				[ _('Server'), (r) => server(r.server), 'hide-sm' ],
 				[ _('Path'), (r) => path(r), 'hide-sm' ],
+				[ _('Engine'), (r) => engine(r.engine) || '-', 'hide-sm' ],
 				[ _('Started By'), (r) => r.trigger == 'schedule' ? _('Schedule') : _('Manual'), 'hide-sm' ]
 			], hist.slice(0, 20), null, _('No speed tests yet. Run one from the dashboard.'))
 		];

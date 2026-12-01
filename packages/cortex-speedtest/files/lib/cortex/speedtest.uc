@@ -474,6 +474,138 @@ export function transfer(kind, conns, dur, tick, payload) {
 	return {
 		samples: samples, bytes: total, ms: end - t0, cancelled: cancelled,
 		streams: length(filter(st, (c) => !c.dead)),
-		error: total == 0 && !cancelled ? 'no data moved' : null
+		error: total == 0 && !cancelled ? 'no data moved' : null,
+		engine: 'userspace'
+	};
+}
+
+/* ---------------------------------------------------------------------
+ * kernel engine (kmod-cortex-speedtest)
+ *
+ * The module moves the bulk data itself: it gets the connected sockets
+ * and the request lines, discards the download in the kernel and sends
+ * the upload from kernel pages. Here we only poll its byte counters.
+ * ------------------------------------------------------------------ */
+
+export const KDEV = '/dev/cortex-speedtest';
+export const KIOC = 0xCE;		/* ioctl type, see src/cortex_speedtest.c */
+const K_STREAM = 1, K_START = 2, K_STOP = 3, K_STATS = 4, K_STATS_LEN = 1024;
+
+/*
+ * A driver for the module's device, or null (absent, not root, busy).
+ * { add(sock, kind, size, depth, request), start(ms), stats(), stop(),
+ *   close(), error() }; add/start/stop return null on failure.
+ */
+export function kernel_open(path) {
+	const f = fs.open(path ?? KDEV, 'r');
+
+	if (!f) return null;
+
+	let last = null;
+
+	function io(dir, nr, val) {
+		const r = f.ioctl(dir, KIOC, nr, val);
+
+		if (r == null) last = fs.error();
+
+		return r;
+	}
+
+	return {
+		add: (s, kind, size, depth, req) =>
+			io(fs.IOC_DIR_WRITE, K_STREAM, `${s.fileno()} ${kind} ${size} ${depth} ${req}`),
+		start: (ms) => io(fs.IOC_DIR_WRITE, K_START, `${int(ms)}`),
+		stop: () => io(fs.IOC_DIR_NONE, K_STOP),
+		stats: function() {
+			const r = io(fs.IOC_DIR_READ, K_STATS, K_STATS_LEN);
+			let j = null;
+
+			try { j = r != null ? json(trim(r)) : null; } catch (e) { last = `bad stats: ${e}`; }
+
+			return type(j) == 'object' ? j : null;
+		},
+		close: () => f.close(),
+		error: () => last
+	};
+}
+
+/* the request a stream of `kind` sends: [ size, depth, line ] */
+export function kernel_request(kind) {
+	return kind == 'down' ? [ REQ_BYTES, 2, `DOWNLOAD ${REQ_BYTES}` ] : [ REQ_BYTES, 1, `UPLOAD ${REQ_BYTES} 0` ];
+}
+
+/*
+ * transfer() on the kernel engine, same contract and result (engine:
+ * 'kernel', plus nic: { dev, bytes } from the egress device's counters).
+ * If the module refuses the sockets before the phase starts, the result
+ * is { fallback: true, error } and the sockets are untouched, so the
+ * caller can run transfer() on them instead.
+ */
+export function transfer_kernel(kind, conns, dur, tick, drv) {
+	const [ size, depth, req ] = kernel_request(kind);
+
+	dur = min(dur, PHASE_MAX_MS);
+
+	/* closing the session before start only drops the module's references */
+	function refuse() {
+		const e = drv.error();
+
+		drv.close();
+
+		return { fallback: true, error: `kernel engine: ${e}` };
+	}
+
+	for (let c in conns)
+		if (drv.add(c, kind, size, depth, req) == null)
+			return refuse();
+
+	/* the module also stops by itself a little after the phase */
+	if (drv.start(dur + 2000) == null)
+		return refuse();
+
+	const t0 = now();
+	const samples = [ [ 0, 0 ] ];
+	let next = t0 + SAMPLE_MS, cancelled = false, s = null, err = null;
+
+	while (true) {
+		const wait = next - now();
+
+		if (wait > 0) sleep(max(1, int(wait)));
+		next += SAMPLE_MS;
+
+		s = drv.stats();
+
+		if (!s) {
+			err = drv.error() ?? 'no stats';
+			break;
+		}
+
+		push(samples, [ s.ns / 1000000.0, s.bytes ]);
+
+		if (tick && tick(samples) === false) {
+			cancelled = true;
+			break;
+		}
+
+		if (s.ns / 1000000.0 >= dur || s.active == 0) break;
+	}
+
+	drv.stop();
+
+	const f = drv.stats() ?? s;
+
+	drv.close();
+
+	if (!cancelled && f && f.ns / 1000000.0 > samples[length(samples) - 1][0] + 1)
+		push(samples, [ f.ns / 1000000.0, f.bytes ]);
+
+	const total = f?.bytes ?? 0;
+
+	return {
+		samples: samples, bytes: total, ms: (f?.ns ?? (now() - t0) * 1000000) / 1000000.0, cancelled: cancelled,
+		streams: f ? f.streams - f.errors : 0,
+		error: err ? `kernel engine: ${err}` : (total == 0 && !cancelled ? (f?.err ? `no data moved (error ${f.err})` : 'no data moved') : null),
+		engine: 'kernel',
+		nic: f?.dev ? { dev: f.dev, bytes: kind == 'down' ? f.dev_rx : f.dev_tx } : null
 	};
 }
