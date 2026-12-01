@@ -133,10 +133,7 @@ return view.extend({
 			general: [ general, E('div', { 'class': 'u-fhead' }, [ _('Appearance') ]), af.node ],
 			branding: [ bf.node ],
 			firmware: [ set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) ],
-			backups: [
-				set.info(_('Use Backup / Restore to download router settings or restore a saved configuration.')),
-				set.links([ [ _('Backup / Restore'), L.url('admin/system/flash') ] ])
-			],
+			backups: this.backups(),
 			password: [
 				nopw ? set.info(_('No administrator password is set. Anyone on your network can sign in and change this router.')) : '',
 				E('p', { 'class': 'u-muted' }, [ _('The password of the root account, for this web interface and SSH.') ]),
@@ -183,6 +180,42 @@ return view.extend({
 			body
 		]);
 		drawPane();
+	},
+
+	/*
+	 * SY03: the 10.6 Backups view. Download streams LuCI's configuration
+	 * archive (cgi-backup, the same request as System › Backup / Flash
+	 * Firmware). Restore goes to LuCI's restore, which checks the archive and
+	 * asks before it reboots. OpenWrt keeps no automatic backups, so Auto
+	 * Backup is shown off and unavailable. Firmware images are not handled
+	 * here; the slot safeguards stay on the Firmware tab.
+	 */
+	backups() {
+		const download = (ev) => {
+			const form = E('form', { 'method': 'post', 'action': `${L.env.cgi_base}/cgi-backup`, 'enctype': 'application/x-www-form-urlencoded' },
+				E('input', { 'type': 'hidden', 'name': 'sessionid', 'value': rpc.getSessionID() }));
+
+			ev.currentTarget.parentNode.appendChild(form);
+			form.submit();
+			form.remove();
+		};
+		const act = (icon, label, o) => E(o.href ? 'a' : 'button', Object.assign({ 'class': 'u-link u-bk-act' }, o.href ? { 'href': o.href } : { 'type': 'button', 'click': o.click }),
+			[ data.icon(icon), E('span', {}, [ label ]) ]);
+
+		return [
+			E('div', { 'class': 'u-form u-bk' }, [
+				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Backups (Configuration File)') ]), E('div', { 'class': 'u-fctl u-bk-row' }, [
+					act('file', _('Restore'), { href: L.url('admin/system/flash') }),
+					act('download', _('Download'), { click: download })
+				]) ]),
+				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-fctl u-bk-row' }, [
+					E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': _('OpenWrt keeps no automatic configuration backups.') }, [
+						E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('Auto Backup') ]) ]),
+					E('span', { 'class': 'u-muted' }, [ _('Off') ])
+				]) ])
+			]),
+			set.info(_('Backups are downloaded to this computer and are not stored on the router. Restoring a backup reboots the router.'))
+		];
 	},
 
 	handleSave: null,

@@ -869,3 +869,10 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 /* drawer forms (ZN04/FP03/SC03): unlabelled section rows use the full width */
 .u-pnl .u-dform .u-fhead:empty { margin: 8px 0 0; border-top: 1px solid var(--u-div); padding-top: 8px; }
 .u-pnl .u-dform .u-flabel:empty { display: none; }
+
+/* Settings › System › Backups (SY03) */
+.u-bk { max-width: 768px; }
+.u-bk-row { display: flex; align-items: center; gap: 20px; min-height: 32px; }
+.u-bk-act, button.u-link.u-bk-act { display: inline-flex; align-items: center; gap: 6px; }
+.u-bk-act .cx-icon { width: 16px; height: 16px; }
+.u-bk + .u-sinfo { max-width: 768px; }
