@@ -2,7 +2,6 @@
 'require view';
 'require poll';
 'require dom';
-'require rpc';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.slot as slot';
@@ -18,15 +17,6 @@
  * License 2.0.
  */
 
-const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
-
-/* range -> [ rrd start, resolution (s), axis label step (s), label format, tooltip time format ] */
-const RANGES = {
-	'1h': [ '-1h', 30, 900, { hour: '2-digit', minute: '2-digit' }, { hour: 'numeric', minute: '2-digit', second: '2-digit' } ],
-	'1d': [ '-1d', 300, 14400, { hour: 'numeric' }, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } ],
-	'1w': [ '-1w', 2100, 86400, { weekday: 'short' }, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } ]
-};
-
 function box(title, body, extra, cls) {
 	return E('section', { 'class': `u-box u-widget ${cls || ''}` }, [
 		title ? E('header', { 'class': 'u-widget-h' }, [ E('span', {}, [ title ]), extra || '' ]) : ''
@@ -35,22 +25,6 @@ function box(title, body, extra, cls) {
 
 function chainItem(icon, n, label) {
 	return E('span', { 'class': 'u-chain-i', 'data-tip': label }, [ cui.icon(icon), String(n) ]);
-}
-
-/* "timestamp: rx tx" lines from rrdtool fetch -> [{ t, rx, tx }] (bytes/s) */
-function parseFetch(text) {
-	const out = [];
-
-	String(text || '').split('\n').forEach((l) => {
-		const m = l.match(/^(\d+):\s+(\S+)\s+(\S+)/);
-
-		if (m) {
-			const v = (x) => { const n = parseFloat(x); return isFinite(n) ? n : null; };
-			out.push({ t: +m[1], rx: v(m[2]), tx: v(m[3]) });
-		}
-	});
-
-	return out;
 }
 
 return view.extend({
@@ -164,7 +138,7 @@ return view.extend({
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
 	history() {
 		const host = this.snap.board?.hostname;
-		const r = RANGES[this.range];
+		const R = chart.RANGES[this.range];
 
 		if (!this.dev || !host) {
 			this.chart.hide();
@@ -172,37 +146,24 @@ return view.extend({
 			return Promise.resolve();
 		}
 
-		const file = `/tmp/rrd/${host}/interface-${this.dev.name}/if_octets.rrd`;
-
-		return L.resolveDefault(callExec('/usr/bin/rrdtool', [ 'fetch', file, 'AVERAGE', '-s', r[0], '-r', String(r[1]) ]), null).then((res) => {
-			const rows = (res && res.code == 0) ? parseFetch(res.stdout) : [];
+		return chart.rrd(`/tmp/rrd/${host}/interface-${this.dev.name}/if_octets.rrd`, this.range).then((d) => {
 			const lan = (this.dev.label == 'LAN');
-			const down = rows.map((p) => (lan ? p.tx : p.rx));
-			const up = rows.map((p) => (lan ? p.rx : p.tx));
-			const have = down.filter((v) => v != null).length;
+			const rx = d?.cols[0] || [], tx = d?.cols[1] || [];
+			const down = lan ? tx : rx, up = lan ? rx : tx;
 
-			if (have < 5) {
+			if (down.filter((v) => v != null).length < 5) {
 				this.chart.hide();
 				dom.content(this.chartBody, cui.empty('chart-no-axes-column', _('Needs More Data'),
-					res ? _('History is kept in RAM by the statistics service and starts again after each reboot.') :
+					d ? _('History is kept in RAM by the statistics service and starts again after each reboot.') :
 						_('The statistics service (collectd with rrdtool) is not available.')));
 				return;
 			}
 
-			const labels = [];
-			const fmt = new Intl.DateTimeFormat(undefined, r[3]);
+			const bits = (a) => a.map((v) => v == null ? null : v * 8);
 
-			rows.forEach((p, i) => {
-				if (p.t % r[2] < r[1] && i > 2 && i < rows.length - 2)
-					labels.push([ i, fmt.format(new Date(p.t * 1000)) ]);
-			});
-
-			this.chart.dtf = new Intl.DateTimeFormat(undefined, r[4]);
-			this.chart.update({
-				times: rows.map((p) => p.t * 1000),
-				values: [ down.map((v) => v == null ? null : v * 8), up.map((v) => v == null ? null : v * 8) ],
-				labels: labels
-			});
+			this.chart.dtf = new Intl.DateTimeFormat(undefined, R.tip);
+			this.chart.update({ times: d.times, values: [ bits(down), bits(up) ],
+				labels: chart.labels(d.times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
 
 			if (this.chartBody.firstChild !== this.chart.node)
 				dom.content(this.chartBody, this.chart.node);

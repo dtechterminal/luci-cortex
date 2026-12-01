@@ -3,6 +3,7 @@
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.chart as chart';
 
 /*
  * Cortex device list. OpenWrt manages exactly one device, this router, so
@@ -214,8 +215,44 @@ return view.extend({
 				meter(_('Storage'), i.root?.total ? i.root.used / i.root.total * 100 : 0, i.root?.total ? `${data.fmtBytes(i.root.used * 1024)} / ${data.fmtBytes(i.root.total * 1024)}` : '-'),
 				meter(_('Temporary'), i.tmp?.total ? i.tmp.used / i.tmp.total * 100 : 0, i.tmp?.total ? `${data.fmtBytes(i.tmp.used * 1024)} / ${data.fmtBytes(i.tmp.total * 1024)}` : '-')
 			]),
-			cui.card(cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ]))
+			cui.card(cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ])),
+			...this.wifi()
 		];
+	},
+
+	/*
+	 * Wi-Fi throughput per SSID interface (collectd interface plugin, in RAM),
+	 * shown only for interfaces with recorded data; kept across refreshes.
+	 */
+	wifi() {
+		const host = this.snap.board?.hostname;
+		const ifs = (this.snap.radios || []).flatMap((r) => r.ifaces.filter((w) => w.ifname).map((w) => [ r, w ]));
+
+		this.wcharts ??= {};
+
+		if (!host || !ifs.length)
+			return [];
+
+		return ifs.map(([ r, w ]) => {
+			let node = this.wcharts[w.ifname];
+
+			if (node) {
+				node.resume();
+			}
+			else {
+				node = this.wcharts[w.ifname] = chart.card({
+					title: w.ssid || w.ifname, sub: [ r.band, w.ifname ].filter(Boolean).join(' · '), key: 'wifi', poll: 60, height: 140, hideEmpty: true,
+					series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
+					fmt: (v) => data.fmtRate(v),
+					/* an access point transmits what its clients download */
+					load: (range) => chart.rrd(`/tmp/rrd/${host}/interface-${w.ifname}/if_octets.rrd`, range).then((d) => d && {
+						times: d.times, values: [ 1, 0 ].map((k) => (d.cols[k] || []).map((v) => v == null ? null : v * 8))
+					})
+				});
+			}
+
+			return cui.card([ node ], 'u-cx-wcard');
+		});
 	},
 
 	settings() {

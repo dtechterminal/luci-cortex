@@ -5,6 +5,8 @@
 'require ui';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require rpc';
+'require cortex.chart as chart';
 
 /*
  * Cortex client list: one row per MAC address the router knows about
@@ -43,6 +45,8 @@ const CLASS_NAME = {
 	speaker: _('Speaker'), console: _('Game Console'), printer: _('Printer'), camera: _('Camera'), iot: _('Smart Home'),
 	watch: _('Watch'), server: _('Server'), network: _('Network Device')
 };
+
+const callHistory = rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
 
 return view.extend({
 	load() {
@@ -249,13 +253,48 @@ return view.extend({
 		];
 	},
 
+	/* per-client traffic history (cortex.clientid, 1 h / 24 h in RAM), kept per client */
+	history(c) {
+		this.charts ??= {};
+
+		let node = this.charts[c.mac];
+
+		if (node) {
+			node.resume();
+			return node;
+		}
+
+		node = this.charts[c.mac] = chart.card({
+			title: _('Traffic'), key: 'client', poll: 60, height: 160, ranges: [ '1h', '1d' ],
+			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
+			fmt: (v) => data.fmtRate(v),
+			empty: [ _('Needs More Data'), _('Sampled once a minute from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
+			load: (range) => L.resolveDefault(callHistory(c.mac, range), null).then((h) => {
+				if (!h || h.start == null || !Array.isArray(h.rx))
+					return null;
+
+				const n = h.rx.length;
+				const span = (i) => (i == n - 1 && h.span > 0 && h.span < h.step) ? h.span : h.step;
+				const rate = (a) => a.map((v, i) => v == null ? null : v * 8 / span(i));
+
+				return {
+					times: h.rx.map((v, i) => (h.start + i * h.step + span(i)) * 1000),
+					values: [ rate(h.rx), rate(h.tx) ]
+				};
+			})
+		});
+
+		return node;
+	},
+
 	insights(c) {
-		if (c.rx_bytes == null)
+		if (c.rx_bytes == null && !c.mac)
 			return cui.card([ cui.empty('chart-column', _('No traffic data'),
 				_('Per-client traffic comes from the bandwidth monitor (nlbwmon). It only counts traffic that leaves the local network.')) ]);
 
 		return [
-			cui.card([
+			cui.card([ this.history(c) ]),
+			c.rx_bytes == null ? '' : cui.card([
 				E('div', { 'class': 'u-pair' }, [
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(c.rx_bytes) ]) ]),
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Upload') ]), E('strong', { 'class': 'u-up' }, [ data.fmtBytes(c.tx_bytes) ]) ])

@@ -1,5 +1,9 @@
 'use strict';
 'require baseclass';
+'require dom';
+'require rpc';
+'require poll';
+'require cortex.data as data';
 
 /*
  * Time-series area chart for every Cortex graph, interactive like UniFi's:
@@ -27,9 +31,35 @@
  *                            hidden: [index...], onToggle(hidden) });
  *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
  *   c.node, c.legend
+ *
+ * card() wraps a chart in a widget (title, legend chips, 1h/1D/1W) with a
+ * loader and polling, and rrd() reads collectd's RAM-backed RRD files.
  */
 
 const NS = 'http://www.w3.org/2000/svg';
+const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
+
+/* time ranges: rrdtool start and resolution (s), x-label step (s), formats */
+const RANGES = {
+	'1h': { label: '1h', start: '-1h', res: 60, every: 900, axis: { hour: '2-digit', minute: '2-digit' },
+		tip: { hour: 'numeric', minute: '2-digit' } },
+	'1d': { label: '1D', start: '-1d', res: 300, every: 14400, axis: { hour: 'numeric' },
+		tip: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } },
+	'1w': { label: '1W', start: '-1w', res: 2100, every: 86400, axis: { weekday: 'short' },
+		tip: { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } }
+};
+
+function store(key, val) {
+	try {
+		if (val === undefined)
+			return JSON.parse(localStorage.getItem(key));
+
+		localStorage.setItem(key, JSON.stringify(val));
+	}
+	catch (e) {}
+
+	return null;
+}
 const W = 600;
 const TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
 
@@ -360,6 +390,7 @@ const Chart = baseclass.extend({
 
 return baseclass.extend({
 	Chart: Chart,
+	RANGES: RANGES,
 
 	create(opts) {
 		return new Chart(opts);
@@ -378,5 +409,122 @@ return baseclass.extend({
 		});
 
 		return out;
+	},
+
+	/*
+	 * rrdtool fetch of a collectd file under /tmp/rrd (RAM): resolves to
+	 * { times: [ms], cols: [[value|null...] per data source] } or null.
+	 */
+	rrd(file, range) {
+		const R = RANGES[range];
+
+		return L.resolveDefault(callExec('/usr/bin/rrdtool', [ 'fetch', file, 'AVERAGE', '-s', R.start, '-r', String(R.res) ]), null).then((res) => {
+			if (!res || res.code != 0)
+				return null;
+
+			const out = { times: [], cols: [] };
+
+			String(res.stdout || '').split('\n').forEach((l) => {
+				const m = l.match(/^(\d+):((?:\s+\S+)+)/);
+
+				if (!m)
+					return;
+
+				out.times.push(+m[1] * 1000);
+				m[2].trim().split(/\s+/).forEach((x, k) => {
+					const n = parseFloat(x);
+
+					(out.cols[k] ??= []).push(isFinite(n) ? n : null);
+				});
+			});
+
+			return out;
+		});
+	},
+
+	/*
+	 * A chart widget: header (title, legend chips, range switch) and the
+	 * chart, loaded by opts.load(range) -> Promise<{ times, values } | null>
+	 * and polled every opts.poll seconds while it is on the page.
+	 *   { title, sub, series, fmt, height, ranges: ['1h', ...], key (storage),
+	 *     load, poll, empty: [title, text], hideEmpty }
+	 */
+	card(opts) {
+		const ranges = opts.ranges || [ '1h', '1d', '1w' ];
+		const key = opts.key ? `cortex.chart.${opts.key}` : null;
+		const saved = (key && store(key)) || {};
+		let range = ranges.indexOf(saved.range) >= 0 ? saved.range : ranges[0];
+
+		const c = this.create({
+			title: opts.title, height: opts.height || 180, series: opts.series, fmt: opts.fmt,
+			hidden: saved.hidden || [],
+			onToggle: (h) => { saved.hidden = h; if (key) store(key, saved); }
+		});
+		const body = E('div', { 'class': 'u-chart-box', 'style': `min-height:${opts.height || 180}px` });
+		const cap = E('div', { 'class': 'u-cap u-cap-sm', 'role': 'group' });
+		const drawCap = () => dom.content(cap, ranges.map((id) => E('button', {
+			'type': 'button', 'class': id == range ? 'active' : '', 'aria-pressed': String(id == range),
+			'click': () => { range = id; saved.range = id; if (key) store(key, saved); drawCap(); load(); }
+		}, [ RANGES[id].label ])));
+		const node = E('div', { 'class': 'u-cx-card' }, [
+			E('div', { 'class': 'u-chart-bar' }, [
+				E('div', { 'class': 'u-chart-title' }, [ E('strong', {}, [ opts.title ]), opts.sub ? E('span', { 'class': 'u-muted' }, [ opts.sub ]) : '' ]),
+				c.legend,
+				ranges.length > 1 ? cap : ''
+			]),
+			body
+		]);
+		const empty = () => {
+			c.hide();
+			node.hidden = !!opts.hideEmpty;
+			dom.content(body, E('div', { 'class': 'u-empty' }, [ data.icon('chart-no-axes-column'),
+				E('strong', {}, [ opts.empty?.[0] || _('Needs More Data') ]), opts.empty?.[1] ? E('span', {}, [ opts.empty[1] ]) : '' ]));
+		};
+		const load = () => Promise.resolve(opts.load(range)).then((d) => {
+			const R = RANGES[range];
+
+			if (!d || !d.times?.length || d.values.every((v) => v.filter((x) => x != null).length < 2))
+				return empty();
+
+			node.hidden = false;
+			c.dtf = new Intl.DateTimeFormat(undefined, R.tip);
+			c.update({ times: d.times, values: d.values, labels: this.labels(d.times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
+
+			if (body.firstChild !== c.node)
+				dom.content(body, c.node);
+		}, empty);
+
+		drawCap();
+		load();
+
+		/* polled while on the page; a view that re-attaches a kept card calls resume() */
+		let polling = false;
+		const fn = () => {
+			if (node.isConnected) {
+				node.dataset.shown = '1';
+				return load();
+			}
+
+			if (node.dataset.shown) {
+				poll.remove(fn);
+				polling = false;
+			}
+
+			return Promise.resolve();
+		};
+		const resume = () => {
+			if (opts.poll && !polling) {
+				poll.add(fn, opts.poll);
+				polling = true;
+			}
+		};
+
+		resume();
+		node.resume = () => { if (!polling) { resume(); load(); } };
+
+		node.chart = c;
+		node.reload = load;
+
+		return node;
 	}
 });

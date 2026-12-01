@@ -401,3 +401,8 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 @media (max-width: 768px) {
 	.u-cx-chip { height: 32px; }
 }
+/* chart widgets (chart.card) in panels and pages */
+.u-cx-card .u-chart-bar { gap: 8px 12px; }
+.u-cx-card .u-chart-title strong { font-size: 13px; }
+.u-cx-card .u-chart-box > .u-empty { min-height: inherit; padding: 16px; }
+.u-card:has(> .u-cx-card[hidden]) { display: none; }

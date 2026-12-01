@@ -3,6 +3,7 @@
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.chart as chart';
 'require cortex.vlanui as vui';
 
 /*
@@ -194,6 +195,43 @@ return view.extend({
 		])) : '';
 	},
 
+	/* per-port throughput history (collectd, cortex/chart.js), kept per port across refreshes */
+	history(p) {
+		const host = this.snap?.board?.hostname;
+
+		this.charts ??= {};
+
+		if (!host)
+			return '';
+
+		let node = this.charts[p.device];
+
+		if (!node) {
+			const wan = (p.role == 'wan');
+
+			node = this.charts[p.device] = chart.card({
+				title: _('Throughput'), key: 'port', poll: 60, height: 160,
+				series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
+				fmt: (v) => data.fmtRate(v),
+				empty: [ _('Needs More Data'), _('Port history is recorded once a minute by the statistics service and kept in RAM until the next reboot.') ],
+				load: (range) => chart.rrd(`/tmp/rrd/${host}/interface-${p.device}/if_octets.rrd`, range).then((d) => {
+					if (!d) return null;
+
+					/* a LAN port transmits what its client downloads */
+					const bits = (a) => (a || []).map((v) => v == null ? null : v * 8);
+					const rx = bits(d.cols[0]), tx = bits(d.cols[1]);
+
+					return { times: d.times, values: wan ? [ rx, tx ] : [ tx, rx ] };
+				})
+			});
+		}
+		else {
+			node.resume();
+		}
+
+		return cui.card([ node ], 'u-cx-pcard');
+	},
+
 	overview(p) {
 		const st = p.stats || {};
 		const r = this.rates[p.device];
@@ -210,6 +248,7 @@ return view.extend({
 				])
 			]),
 			this.profileCard(p),
+			this.history(p),
 			cui.card(cui.kv([
 				[ _('Download'), r ? E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(r[0]) ]) : '-' ],
 				[ _('Upload'), r ? E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(r[1]) ]) : '-' ],

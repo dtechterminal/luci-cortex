@@ -12,7 +12,7 @@
 				"iwinfo": [ "info", "assoclist", "freqlist", "txpowerlist" ],
 				"file": [ "read", "list", "exec" ],
 				"uci": [ "get", "changes" ],
-				"cortex.clientid": [ "list" ],
+				"cortex.clientid": [ "list", "history" ],
 				"cortex.hw": [ "gpon", "gpon_serial", "fxs" ],
 				"cortex.brand": [ "logo" ]
 			},
