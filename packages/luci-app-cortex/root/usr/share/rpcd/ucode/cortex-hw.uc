@@ -7,11 +7,19 @@
 //   gpon_serial -> { serial }      the GPON serial number, on request only
 //   fxs         -> { installed, enabled, boot, mode, dt: {...}, reset_gpios,
 //                    firmware: [names], modules: { name: loaded }, devices,
-//                    asterisk }
+//                    bound: { csi, slic, pcm, dxs },
+//                    last: { mode, result, time, rom, fw, line } | null,
+//                    asterisk, asterisk_running }
+//     bound: which FXS drivers have bound their DT node (the SLIC bridge
+//            binds only when its bring-up stage passed);
+//     last:  the last manual "/etc/init.d/g2425g-fxs load|start": stage,
+//            result (passed | failed | insmod-failed), unix time, DXS ROM
+//            and running firmware versions ("HW 0x.. FW 0x..") and the
+//            last bridge log line. null when nothing was loaded since boot.
 //
 // Everything here only reads files: /proc/mtd, the first 256 bytes of the
-// "ri" flash partition, /proc/device-tree, /proc/modules, /lib/firmware and
-// UCI. Nothing touches GPIOs, I2C, registers or /dev/mem. The ri record also
+// "ri" flash partition, /proc/device-tree, /proc/modules, /lib/firmware,
+// /sys/bus/*/drivers, /var/run and UCI. Nothing touches GPIOs, I2C, registers or /dev/mem. The ri record also
 // holds the PLOAM password and other per-unit secrets; only the fields named
 // below leave this file, and the optics calibration ("bosa") is never read.
 // Field layout: gpon/tools/ri_parse.py and notes/research/gpon.md §4.
@@ -34,6 +42,14 @@ const RI_VSSN = [ 0x58, 4 ];		// G984Serial: serial bytes 4..7
 const DT = '/proc/device-tree';
 const FXS_DT = { pcm: 'pcm@1fbd0000', csi: 'spi@1fbd1000', dxs: 'dxs-fxs' };
 const FXS_MODULES = [ 'en75xx-lec', 'en75xx-pcm', 'en75xx-voice', 'en75xx-isi-spi', 'drv_tapi_dxs', 'en75xx-slic-dxs' ];
+/* driver directory and the device name prefix it binds, per stage */
+const FXS_BIND = {
+	pcm: [ '/sys/bus/platform/drivers/en75xx-pcm', '1fbd0000.pcm' ],
+	csi: [ '/sys/bus/platform/drivers/en75xx-isi-spi', '1fbd1000.spi' ],
+	slic: [ '/sys/bus/spi/drivers/duslicxs', 'spi' ],
+	dxs: [ '/sys/bus/platform/drivers/en75xx-dxs-fxs', 'dxs-fxs' ]
+};
+const FXS_STATE = '/var/run/g2425g-fxs.state';
 
 function mtd_dev(name) {
 	for (let l in split(readfile('/proc/mtd') ?? '', '\n')) {
@@ -149,7 +165,7 @@ const methods = {
 	fxs: {
 		call: function() {
 			const installed = !!(access('/etc/init.d/g2425g-fxs') && access('/etc/config/g2425g-fxs'));
-			const out = { installed, enabled: false, boot: false, mode: null, dt: {}, reset_gpios: false, firmware: [], modules: {}, devices: [] };
+			const out = { installed, enabled: false, boot: false, mode: null, dt: {}, reset_gpios: false, firmware: [], modules: {}, devices: [], bound: {}, last: null };
 
 			if (installed) {
 				const c = cursor();
@@ -176,7 +192,27 @@ const methods = {
 			for (let n in FXS_MODULES)
 				out.modules[n] = !!loaded[replace(n, /-/g, '_')];
 
+			for (let k, b in FXS_BIND)
+				out.bound[k] = length(filter(lsdir(b[0]) ?? [], (n) => index(n, b[1]) == 0)) > 0;
+
+			const st = readfile(FXS_STATE);
+
+			if (st) {
+				out.last = {};
+
+				for (let l in split(st, '\n')) {
+					const m = match(l, /^(mode|result|time|rom|fw|last)=(.*)$/);
+
+					if (m)
+						out.last[m[1] == 'last' ? 'line' : m[1]] = (m[1] == 'time') ? +m[2] : (m[2] || null);
+				}
+			}
+
 			out.asterisk = !!access('/usr/sbin/asterisk');
+
+			const pid = trim(readfile('/var/run/asterisk/asterisk.pid') ?? '');
+
+			out.asterisk_running = !!(match(pid, /^[0-9]+$/) && access(`/proc/${pid}/cmdline`));
 			out.devices = sort(filter(lsdir('/dev') ?? [], (n) => match(n, /^en75xx-fxs/)));
 
 			return out;
