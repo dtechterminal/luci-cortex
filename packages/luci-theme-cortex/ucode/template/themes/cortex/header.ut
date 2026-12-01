@@ -316,8 +316,8 @@
 		{% if (!blank_page): %}
 		<header id="u-header">
 			{% if (CX_FRAME == 'classic'): %}
-			{#- 10.6 classic: the application tile (our own Cortex glyph, never a
-			    vendor mark), then the app label: the brand wordmark (shipped
+			{#- 10.6 classic: the application tile (the Nokia N on Nokia blue, as
+			    in nokia.com's favicon; never a UniFi mark), then the app label: the brand wordmark (shipped
 			    Nokia logo or an upload) and the router's name. -#}
 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
 				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>

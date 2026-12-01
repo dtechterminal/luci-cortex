@@ -340,12 +340,12 @@ form.inline { display: inline; margin-bottom: 0; }
 	flex: none;
 	width: 50px;
 	height: 50px;
-	background: radial-gradient(120% 100% at 50% 0, #006eff 0, #0059d5 45%, #003c9e 100%);
+	background: #005aff;	/* nokia.com favicon blue */
 	color: #fff;
 }
 
 .u-brand, .u-brand:is(:hover, :focus, :visited) { color: #fff; }
-.u-brand svg { width: 30px; height: 30px; }
+.u-brand svg { width: 32px; height: 32px; }
 
 /* Wordmark (shipped brand-logo.svg or an upload), 17 px high, tinted
    through a mask so dark mode gets a lighter blue; a PNG is shown as is. */
