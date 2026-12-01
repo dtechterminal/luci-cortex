@@ -61,6 +61,11 @@ return view.extend({
 		return uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n)[0];
 	},
 
+	/* the bridge device section a network sits on directly (br-lan for lan), else null */
+	bridgeOf(s) {
+		return s?.device ? uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == s.device)[0] || null : null;
+	},
+
 	/* { net, bits, ip } of a network */
 	sub(s) {
 		const c = set.cidr(s);
@@ -203,6 +208,17 @@ return view.extend({
 				validate: (v) => v.split(/\s+/).filter(Boolean).every((x) => set.IP4.test(x)) ? null : _('Enter IPv4 addresses.') });
 		}
 
+		/* IGMP/MLD snooping on the bridge (netifd: igmp_snooping, multicast_querier; the querier follows snooping when unset) */
+		const brd = n ? this.bridgeOf(s) : null;
+
+		if (brd) {
+			f.check('mcsnoop', _('Multicast Snooping'), brd.igmp_snooping == '1', _('IGMP/MLD snooping'), { adv: true,
+				help: _('Sends multicast streams (IPTV, SSDP) only to the ports and WiFi devices that joined them instead of to every port. mDNS and other link-local multicast still go everywhere.') });
+			f.check('mcquerier', _('Multicast Querier'), (brd.multicast_querier ?? brd.igmp_snooping) == '1', _('Ask devices which groups they want'), { adv: true,
+				show: (v) => v.mcsnoop,
+				help: _('Needed when nothing else on this network sends IGMP/MLD queries. Another querier (e.g. an upstream router) takes over automatically.') });
+		}
+
 		dom.content(this.root, set.editor({
 			title: n ? label(n) : _('Create New Network'),
 			form: f,
@@ -264,6 +280,16 @@ return view.extend({
 		if (n) {
 			put('network', name, 'gateway', v.gateway);
 			put('network', name, 'dns', v.rdns.split(/\s+/).filter(Boolean));
+		}
+
+		/* an explicit '0' when off, so the firmware default (uci-defaults) leaves it off after an upgrade */
+		const brd = n && v.mcsnoop !== undefined ? this.bridgeOf(uci.get('network', name)) : null;
+
+		if (brd) {
+			put('network', brd['.name'], 'igmp_snooping', v.mcsnoop ? '1' : '0');
+
+			if (v.mcsnoop)
+				put('network', brd['.name'], 'multicast_querier', v.mcquerier ? '1' : '0');
 		}
 
 		let d = this.dhcpOf(name);
