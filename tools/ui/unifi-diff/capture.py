@@ -291,10 +291,20 @@ def deep_states(pg, side, page, size, shot, reset):
             attempt('forward-advanced',lambda:click_text(pg,'Advanced',role='button'),require=editor_advanced)
             reset()
             if is_c:
-                attempt('rule-new',lambda:click_text(pg,'Create New',nth=1,role='button'),require=editor)
+                def rule_new():
+                    if pg.evaluate(visible('a[href$="/admin/settings/policy/zones"]')):
+                        click_text(pg,'Zones and policies',role='link')
+                        stable(pg,side)
+                        click_text(pg,'Create Policy',role='button')
+                    else:
+                        click_text(pg,'Create New',nth=1,role='button')
+                attempt('rule-new',rule_new,require=editor)
                 attempt('rule-advanced',lambda:click_text(pg,'Advanced',role='button'),require=editor_advanced)
         elif page=='system':
             if is_c:
+                password_tab = '.u-stabs button[aria-label^=Password]'
+                if not pg.evaluate(visible(password_tab)):
+                    click_text(pg,'Advanced',role='button')
                 attempt('password',lambda:css_action(pg,'.u-stabs button[aria-label^=Password]'),require=visible('.u-stab input[type=password]'))
                 attempt('maintenance',lambda:click_text(pg,'Maintenance',role='button'),require=visible('.u-stab .u-sact .u-danger'))
                 modal_title = "document.querySelector('#modal_overlay .modal > h4')?.textContent.trim() === 'Reboot the router?'"
@@ -304,7 +314,10 @@ def deep_states(pg, side, page, size, shot, reset):
                     click_text(pg,'Cancel',role='button')
                 attempt('firmware',lambda:css_action(pg,'.u-stabs button[aria-label^=Firmware]'),require=visible('.u-slot'))
                 def backups():
-                    click_text(pg,'Maintenance',role='button')
+                    if pg.evaluate(visible('.u-stabs button[aria-label="Backups"]')):
+                        click_text(pg,'Backups',role='button')
+                    else:
+                        click_text(pg,'Maintenance',role='button')
                     click_text(pg,'Backup / Restore',role='link')
                     stable(pg,side)
                 attempt('backups',backups,require="location.pathname.endsWith('/admin/system/flash')")

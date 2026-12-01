@@ -226,7 +226,7 @@ return baseclass.extend({
 		f.input('outbound_proxy', _('Outbound Proxy'), a?.outbound_proxy || '', { adv: true });
 		f.input('outbound_proxy_port', _('Outbound Proxy Port'), a?.outbound_proxy_port || '', { adv: true, placeholder: '5060', validate: port });
 		f.input('domain', _('Domain'), a?.domain || '', { adv: true, placeholder: _('Same as Registrar') });
-		f.input('expiry', _('Registration Expiry'), a?.expiry || '3600', { adv: true, placeholder: '3600', help: _('Seconds.'),
+		f.input('expiry', _('Registration Expiry'), a?.expiry || '3600', { adv: true, placeholder: '3600', helpPopover: true, help: _('Seconds.'),
 			validate: (v) => !v || /^\d+$/.test(v) ? null : _('Seconds, e.g. 3600.') });
 
 		const init = f.values();
@@ -293,7 +293,8 @@ return baseclass.extend({
 
 		return [
 			E('div', { 'class': `u-sinfo${cls}`, 'data-state': missing.length ? 'firmware' : sv.running ? 'running' : 'stopped' }, [ data.icon(icon), E('span', {}, state) ]),
-			...card(f, (v) => v.enabled == init.enabled ? 0 : callService({ enabled: v.enabled }).then(check(f)).then(() => 1))
+			E('details', { 'class': 'u-hw-details' }, [ E('summary', {}, [ _('Phone service controls') ]),
+				...card(f, (v) => v.enabled == init.enabled ? 0 : callService({ enabled: v.enabled }).then(check(f)).then(() => 1)) ])
 		];
 	},
 
@@ -333,13 +334,24 @@ return baseclass.extend({
 			'title': c.running ? null : _('The TR-069 client is not running (mode Off or no ACS URL).') }, [ _('Inform Now') ]);
 		const imsg = E('span', { 'class': 'u-ebar-msg' });
 
-		inform.addEventListener('click', () => {
+		const sendInform = () => {
+			ui.hideModal();
 			inform.disabled = true;
 			callInform().then((r) => {
 				dom.content(imsg, r?.ok ? _('Inform requested.') : (r?.error || _('The client did not accept the request.')));
 				imsg.className = `u-ebar-msg ${r?.ok ? 'u-ok' : 'u-bad'}`;
+			}).catch((error) => {
+				dom.content(imsg, error.message);
+				imsg.className = 'u-ebar-msg u-bad';
 			}).finally(() => { inform.disabled = !c.running; });
-		});
+		};
+		inform.addEventListener('click', () => ui.showModal(_('Send a provisioning Inform?'), [
+			E('p', {}, [ _('This asks the TR-069 client to contact the configured provisioning service immediately.') ]),
+			E('div', { 'class': 'button-row' }, [
+				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]),
+				E('button', { 'type': 'button', 'class': 'btn primary', 'click': sendInform }, [ _('Send Inform') ])
+			])
+		]));
 
 		f.head(_('Status'));
 		f.text(_('Client'), set.status(c.running, c.running ? _('Running') : _('Not running')));
@@ -347,6 +359,7 @@ return baseclass.extend({
 		f.text(_('Last Inform'), li ? [ li.time ? new Date(li.time * 1000).toLocaleString() : '-', li.stage, li.result, li.retry_count ? _('%d retries').format(li.retry_count) : '' ].filter(Boolean).join(' · ') : _('Never'));
 		f.text(_('Rejected Requests'), rj ? _('%d (last: %s, fault %s)').format(c.rejected, rj.method, rj.fault) : String(c.rejected || 0),
 			{ help: _('Requests from the ACS that this mode does not allow, e.g. Reboot or Download in Voice only.') });
+		f.head(_('Provisioning actions'));
 		f.text('', E('div', { 'class': 'u-sacts' }, [ inform, imsg ]));
 
 		f.head(_('Mode'));

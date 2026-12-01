@@ -309,6 +309,19 @@ return baseclass.extend({
 		return E('span', { 'class': 'u-chip u-zchip' }, [ m.label(n) ]);
 	},
 
+	pairHash(src, dest) {
+		const pair = new URLSearchParams();
+		if (src) pair.set('src', src);
+		if (dest) pair.set('dest', dest);
+		return pair.size ? `#${pair}` : '';
+	},
+
+	readPair(m, hash) {
+		const pair = new URLSearchParams(hash.replace(/^#/, ''));
+		const zones = new Set(m.order());
+		return [ 'src', 'dest' ].map((key) => zones.has(pair.get(key)) ? pair.get(key) : '');
+	},
+
 	/*
 	 * Matrix of source (rows) x destination (columns). o: { sel: [s, d],
 	 * pick(s, d) }. Each cell shows the result for new connections and the
@@ -326,7 +339,8 @@ return baseclass.extend({
 				E('div', { 'class': 'u-zm-src' }, [ E('span', {}, [ _('Source') ]) ]),
 				E('div', { 'class': 'u-zm-scroll' }, E('table', { 'class': 'u-zm' }, [
 					E('thead', {}, E('tr', {}, [
-						E('th', {}, E('button', { 'type': 'button', 'class': `u-zc u-zc-all${sel.length ? '' : ' sel'}`, 'click': () => o.pick(null, null) },
+						E('th', {}, E('button', { 'type': 'button', 'class': `u-zc u-zc-all${sel.length ? '' : ' sel'}`,
+							'aria-pressed': String(!sel.length), 'click': () => o.pick(null, null) },
 							[ _('All Policies (%d)').format(all.length) ]))
 					].concat(names.map((d) => E('th', { 'scope': 'col' }, E('div', { 'class': 'u-zc u-zc-h' }, [ m.label(d) ])))))),
 					E('tbody', {}, names.map((s) => E('tr', {}, [
@@ -341,6 +355,7 @@ return baseclass.extend({
 						return E('td', {}, E('button', {
 							'type': 'button',
 							'class': `u-zc ${r}${sel[0] == s && sel[1] == d ? ' sel' : ''}`,
+							'aria-pressed': String(sel[0] == s && sel[1] == d),
 							'aria-label': `${m.label(s)} → ${m.label(d)}: ${RESULT[r]}${n ? `, ${n} ${_('policies')}` : ''}`,
 							'click': () => o.pick(s, d)
 						}, [ E('span', {}, [ RESULT[r] ]), n ? E('span', { 'class': 'u-zc-n' }, [ `(${n})` ]) : '' ]));
@@ -362,37 +377,34 @@ return baseclass.extend({
 			((p.fam == 'any') || (p.fam == 'ipv4' ? f.v4 !== false : f.v6 !== false)));
 		const ruleIds = uci.sections('firewall', 'rule').map((r) => r['.name']);
 		const addr = (a) => a.length ? a.join(', ') : _('Any');
-		const toggle = (p) => {
-			const c = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'checked': p.enabled ? '' : null, 'aria-label': _('Enabled'),
-				'click': (ev) => ev.stopPropagation(),
-				'change': () => {
-					const en = c.checked;
-					const go = () => { set.put('firewall', p.sid, 'enabled', en ? (p.s.enabled == '1' ? '1' : null) : '0'); return this.stage().then(o.redraw); };
-
-					(en && m.risky(p.src, p.dest, p.action) ? confirmRisk(_('This enables a %s policy for traffic from %s to the router, which can block this web interface and SSH.').format(ACTION[p.action], m.label(p.src))) : Promise.resolve())
-						.then(go, () => { c.checked = !en; });
-				} });
-
-			return c;
-		};
+		let moving = false;
 		const move = (p, dir) => {
 			const i = ruleIds.indexOf(p.sid);
 			const j = i + dir;
 
-			if (j < 0 || j >= ruleIds.length) return;
+			if (moving || p.kind !== 'rule' || i < 0 || j < 0 || j >= ruleIds.length) return;
 
+			moving = true;
 			uci.move('firewall', p.sid, ruleIds[j], dir > 0);
-			this.stage().then(o.redraw);
+			this.stage().then(() => {
+				o.redraw();
+				const row = document.querySelector(`[data-rule-order="${CSS.escape(p.sid)}"]`);
+				const buttons = row?.querySelectorAll('button');
+				const next = buttons?.[dir < 0 ? 0 : 1];
+				(next?.disabled ? row?.querySelector('button:not([disabled])') : next)?.focus();
+			}).catch((error) => ui.addNotification(null, E('p', {}, [ error.message ]))).finally(() => { moving = false; });
 		};
 
 		const cols = [
-			o.reorder ? [ '', (p) => p.kind == 'rule' ? E('span', { 'class': 'u-mv' }, [
+			o.reorder ? [ '', (p) => p.kind == 'rule' ? E('span', { 'class': 'u-mv', 'data-rule-order': p.sid }, [
 				E('button', { 'type': 'button', 'class': 'u-icon-btn', 'aria-label': _('Move up'), 'disabled': p.id == 1 ? '' : null, 'click': (ev) => { ev.stopPropagation(); move(p, -1); } }, [ data.icon('chevron-up') ]),
 				E('button', { 'type': 'button', 'class': 'u-icon-btn', 'aria-label': _('Move down'), 'disabled': p.id == ruleIds.length ? '' : null, 'click': (ev) => { ev.stopPropagation(); move(p, 1); } }, [ data.icon('chevron-down') ])
 			]) : '', 'u-mvc' ] : null,
 			[ _('Name'), (p) => E('span', { 'class': 'u-pname' }, [
 				p.kind == 'builtin' ? E('span', { 'data-tip': p.why }, [ data.icon('lock') ]) : p.kind == 'redirect' ? E('span', { 'data-tip': _('Port forward; edit it under Firewall & Security') }, [ data.icon('external-link') ]) : data.icon('list-checks'),
-				E('strong', {}, [ p.name ])
+				E('strong', {}, [ p.name ]),
+				p.enabled === false ? set.chip(_('Disabled'), 'off') : '',
+				p.sched ? E('span', { 'class': 'u-muted' }, [ p.sched ]) : ''
 			]) ],
 			[ _('Action'), (p) => ACTION[p.action] || p.action ],
 			[ _('IP Version'), (p) => p.fam == 'ipv4' ? 'IPv4' : p.fam == 'ipv6' ? 'IPv6' : _('Both') ],
@@ -403,8 +415,8 @@ return baseclass.extend({
 			[ _('Dst. Zone'), (p) => this.zoneChip(m, p.dest) ],
 			[ _('Dst.'), (p) => addr(p.destAddr) ],
 			[ _('Dst. Port'), (p) => addr(p.destPort) ],
-			[ _('Schedule'), (p) => p.sched || _('Always') ],
-			[ _('Enabled'), (p) => p.kind == 'rule' ? toggle(p) : p.kind == 'redirect' ? set.status(p.enabled, p.enabled ? _('Yes') : _('No')) : '' ],
+			[ _('Hits'), () => '—' ],
+			[ _('Last Hit'), () => '—' ],
 			[ _('ID'), (p) => p.id ? String(p.id) : '' ]
 		].filter(Boolean);
 

@@ -49,16 +49,16 @@ return view.extend({
 
 		dom.content(this.root, [
 			vs ? voice.bar() : '',
-			vs?.service?.installed ? set.box(_('Phone Service'), 'power', voice.service(vs), null, 'phone-service') : '',
-			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
-			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',
-			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : '',
-			set.box(_('Phone (FXS)'), 'phone', f?.installed ? this.status(f) : [
+			set.box(_('Phone Hardware Status'), 'phone', f?.installed ? this.status(f) : [
 				E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [
 					f ? _('Phone support arrives with the next firmware update. This firmware does not include the phone port software (g2425g-fxs), so the port is not used.')
 						: _('The phone port status is not available.')
 				]) ])
 			], notes, 'phone-status'),
+			vs?.service?.installed ? set.box(_('Phone Service'), 'power', voice.service(vs), null, 'phone-service') : '',
+			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
+			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',
+			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : '',
 			set.box(_('Bring-up'), 'list-filter', [
 				E('p', { 'class': 'u-muted' }, [ _('How the phone port was brought up on this router, stage by stage. Each driver stage writes chip registers and is run over SSH.') ]),
 				hw.steps(hw.fxsSteps(f))

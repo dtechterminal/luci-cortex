@@ -27,7 +27,8 @@ return view.extend({
 	},
 
 	render([ , , zones, st ]) {
-		const fromHash = () => ({ '#password': 'password', '#firmware': 'firmware' })[location.hash];
+		const fromHash = () => ({ '#password': 'password', '#firmware': this.slot ? 'firmware' : null,
+			'#maintenance': 'maintenance', '#backups': 'backups', '#branding': 'branding' })[location.hash];
 
 		this.zones = zones || {};
 		this.slot = st;
@@ -49,8 +50,10 @@ return view.extend({
 
 		if (sys.zonename && zn.indexOf(sys.zonename) < 0) zn.unshift(sys.zonename);
 
+		f.head(_('Router identity'));
 		f.input('hostname', _('Device Name'), sys.hostname || '', { validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
-		f.select('zonename', _('Timezone'), sys.zonename || 'UTC', zn.map((z) => [ z, z.replace(/_/g, ' ') ]));
+		f.head(_('Time'));
+		f.select('zonename', _('Time Zone'), sys.zonename || 'UTC', zn.map((z) => [ z, z.replace(/_/g, ' ') ]));
 		f.check('ntp', _('Network Time Protocol (NTP)'), ntp.enabled != '0', _('Auto'));
 		f.input('servers', _('NTP Servers'), L.toArray(ntp.server).join(' '), { show: (v) => v.ntp,
 			validate: (v) => v.split(/\s+/).filter(Boolean).length ? null : _('Enter at least one server.') });
@@ -97,26 +100,43 @@ return view.extend({
 
 		const mode = document.documentElement.getAttribute('data-cx-mode') || 'auto';
 		const af = new set.Form(() => window.cortexSetMode?.(af.values().mode));
+		const bf = new set.Form();
 
-		af.radios('mode', _('Theme'), mode, [ [ 'light', _('Light') ], [ 'dark', _('Dark') ], [ 'auto', _('System') ] ], { help: _('Saved in this browser.') });
-		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. SVG or PNG, up to 64 KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.') });
+		af.radios('mode', _('Theme'), mode, [ [ 'light', _('Light') ], [ 'dark', _('Dark') ], [ 'auto', _('System') ] ],
+			{ helpPopover: true, help: _('Saved in this browser.') });
+		bf.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. SVG or PNG, up to 64 KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.') });
 
-		const reboot = () => ui.showModal(_('Reboot the router?'), [
-			E('p', {}, [ _('The router restarts now. Every device loses its connection for about two minutes.') ]),
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
-				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => callReboot().then((r) => {
-					if (r != 0) throw new Error(_('The reboot command failed with code %d').format(r));
+		const reboot = (ev) => {
+			const opener = ev.currentTarget;
+			const close = () => { ui.hideModal(); opener.focus(); };
+			const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': close }, [ _('Cancel') ]);
+			ui.showModal(_('Reboot the router?'), [
+				E('p', {}, [ _('The router restarts now. Every device loses its connection for about two minutes.') ]),
+				E('div', { 'class': 'button-row' }, [ cancel,
+					E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => callReboot().then((r) => {
+						if (r != 0) throw new Error(_('The reboot command failed with code %d').format(r));
 
-					ui.showModal(_('Rebooting…'), [ E('p', { 'class': 'spinning' }, [ _('Waiting for the router to come back…') ]) ]);
-					window.setTimeout(() => ui.awaitReconnect(), 15000);
-				}).catch((e) => { ui.hideModal(); ui.addNotification(null, E('p', {}, [ e.message ])); }) }, [ _('Reboot') ])
-			])
-		]);
+						ui.showModal(_('Rebooting…'), [ E('p', { 'class': 'spinning' }, [ _('Waiting for the router to come back…') ]) ]);
+						window.setTimeout(() => ui.awaitReconnect(), 15000);
+					}).catch((e) => { ui.hideModal(); ui.addNotification(null, E('p', {}, [ e.message ])); }) }, [ _('Reboot') ])
+				])
+			]);
+			requestAnimationFrame(() => {
+				requestAnimationFrame(() => {
+					if (cancel.isConnected && document.body.classList.contains('modal-overlay-active'))
+						cancel.focus();
+				});
+			});
+		};
 
 		const tabs = {
 			general: [ general, E('div', { 'class': 'u-fhead' }, [ _('Appearance') ]), af.node ],
-			firmware: [ slot.card(this.slot, (s) => { this.slot = s; this.draw(); }) ],
+			branding: [ bf.node ],
+			firmware: [ set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) ],
+			backups: [
+				set.info(_('Use Backup / Restore to download router settings or restore a saved configuration.')),
+				set.links([ [ _('Backup / Restore'), L.url('admin/system/flash') ] ])
+			],
 			password: [
 				nopw ? set.info(_('No administrator password is set. Anyone on your network can sign in and change this router.')) : '',
 				E('p', { 'class': 'u-muted' }, [ _('The password of the root account, for this web interface and SSH.') ]),
@@ -135,7 +155,21 @@ return view.extend({
 				])
 			]
 		};
-		const body = E('div', { 'class': 'u-stab' }, tabs[this.tab]);
+		const advanced = [
+			{ id: 'password', label: nopw ? `${_('Password')} ⚠` : _('Password') },
+			{ id: 'maintenance', label: _('Maintenance') },
+			this.slot ? { id: 'firmware', label: slot.isTrial(this.slot) ? `${_('Firmware')} ⚠` : _('Firmware') } : null,
+			{ id: 'branding', label: _('Branding') }
+		].filter(Boolean);
+		const body = E('div', { 'class': 'u-stab' });
+		const isAdvanced = (tab) => advanced.some(({ id }) => id === tab);
+		const change = (tab) => {
+			this.tab = tab;
+			history.replaceState(history.state, '', location.pathname + location.search + (tab === 'general' ? '' : `#${tab}`));
+			drawPane();
+		};
+		const drawPane = () => dom.content(body, isAdvanced(this.tab)
+			? [ cui.cap(advanced, this.tab, change, 'u-stabs'), ...tabs[this.tab] ] : tabs[this.tab]);
 
 		if (nopw)
 			tabs.password[0].classList.add('warn');
@@ -143,16 +177,12 @@ return view.extend({
 		dom.content(this.root, [
 			cui.cap([
 				{ id: 'general', label: _('General') },
-				{ id: 'password', label: nopw ? `${_('Password')} ⚠` : _('Password') },
-				{ id: 'maintenance', label: _('Maintenance') },
-				this.slot ? { id: 'firmware', label: slot.isTrial(this.slot) ? `${_('Firmware')} ⚠` : _('Firmware') } : null
-			].filter(Boolean), this.tab, (t) => {
-				this.tab = t;
-				history.replaceState(null, '', t == 'password' || t == 'firmware' ? `#${t}` : location.pathname);
-				dom.content(body, tabs[t]);
-			}, 'u-stabs'),
+				{ id: 'backups', label: _('Backups') },
+				{ id: 'advanced', label: _('Advanced') }
+			], isAdvanced(this.tab) ? 'advanced' : this.tab, (tab) => change(tab === 'advanced' ? 'maintenance' : tab), 'u-stabs'),
 			body
 		]);
+		drawPane();
 	},
 
 	handleSave: null,

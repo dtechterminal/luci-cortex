@@ -19,8 +19,7 @@ return view.extend({
 	render(m) {
 		this.m = m;
 		this.f = {};
-		this.src = '';
-		this.dest = '';
+		[ this.src, this.dest ] = fw.readPair(m, location.hash);
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
 
@@ -33,7 +32,11 @@ return view.extend({
 		const m = this.m;
 		const zs = [ [ '', _('All') ] ].concat(m.order().map((n) => [ n, m.label(n) ]));
 		const sel = (k, label) => E('label', { 'class': 'u-pzsel' }, [ E('span', {}, [ label ]),
-			E('select', { 'class': 'cbi-input-select', 'change': (ev) => { this[k] = ev.target.value; this.draw(); } },
+			E('select', { 'class': 'cbi-input-select', 'change': (ev) => {
+				this[k] = ev.target.value;
+				history.replaceState(history.state, '', location.pathname + location.search + fw.pairHash(this.src, this.dest));
+				this.draw();
+			} },
 				zs.map(([ v, t ]) => E('option', { 'value': v, 'selected': this[k] == v ? '' : null }, [ t ]))) ]);
 
 		dom.content(this.root, [
@@ -41,7 +44,7 @@ return view.extend({
 				E('div', { 'class': 'u-ptools' }, [ sel('src', _('Source Zone')), sel('dest', _('Destination Zone')) ]),
 				this.body
 			]),
-			set.links([ [ _('Zones'), L.url('admin/settings/policy/zones') ], [ _('Port Forwarding'), L.url('admin/settings/security') ], [ _('Traffic Rules (LuCI)'), L.url('admin/network/firewall/rules') ] ])
+			set.links([ [ _('Port Forwarding'), L.url('admin/settings/security') ], [ _('Traffic Rules (LuCI)'), L.url('admin/network/firewall/rules') ] ])
 		]);
 
 		this.draw();
@@ -57,6 +60,7 @@ return view.extend({
 			fw.table(m, { pair: this.src && this.dest ? [ this.src, this.dest ] : null, match: (p) => side(p.src, this.src) && side(p.dest, this.dest),
 				f: this.f, reorder: this.reorder, redraw: () => this.draw(), edit: (r) => this.edit(r) }),
 			set.links([
+				[ _('Zones'), L.url('admin/settings/policy/zones') + (this.src && this.dest ? fw.pairHash(this.src, this.dest) : '') ],
 				[ _('Create Policy'), () => fw.editRule(this.root, m, null, pair ? { src: pair[0], dest: pair[1] } : null, () => this.list()) ],
 				[ this.reorder ? _('Done') : _('Reorder'), () => { this.reorder = !this.reorder; this.draw(); } ]
 			])
@@ -70,7 +74,7 @@ return view.extend({
 		if (r.kind == 'redirect')
 			return location.href = L.url('admin/settings/security');
 
-		location.href = L.url('admin/settings/policy/zones');
+		location.href = L.url('admin/settings/policy/zones') + fw.pairHash(r.src, r.dest);
 	},
 
 	handleSave: null,
