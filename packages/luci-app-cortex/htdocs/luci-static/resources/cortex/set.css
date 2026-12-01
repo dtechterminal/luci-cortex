@@ -117,3 +117,5 @@
 .u-logo-prev { max-width: 136px; max-height: 28px; }
 .u-logo-side { display: flex; flex-direction: column; gap: 6px; }
 .u-logo-side .u-sacts { margin: 0; }
+.u-sinfo.u-laser { background: rgba(var(--u-green-rgb), .1); }
+.u-sinfo.u-laser strong { font-weight: 600; }

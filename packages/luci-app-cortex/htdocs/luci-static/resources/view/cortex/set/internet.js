@@ -19,13 +19,14 @@ const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DH
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load(), hw.gpon() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus() ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon ]) {
+	render([ , , ifaces, ports, snap, gpon, gst ]) {
 		const fibre = location.hash == '#fibre';
 
 		this.gpon = gpon;
+		this.gst = gst;
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.ports = ports.map((p) => p.device).filter(Boolean);
@@ -87,6 +88,22 @@ return view.extend({
 		const ri = g?.ri || {};
 		const f = new set.Form();
 		const up = !!g?.pon?.supported;
+		const st = this.gst;
+		const t = hw.gponText(st);
+
+		if (st) {
+			f.head(_('Fibre Link'));
+			f.text(_('Laser'), E('strong', {}, [ t.laser || '—' ]), { help: _('This firmware only receives: the transmitter is held off in hardware (TX_DISABLE) and nothing is sent to the provider.') });
+			f.text(_('TX Disable'), t.txdis);
+			f.text(_('Receive Power'), t.rx);
+			f.text(_('Signal'), t.los);
+			f.text(_('Downstream Sync'), t.sync);
+			f.text(_('ONU State'), t.onu);
+			f.text(_('Optics Temperature'), t.temp);
+			f.text(_('Optics Voltage'), t.volt);
+			f.text(_('Drivers Loaded'), t.loaded);
+			f.text(_('Upstream Traffic'), E('span', { 'class': t.upBad ? 'u-bad' : null }, [ t.upstream ]));
+		}
 
 		f.head(_('ONT Identity'));
 
@@ -104,14 +121,17 @@ return view.extend({
 		}
 
 		return E('div', { 'id': 'u-fibre' }, set.box(_('Fibre (GPON)'), 'cable', [
-			E('div', { 'class': `u-sinfo${up ? '' : ' warn'}` }, [
+			st && t.laser ? E('div', { 'class': 'u-sinfo u-laser' }, [ data.icon('shield'), E('strong', {}, [ t.laser ]) ]) : '',
+			st ? set.info(_('Fibre WAN is not available yet: this is a receive-only monitor. Connect the router to the Internet through a modem or ONT on an Ethernet port, or through the LAN gateway.')) : '',
+			st?.halted ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('The fibre monitor stopped itself: %s').format(st.halt_reason || _('no reason given')) ]) ]) : '',
+			st ? '' : E('div', { 'class': `u-sinfo${up ? '' : ' warn'}` }, [
 				data.icon(up ? 'info' : 'triangle-alert'),
 				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is still experimental.')
 					: _('Fibre WAN is not supported yet: this firmware has no driver for the fibre port. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
 			]),
 			f.node,
 			E('div', { 'class': 'u-fhead' }, [ _('Progress') ]),
-			hw.steps(hw.gponSteps())
+			hw.steps(hw.gponSteps(st))
 		], [ [ _('GPON notes on GitHub'), `${hw.NOTES}gpon.md` ] ], 'net-fibre'));
 	},
 

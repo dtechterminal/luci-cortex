@@ -13,6 +13,11 @@
 const callGpon = rpc.declare({ object: 'cortex.hw', method: 'gpon', expect: { '': {} } });
 const callSerial = rpc.declare({ object: 'cortex.hw', method: 'gpon_serial', expect: { 'serial': '' } });
 const callFxs = rpc.declare({ object: 'cortex.hw', method: 'fxs', expect: { '': {} } });
+/* receive-only GPON monitor (package g2425g-gpon); absent on other builds */
+const callGponStatus = rpc.declare({ object: 'cortex.gpon', method: 'status', expect: { '': {} } });
+
+const SYNC = { locked: _('Locked'), searching: _('Searching'), 'no-signal': _('No signal'), 'not-running': _('Monitor not running') };
+const dash = '—';
 
 const NOTES = 'https://github.com/dtechterminal/g2425g-openwrt-port/blob/main/notes/research/';
 
@@ -34,6 +39,31 @@ return baseclass.extend({
 	gpon: () => quiet(callGpon()),
 	gponSerial: () => Promise.resolve(callSerial()).then((s) => s || null).catch(() => null),
 	fxs: () => quiet(callFxs()),
+	gponStatus: () => quiet(callGponStatus()),
+
+	/* cortex.gpon status -> display strings; missing or zero readings are "—" */
+	gponText(st) {
+		const n = (v) => v != null && v !== '' && isFinite(+v) ? +v : null;
+		const rx = n(st?.rx_power_dbm);
+		const cal = st?.ddm_calibrated ? '' : ` (${_('uncalibrated')})`;
+		const up = st?.upstream || {};
+		const sent = Object.keys(up).reduce((a, k) => a + (+up[k] || 0), 0);
+
+		return {
+			laser: st?.build == 'rx-only' ? _('Laser: off (receive-only build)') : st?.laser ? _('Laser: %s').format(st.laser) : null,
+			txdis: st?.tx_disable?.gpio21 == 'asserted' ? _('Asserted (laser held off)') : st?.tx_disable?.gpio21 == 'not-asserted' ? _('Not asserted') : dash,
+			rx: rx == null || rx === 0 ? dash : `${rx.toFixed(1)} dBm${cal}`,
+			los: st?.los === true ? _('No light (LOS)') : st?.los === false ? _('Light detected') : dash,
+			sync: st?.sync ? `${SYNC[st.sync] || st.sync}${st.sync == 'locked' && +st.sync_seconds ? ` · ${'%t'.format(+st.sync_seconds)}` : ''}` : dash,
+			onu: st?.onu_state ? `${st.onu_state}${st.mac_state ? ` · MAC ${st.mac_state}` : ''}` : dash,
+			temp: n(st?.temperature_c) == null ? dash : `${n(st.temperature_c).toFixed(1)} °C${cal}`,
+			volt: n(st?.voltage_v) == null ? dash : `${n(st.voltage_v).toFixed(2)} V${cal}`,
+			loaded: Object.keys(st?.loaded || {}).filter((k) => st.loaded[k]).map((k) => k.toUpperCase()).join(', ') || _('None'),
+			upstream: !st?.upstream ? dash : sent ? _('%d sent (should be 0)').format(sent) : _('None sent'),
+			upBad: sent > 0,
+			short: st ? `${SYNC[st.sync] || st.sync || dash} · ${_('laser off')}` : null
+		};
+	},
 
 	/* items: [{ state, title, text, href }] */
 	steps(items) {
@@ -49,7 +79,8 @@ return baseclass.extend({
 		])));
 	},
 
-	gponSteps() {
+	/* st: cortex.gpon status, when the monitor package is installed */
+	gponSteps(st) {
 		const g = (a) => `${NOTES}gpon.md${a ? `#${a}` : ''}`;
 		const plan = g('93-order-of-work-maps-onto-port_plan-m9');
 
@@ -62,7 +93,7 @@ return baseclass.extend({
 				text: _('The ONT identity and the optics calibration are read from this unit\'s own flash.') },
 			{ state: 'done', title: _('Optics calibration tool'), href: g('75-offline-register-image-generator-gpontoolsux3320_emupy'),
 				text: _('Builds the laser driver settings from the calibration data, offline (prototype).') },
-			{ state: 'next', title: _('Driver package for this firmware'), href: plan,
+			{ state: st ? 'done' : 'next', title: _('Driver package for this firmware'), href: plan,
 				text: _('Build the optics and I2C drivers for the OpenWrt kernel.') },
 			{ state: 'owner', title: _('Read-only optics check on a test firmware'), href: plan,
 				text: _('First access to the optics chip; needs the owner\'s go-ahead.') },

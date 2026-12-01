@@ -53,12 +53,13 @@ function parseFetch(text) {
 
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load(), slot.status(), hw.gpon() ]);
+		return Promise.all([ data.useStyles(), data.load(), slot.status(), hw.gpon(), hw.gponStatus() ]);
 	},
 
-	render([ , snap, st, gpon ]) {
+	render([ , snap, st, gpon, gst ]) {
 		this.snap = snap;
 		this.gpon = gpon;
+		this.gst = gst;
 		this.dev = data.trafficDevice(snap);
 		this.range = cui.store('cortex.dash.range') || '1h';
 		this.live = null;
@@ -224,8 +225,8 @@ return view.extend({
 				]),
 				E('div', { 'class': 'u-console-kv' }, cui.kv([
 					[ _('Gateway IP'), gw || '-' ],
-					[ _('Fibre (GPON)'), this.gpon ? E('a', { 'href': `${L.url('admin/settings/internet')}#fibre` },
-						[ this.gpon.pon?.supported ? _('Driver loaded') : _('Not supported yet') ]) : null ],
+					[ _('Fibre (GPON)'), this.gst || this.gpon ? E('a', { 'href': `${L.url('admin/settings/internet')}#fibre` },
+						[ this.gst ? hw.gponText(this.gst).short : this.gpon.pon?.supported ? _('Driver loaded') : _('Not supported yet') ]) : null ],
 					[ _('LAN IP'), lanIp ],
 					[ _('System Uptime'), data.fmtDuration(info.uptime) ],
 					[ E('small', {}, [ b.release ? `${b.release.distribution} ${b.release.version}` : '' ]), E('small', { 'class': 'u-muted' }, [ b.model || '' ]) ]
