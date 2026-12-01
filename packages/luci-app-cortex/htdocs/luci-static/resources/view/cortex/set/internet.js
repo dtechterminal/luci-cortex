@@ -8,6 +8,7 @@
 'require cortex.vlanui as vui';
 'require cortex.hw as hw';
 'require cortex.speedtest as speedtest';
+'require cortex.latency as latency';
 'require ui';
 
 /*
@@ -26,15 +27,17 @@ const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DH
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload() ]);
+			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status() ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat ]) {
 		const fibre = location.hash == '#fibre';
 		const speed = location.hash == '#speedtest';
 		const accel = location.hash == '#offload';
+		const latHash = location.hash == '#latency';
 
 		this.off = off;
+		this.lat = lat;
 		this.sched = sched;
 		this.hist = hist || [];
 		this.gpon = gpon;
@@ -46,8 +49,8 @@ return view.extend({
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null); else this.list();
 
-		if (fibre || speed || accel)
-			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : speed ? 'u-speedtest' : 'u-offload')?.scrollIntoView());
+		if (fibre || speed || accel || latHash)
+			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : speed ? 'u-speedtest' : latHash ? 'u-latency' : 'u-offload')?.scrollIntoView());
 
 		return this.root;
 	},
@@ -94,6 +97,9 @@ return view.extend({
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
 				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
+			/* internet latency targets (package cortex-latency): applied at once, no Save & Apply */
+			this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
+				latency.settings(set, this.lat), [ [ _('Dashboard'), L.url('admin/dashboard') ] ], 'internet-latency')) : '',
 			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
 		]);
 	},

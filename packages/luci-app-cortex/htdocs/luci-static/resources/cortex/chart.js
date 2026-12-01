@@ -27,7 +27,7 @@
  * cortex/app.css ("chart.js" block). Licensed to the public under the
  * Apache License 2.0.
  *
- *   const c = chart.create({ series: [{ label, cls, arrow }], fmt, height,
+ *   const c = chart.create({ series: [{ label, cls, arrow }], fmt, height, pad,
  *                            hidden: [index...], onToggle(hidden) });
  *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
  *   c.node, c.legend
@@ -75,7 +75,7 @@ const Chart = baseclass.extend({
 	__init__(opts) {
 		this.o = opts;
 		this.H = opts.height || 160;
-		this.pad = 18;
+		this.pad = opts.pad ?? 18;	/* room for the x labels; a sparkline passes 2 */
 		this.fmt = opts.fmt || String;
 		this.tfmt = opts.tfmt || ((t) => this.dtf.format(new Date(t)));
 		this.dtf = new Intl.DateTimeFormat(undefined, opts.time || TIME);

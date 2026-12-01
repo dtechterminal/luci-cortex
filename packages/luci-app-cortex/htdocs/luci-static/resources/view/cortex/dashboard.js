@@ -9,11 +9,12 @@
 'require cortex.chart as chart';
 'require cortex.vlanui as vui';
 'require cortex.speedtest as speedtest';
+'require cortex.latency as latency';
 
 /*
  * Cortex dashboard: a console column (this router, device counts, key
  * figures, the speed test from cortex/speedtest.js) and widgets (throughput history from collectd's rrd files, top
- * clients by traffic, ports, Wi-Fi), and a banner while a dual-slot board
+ * clients by traffic, ports, Wi-Fi), internet latency under the throughput chart (cortex/latency.js), and a banner while a dual-slot board
  * runs a one-shot trial boot. Licensed to the public under the Apache
  * License 2.0.
  */
@@ -48,6 +49,9 @@ return view.extend({
 		this.speed = speedtest.widget({ onMode: (on) => { this.testing = on; this.draw(); } });
 		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
+		/* internet latency (package cortex-latency): hidden when it is not installed */
+		this.latency = latency.widget();
+		this.latency.load();
 		this.widgets = E('div', { 'class': 'u-dgrid' });
 
 		/* interactive throughput chart (cortex/chart.js), kept across polls */
@@ -80,6 +84,7 @@ return view.extend({
 					]),
 					this.chartBody
 				], null, 'u-chart-card'),
+				this.latency.node,
 				this.widgets
 			])
 		]);

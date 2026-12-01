@@ -458,7 +458,7 @@ Box facts (read-only checks, 2026-12-01):
 | Throughput ↓/↑ live | `network.device status` stats on the uplink (today the LAN bridge; later the WAN/PON netdev), delta per poll | ✅ |
 | Internet chart 1h | client-side ring buffer while the page is open (as today) | ✅ |
 | Internet chart 1D / 1W | collectd rrd `interface-br-lan` (later the WAN). Needs `rrdtool fetch` via rpcd file exec, parsed client-side; `/tmp/rrd` resets at reboot | ⚠️ M5; show "Needs More Data" when the rrd is shorter than the range |
-| Latency / packet loss | nothing measures these today | ❌ omit; optional later: a tiny ping-to-gateway collector (collectd-mod-ping) |
+| Latency / packet loss | `cortex-latency` (2026-12-01): ICMP or TCP-443 handshake to Google / Microsoft / Cloudflare (editable) every minute; dashboard strip under the throughput chart | ✅ |
 | Monthly Data Usage | nlbwmon period totals (`nlbw -c json -g family`) | ✅ (nlbwmon accounting period) |
 | Top Clients tiles | nlbwmon per-MAC rx+tx | ✅ |
 | Top APs, AP TX retries, WiFi connectivity, signal histogram | radios disabled | ❌ empty state "Wi-Fi is off" with a link to Settings › WiFi; show real data when radios are on (iwinfo assoclist: signal, rates, connected_time) |
