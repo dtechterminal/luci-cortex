@@ -32,7 +32,7 @@
 .u-chip { display: inline-block; height: 20px; padding: 0 6px; border-radius: 4px; background: var(--u-blue-tint); color: var(--u-blue); font-size: 11px; line-height: 20px; }
 .u-chip.off { background: var(--u-n02); color: var(--u-t3); }
 .u-chip.bad { background: none; color: var(--u-red); border: 1px solid currentColor; line-height: 18px; }
-.u-chips-ro { display: inline-flex; gap: 4px; }
+.u-chips-ro { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .u-stat { white-space: nowrap; }
 .u-sinfo { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding: 8px 12px; border-radius: 4px; background: var(--u-n02); color: var(--u-t1); font-size: 13px; line-height: 20px; }
 .u-sinfo > .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--u-blue); }

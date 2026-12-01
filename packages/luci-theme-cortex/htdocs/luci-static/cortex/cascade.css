@@ -1613,6 +1613,9 @@ body:has(#indicators [data-indicator="uci-changes"]) .cbi-page-actions { box-sha
 	flex: 0 0 auto;
 }
 
+/* the input's intrinsic width (size attr) pushed the button off narrow screens */
+.cbi-dynlist > .add-item > input { min-width: 0; }
+
 .cbi-dynlist > .add-item > .cbi-input-text.drag-over,
 .cbi-dynlist > .add-item > .cbi-button-add.drag-over {
 	border-top: 2px solid var(--cx-primary);
@@ -2641,7 +2644,8 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 		text-align: left;
 	}
 
-	.td.cbi-section-actions > * { display: flex; width: 100%; }
+	/* wrap rows of many buttons (Startup has five) instead of spilling off the screen */
+	.td.cbi-section-actions > * { display: flex; flex-wrap: wrap; width: 100%; }
 	.td.cbi-section-actions > * > * { flex: 1; }
 
 	.td.cbi-value-field { flex-basis: 100%; align-self: flex-start; }
@@ -2676,6 +2680,9 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 	[data-page="admin-system-fstab"] .td[data-widget="button"]::before,
 	[data-page="admin-system-startup"] .td[data-widget="button"]::before,
 	[data-page="admin-status-processes"] .td[data-widget="button"]::before { display: none; }
+
+	/* Startup: five buttons as a 3 + 2 grid rather than four and a lone full-width Stop */
+	[data-page="admin-system-startup"] .td.cbi-section-actions > * > * { flex-basis: 28%; }
 
 	[data-name="bridge-vlan"] > div { overflow: visible !important; }
 	[data-name="bridge-vlan"] .td[data-title] { flex-basis: 33%; }
