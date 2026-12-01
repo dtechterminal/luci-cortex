@@ -895,3 +895,36 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
 - The canvas height is set from JS so it fills the window below the password banner.
 - Theme fix found here: `.u-toggle` switches were being drawn as square checkboxes by the generic
   checkbox rule; the switch rules now come after it.
+
+### M7 – Insights, Events, client actions
+- **Insights** (`admin/insights`, shown only when `/usr/sbin/nlbw` exists) = UniFi "Activity" only.
+  One query, `nlbwmon-action download -g mac,proto,port` (the same validated wrapper luci-app-nlbwmon
+  uses; read-only ACL), aggregated client-side into a **Clients | Applications** capsule. Application
+  names come from `/usr/share/nlbwmon/protocols` (proto/port), else "TCP/8443". Period select lists
+  committed periods (`nlbwmon-action periods`); the current period refreshes every 30 s. Totals strip
+  (Download, Upload, Connections, Period) above a sortable table with a Share bar. The router's own MACs
+  are named after the hostname; nlbwmon's 00:00:00:00:00:00 bucket is shown as "Unattributed".
+  Flows (blocked/threat flow log) is omitted: OpenWrt has no flow log.
+- **Events** is a new first tab `admin/status/logs/events` next to LuCI's System Log and Kernel Log (those
+  stay untouched). The Logs rail icon opens Events when it exists. `logread` (exec ACL, no arguments) is
+  parsed into Category (facility → System/Services/Security/…) · Event (program) · Description ·
+  Severity (4-segment bar: info green 1, notice yellow 2, warning orange 3, error+ red 4) · Date/Time
+  ("Today at …"). 24 px rows, newest first, capped at 500 rendered rows; filters for severity, category
+  and program, a minimum-severity segmented control, refresh every 15 s. The time-range capsule is
+  omitted (the ring buffer only holds a few hours).
+- **Client actions** (client panel → Settings tab):
+  - *Fixed IP*: reserve / update / remove a `dhcp host` (name, mac, ip; IPv4 validated, duplicate IP
+    refused).
+  - *Block*: confirmation modal, then a `firewall rule` (src `*`, src_mac, dest `*`, REJECT, name
+    "Block <name>"); *Unblock* removes it. It only takes effect for traffic routed by this box (today the
+    box is a bridged LAN device; it matters once it is the gateway).
+  - *Disconnect*: Wi-Fi clients only (`hostapd.<if> del_client`, immediate, confirmation modal).
+  - **Decision:** fixed IP and block are **staged** as UCI changes (`uci.save()` + the header's
+    "Unsaved Changes" counter), not applied directly, so they go through LuCI's Save & Apply with its
+    rollback. Block/fixed IP are disabled for the upstream gateway.
+  - ACL: read `uci` dhcp/firewall; write `uci` add/set/delete/order/rename on dhcp and firewall.
+  - Tested only on the synthetic MAC 02:C0:FF:EE:00:01 injected as a session-seen client: invalid IP
+    rejected, reservation and block staged (10 changes, indicator shown), unblock/remove staged, then
+    everything reverted through LuCI's revert and the session logged out. The box's dhcp and firewall
+    config were checked afterwards: unchanged.
+- Theme: Logs is a side page when on the Events tab; side-page capsule tabs got a 16 px gutter.

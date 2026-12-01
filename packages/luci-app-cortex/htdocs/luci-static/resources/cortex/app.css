@@ -1283,3 +1283,42 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 @media (max-width: 768px) {
 	.u-topo { height: calc(100vh - 160px); height: calc(100dvh - 160px); }
 }
+
+/* client actions */
+.u-acts > .btn, .u-acts > .u-link { display: flex; justify-content: center; }
+.u-acts-row { display: flex; align-items: center; gap: 8px; }
+.u-acts-row > input { flex: 1; min-width: 0; }
+.u-acts-row > .u-bad { flex: 1; }
+.u-acts-msg { margin-top: 12px; font-size: 11px; line-height: 16px; }
+.u-acts .u-link { margin-top: 6px; }
+.u-mt8 { margin-top: 8px; }
+.btn.u-danger { color: var(--u-red); }
+
+/* insights */
+.u-ins-sum { display: flex; flex-wrap: wrap; gap: 8px 40px; padding: 4px 0 16px; }
+.u-ins-sum > div { display: flex; flex-direction: column; }
+.u-ins-sum strong { font-size: 19px; line-height: 28px; font-weight: 400; color: var(--u-t1); }
+.u-share { display: inline-flex; align-items: center; gap: 8px; min-width: 110px; }
+.u-share .u-bar { flex: 0 0 60px; }
+.u-fgrp-sel { padding: 8px 0; border-bottom: 1px solid var(--u-div); }
+.u-note { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; color: var(--u-t2); }
+.u-note strong { color: var(--u-t1); }
+
+/* events (logs) */
+.u-sev { display: inline-flex; gap: 2px; vertical-align: middle; }
+.u-sev i { width: 7px; height: 4px; border-radius: 1px; background: var(--u-n04); }
+.u-sev.s1 i:nth-child(-n+1) { background: var(--u-green); }
+.u-sev.s2 i:nth-child(-n+2) { background: #e8b500; }
+.u-sev.s3 i:nth-child(-n+3) { background: var(--u-orange); }
+.u-sev.s4 i { background: var(--u-red); }
+.u-sevsel { display: flex; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--u-div); }
+.u-sevsel button { flex: 1; min-width: 0; height: 28px; padding: 0; margin: 0; border: 1px solid var(--u-div); border-radius: 4px; background: none; cursor: pointer; }
+.u-sevsel button:hover, .u-sevsel button.on { border-color: var(--u-blue); background: var(--u-blue-tint); }
+.u-logs .u-tbl td { height: 24px; padding-top: 0; padding-bottom: 0; }
+.u-logs .u-tbl td.u-c-msg { max-width: 640px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-logs .u-tbl td.u-c-msg .u-sub { display: none; }
+@media (max-width: 768px) {
+	.u-logs .u-tbl td { height: auto; padding-top: 6px; padding-bottom: 6px; }
+	.u-logs .u-tbl td.u-c-msg { max-width: none; white-space: normal; word-break: break-word; }
+	.u-logs .u-tbl td.u-c-msg .u-sub { display: block; }
+}

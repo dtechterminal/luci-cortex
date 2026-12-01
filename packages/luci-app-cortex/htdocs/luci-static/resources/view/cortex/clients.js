@@ -2,6 +2,8 @@
 'require view';
 'require poll';
 'require dom';
+'require uci';
+'require ui';
 'require cortex.data as data';
 'require cortex.ui as cui';
 
@@ -105,7 +107,8 @@ return view.extend({
 			this.snap = s;
 			this.draw();
 
-			if (this.panel.isOpen && this.table.selected)
+			/* The Settings tab holds inputs; do not redraw under the user. */
+			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
 				this.open(this.table.selected, true);
 		}), 10);
 
@@ -264,9 +267,124 @@ return view.extend({
 	handleSaveApply: null,
 	handleReset: null,
 
+	/*
+	 * Client actions. Fixed IP and block are staged as ordinary UCI changes
+	 * (dhcp host / firewall rule) and take effect through LuCI's Unsaved
+	 * Changes -> Save & Apply, with its rollback; disconnect is immediate.
+	 */
 	settings(c) {
-		return cui.card([
-			E('a', { 'class': 'btn u-wide', 'href': L.url('admin/network/dhcp') }, [ _('DHCP Settings') ])
+		const box = E('div', { 'class': 'u-acts' }, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
+
+		Promise.all([ uci.load('dhcp'), uci.load('firewall') ]).then(() => dom.content(box, this.actions(c)), (e) =>
+			dom.content(box, E('span', { 'class': 'u-bad' }, [ e.message ])));
+
+		return [
+			cui.card([ box ]),
+			cui.card([ E('a', { 'class': 'btn u-wide', 'href': L.url('admin/network/dhcp') }, [ _('DHCP Settings') ]) ])
+		];
+	},
+
+	actions(c) {
+		const hasMac = (sec, key) => L.toArray(sec[key]).join(' ').toUpperCase().split(/\s+/).indexOf(c.mac) >= 0;
+		const host = uci.sections('dhcp', 'host').filter((h) => hasMac(h, 'mac'))[0];
+		const rule = uci.sections('firewall', 'rule').filter((r) => hasMac(r, 'src_mac') && /^(REJECT|DROP)$/.test(r.target) && r.enabled != '0')[0];
+		const synthetic = c.mac == '00:00:00:00:00:00';
+		const ipIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': host?.ip || c.ip || '', 'placeholder': '192.168.1.100', 'aria-label': _('Fixed IP Address') });
+		const msg = this.actMsg || [ '', '' ];
+		const status = E('div', { 'class': `u-acts-msg ${msg[1]}` }, [ msg[0] ]);
+
+		this.actMsg = null;
+
+		/* Redraw the tab so it reflects the staged state, keeping the message. */
+		const stage = (what) => uci.save().then(() => ui.changes.init()).then(() => {
+			this.actMsg = [ `${what} ${_('Review and apply it under Unsaved Changes.')}`, 'u-ok' ];
+			this.panel.draw();
+		}, (e) => { dom.content(status, e.message); status.className = 'u-acts-msg u-bad'; });
+
+		const saveIp = () => {
+			const ip = ipIn.value.trim();
+
+			if (!/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(ip)) {
+				dom.content(status, _('Enter a valid IPv4 address.'));
+				status.className = 'u-acts-msg u-bad';
+				return;
+			}
+
+			const taken = uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h !== host)[0];
+
+			if (taken) {
+				dom.content(status, _('%s is already reserved for another device.').format(ip));
+				status.className = 'u-acts-msg u-bad';
+				return;
+			}
+
+			const sid = host ? host['.name'] : uci.add('dhcp', 'host');
+
+			if (!host) {
+				const name = String(c.name || '').replace(/[^A-Za-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+
+				if (name) uci.set('dhcp', sid, 'name', name);
+				uci.set('dhcp', sid, 'mac', c.mac);
+			}
+
+			uci.set('dhcp', sid, 'ip', ip);
+
+			return stage(_('Fixed IP %s staged.').format(ip));
+		};
+
+		const block = () => ui.showModal(_('Block %s?').format(c.display), [
+			E('p', {}, [ _('Adds a firewall rule that rejects traffic this device sends through the router (MAC %s).').format(c.mac) ]),
+			E('p', { 'class': 'u-muted' }, [ _('If this is the device you are using, you will lose access once the change is applied.') ]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
+					const sid = uci.add('firewall', 'rule');
+
+					uci.set('firewall', sid, 'name', `Block ${String(c.display).slice(0, 40)}`);
+					uci.set('firewall', sid, 'src', '*');
+					uci.set('firewall', sid, 'src_mac', c.mac);
+					uci.set('firewall', sid, 'dest', '*');
+					uci.set('firewall', sid, 'target', 'REJECT');
+					ui.hideModal();
+
+					return stage(_('Block rule staged.'));
+				} }, [ _('Block') ])
+			])
 		]);
+
+		const kick = () => ui.showModal(_('Disconnect %s?').format(c.display), [
+			E('p', {}, [ _('The device is disconnected from %s now. It may reconnect straight away.').format(c.wireless.iface.ssid || c.wireless.iface.ifname) ]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
+					ui.hideModal();
+
+					return data.kick(c.wireless.iface.ifname, c.mac).then(() => {
+						dom.content(status, _('Disconnected.'));
+						status.className = 'u-acts-msg u-ok';
+					}, (e) => { dom.content(status, e.message); status.className = 'u-acts-msg u-bad'; });
+				} }, [ _('Disconnect') ])
+			])
+		]);
+
+		const protectedWhy = c.gateway ? _('This is the upstream gateway.') : synthetic ? _('Not a real device.') : null;
+
+		return [
+			E('div', { 'class': 'u-card-t' }, [ _('Fixed IP Address') ]),
+			host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : '',
+			E('div', { 'class': 'u-acts-row' }, [
+				ipIn,
+				E('button', { 'class': 'btn', 'disabled': protectedWhy ? '' : null, 'click': saveIp }, [ host ? _('Update') : _('Reserve') ])
+			]),
+			host ? E('button', { 'class': 'u-link', 'click': () => { uci.remove('dhcp', host['.name']); return stage(_('Reservation removal staged.')); } }, [ _('Remove reservation') ]) : '',
+			E('div', { 'class': 'u-card-t u-mt' }, [ _('Access') ]),
+			rule ?
+				E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
+					E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) :
+				E('button', { 'class': 'btn u-wide u-danger', 'disabled': protectedWhy ? '' : null, 'data-tip': protectedWhy, 'click': block }, [ _('Block') ]),
+			E('button', { 'class': 'btn u-wide u-mt8', 'disabled': c.wireless && !protectedWhy ? null : '', 'click': kick,
+				'data-tip': c.wireless ? protectedWhy : _('Only Wi-Fi clients can be disconnected.') }, [ _('Disconnect') ]),
+			status
+		];
 	}
 });

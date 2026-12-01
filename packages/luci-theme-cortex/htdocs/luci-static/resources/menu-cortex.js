@@ -198,8 +198,11 @@ return baseclass.extend({
 		cats.forEach((c) => {
 			has[c.name] = c;
 
-			if (c.name == 'status' && ui.menu.getChildren(c).some((k) => k.name == 'logs'))
-				has['status/logs'] = true;
+			const logs = c.name == 'status' ? ui.menu.getChildren(c).filter((k) => k.name == 'logs')[0] : null;
+
+			/* The Cortex event list, when installed, is the Logs landing tab. */
+			if (logs)
+				has['status/logs'] = c.children?.logs?.children?.events ? 'status/logs/events' : 'status/logs';
 		});
 
 		RAIL.forEach(([ name, ic, label, group ]) => {
@@ -218,7 +221,7 @@ return baseclass.extend({
 			else {
 				const parts = name.split('/');
 
-				href = L.url.apply(L, [ 'admin' ].concat(parts));
+				href = L.url.apply(L, [ 'admin' ].concat(typeof has[name] == 'string' ? has[name].split('/') : parts));
 				active = parts.every((p, i) => path[i + 1] == p);
 			}
 

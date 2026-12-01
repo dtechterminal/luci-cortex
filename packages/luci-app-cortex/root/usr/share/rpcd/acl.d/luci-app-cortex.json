@@ -1,6 +1,6 @@
 {
 	"luci-app-cortex": {
-		"description": "Grant access to the Cortex dashboard, client list and topology",
+		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events) and their client actions",
 		"read": {
 			"ubus": {
 				"system": [ "board", "info" ],
@@ -10,7 +10,7 @@
 				"luci": [ "getBuiltinEthernetPorts" ],
 				"iwinfo": [ "assoclist" ],
 				"file": [ "read", "list", "exec" ],
-				"uci": [ "get" ]
+				"uci": [ "get", "changes" ]
 			},
 			"file": {
 				"/sys/devices/system/cpu/online": [ "read" ],
@@ -21,14 +21,21 @@
 				"/sys/devices/virtual/net/*/brif": [ "list" ],
 				"/sys/devices/*/brport/port_no": [ "read" ],
 				"/usr/sbin/nlbw -c json -g mac": [ "exec" ],
-				"/usr/bin/rrdtool fetch /tmp/rrd/*": [ "exec" ]
+				"/usr/bin/rrdtool fetch /tmp/rrd/*": [ "exec" ],
+				"/usr/libexec/nlbwmon-action periods": [ "exec" ],
+				"/usr/libexec/nlbwmon-action download *": [ "exec" ],
+				"/usr/share/nlbwmon/protocols": [ "read" ],
+				"/sbin/logread": [ "exec" ]
 			},
-			"uci": [ "network" ]
+			"uci": [ "network", "dhcp", "firewall" ],
+			"cgi-io": [ "exec" ]
 		},
 		"write": {
 			"ubus": {
-				"hostapd.*": [ "del_client" ]
-			}
+				"hostapd.*": [ "del_client" ],
+				"uci": [ "add", "set", "delete", "order", "rename" ]
+			},
+			"uci": [ "dhcp", "firewall" ]
 		}
 	}
 }

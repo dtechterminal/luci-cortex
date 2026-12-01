@@ -63,5 +63,34 @@
 				"luci-app-cortex"
 			]
 		}
+	},
+	"admin/insights": {
+		"title": "Insights",
+		"order": 6,
+		"action": {
+			"type": "view",
+			"path": "cortex/insights"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex"
+			],
+			"fs": {
+				"/usr/sbin/nlbw": "executable"
+			}
+		}
+	},
+	"admin/status/logs/events": {
+		"title": "Events",
+		"order": 0,
+		"action": {
+			"type": "view",
+			"path": "cortex/logs"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex"
+			]
+		}
 	}
 }

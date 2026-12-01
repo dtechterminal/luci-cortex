@@ -13,16 +13,17 @@
 
 	/* Page kind, decided on the server so the frame does not jump once the
 	   menu script runs:
-	   app  - a Cortex view without a side column (dashboard) or the logs
-	   side - a Cortex view with a 277 px filter panel
+	   app  - a Cortex view without a side column (dashboard) or the plain
+	          LuCI log tabs
+	   side - a Cortex view with a 277 px filter panel (incl. logs/events)
 	   set  - every other LuCI page: the 220 px settings navigation */
 	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, insights: true };
 	const p1 = ctx.path[1], p2 = ctx.path[2];
 	let kind = 'set';
 
-	if (blank_page || length(ctx.path) < 2 || p1 == 'dashboard' || (p1 == 'status' && p2 == 'logs'))
+	if (blank_page || length(ctx.path) < 2 || p1 == 'dashboard' || (p1 == 'status' && p2 == 'logs' && ctx.path[3] != 'events'))
 		kind = 'app';
-	else if (SIDE_VIEWS[p1])
+	else if (SIDE_VIEWS[p1] || (p1 == 'status' && p2 == 'logs'))
 		kind = 'side';
 
 	const url = (p) => dispatcher.build_url(p);
