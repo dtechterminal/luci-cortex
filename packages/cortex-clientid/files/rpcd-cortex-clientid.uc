@@ -5,6 +5,8 @@
 //   set_alias { mac, name?, icon?, class?, note? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
 //   schema                             -> { classes, icons }
+//   history   { mac, range: 1h|1d }    -> { mac, range, step, start, rx: [..], tx: [..], span }
+//             bytes per slot (1 min / 5 min), oldest first, null = not recorded
 //
 // Invalid arguments fail with UBUS_STATUS_INVALID_ARGUMENT. set_alias
 // replaces name, icon and class as a whole (left out = cleared); a note is
@@ -219,6 +221,21 @@ const methods = {
 			c.commit('cortex');
 
 			return { ok: true, removed: n };
+		}
+	},
+
+	history: {
+		args: { mac: '', range: '' },
+		call: function(req) {
+			const mac = normmac(req.args?.mac);
+			const range = req.args?.range ?? '1h';
+
+			if (!mac || (range != '1h' && range != '1d'))
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			const r = daemon_call('history', { mac: mac, range: range });
+
+			return r ?? { mac: mac, range: range, running: false };
 		}
 	},
 

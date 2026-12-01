@@ -10,6 +10,10 @@
 // Output: /tmp/cortex-clientid/clients.json (rewritten when something
 // changes), persisted facts in /etc/cortex-clientid/cache.json (at most
 // every 10 minutes, only when facts changed).
+//
+// Traffic history: once a minute the per-MAC byte counters of nlbwmon
+// are sampled into in-RAM ring buffers (cortex.clientid.history; 1 h at
+// 1 min, 24 h at 5 min, 64 clients), served by the ubus method history.
 'use strict';
 
 import * as uloop from 'uloop';
@@ -24,6 +28,7 @@ import * as dhcp from 'cortex.clientid.dhcp';
 import * as mdns from 'cortex.clientid.mdns';
 import * as oui from 'cortex.clientid.oui';
 import { identify } from 'cortex.clientid.classify';
+import * as hist from 'cortex.clientid.history';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
 
 const RUNDIR = '/tmp/cortex-clientid';
@@ -959,6 +964,37 @@ function refresh(mac) {
 	return true;
 }
 
+/* ------------------------------------------------------------ traffic history */
+
+const NLBW = '/usr/sbin/nlbw';
+const traffic = hist.create({ max_clients: 64 });
+
+function sample_traffic() {
+	const p = fs.popen(NLBW + ' -c json -g mac 2>/dev/null', 'r');
+
+	if (!p)
+		return;
+
+	const txt = p.read('all');
+
+	p.close();
+
+	let d = null;
+
+	try { d = json(txt); }
+	catch (e) { return; }
+
+	const col = {};
+
+	for (let i, c in d?.columns ?? [])
+		col[c] = i;
+
+	if (col.mac == null || col.rx_bytes == null || col.tx_bytes == null)
+		return;
+
+	hist.sample(traffic, time(), map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes] ]));
+}
+
 function publish() {
 	ubus = connect();
 
@@ -972,9 +1008,18 @@ function publish() {
 			args: { mac: '' },
 			call: (req) => ({ ok: refresh(req.args?.mac) })
 		},
+		history: {
+			args: { mac: '', range: '' },
+			call: (req) => {
+				const mac = normmac(req.args?.mac);
+				const q = mac ? hist.query(traffic, mac, req.args?.range ?? '1h') : null;
+
+				return q ? { mac: mac, range: req.args?.range ?? '1h', ...q } : { error: 'invalid arguments' };
+			}
+		},
 		status: {
 			call: (req) => ({
-				...counts(), stats: stats, cpu_ms: prof, oui_ready: oui_ready, device: net.dev, address: net.ip,
+				...counts(), stats: stats, cpu_ms: prof, history: { clients: length(traffic.rings), bytes: hist.size(traffic), last: traffic.last }, oui_ready: oui_ready, device: net.dev, address: net.ip,
 				gateway: net.gw, dns: net.dns, rss_kb: +(match(fs.readfile('/proc/self/status') ?? '', /VmRSS:\s+(\d+)/)?.[1] ?? 0)
 			})
 		}
@@ -1084,6 +1129,12 @@ out_timer = uloop.timer(2000, () => {
 });
 
 uloop.interval(30000, timed('tick', tick));
+
+if (fs.access(NLBW, 'x')) {
+	uloop.timer(5000, timed('traffic', sample_traffic));
+	uloop.interval(60000, timed('traffic', sample_traffic));
+}
+
 uloop.interval(60000, timed('neigh', poll_neigh));
 uloop.interval(600000, read_net);
 uloop.interval(60000, () => { prune_services(); persist(false); });

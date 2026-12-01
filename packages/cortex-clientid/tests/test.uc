@@ -10,6 +10,7 @@ import * as dhcp from 'cortex.clientid.dhcp';
 import * as mdns from 'cortex.clientid.mdns';
 import * as oui from 'cortex.clientid.oui';
 import * as cls from 'cortex.clientid.classify';
+import * as hist from 'cortex.clientid.history';
 import { be16, ip4bytes, normmac, is_private_mac, clean } from 'cortex.clientid.wire';
 
 let failed = 0, passed = 0, group = '';
@@ -490,6 +491,69 @@ ok(cls.valid_class('tv') && !cls.valid_class('toaster'), 'valid_class');
 
 for (let i in cls.ICONS)
 	ok(cls.valid_class(cls.icon_class(i)) || i == 'router' || i == 'switch' || i == 'ap', 'icon maps to a class: ' + i);
+
+/* ------------------------------------------------------------ traffic history */
+
+section('history');
+{
+	const A = '00:00:5E:00:53:01', B = '00:00:5E:00:53:02';
+	const T0 = 1800000000;   // a multiple of 300
+	const h = hist.create({ max_clients: 2 });
+
+	eq(hist.query(h, A, '1h').start, null, 'no samples yet');
+	eq(hist.query(h, A, '1w'), null, 'unknown range');
+
+	hist.sample(h, T0, [ [ A, 1000, 500 ], [ B, 10, 10 ], [ '00:00:00:00:00:00', 9, 9 ] ]);
+	eq(length(h.rings), 0, 'first sample only sets the baseline');
+
+	hist.sample(h, T0 + 60, [ [ A, 4000, 700 ], [ B, 10, 10 ] ]);
+	ok(h.rings[A] && !h.rings[B], 'ring only for a client with traffic');
+
+	let q = hist.query(h, A, '1h');
+	eq([ q.step, length(q.rx), q.rx[59], q.tx[59] ], [ 60, 60, 3000, 200 ], 'last minute booked');
+	eq(q.start, T0 + 60 - 59 * 60, 'start of the hour window');
+	eq(q.rx[57], null, 'before the first sample: null');
+
+	q = hist.query(h, B, '1h');
+	eq([ q.rx[59], q.rx[58] ], [ 0, null ], 'sampled but idle client reads 0');
+
+	// three quiet minutes skipped (no samples), then traffic
+	hist.sample(h, T0 + 300, [ [ A, 5000, 700 ], [ B, 10, 10 ] ]);
+	q = hist.query(h, A, '1h');
+	eq([ q.rx[55], q.rx[56], q.rx[57], q.rx[58], q.rx[59] ], [ 3000, 0, 0, 0, 1000 ], 'skipped minutes cleared');
+
+	q = hist.query(h, A, '1d');
+	eq([ q.step, length(q.rx), q.rx[287], q.rx[286] ], [ 300, 288, 1000, 3000 ], '5-minute slots sum the minutes');
+	eq(q.span, 0, 'span of the last 5-minute slot');
+
+	// counter reset: new baseline, nothing booked
+	hist.sample(h, T0 + 360, [ [ A, 100, 50 ], [ B, 10, 10 ] ]);
+	eq(hist.query(h, A, '1h').rx[59], 0, 'counter reset books nothing');
+	hist.sample(h, T0 + 420, [ [ A, 400, 50 ], [ B, 10, 10 ] ]);
+	eq(hist.query(h, A, '1h').rx[59], 300, 'counting resumes after a reset');
+
+	// eviction: max 2 rings, least recently active goes
+	const C = '00:00:5E:00:53:03';
+	hist.sample(h, T0 + 480, [ [ A, 400, 50 ], [ B, 20, 10 ], [ C, 0, 0 ] ]);
+	hist.sample(h, T0 + 540, [ [ A, 400, 50 ], [ B, 20, 10 ], [ C, 50, 0 ] ]);
+	eq(sort(keys(h.rings)), [ B, C ], 'least recently active ring evicted');
+	eq(hist.active(h), [ C, B ], 'active order');
+
+	// a gap longer than the window clears the whole ring
+	hist.sample(h, T0 + 540 + 7200, [ [ B, 80, 10 ], [ C, 50, 0 ] ]);
+	q = hist.query(h, B, '1h');
+	eq([ q.rx[59], q.rx[0], length(filter(q.rx, (v) => v)) ], [ 60, 0, 1 ], 'long gap clears old minutes');
+
+	// size bound for 64 clients
+	const big = hist.create({});
+	let rows = [];
+	for (let i = 0; i < 100; i++) push(rows, [ sprintf('00:00:5E:00:%02X:%02X', i >> 8, i & 255), 0, 0 ]);
+	hist.sample(big, T0, rows);
+	rows = map(rows, (r) => [ r[0], 100, 100 ]);
+	hist.sample(big, T0 + 60, rows);
+	eq(length(big.rings), 64, 'at most 64 rings');
+	ok(hist.size(big) < 1024 * 1024, 'about 1 MB at most: ' + hist.size(big));
+}
 
 /* ------------------------------------------------------------ done */
 
