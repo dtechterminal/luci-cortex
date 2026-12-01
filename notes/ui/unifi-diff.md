@@ -355,6 +355,12 @@ Implemented D01, D05, and D07 (1 P1, 2 P2). The Dashboard can select a real Inte
 
 The deployed Dashboard passed source, range, pointer, and keyboard smoke checks in all four viewport variants. The populated tooltip used a labeled browser-only RRD fixture because the live archives lacked enough samples after the flash. No speed test or settings action was started. Dashboard remained FAIL (58), with four additional paired states moving from missing to measured failure. All other page verdicts and scores are unchanged from the shared batch. All five deployed Dashboard assets matched their source checksums.
 
+### 2026-12-02 — Clients, Devices, Ports, and Topology A findings
+
+Implemented CL03, CL06, DV01, DV03, PT02, PT04, and TO02–TO04 (9 P2). Clients uses an ordinary name cell with classification in its tooltip. Clear Filters clears search too, and client drawers follow browser Back, Forward, and direct links. Devices has a one-router table with diagnostic columns available through customization and an accessible four-port map. Ports supports independent row selection, shows absent telemetry honestly, and preserves unsaved VLAN choices during polling. Topology uses 2 px links, node status markers, and separate fit, recenter, and reset operations. Branch controls work with Enter and Space.
+
+Live checks passed in all four viewport variants. They exercised browser navigation, clearing a search, device map visibility, port selection, the Custom VLAN field, and topology keyboard controls. No settings were submitted. Ports moved from FAIL (56) to FAIL (58), Topology from FAIL (76) to FAIL (72), and Clients and Devices remained FAIL (63). The other page results carried forward. All six deployed files were checksum-verified.
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 

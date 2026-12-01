@@ -61,7 +61,7 @@ return view.extend({
 
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (c) => cui.dot(c.online ? 'ok' : '') },
-			{ key: 'display', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (c) => this.nameCell(c) },
+			{ key: 'display', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name u-c-client-name', render: (c) => this.nameCell(c) },
 			{ key: 'vendor', title: _('Vendor') },
 			{ key: 'via', title: _('Connection') },
 			{ key: 'network', title: _('Network') },
@@ -80,19 +80,25 @@ return view.extend({
 			id: 'clients',
 			rowKey: 'mac',
 			noun: _('Client Devices'),
-			onclick: (c) => this.open(c.mac),
+			onclick: (c) => this.selectClient(c.mac),
 			noData: [ _('No clients yet'), _('Devices appear here once they talk to the router.') ]
 		});
 
 		this.groupsBox = E('div');
 		this.note = E('p', { 'class': 'u-tbl-note' });
 		this.panel = new cui.Panel({ onclose: () => this.closed() });
+		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
 		const phonebar = cui.side([
-			cui.search(_('Search'), (q) => { this.query = q; this.draw(); }),
+			search,
 			this.groupsBox,
 			cui.links([
-				[ _('Clear Filters'), () => { this.filters = {}; this.draw(); }, false ],
+				[ _('Clear Filters'), () => {
+					search.querySelector('input').value = '';
+					this.query = '';
+					this.filters = {};
+					this.draw();
+				} ],
 				[ _('Customize Columns'), () => this.table.customize() ]
 			])
 		]);
@@ -105,10 +111,15 @@ return view.extend({
 
 		this.draw();
 
-		const m = /client=([0-9A-Fa-f:]{17})/.exec(location.hash);
-
-		if (m)
-			window.setTimeout(() => this.open(m[1].toUpperCase()), 0);
+		const syncPanel = () => {
+			const mac = /(?:^#|&)client=([0-9A-Fa-f:]{17})(?:&|$)/.exec(location.hash)?.[1];
+			if (mac)
+				this.open(mac.toUpperCase());
+			else
+				this.panel.close();
+		};
+		window.addEventListener('hashchange', syncPanel);
+		window.setTimeout(syncPanel, 0);
 
 		data.poll(() => data.load().then((s) => {
 			this.snap = s;
@@ -127,14 +138,13 @@ return view.extend({
 	},
 
 	nameCell(c) {
-		return E('span', { 'class': 'u-name' }, [
+		const detail = [ c.gateway ? _('Gateway') : '', c.llonly ? _('IPv6 link-local only') : '' ].filter(Boolean).join(' · ');
+		return E('span', { 'class': 'u-name', 'title': detail || null }, [
 			cui.glyph(c.kind),
 			E('span', { 'class': 'u-name-t' }, [
 				E('span', {}, [ c.display ]),
 				E('span', { 'class': 'u-sub' }, [ [ c.via, c.ip ].filter(Boolean).join(' · ') ])
-			]),
-			c.gateway ? E('span', { 'class': 'u-chip info' }, [ _('Gateway') ]) : '',
-			c.llonly ? E('span', { 'class': 'u-chip' }, [ _('IPv6 link-local only') ]) : ''
+			])
 		]);
 	},
 
@@ -189,8 +199,17 @@ return view.extend({
 		] : []);
 	},
 
+	selectClient(mac) {
+		const hash = `#client=${mac}`;
+		if (this.panel.isOpen)
+			history.replaceState(history.state, '', hash);
+		else
+			history.pushState({ ...history.state, cortexClientPanel: true }, '', hash);
+		this.open(mac);
+	},
+
 	open(mac, refresh) {
-		const c = this.all().filter((x) => x.mac == mac)[0];
+		const c = this.snap.clients.concat(this.snap.llonly || []).find((client) => client.mac == mac);
 
 		if (!c) {
 			this.panel.close();
@@ -198,9 +217,6 @@ return view.extend({
 		}
 
 		this.table.select(mac);
-
-		if (!refresh)
-			history.replaceState(null, '', `#client=${mac}`);
 
 		this.panel.open(c.display, [
 			{ id: 'overview', icon: 'info', label: _('Overview'), render: () => this.overview(c) },
@@ -211,7 +227,10 @@ return view.extend({
 
 	closed() {
 		this.table.select(null);
-		history.replaceState(null, '', location.pathname + location.search);
+		if (history.state?.cortexClientPanel)
+			history.back();
+		else if (location.hash.startsWith('#client='))
+			history.replaceState(history.state, '', location.pathname + location.search);
 	},
 
 	overview(c) {

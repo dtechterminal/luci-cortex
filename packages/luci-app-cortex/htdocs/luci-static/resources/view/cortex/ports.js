@@ -41,26 +41,45 @@ return view.extend({
 		this.rates = {};
 		this.query = '';
 		this.filters = {};
+		this.selection = new Set();
+		this.selectionStatus = E('span', { 'class': 'u-tbl-note', 'role': 'status' });
 		this.take(snap);
 
 		/* For a switch port, what the port transmits goes to the client. */
 		this.table = new cui.Table([
+			{ key: 'select', title: '', cls: 'u-c-select', fixed: true, render: (p) => E('input', {
+				'type': 'checkbox', 'aria-label': _('Select %s').format(p.label),
+				'data-table-focus': `port-selection:${p.device}`,
+				'checked': this.selection.has(p.device) ? '' : null,
+				'click': (ev) => ev.stopPropagation(),
+				'change': (ev) => {
+					if (ev.target.checked)
+						this.selection.add(p.device);
+					else
+						this.selection.delete(p.device);
+					this.updateSelection();
+				}
+			}) },
 			{ key: 'idx', title: _('Port'), fixed: true, phone: true, action: true, cls: 'u-c-port',
 				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ String(p.idx) ]), E('span', { 'class': 'u-name-t' }, [
 					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
-			{ key: 'device', title: _('Interface'), cls: 'u-mono' },
 			{ key: 'state', title: _('Status'), value: (p) => p.up ? 1 : 0, render: (p) => p.up ? E('span', { 'class': 'u-ok' }, [ _('Up') ]) : E('span', { 'class': 'u-muted' }, [ _('Down') ]) },
-			{ key: 'speed', title: _('Link Speed'), render: (p) => speedName(p) ? E('span', { 'class': 'u-ok' }, [ speedName(p) ]) : null },
-			{ key: 'duplex', title: _('Duplex'), render: (p) => p.up ? p.duplex : null },
+			{ key: 'device', title: _('Interface') },
+			{ key: 'anomaly', title: _('Anomaly'), render: () => '—' },
+			{ key: 'stp', title: _('STP'), render: () => '—' },
 			{ key: 'conn', title: _('Connection') },
+			{ key: 'role', title: _('Operation'), render: (p) => p.role ? String(p.role).toUpperCase() : null },
+			{ key: 'speed', title: _('Link Speed'), render: (p) => speedName(p) ? E('span', { 'class': 'u-ok' }, [ speedName(p) ]) : null },
+			{ key: 'duplex', title: _('Duplex'), hidden: true, render: (p) => p.up ? p.duplex : null },
 			/* VLAN port profile (cortex/vlanui.js) */
 			{ key: 'native', title: _('Native VLAN'), value: (p) => p.vlan?.native },
 			{ key: 'tagged', title: _('Tagged VLANs'), value: (p) => p.vlan?.tagged },
+			{ key: 'poe', title: _('PoE'), hidden: true, render: () => '—' },
 			{ key: 'down', title: _('Download'), phone: true, value: (p) => this.rates[p.device]?.[0], render: (p) => this.rate(p, 0, 'u-down', '↓') },
 			{ key: 'up', title: _('Upload'), value: (p) => this.rates[p.device]?.[1], render: (p) => this.rate(p, 1, 'u-up', '↑') },
-			{ key: 'tx', title: _('Total ↓'), value: (p) => p.stats.tx_bytes, render: (p) => data.fmtBytes(p.stats.tx_bytes) },
-			{ key: 'rx', title: _('Total ↑'), value: (p) => p.stats.rx_bytes, render: (p) => data.fmtBytes(p.stats.rx_bytes) },
-			{ key: 'err', title: _('Errors'), value: (p) => (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0),
+			{ key: 'tx', title: _('Total ↓'), hidden: true, value: (p) => p.stats.tx_bytes, render: (p) => data.fmtBytes(p.stats.tx_bytes) },
+			{ key: 'rx', title: _('Total ↑'), hidden: true, value: (p) => p.stats.rx_bytes, render: (p) => data.fmtBytes(p.stats.rx_bytes) },
+			{ key: 'err', title: _('Errors'), hidden: true, value: (p) => (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0),
 				render: (p) => { const n = (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0); return E('span', { 'class': n ? 'u-bad' : '' }, [ String(n) ]); } },
 			{ key: 'drops', title: _('Drops'), hidden: true, value: (p) => (p.stats.rx_dropped || 0) + (p.stats.tx_dropped || 0) }
 		], { id: 'ports', rowKey: 'device', noun: _('Ports'), onclick: (p) => this.open(p.device),
@@ -78,7 +97,8 @@ return view.extend({
 			])
 		]);
 
-		const root = E('div', { 'class': 'u-list' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
+		const root = E('div', { 'class': 'u-list' }, [ phonebar, this.table.node,
+			E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot, this.selectionStatus ]) ]);
 
 		this.draw();
 
@@ -91,11 +111,18 @@ return view.extend({
 			this.take(s);
 			this.draw();
 
-			if (this.panel.isOpen && this.table.selected)
+			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
 				this.open(this.table.selected, true);
 		}), 5);
 
 		return root;
+	},
+
+	updateSelection() {
+		const count = this.selection.size;
+		const label = count ? _('%d selected').format(count) : '';
+		if (this.selectionStatus.textContent !== label)
+			this.selectionStatus.textContent = label;
 	},
 
 	/* Snapshot -> port rows, with rates from the previous counters. */
@@ -121,6 +148,12 @@ return view.extend({
 				vlan: vui.summary(this.vm, p.device)
 			});
 		});
+		const known = new Set(this.ports.map((p) => p.device));
+		for (const device of this.selection) {
+			if (!known.has(device))
+				this.selection.delete(device);
+		}
+		this.updateSelection();
 	},
 
 	rate(p, i, cls, arrow) {

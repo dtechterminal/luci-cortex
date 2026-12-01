@@ -160,10 +160,10 @@ return baseclass.extend({
 
 		f.head(_('Core Settings'));
 		f.select('native', _('Native VLAN / Network'), cur.native == null ? '' : String(cur.native), natives, {
-			help: _('Untagged traffic on this port belongs to this network. "None" accepts tagged frames only.'),
+			helpPopover: true, help: _('Untagged traffic on this port belongs to this network. "None" accepts tagged frames only.'),
 			validate: (v, all) => { const r = risk(all); return r && !all.override ? this.cutText(sess, r, m) : null; } });
 		f.radios('mode', _('Tagged VLAN Management'), cur.mode, [ [ 'all', _('Allow All') ], [ 'none', _('Block All') ], [ 'custom', _('Custom') ] ], {
-			help: _('Allow All also carries networks created later.') });
+			helpPopover: true, help: _('Allow All also carries networks created later.') });
 		f.multi('custom', _('Tagged VLANs'), cur.custom.map(String), nets.map((n) => [ String(n.vid), `${netLabel(m, n.vid)} (${n.vid})` ]), {
 			show: (v) => v.mode == 'custom',
 			validate: (v, all) => v.some((x) => x == all.native) ? _('The native network cannot also be tagged.') : null });

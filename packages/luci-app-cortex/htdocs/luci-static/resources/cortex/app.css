@@ -109,7 +109,9 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-tbl tbody tr.sel td { background: rgba(var(--u-blue-rgb), .2); }
 .u-tbl tbody tr.off td, .u-tbl tbody tr.off td .u-ok { color: var(--u-t4); }
 .u-tbl .u-c-dot { width: 20px; padding: 0 4px 0 6px; }
+.u-tbl .u-c-select { width: 36px; text-align: center; }
 .u-tbl td.u-c-name { max-width: 260px; color: var(--u-t1); }
+.u-tbl td.u-c-client-name { color: var(--u-t2); }
 .u-tbl .u-mono, .u-pnl .u-ident .u-mono { font: inherit; }
 
 @media (min-width: 769px) {
@@ -119,7 +121,7 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 	}
 	.u-list .u-tbl-viewport > .u-tbl { width: max-content; min-width: 100%; }
 	.u-list .u-tbl th { top: 0; }
-	.u-list .u-tbl th:not(.u-c-dot) { min-width: 80px; }
+	.u-list .u-tbl th:not(.u-c-dot, .u-c-select) { min-width: 80px; }
 	.u-list .u-tbl th.u-c-name { min-width: 160px; }
 }
 
@@ -310,13 +312,15 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-topo { position: relative; height: calc(100vh - 82px); height: calc(100dvh - 82px); min-height: 360px; overflow: hidden; }
 .u-topo-svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
 .u-topo-svg.grab { cursor: grabbing; }
-.u-topo-links path { fill: none; stroke: var(--u-blue); stroke-opacity: .45; stroke-width: 1.5; }
+.u-topo-links path { fill: none; stroke: #c0dbff; stroke-width: 2; vector-effect: non-scaling-stroke; }
+:root[data-darkmode="true"] .u-topo-links path { stroke: #42688f; }
 .u-tnode { cursor: pointer; }
 .u-tnode-hit { fill: transparent; }
-.u-tnode:hover .u-tnode-hit { fill: var(--u-hover); }
+.u-tnode:is(:hover, :focus-visible) .u-tnode-hit { fill: var(--u-hover); }
+.u-tnode-unavailable { fill: var(--u-orange); stroke: var(--u-page); stroke-width: 1; }
 .u-tnode-g { color: var(--u-t2); stroke-width: 1.25; }
 .u-tnode-l, .u-tnode-s { text-anchor: middle; fill: var(--u-t1); font-size: 11px; }
-.u-tnode-s { fill: var(--u-t3); font-size: 10px; }
+.u-tnode-s { fill: var(--u-t3); }
 .u-tlink-l { text-anchor: start; }
 .u-tnode.off .u-tnode-g, .u-tnode.off .u-tnode-l { opacity: .45; }
 .u-junc { cursor: pointer; }

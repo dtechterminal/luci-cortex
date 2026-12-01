@@ -30,7 +30,7 @@ return view.extend({
 		this.opts = Object.assign({ clients: true, idle: false, ip: true, speed: true }, cui.store('cortex.topo.opts') || {});
 		this.view = { x: 0, y: 0, k: 1 };
 
-		this.svg = cui.svgEl('svg', { 'class': 'u-topo-svg', 'role': 'img', 'aria-label': _('Network topology') });
+		this.svg = cui.svgEl('svg', { 'class': 'u-topo-svg', 'role': 'group', 'aria-label': _('Network topology') });
 		this.layer = cui.svgEl('g');
 		this.svg.appendChild(this.layer);
 
@@ -51,7 +51,9 @@ return view.extend({
 			E('div', { 'class': 'u-zoom' }, [
 				E('button', { 'type': 'button', 'aria-label': _('Fit'), 'data-tip': _('Fit'), 'click': () => this.fit() }, [ cui.icon('scan') ]),
 				E('button', { 'type': 'button', 'aria-label': _('Zoom in'), 'click': () => this.zoom(1.25) }, [ cui.icon('plus') ]),
-				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'click': () => this.zoom(0.8) }, [ E('span', {}, [ '−' ]) ])
+				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'click': () => this.zoom(0.8) }, [ E('span', {}, [ '−' ]) ]),
+				E('button', { 'type': 'button', 'aria-label': _('Recenter'), 'data-tip': _('Recenter'), 'click': () => this.center(this.view.k) }, [ cui.icon('pin') ]),
+				E('button', { 'type': 'button', 'aria-label': _('Reset view'), 'data-tip': _('Reset view'), 'click': () => this.center(1) }, [ cui.icon('rotate-ccw') ])
 			])
 		]);
 
@@ -144,12 +146,19 @@ return view.extend({
 		const walk = (n) => {
 			const y = n.depth * LEVEL_H;
 			const gs = n.big ? 48 : n.small ? 28 : G;
-			const a = el('a', { 'href': n.href || '#', 'class': `u-tnode${n.off ? ' off' : ''}` });
+			const a = el(n.href ? 'a' : 'g', { 'class': `u-tnode${n.off ? ' off' : ''}` });
+			if (n.href)
+				a.setAttribute('href', n.href);
+			const title = el('title');
+			title.textContent = [ n.label, n.sub, n.off ? _('Unavailable') : '' ].filter(Boolean).join(' · ');
+			a.appendChild(title);
 			const icon = el('svg', { 'class': 'cx-icon u-tnode-g', 'x': n.x - gs / 2, 'y': y + (G - gs) / 2, 'width': gs, 'height': gs, 'viewBox': '0 0 24 24' });
 
 			icon.appendChild(el('use', { 'href': sprite(n.glyph) }));
 			a.appendChild(el('rect', { 'class': 'u-tnode-hit', 'x': n.x - LEAF_W / 2 + 8, 'y': y - 4, 'width': LEAF_W - 16, 'height': G + 40, 'rx': 6 }));
 			a.appendChild(icon);
+			if (n.off)
+				a.appendChild(el('circle', { 'class': 'u-tnode-unavailable', 'cx': n.x + gs / 2, 'cy': y + (G - gs) / 2 + 3, 'r': 4 }));
 
 			const t = el('text', { 'x': n.x, 'y': y + G + 16, 'class': 'u-tnode-l' });
 			t.textContent = String(n.label).length > 20 ? `${String(n.label).slice(0, 19)}…` : n.label;
@@ -187,16 +196,26 @@ return view.extend({
 
 			/* Junction: folds or unfolds the branch. */
 			const folded = !!this.folded[n.id];
-			const j = el('g', { 'class': 'u-junc', 'role': 'button', 'tabindex': '0', 'aria-label': folded ? _('Expand') : _('Collapse') });
+			const j = el('g', { 'class': 'u-junc', 'role': 'button', 'tabindex': '0', 'data-branch': n.id,
+				'aria-expanded': String(!folded), 'aria-label': (folded ? _('Expand %s') : _('Collapse %s')).format(n.label) });
 			const txt = el('text', { 'x': n.x, 'y': jy + 4 });
 
 			j.appendChild(el('circle', { 'cx': n.x, 'cy': jy, 'r': 10 }));
 			txt.textContent = folded ? `+${all.length}` : '−';
 			j.appendChild(txt);
-			j.addEventListener('click', () => {
+			const toggle = (byKeyboard) => {
 				if (folded) delete this.folded[n.id]; else this.folded[n.id] = true;
 				cui.store('cortex.topo.folded', this.folded);
 				this.draw();
+				if (byKeyboard)
+					this.layer.querySelector(`[data-branch="${CSS.escape(n.id)}"]`)?.focus();
+			};
+			j.addEventListener('click', () => toggle(false));
+			j.addEventListener('keydown', (ev) => {
+				if (ev.key === 'Enter' || ev.key === ' ') {
+					ev.preventDefault();
+					toggle(true);
+				}
 			});
 			nodes.appendChild(j);
 		};
@@ -230,8 +249,12 @@ return view.extend({
 		if (!r.width)
 			return;
 
-		const k = Math.max(0.4, Math.min(1.2, (r.width - 48) / w, (r.height - 48) / h));
+		this.center(Math.max(0.4, Math.min(1.2, (r.width - 48) / w, (r.height - 48) / h)));
+	},
 
+	center(k) {
+		const r = this.canvas.getBoundingClientRect();
+		const [ w, h ] = this.size;
 		this.view = { k: k, x: (r.width - w * k) / 2, y: Math.max(24, (r.height - h * k) / 2) };
 		this.apply();
 	},
@@ -266,7 +289,8 @@ return view.extend({
 			this.view.y = drag.vy + ev.clientY - drag.y;
 			this.apply();
 		});
-		this.svg.addEventListener('pointerup', () => { drag = null; this.svg.classList.remove('grab'); });
+		for (const event of [ 'pointerup', 'pointercancel', 'lostpointercapture' ])
+			this.svg.addEventListener(event, () => { drag = null; this.svg.classList.remove('grab'); });
 		this.svg.addEventListener('wheel', (ev) => {
 			const r = this.canvas.getBoundingClientRect();
 

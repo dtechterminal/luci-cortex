@@ -25,16 +25,20 @@ function portMap(snap) {
 	const wan = snap.ports.filter((p) => p.role == 'wan')[0];
 
 	return E('div', {}, [
-		E('div', { 'class': 'u-pmap' }, ports.map((p) => E('a', {
+		E('div', { 'class': 'u-pmap', 'role': 'group', 'aria-label': _('Port map') }, ports.map((p) => E('a', {
 			'class': `u-port ${speedCls(p)}`,
 			'href': L.url('admin/ports') + `#port=${p.device}`,
+			'aria-label': `${p.label}: ${p.up ? `${p.speed} Mbps` : _('Disconnected')}`,
 			'data-tip': `${p.label}: ${p.up ? `${p.speed} Mbps ${p.duplex || ''}` : _('Disconnected')}`
 		}, [ String(p.label).replace(/\D+/g, '') || p.label ])).concat([
-			E('span', { 'class': `u-port ${wan ? speedCls(wan) : 'na'}`, 'data-tip': wan ? `WAN: ${wan.up ? `${wan.speed} Mbps` : _('Disconnected')}` : _('PON / WAN: not available yet') }, [ wan ? 'W' : 'P' ])
+			E('span', { 'class': `u-port ${wan ? speedCls(wan) : 'na'}`, 'role': 'img',
+				'aria-label': wan ? _('WAN port') : _('Fibre uplink unavailable'),
+				'data-tip': wan ? `WAN: ${wan.up ? `${wan.speed} Mbps` : _('Disconnected')}` : _('PON / WAN: not available yet') }, [ wan ? 'W' : 'P' ])
 		])),
 		E('div', { 'class': 'u-legend' }, [
 			E('span', {}, [ E('i', { 'class': 'u-port fe' }), 'FE' ]),
 			E('span', {}, [ E('i', { 'class': 'u-port ge' }), 'GbE' ]),
+			ports.some((p) => p.up && p.speed > 1000) ? E('span', {}, [ E('i', { 'class': 'u-port mg' }), _('Multi-gigabit') ]) : '',
 			E('span', {}, [ E('i', { 'class': 'u-port down' }), _('Disconnected') ]),
 			E('span', {}, [ E('i', { 'class': 'u-port na' }), _('Not available') ])
 		])
@@ -53,11 +57,10 @@ return view.extend({
 
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: () => cui.dot('ok') },
-			{ key: 'type', title: _('Type'), render: () => cui.glyph('gateway') },
 			{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
+				cui.glyph('gateway'),
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ])
 			]) },
-			{ key: 'model', title: _('Model') },
 			{ key: 'app', title: _('Application') },
 			{ key: 'status', title: _('Status'), phone: true, render: () => E('span', { 'class': 'u-ok' }, [ _('Online') ]) },
 			{ key: 'ip', title: _('IP Address') },
@@ -65,9 +68,12 @@ return view.extend({
 			{ key: 'parent', title: _('Parent Device') },
 			{ key: 'ch2', title: _('Ch. 2.4 GHz') },
 			{ key: 'ch5', title: _('Ch. 5 GHz') },
-			{ key: 'clients', title: _('Clients') },
+			{ key: 'ch6', title: _('Ch. 6 GHz') },
+			{ key: 'clients', title: _('Connected') },
+			{ key: 'model', title: _('Model'), hidden: true },
+			{ key: 'type', title: _('Type'), hidden: true, render: () => cui.glyph('gateway') },
 			{ key: 'version', title: _('Firmware'), hidden: true },
-			{ key: 'uptime', title: _('Uptime'), render: (d) => data.fmtDuration(d.uptime) }
+			{ key: 'uptime', title: _('Uptime'), hidden: true, render: (d) => data.fmtDuration(d.uptime) }
 		], { id: 'devices', rowKey: 'id', noun: _('Devices'), onclick: (d) => this.open() });
 
 		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
