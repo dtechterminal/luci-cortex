@@ -5,12 +5,14 @@
 'require rpc';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.slot as slot';
 
 /*
  * Cortex dashboard: a console column (this router, device counts, key
  * figures) and widgets (throughput history from collectd's rrd files, top
- * clients by traffic, ports, Wi-Fi). Licensed to the public under the
- * Apache License 2.0.
+ * clients by traffic, ports, Wi-Fi), and a banner while a dual-slot board
+ * runs a one-shot trial boot. Licensed to the public under the Apache
+ * License 2.0.
  */
 
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
@@ -50,10 +52,10 @@ function parseFetch(text) {
 
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
+		return Promise.all([ data.useStyles(), data.load(), slot.status() ]);
 	},
 
-	render(snap) {
+	render([ , snap, st ]) {
 		this.snap = snap;
 		this.dev = data.trafficDevice(snap);
 		this.range = cui.store('cortex.dash.range') || '1h';
@@ -90,6 +92,14 @@ return view.extend({
 			])
 		]);
 
+		/* trial boot of the firmware slot: Keep OpenWrt / Return to stock */
+		this.slotBox = E('div', {});
+		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw));
+
+		slotDraw(st);
+		if (st)
+			poll.add(() => slot.status().then(slotDraw), 60);
+
 		this.draw();
 		this.history();
 		/* A second quick sample, so the live figure shows straight away. */
@@ -99,7 +109,7 @@ return view.extend({
 		poll.add(() => data.load().then((s) => { this.snap = s; this.draw(); }), 30);
 		poll.add(() => this.history(), 60);
 
-		return root;
+		return E('div', {}, [ this.slotBox, root ]);
 	},
 
 	/* Live throughput from the traffic device's counters. */

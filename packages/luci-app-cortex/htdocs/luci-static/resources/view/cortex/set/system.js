@@ -7,11 +7,13 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.set as set';
+'require cortex.slot as slot';
 
 /*
  * Settings > System: device name, time zone and NTP (staged UCI changes),
- * the administrator password, appearance, LEDs, backup / firmware links
- * and reboot. Licensed to the public under the Apache License 2.0.
+ * the administrator password, appearance, LEDs, backup / firmware links,
+ * reboot and, on dual-slot boards, the firmware slot (Keep OpenWrt /
+ * Return to stock). Licensed to the public under the Apache License 2.0.
  */
 
 const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
@@ -20,15 +22,18 @@ const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { r
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}) ]);
+		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status() ]);
 	},
 
-	render([ , , zones ]) {
+	render([ , , zones, st ]) {
+		const fromHash = () => ({ '#password': 'password', '#firmware': 'firmware' })[location.hash];
+
 		this.zones = zones || {};
+		this.slot = st;
 		this.root = E('div', { 'class': 'u-set' });
-		this.tab = location.hash == '#password' ? 'password' : 'general';
+		this.tab = fromHash() || (slot.isTrial(st) ? 'firmware' : 'general');
 		this.draw();
-		window.addEventListener('hashchange', () => { if (location.hash == '#password') { this.tab = 'password'; this.draw(); } });
+		window.addEventListener('hashchange', () => { if (fromHash()) { this.tab = fromHash(); this.draw(); } });
 
 		return this.root;
 	},
@@ -109,6 +114,7 @@ return view.extend({
 
 		const tabs = {
 			general: [ general, E('div', { 'class': 'u-fhead' }, [ _('Appearance') ]), af.node ],
+			firmware: [ slot.card(this.slot, (s) => { this.slot = s; this.draw(); }) ],
 			password: [
 				nopw ? set.info(_('No administrator password is set. Anyone on your network can sign in and change this router.')) : '',
 				E('p', { 'class': 'u-muted' }, [ _('The password of the root account, for this web interface and SSH.') ]),
@@ -136,10 +142,11 @@ return view.extend({
 			cui.cap([
 				{ id: 'general', label: _('General') },
 				{ id: 'password', label: nopw ? `${_('Password')} ⚠` : _('Password') },
-				{ id: 'maintenance', label: _('Maintenance') }
-			], this.tab, (t) => {
+				{ id: 'maintenance', label: _('Maintenance') },
+				this.slot ? { id: 'firmware', label: slot.isTrial(this.slot) ? `${_('Firmware')} ⚠` : _('Firmware') } : null
+			].filter(Boolean), this.tab, (t) => {
 				this.tab = t;
-				history.replaceState(null, '', t == 'password' ? '#password' : location.pathname);
+				history.replaceState(null, '', t == 'password' || t == 'firmware' ? `#${t}` : location.pathname);
 				dom.content(body, tabs[t]);
 			}, 'u-stabs'),
 			body

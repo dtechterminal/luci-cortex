@@ -328,3 +328,22 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-icons button{display:grid;place-items:center;height:36px;padding:0;border:1px solid transparent;border-radius:6px;background:var(--u-n02);color:var(--u-t2)}
 .u-icons [aria-checked=true]{border-color:var(--u-blue);color:var(--u-blue)}
 .u-icons svg{width:24px;height:24px}
+
+/* Firmware slot (cortex/slot.js): trial-boot banner and the System card */
+.u-slot-banner { flex-wrap: wrap; }
+.u-slot-btns { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.u-slot-btns .btn { height: 28px; padding: 0 12px; }
+.u-slot-btns a { margin-left: 4px; }
+.u-slot { max-width: 601px; }
+.u-slot-kv { margin-bottom: 16px; }
+.u-slot-kv .u-kv { display: flex; justify-content: space-between; gap: 16px; min-height: 32px; align-items: center; border-bottom: 1px solid var(--u-div); }
+.u-slot-kv .u-kv > :first-child { color: var(--u-t2); }
+.u-slot-kv .u-kv > :last-child { color: var(--u-t1); text-align: right; }
+.u-slot-det { margin: 8px 0 12px; }
+.u-slot-det summary { cursor: pointer; color: var(--u-t2); }
+.u-slot-out { max-height: 240px; overflow: auto; padding: 8px; border-radius: 4px; background: var(--u-n02); font-size: 11px; line-height: 16px; white-space: pre-wrap; }
+
+@media (max-width: 768px) {
+	.u-slot-btns { width: 100%; margin-left: 0; }
+	.u-slot-btns .btn { flex: 1; }
+}
