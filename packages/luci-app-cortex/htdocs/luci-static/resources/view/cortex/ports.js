@@ -1,7 +1,6 @@
 'use strict';
 'require view';
 'require dom';
-'require fs';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
@@ -36,30 +35,6 @@ const GROUPS = [
 ];
 
 const NO_ANOMALY = _('Port anomaly scores need long-term link statistics, which this router does not record.');
-
-/* netifd's retained "Network device 'lan1' link is up|down" lines (RAM log). */
-const LINK = /^\w{3} (\w{3}) +(\d+) (\d\d):(\d\d):(\d\d) (\d{4}) \S+ netifd: Network device '([^']+)' link is (up|down)/;
-const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
-
-function linkEvents(text, ports) {
-	const want = new Set(ports);
-	const since = Date.now() - 86400000;
-	const out = [];
-
-	String(text || '').split('\n').forEach((l) => {
-		const m = l.match(LINK);
-
-		if (!m || !want.has(m[7]))
-			return;
-
-		const t = new Date(+m[6], MON[m[1]] ?? 0, +m[2], +m[3], +m[4], +m[5]).getTime();
-
-		if (t >= since)
-			out.push({ t, dev: m[7], up: m[8] == 'up' });
-	});
-
-	return out.reverse();
-}
 
 return view.extend({
 	load() {
@@ -117,7 +92,6 @@ return view.extend({
 
 		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
 		this.groupsBox = E('div');
-		this.events = [];
 		this.stats = !!cui.store('cortex.ports.stats');
 		this.applyStats();
 
@@ -152,28 +126,19 @@ return view.extend({
 
 		/* PT01: the Last 24h / LIVE events timeline between the filter
 		   column and the table, from the link events still in the log. */
-		this.scale = 10;
-		this.tlTitle = E('span', { 'class': 'u-tl-t' });
-		this.tlTrack = E('div', { 'class': 'u-tl-track' });
-		this.tlScroll = E('div', { 'class': 'u-tl-scroll', 'tabindex': '0', 'aria-label': _('Port events, last 24 hours') }, [ this.tlTrack ]);
-		this.zoom = E('input', { 'type': 'range', 'min': 0, 'max': 2, 'step': 1, 'value': 1, 'aria-label': _('Timeline zoom'),
-			'input': (ev) => { this.scale = [ 2, 10, 20 ][+ev.target.value]; this.drawTimeline(); } });
-
-		const step = (d) => { this.zoom.value = Math.max(0, Math.min(2, +this.zoom.value + d)); this.zoom.dispatchEvent(new Event('input')); };
-		const timeline = E('section', { 'class': 'u-tl', 'aria-label': _('Timeline') }, [
-			this.tlTitle,
-			E('div', { 'class': 'u-tl-zoom' }, [
-				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'click': () => step(-1) }, [ data.icon('zoom-out') ]),
-				this.zoom,
-				E('button', { 'type': 'button', 'aria-label': _('Zoom in'), 'click': () => step(1) }, [ data.icon('zoom-in') ])
-			]),
-			this.tlScroll
-		]);
+		this.timeline = new cui.Timeline({
+			label: _('Port events, last 24 hours'),
+			devices: () => this.ports.map((p) => p.device),
+			name: (dev) => this.ports.filter((p) => p.device == dev)[0]?.label,
+			uptime: () => this.snap?.info?.uptime,
+			open: (dev) => this.open(dev)
+		});
+		const timeline = this.timeline.node;
 
 		const root = E('div', { 'class': 'u-list u-ports' }, [ phonebar, timeline, E('div', { 'class': 'u-ports-main' }, [ this.table.node,
 			E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot, this.selectionStatus ]) ]) ]);
 
-		this.loadEvents();
+		this.timeline.load();
 		this.draw();
 
 		const m = /port=([\w.-]+)/.exec(location.hash);
@@ -184,7 +149,7 @@ return view.extend({
 		data.poll(() => data.load().then((s) => {
 			this.take(s);
 			this.draw();
-			this.loadEvents();
+			this.timeline.load();
 
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
 				this.open(this.table.selected, true);
@@ -244,64 +209,6 @@ return view.extend({
 			if ([ 'down', 'up', 'tx', 'rx', 'err', 'drops' ].indexOf(c.key) >= 0)
 				c.hidden = !this.stats || (c.key != 'down' && c.key != 'up');
 		});
-	},
-
-	loadEvents() {
-		if (this.evAt && Date.now() - this.evAt < 30000)
-			return Promise.resolve();
-
-		this.evAt = Date.now();
-
-		return L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
-			this.evOk = text != null;
-			this.events = linkEvents(text, this.ports.map((p) => p.device));
-			this.drawTimeline();
-		});
-	},
-
-	/* Vertical 24 h scale: LIVE at the top, a tick every 10 minutes (labels
-	   every 30/60/120 minutes by zoom), link events as up/down markers. */
-	drawTimeline() {
-		const now = Date.now();
-		const ppm = this.scale / 10;	/* px per minute */
-		const H = Math.round(1440 * ppm);
-		const label = this.scale >= 20 ? 30 : this.scale >= 10 ? 60 : 120;
-		const ticks = [];
-		const first = new Date(now);
-
-		first.setSeconds(0, 0);
-		first.setMinutes(first.getMinutes() - first.getMinutes() % 10);
-
-		for (let t = first.getTime(); t > now - 86400000; t -= 600000) {
-			const d = new Date(t);
-			const y = Math.round((now - t) / 60000 * ppm) + 24;
-			const major = (d.getHours() * 60 + d.getMinutes()) % label == 0;
-
-			ticks.push(E('span', { 'class': `u-tl-tick${major ? ' major' : ''}`, 'style': `top:${y}px` },
-				major ? [ d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) ] : []));
-		}
-
-		const n = this.events.length;
-
-		this.tlTitle.textContent = n ? _('Last 24h (%d Events)').format(n) : _('Last 24h');
-
-		dom.content(this.tlTrack, [
-			/* solid while the router has been up (the log's possible span), hatched before boot */
-			E('div', { 'class': 'u-tl-bar', 'style': `top:24px;height:${H}px` }, [
-				E('i', { 'style': `height:${Math.round(Math.min(1440, (this.snap?.info?.uptime || 0) / 60) * ppm)}px` }) ]),
-			...ticks,
-			...this.events.map((e) => {
-				const p = this.ports.filter((x) => x.device == e.dev)[0];
-				const y = Math.round((now - e.t) / 60000 * ppm) + 24;
-				const tip = `${p?.label || e.dev}: ${e.up ? _('link up') : _('link down')} · ${new Date(e.t).toLocaleTimeString()}`;
-
-				return E('button', { 'type': 'button', 'class': `u-tl-ev${e.up ? ' up' : ' down'}`, 'style': `top:${y - 8}px`,
-					'aria-label': tip, 'data-tip': tip, 'click': () => this.open(e.dev) }, [ data.icon(e.up ? 'plug' : 'unplug') ]);
-			}),
-			!n ? E('div', { 'class': 'u-tl-empty' }, [ this.evOk === false ? _('Log unavailable') : _('No events') ]) : '',
-			E('div', { 'class': 'u-tl-live' }, [ E('span', {}, [ _('LIVE') ]) ])
-		]);
-		this.tlTrack.style.height = `${H + 48}px`;
 	},
 
 	draw() {

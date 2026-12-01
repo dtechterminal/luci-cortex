@@ -27,47 +27,137 @@ return view.extend({
 	render(snap) {
 		this.snap = snap;
 		this.folded = cui.store('cortex.topo.folded') || {};
-		this.opts = Object.assign({ clients: true, idle: false, ip: true, speed: true }, cui.store('cortex.topo.opts') || {});
+		this.opts = Object.assign({ clients: true, idle: false, ip: true, speed: true, traffic: false, offline: false,
+			ssid: false, signal: true, channel: false, wifi: false, wired: false, extra: false, twin: true, mode: 'hand' },
+			cui.store('cortex.topo.opts') || {});
+		this.mode = cui.store('cortex.topo.view') == 'infra' ? 'infra' : 'topology';
 		this.view = { x: 0, y: 0, k: 1 };
 
 		this.svg = cui.svgEl('svg', { 'class': 'u-topo-svg', 'role': 'group', 'aria-label': _('Network topology') });
 		this.layer = cui.svgEl('g');
 		this.svg.appendChild(this.layer);
 
-		const set = (k, v) => { this.opts[k] = v; cui.store('cortex.topo.opts', this.opts); this.draw(); };
+		this.sideBox = E('div', { 'class': 'u-topo-side' });
+		this.timeline = new cui.Timeline({
+			label: _('Device events, last 24 hours'),
+			devices: () => this.snap.ports.map((p) => p.device),
+			name: (dev) => this.snap.ports.filter((p) => p.device == dev)[0]?.label,
+			uptime: () => this.snap?.info?.uptime,
+			open: (dev) => { location.href = L.url('admin/ports') + `#port=${dev}`; }
+		});
 
+		/* TO01: Topology | Infrastructure, then the view's own controls */
 		const phonebar = cui.side([
-			cui.toggle(_('Client Devices'), this.opts.clients, (v) => set('clients', v)),
-			cui.toggle(_('Unused Ports'), this.opts.idle, (v) => set('idle', v)),
-			cui.group('topo.labels', _('Labels'), [
-				cui.check(_('IP Address'), null, this.opts.ip, (v) => set('ip', v)),
-				cui.check(_('Link Speed'), null, this.opts.speed, (v) => set('speed', v))
-			]),
-			cui.links([ [ _('Expand All'), () => { this.folded = {}; cui.store('cortex.topo.folded', {}); this.draw(); } ] ])
+			cui.cap([ { id: 'topology', label: _('Topology'), icon: 'waypoints' }, { id: 'infra', label: _('Infrastructure'), icon: 'server-cog' } ],
+				this.mode, (v) => { this.mode = v; cui.store('cortex.topo.view', v); this.drawSide(); this.draw(); this.fit(); }),
+			this.sideBox
 		]);
 
 		this.canvas = E('div', { 'class': 'u-topo' }, [
 			this.svg,
 			E('div', { 'class': 'u-zoom' }, [
-				E('button', { 'type': 'button', 'aria-label': _('Fit'), 'data-tip': _('Fit'), 'click': () => this.fit() }, [ cui.icon('scan') ]),
+				E('button', { 'type': 'button', 'aria-label': _('Reset view'), 'data-tip': _('Reset view'), 'click': () => this.center(1) }, [ cui.icon('rotate-ccw') ]),
+				E('button', { 'type': 'button', 'aria-label': _('Recenter'), 'data-tip': _('Recenter'), 'click': () => this.center(this.view.k) }, [ cui.icon('locate-fixed') ]),
 				E('button', { 'type': 'button', 'aria-label': _('Zoom in'), 'click': () => this.zoom(1.25) }, [ cui.icon('plus') ]),
 				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'click': () => this.zoom(0.8) }, [ E('span', {}, [ '−' ]) ]),
-				E('button', { 'type': 'button', 'aria-label': _('Recenter'), 'data-tip': _('Recenter'), 'click': () => this.center(this.view.k) }, [ cui.icon('pin') ]),
-				E('button', { 'type': 'button', 'aria-label': _('Reset view'), 'data-tip': _('Reset view'), 'click': () => this.center(1) }, [ cui.icon('rotate-ccw') ])
+				E('button', { 'type': 'button', 'aria-label': _('Fit'), 'data-tip': _('Fit'), 'click': () => this.fit() }, [ cui.icon('scan') ])
 			])
 		]);
 
 		this.bindPan();
 
-		const root = E('div', { 'class': 'u-topo-page' }, [ phonebar, this.canvas ]);
+		const root = E('div', { 'class': 'u-topo-page' }, [ phonebar, this.timeline.node, this.canvas ]);
 
+		this.drawSide();
 		this.draw();
 		window.setTimeout(() => { this.size_(); this.fit(); }, 0);
 		window.addEventListener('resize', () => this.size_());
 
-		data.poll(() => data.load().then((s) => { this.snap = s; this.draw(); }), 15);
+		data.poll(() => data.load().then((s) => { this.snap = s; this.draw(); this.drawSide(); if (this.mode == 'infra') this.timeline.load(); }), 15);
 
 		return root;
+	},
+
+	setOpt(k, v) {
+		this.opts[k] = v;
+		cui.store('cortex.topo.opts', this.opts);
+		this.draw();
+	},
+
+	/* The filter column of the selected view (10.6 inventory). Wireless
+	   labels apply once there are WiFi clients; STP is not run. */
+	drawSide() {
+		const s = this.snap;
+		const o = this.opts;
+		const set = (k) => (v) => this.setOpt(k, v);
+		const lbl = (k, label, tip) => {
+			const box = cui.check(label, null, o[k], set(k));
+
+			if (tip) {
+				box.classList.add('u-fdis');
+				box.setAttribute('data-tip', tip);
+				box.querySelector('input').disabled = true;
+			}
+
+			return box;
+		};
+		const offline = s.clients.filter((c) => !c.online).length + s.ports.filter((p) => !p.up).length;
+		const noWifi = s.clients.some((c) => c.wireless) ? null : _('No WiFi clients.');
+		const nav = E('div', { 'class': 'u-navmode', 'role': 'group', 'aria-label': _('Navigation Mode') }, [
+			[ 'pointer', 'mouse-pointer-2', _('Select') ], [ 'hand', 'hand', _('Pan') ]
+		].map(([ id, icon, label ]) => E('button', { 'type': 'button', 'class': o.mode == id ? 'active' : '', 'aria-pressed': String(o.mode == id),
+			'aria-label': label, 'data-tip': label, 'click': () => { this.setOpt('mode', id); this.drawSide(); } }, [ data.icon(icon) ])));
+		const navRow = E('div', { 'class': 'u-tgl-row u-navrow' }, [ E('span', {}, [ _('Navigation Mode') ]), nav ]);
+
+		this.canvas.classList.toggle('u-pointer', o.mode == 'pointer');
+		this.timeline.node.hidden = this.mode != 'infra';
+		document.body.classList.toggle('u-topo-infra', this.mode == 'infra');
+
+		if (this.mode == 'infra') {
+			this.timeline.load();
+			dom.content(this.sideBox, [
+				cui.toggle(_('Time Machine'), false, null, _('Topology history before this page was opened is not recorded.')),
+				cui.toggle(_('Additional Labels'), o.extra, set('extra')),
+				cui.toggle(_('Digital Twin Details'), o.twin, (v) => { this.setOpt('twin', v); this.drawSide(); }),
+				o.twin ? E('div', { 'class': 'u-twin' }, [
+					E('div', { 'class': 'u-twin-h' }, [ E('strong', {}, [ s.board?.hostname || '?' ]), E('span', {}, [ s.board?.model || '' ]) ]),
+					E('div', { 'class': 'u-twin-ports' }, s.ports.map((p) => E('a', { 'class': `u-port ${p.up ? 'ge' : 'down'}`,
+						'href': L.url('admin/ports') + `#port=${p.device}`, 'data-tip': `${p.label}: ${p.up ? _('Connected') : _('Not Connected')}` },
+						[ String(p.label).replace(/\D+/g, '') || '?' ]))),
+					E('span', { 'class': 'u-muted' }, [ _('Online') ])
+				]) : '',
+				cui.links([
+					[ _('Create Group'), null, true, _('Device groups are not available on this router.') ],
+					[ _('Add Device'), null, true, _('This router does not adopt other devices.') ]
+				]),
+				navRow
+			]);
+			return;
+		}
+
+		dom.content(this.sideBox, [
+			cui.toggle(_('Show Internet Traffic'), o.traffic, (v) => this.setOpt('traffic', v)),
+			cui.group('topo.status', _('Device Status'), [
+				cui.check(_('Offline'), offline, o.offline, set('offline')),
+				lbl('pending', _('Pending Adoption'), _('This router does not adopt other devices.'))
+			]),
+			cui.group('topo.labels', _('Labels'), [
+				lbl('ssid', _('SSID'), noWifi),
+				lbl('signal', _('Signal'), noWifi),
+				lbl('channel', _('Channel'), noWifi),
+				lbl('wifi', _('WiFi'), noWifi),
+				cui.check(_('Wired'), null, o.wired, set('wired')),
+				lbl('stp', _('STP Priority'), _('Spanning tree is not enabled on the LAN bridge.'))
+			]),
+			navRow,
+			cui.links([ [ _('Clear Filters'), () => {
+				Object.assign(this.opts, { offline: false, traffic: false });
+				this.folded = {};
+				cui.store('cortex.topo.folded', {});
+				this.setOpt('clients', true);
+				this.drawSide();
+			} ] ])
+		]);
 	},
 
 	/* Tree model: { id, kind, glyph, label, sub, href, link, children } */
@@ -78,25 +168,47 @@ return view.extend({
 		const lanIp = s.lan ? (s.lan['ipv4-address'] || [])[0]?.address : null;
 		const o = this.opts;
 		const sp = (p) => p.up ? (p.speed >= 1000 ? (p.speed == 1000 ? 'GbE' : `${p.speed / 1000} GbE`) : p.speed == 100 ? 'FE' : `${p.speed} M`) : '';
+		const infra = this.mode == 'infra';
+		const showClients = o.clients && !infra;
+		/* Labels: Wired puts the port speed under wired clients; Signal,
+		   SSID, Channel and WiFi apply to wireless clients. */
+		const csub = (c) => {
+			const w = c.wireless;
+			const parts = [ o.ip && c.ip != c.display ? c.ip : '' ];
+
+			if (w) {
+				if (o.ssid) parts.push(w.iface.ssid);
+				if (o.signal && c.signal != null) parts.push(`${c.signal} dBm`);
+				if (o.channel) parts.push(`${_('Ch.')} ${w.iface.radio?.channel ?? '?'}`);
+				if (o.wifi) parts.push(w.iface.radio?.band);
+			}
+			else if (o.wired) {
+				parts.push(c.via);
+			}
+
+			return parts.filter(Boolean).join(' · ');
+		};
 		const client = (c) => ({
-			id: c.mac, glyph: `d-${c.kind}`, label: c.display, sub: o.ip && c.ip != c.display ? c.ip : '',
+			id: c.mac, glyph: `d-${c.kind}`, label: c.display, sub: csub(c),
 			href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online
 		});
+		/* Device Status › Offline keeps only what is offline */
+		const keep = (c) => !o.offline || !c.online;
 
-		const ports = s.ports.filter((p) => o.idle || p.up).map((p) => ({
+		const ports = s.ports.filter((p) => (o.idle || infra || p.up) && (!o.offline || !p.up || p.clients.some((c) => !c.online))).map((p) => ({
 			id: `port:${p.device}`, glyph: 'i-ethernet-port', label: p.label, sub: o.speed ? sp(p) : '', small: true,
 			href: L.url('admin/ports') + `#port=${p.device}`, off: !p.up,
-			children: o.clients ? p.clients.filter((c) => !c.gateway).map(client) : []
+			children: showClients ? p.clients.filter((c) => !c.gateway && keep(c)).map(client) : []
 		}));
 
 		const radios = s.radios.filter((r) => o.idle || !r.disabled).map((r) => ({
 			id: `radio:${r.name}`, glyph: r.disabled ? 'i-wifi-off' : 'i-wifi', label: r.band, sub: r.disabled ? _('Disabled') : `${_('Ch.')} ${r.channel ?? '?'}`, small: true,
 			href: L.url('admin/network/wireless'), off: r.disabled,
-			children: o.clients ? s.clients.filter((c) => c.wireless && c.wireless.iface.radio === r).map(client) : []
+			children: showClients ? s.clients.filter((c) => c.wireless && c.wireless.iface.radio === r && keep(c)).map(client) : []
 		}));
 
 		/* Wired clients the bridge has not placed on a port. */
-		const loose = o.clients ? s.clients.filter((c) => !c.gateway && !c.wireless && !c.port && c.online).map(client) : [];
+		const loose = showClients && !o.offline ? s.clients.filter((c) => !c.gateway && !c.wireless && !c.port && c.online).map(client) : [];
 
 		const self = {
 			id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: o.ip ? (lanIp || '') : '', big: true,
@@ -107,11 +219,31 @@ return view.extend({
 		const up = gw ? {
 			id: 'gw', glyph: 'd-router', label: gw.display, sub: _('Upstream gateway'),
 			href: L.url('admin/clients') + `#client=${gw.mac}`,
-			link: o.speed ? [ gw.via, gw.tech ].filter(Boolean).join(' · ') : '',
+			link: [ o.speed ? gw.via : '', o.speed ? gw.tech : '', o.traffic ? this.uplinkRate(gw) : '' ].filter(Boolean).join(' · '),
 			children: [ self ]
 		} : null;
 
 		return { id: 'net', glyph: 'd-cloud', label: _('Internet'), sub: s.wans.length ? '' : _('via LAN gateway'), children: [ up || self ] };
+	},
+
+	/* Show Internet Traffic: the live rate on the switch port the upstream
+	   gateway is behind (what the port receives is the download). */
+	uplinkRate(gw) {
+		const p = this.snap.ports.filter((x) => x.device == gw.port)[0];
+		const st = p?.stats;
+		const now = Date.now();
+
+		if (!st)
+			return _('Traffic unavailable');
+
+		const prev = this.upPrev;
+
+		this.upPrev = { dev: p.device, t: now, rx: st.rx_bytes, tx: st.tx_bytes };
+
+		if (prev?.dev == p.device && now - prev.t > 1000)
+			this.upRate = [ (st.rx_bytes - prev.rx) * 8000 / (now - prev.t), (st.tx_bytes - prev.tx) * 8000 / (now - prev.t) ].map((v) => Math.max(0, v));
+
+		return this.upRate ? `↓ ${data.fmtRate(this.upRate[0])} ↑ ${data.fmtRate(this.upRate[1])}` : _('Measuring…');
 	},
 
 	/* Tidy layout: leaves get equal slots, parents centre over children. */
@@ -274,7 +406,8 @@ return view.extend({
 		let drag = null;
 
 		this.svg.addEventListener('pointerdown', (ev) => {
-			if (ev.target.closest('a, .u-junc'))
+			/* Navigation Mode: the pointer selects, the hand pans */
+			if (ev.target.closest('a, .u-junc') || this.opts.mode == 'pointer')
 				return;
 
 			drag = { x: ev.clientX, y: ev.clientY, vx: this.view.x, vy: this.view.y };

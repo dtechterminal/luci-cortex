@@ -2,6 +2,7 @@
 'require baseclass';
 'require dom';
 'require ui as lui';
+'require fs';
 'require cortex.data as data';
 'require cortex.chart as cchart';
 
@@ -318,9 +319,115 @@ const Panel = baseclass.extend({
 	}
 });
 
+/*
+ * Last 24h / LIVE events timeline (Ports, Topology › Infrastructure): a
+ * vertical 24 h scale with LIVE at the top, a tick every 10 minutes and
+ * the link up/down events that netifd left in the RAM system log.
+ * opts: { label, devices() -> [names], name(dev), uptime() -> s, open(dev) }
+ */
+const LINK = /^\w{3} (\w{3}) +(\d+) (\d\d):(\d\d):(\d\d) (\d{4}) \S+ netifd: Network device '([^']+)' link is (up|down)/;
+const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+
+const Timeline = baseclass.extend({
+	__init__(opts) {
+		this.opts = opts;
+		this.events = [];
+		this.scale = 10;
+		this.title = E('span', { 'class': 'u-tl-t' });
+		this.track = E('div', { 'class': 'u-tl-track' });
+		this.zoom = E('input', { 'type': 'range', 'min': 0, 'max': 2, 'step': 1, 'value': 1, 'aria-label': _('Timeline zoom'),
+			'input': (ev) => { this.scale = [ 2, 10, 20 ][+ev.target.value]; this.draw(); } });
+
+		const step = (d) => { this.zoom.value = Math.max(0, Math.min(2, +this.zoom.value + d)); this.zoom.dispatchEvent(new Event('input')); };
+
+		this.node = E('section', { 'class': 'u-tl', 'aria-label': _('Timeline') }, [
+			this.title,
+			E('div', { 'class': 'u-tl-zoom' }, [
+				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'click': () => step(-1) }, [ data.icon('zoom-out') ]),
+				this.zoom,
+				E('button', { 'type': 'button', 'aria-label': _('Zoom in'), 'click': () => step(1) }, [ data.icon('zoom-in') ])
+			]),
+			E('div', { 'class': 'u-tl-scroll', 'tabindex': '0', 'aria-label': opts.label || _('Events, last 24 hours') }, [ this.track ])
+		]);
+	},
+
+	/* re-reads the log at most every 30 s */
+	load() {
+		if (this.at && Date.now() - this.at < 30000)
+			return Promise.resolve();
+
+		this.at = Date.now();
+
+		return L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
+			const want = new Set(this.opts.devices());
+			const since = Date.now() - 86400000;
+			const out = [];
+
+			String(text || '').split('\n').forEach((l) => {
+				const m = l.match(LINK);
+
+				if (!m || !want.has(m[7]))
+					return;
+
+				const t = new Date(+m[6], MON[m[1]] ?? 0, +m[2], +m[3], +m[4], +m[5]).getTime();
+
+				if (t >= since)
+					out.push({ t, dev: m[7], up: m[8] == 'up' });
+			});
+
+			this.ok = text != null;
+			this.events = out.reverse();
+			this.draw();
+		});
+	},
+
+	draw() {
+		const now = Date.now();
+		const ppm = this.scale / 10;	/* px per minute */
+		const H = Math.round(1440 * ppm);
+		const every = this.scale >= 20 ? 30 : this.scale >= 10 ? 60 : 120;
+		const ticks = [];
+		const first = new Date(now);
+
+		first.setSeconds(0, 0);
+		first.setMinutes(first.getMinutes() - first.getMinutes() % 10);
+
+		for (let t = first.getTime(); t > now - 86400000; t -= 600000) {
+			const d = new Date(t);
+			const y = Math.round((now - t) / 60000 * ppm) + 24;
+			const major = (d.getHours() * 60 + d.getMinutes()) % every == 0;
+
+			ticks.push(E('span', { 'class': `u-tl-tick${major ? ' major' : ''}`, 'style': `top:${y}px` },
+				major ? [ d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) ] : []));
+		}
+
+		const n = this.events.length;
+		const up = Math.min(1440, (this.opts.uptime?.() || 0) / 60);
+
+		this.title.textContent = n ? _('Last 24h (%d Events)').format(n) : _('Last 24h');
+
+		dom.content(this.track, [
+			/* solid while the router has been up (the span the log can cover), hatched before boot */
+			E('div', { 'class': 'u-tl-bar', 'style': `top:24px;height:${H}px` }, [ E('i', { 'style': `height:${Math.round(up * ppm)}px` }) ]),
+			...ticks,
+			...this.events.map((e) => {
+				const y = Math.round((now - e.t) / 60000 * ppm) + 24;
+				const tip = `${this.opts.name?.(e.dev) || e.dev}: ${e.up ? _('link up') : _('link down')} · ${new Date(e.t).toLocaleTimeString()}`;
+
+				return E('button', { 'type': 'button', 'class': `u-tl-ev${e.up ? ' up' : ' down'}`, 'style': `top:${y - 8}px`,
+					'aria-label': tip, 'data-tip': tip, 'click': () => this.opts.open?.(e.dev) }, [ data.icon(e.up ? 'plug' : 'unplug') ]);
+			}),
+			n ? '' : E('div', { 'class': 'u-tl-empty' }, [ this.ok === false ? _('Log unavailable') : _('No events') ]),
+			E('div', { 'class': 'u-tl-live' }, [ E('span', {}, [ _('LIVE') ]) ])
+		]);
+		this.track.style.height = `${H + 48}px`;
+	}
+});
+
 return baseclass.extend({
 	Table: Table,
 	Panel: Panel,
+	Timeline: Timeline,
 	icon: (n, c) => data.icon(n, c),
 	glyph: (kind, cls) => data.icon(`d-${kind || 'generic'}`, cls || 'cx-icon u-glyph'),
 	store: store,

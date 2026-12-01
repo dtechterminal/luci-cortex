@@ -708,3 +708,22 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-pfield + .u-pfield { margin-top: 8px; }
 .u-pfield-l { color: var(--u-t3); font-size: 11px; line-height: 16px; }
 .u-pfield > input[type="text"] { width: 100%; }
+
+/* Topology (TO01): view capsule, Navigation Mode and the Infrastructure
+   digital twin; the events timeline sits beside the canvas there. */
+.u-topo-page { display: flex; align-items: flex-start; }
+.u-topo-page > .u-topo { flex: 1; min-width: 0; }
+.u-topo-page > .u-tl { margin: 12px 0 0 16px; }
+.u-topo.u-pointer .u-topo-svg { cursor: default; }
+.u-topo-side { display: flex; flex-direction: column; }
+.u-navrow { margin-top: 4px; border-top: 1px solid var(--u-div); }
+.u-navmode { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--u-div); border-radius: 6px; }
+.u-navmode > button { display: grid; place-items: center; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t3); }
+.u-navmode > button.active { background: var(--u-blue); color: #fff; }
+.u-navmode .cx-icon { width: 14px; height: 14px; }
+.u-twin { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 12px; border-bottom: 1px solid var(--u-div); font-size: 11px; line-height: 16px; }
+.u-twin-h { display: flex; justify-content: space-between; gap: 8px; color: var(--u-t3); }
+.u-twin-h strong { color: var(--u-t2); font-weight: 600; }
+.u-twin-ports { display: flex; gap: 4px; padding: 6px; border-radius: 4px; background: var(--u-blue-tint); }
+.u-twin-ports > a { text-decoration: none; }
+.u-tl[hidden] { display: none; }
