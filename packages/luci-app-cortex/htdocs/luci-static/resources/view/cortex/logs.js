@@ -83,10 +83,11 @@ function when(d) {
 	return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${time}`;
 }
 
+/* 10.6: the categories (no heading), then Events; severity is the
+   four-bar selector above */
 const GROUPS = [
-	[ 'level', _('Severity'), (r) => LEVEL_NAME[r.level] ],
 	[ 'cat', _('Category'), (r) => r.cat ],
-	[ 'prog', _('Program'), (r) => r.prog ]
+	[ 'event', _('Events'), (r) => r.event ]
 ];
 
 return view.extend({
@@ -109,8 +110,8 @@ return view.extend({
 		this.table = new cui.Table([
 			{ key: 'cat', title: _('Category'), cls: 'u-c-cat' },
 			{ key: 'event', title: _('Event'), cls: 'u-c-prog' },
-			{ key: 'msg', title: _('Description'), fixed: true, phone: true, action: true, cls: 'u-c-msg',
-				render: (r) => E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ r.msg ]), E('span', { 'class': 'u-sub' }, [ `${r.event} · ${when(r.t)}` ]) ]) },
+			/* LG05: one dense line per event on every width; the list scrolls sideways */
+			{ key: 'msg', title: _('Description'), fixed: true, phone: true, action: true, cls: 'u-c-msg' },
 			{ key: 'level', title: _('Severity'), phone: true, render: (r) => sevBar(r.level) },
 			{ key: 't', title: _('Date / Time'), value: (r) => r.t.getTime(), render: (r) => when(r.t) }
 		], { id: 'logs', rowKey: 'id', noun: _('Events'), onclick: (r) => this.detail(r),
@@ -131,12 +132,26 @@ return view.extend({
 		}, 'u-cap-sm'));
 		drawRanges();
 
+		/* 10.6 column order: Search with refresh, the info strip, time
+		   window, severity, General | Audit, Similarity Grouping, the
+		   category and event groups, then the links. Raw System Log and
+		   Kernel Log are advanced links here instead of a tab strip (LG01). */
+		this.typeBox = E('div', { 'class': 'u-fradios u-logs-type' });
+		const drawType = () => dom.content(this.typeBox, [ [ 'general', _('General'), this.rows.length ], [ 'audit', _('Audit'), 0 ] ].map(([ id, label, n ]) =>
+			E('label', { 'class': 'u-fcheck' }, [ E('input', { 'type': 'radio', 'name': 'logs-type', 'checked': this.type == id ? '' : null,
+				'change': () => { this.type = id; this.draw(); } }), E('span', {}, [ `${label} (${n})` ]) ])));
+		this.drawType = drawType;
+		drawType();
+
 		const phonebar = cui.side([
-			cui.cap([ { id: 'general', label: _('General') }, { id: 'audit', label: _('Audit') } ], this.type, (type) => { this.type = type; this.draw(); }),
-			E('p', { 'class': 'u-muted' }, [ _('Time filters cover retained events only. Older entries are dropped from the router’s log buffer.') ]),
+			E('div', { 'class': 'u-logs-search' }, [ search,
+				E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Refresh'), 'data-tip': _('Refresh'), 'click': () => this.refresh() }, [ data.icon('refresh-cw') ]) ]),
+			E('div', { 'class': 'u-snote' }, [ data.icon('info'), E('span', {}, [ _('Traffic logs → '),
+				E('a', { 'href': L.url('admin/insights') }, [ _('Flows') ]), _(' section.') ]) ]),
 			ranges,
-			search,
 			this.sev,
+			this.typeBox,
+			cui.toggle(_('Similarity Grouping'), false, null, _('Events are listed one by one; the router does not group similar events.')),
 			this.groupsBox,
 			cui.links([
 				[ _('Clear Filters'), () => {
@@ -148,13 +163,20 @@ return view.extend({
 					drawRanges();
 					this.draw();
 				} ],
-				[ _('Refresh'), () => this.refresh() ],
-				[ _('Customize Columns'), () => this.table.customize() ],
-				[ _('Download events CSV'), () => this.download() ],
-				[ _('Delivery settings'), () => ui.showModal(_('Event delivery'), [
-					E('p', {}, [ _('Push notifications and SIEM export are unavailable in Cortex. Use the local CSV download for retained events.') ]),
+				[ _('Push Notification Settings'), () => ui.showModal(_('Push Notification Settings'), [
+					E('p', {}, [ _('Push notifications are not available on this router.') ]),
 					E('div', { 'class': 'button-row' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
-				]) ]
+				]) ],
+				[ _('Export to SIEM Server'), () => ui.showModal(_('Export to SIEM Server'), [
+					E('p', {}, [ _('SIEM export is not available on this router. Download the retained events as CSV instead.') ]),
+					E('div', { 'class': 'button-row' }, [
+						E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]),
+						E('button', { 'class': 'btn primary', 'click': () => { ui.hideModal(); this.download(); } }, [ _('Download CSV') ])
+					])
+				]) ],
+				[ _('Customize Columns'), () => this.table.customize() ],
+				[ _('System Log'), () => { location.href = L.url('admin/status/logs/syslog'); } ],
+				[ _('Kernel Log'), () => { location.href = L.url('admin/status/logs/dmesg'); } ]
 			])
 		]);
 
@@ -190,6 +212,8 @@ return view.extend({
 	},
 
 	draw() {
+		this.drawType?.();
+
 		const q = this.query;
 		const earliest = Date.now() - this.days * 86400000;
 		const available = this.type == 'general' ? this.rows : [];
@@ -208,10 +232,7 @@ return view.extend({
 
 			searched.forEach((r) => { const v = fn(r); if (v != null) counts[v] = (counts[v] || 0) + 1; });
 
-			let keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
-
-			if (id == 'level')
-				keys = LEVEL_NAME.filter((n) => n && counts[n]);
+			const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
 
 			return keys.length ? cui.group(`logs.${id}`, title, keys.slice(0, 15).map((k) => cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
 				const f = (this.filters[id] || []).filter((x) => x != k);

@@ -418,8 +418,12 @@ return baseclass.extend({
 		for (let i = 0; node && i < 3; i++)
 			node = node.children?.[path[i]];
 
-		/* native settings sections list their pages in the settings navigation */
-		if (node && path.length >= 3 && path[1] != 'settings')
+		/* native settings sections list their pages in the settings navigation;
+		   LG01: the Cortex Logs page has no tab strip (10.6), its System Log
+		   and Kernel Log stay reachable from the page's advanced links */
+		const events = path[1] == 'status' && path[2] == 'logs' && path[3] == 'events';
+
+		if (node && path.length >= 3 && path[1] != 'settings' && !events)
 			this.renderTabMenu(node, path.slice(0, 3).join('/'), 0);
 	},
 

@@ -755,3 +755,9 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	.u-ins-page { overflow-x: auto; }
 	.u-ins.u-card, .u-ins-flows { min-width: 640px; }
 }
+
+/* Logs (LG01/LG05): search with refresh, General | Audit radios */
+.u-logs-search { display: flex; gap: 8px; margin-bottom: 8px; }
+.u-logs-search > .u-search { flex: 1; }
+.u-logs-type { display: flex; gap: 0 20px; padding: 4px 0 8px; }
+.u-sidep-in > .u-snote { margin-bottom: 8px; }
