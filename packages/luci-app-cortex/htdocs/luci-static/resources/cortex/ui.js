@@ -424,10 +424,12 @@ return baseclass.extend({
 		]);
 	},
 
-	toggle(label, checked, onchange) {
-		return E('label', { 'class': 'u-tgl-row' }, [
+	/* onchange null: shown disabled (the router has no data for it), with tip. */
+	toggle(label, checked, onchange, tip) {
+		return E('label', { 'class': 'u-tgl-row', 'data-tip': onchange ? null : (tip || null) }, [
 			E('span', {}, [ label ]),
-			E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'checked': checked ? '' : null, 'change': (ev) => onchange(ev.target.checked) })
+			E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'checked': checked ? '' : null, 'disabled': onchange ? null : '',
+				'change': onchange ? (ev) => onchange(ev.target.checked) : null })
 		]);
 	},
 
@@ -463,6 +465,90 @@ return baseclass.extend({
 	kv(rows) {
 		return rows.filter((r) => r && r[1] != null && r[1] !== '').map(([ k, v ]) =>
 			E('div', { 'class': 'u-kv' }, [ E('span', {}, [ k ]), E('span', {}, [ v ]) ]));
+	},
+
+	/*
+	 * Detail-drawer building blocks (G10), the 10.6 card hierarchy: every
+	 * section is one white 8 px card with 16 px padding, 16 px apart.
+	 * section(title, body, { id, open, cls }): a titled card; with an id it
+	 * folds like the reference (48 px header, 13/600 title, chevron) and
+	 * remembers its state.
+	 */
+	section(title, body, opts) {
+		opts = opts || {};
+
+		if (!opts.id)
+			return E('section', { 'class': `u-card u-psec ${opts.cls || ''}` }, [
+				title ? E('div', { 'class': 'u-psec-t' }, [ title, opts.extra || '' ]) : '', E('div', { 'class': 'u-psec-b' }, body) ]);
+
+		const key = `cortex.psec.${opts.id}`;
+		const stored = store(key);
+		const shut = stored == null ? opts.open === false : !!stored;
+		const node = E('section', { 'class': `u-card u-psec u-psec-fold${shut ? ' shut' : ''} ${opts.cls || ''}` });
+		const content = E('div', { 'class': 'u-psec-b', 'inert': shut ? '' : null }, body);
+		const head = E('button', { 'type': 'button', 'class': 'u-psec-t', 'aria-expanded': String(!shut), 'click': () => {
+			const s = node.classList.toggle('shut');
+
+			content.inert = s;
+			head.setAttribute('aria-expanded', String(!s));
+			store(key, s);
+		} }, [ E('span', {}, [ title ]), data.icon('chevron-up') ]);
+
+		node.appendChild(head);
+		node.appendChild(E('div', { 'class': 'u-psec-c' }, [ content ]));
+
+		return node;
+	},
+
+	/* Identity block: image slot, primary/secondary lines, a contextual
+	   "connected to" line and the card's own action. */
+	ident(o) {
+		return E('div', { 'class': 'u-pid' }, [
+			E('div', { 'class': 'u-pid-row' }, [
+				E('span', { 'class': `u-tile${o.off ? ' off' : ''}` }, [ o.glyph ]),
+				E('div', { 'class': 'u-pid-t' }, [
+					E('div', { 'class': 'u-pid-l1' }, [ o.sub ? E('span', { 'class': 'u-pid-sub' }, [ o.sub ]) : '', E('strong', {}, [ o.title ]) ]),
+					o.link ? E('div', {}, o.link) : '',
+					o.when ? E('div', { 'class': 'u-pid-when' }, [ o.when ]) : ''
+				])
+			]),
+			o.action || ''
+		]);
+	},
+
+	/* Outlined full-width card action (Open Observability and the like). */
+	cardAction(icon, label, fn, disabled, tip) {
+		return E('button', { 'type': 'button', 'class': 'btn u-pact', 'disabled': disabled ? '' : null, 'data-tip': tip || null, 'click': fn },
+			[ data.icon(icon), label ]);
+	},
+
+	/* 82 x 54 quick-action tile (Quick Actions). */
+	quick(icon, label, fn, disabled, tip) {
+		return E('button', { 'type': 'button', 'class': 'u-qact', 'disabled': disabled ? '' : null, 'data-tip': tip || null, 'click': fn },
+			[ data.icon(icon), E('span', {}, [ label ]) ]);
+	},
+
+	/* Red text rows at the foot of a Settings tab (Block, Remove, ...). */
+	danger(items) {
+		return E('section', { 'class': 'u-card u-pdanger' }, items.filter(Boolean).map(([ label, fn, disabled, tip ]) =>
+			E('button', { 'type': 'button', 'class': 'u-pdanger-i', 'disabled': disabled ? '' : null, 'data-tip': tip || null, 'click': fn }, [ label ])));
+	},
+
+	/* A stepped range with tick labels (last-seen, signal, usage filters).
+	   labels: [ '1D', '3D', ... ]; value: index; onchange(index) or null
+	   when the router has no data for it (shown disabled with a reason). */
+	ticks(labels, value, onchange, tip) {
+		const input = E('input', { 'type': 'range', 'class': 'u-ticks-in', 'min': 0, 'max': labels.length - 1, 'step': 1, 'value': value || 0,
+			'disabled': onchange ? null : '', 'aria-label': tip || labels.join(' – '),
+			'input': onchange ? (ev) => onchange(+ev.target.value) : null });
+
+		return E('div', { 'class': `u-ticks${onchange ? '' : ' off'}`, 'data-tip': onchange ? null : (tip || null) }, [
+			input, E('div', { 'class': 'u-ticks-l' }, labels.map((l) => E('span', {}, [ l ]))) ]);
+	},
+
+	/* The reference's "no data" line inside a card: blue info dot + text. */
+	note(text) {
+		return E('div', { 'class': 'u-pnote' }, [ data.icon('info'), E('span', {}, [ text ]) ]);
 	},
 
 	/*

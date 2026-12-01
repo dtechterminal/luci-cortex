@@ -641,15 +641,17 @@ return baseclass.extend({
 	classes: [ 'phone', 'tablet', 'laptop', 'desktop', 'tv', 'streaming', 'speaker', 'console', 'printer', 'camera', 'iot', 'watch', 'server', 'network' ],
 	classGlyph: (cls) => CLASS_GLYPH[cls] || 'generic',
 
-	/* Rename or re-icon a client (cortex-clientid); empty name and class drop the alias. */
-	setAlias(mac, name, cls) {
+	/* Rename or re-icon a client (cortex-clientid); empty name and class drop
+	   the alias. A note (string, '' clears it) is kept by the backend across
+	   updates that leave it out (undefined). */
+	setAlias(mac, name, cls, note) {
 		const n = String(name || '').trim();
 
-		if (!n && !cls)
-			return callIdentDel(mac);
+		if (!n && !cls && !note)
+			return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '');
 
 		/* undefined keys are left out of the request */
-		return callIdentSet(mac, n || undefined, cls || undefined, cls || undefined);
+		return callIdentSet(mac, n || undefined, cls || undefined, cls || undefined, note);
 	},
 
 	refreshIdent: (mac) => quiet(callIdentRefresh(mac), null),

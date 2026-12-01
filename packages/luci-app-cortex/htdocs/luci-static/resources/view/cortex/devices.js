@@ -4,6 +4,8 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
+'require uci';
+'require cortex.set as set';
 
 /*
  * Cortex device list. OpenWrt manages exactly one device, this router, so
@@ -56,13 +58,13 @@ return view.extend({
 		this.rates = null;
 
 		this.table = new cui.Table([
-			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: () => cui.dot('ok') },
+			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (d) => cui.dot(d.online ? 'ok' : '') },
 			{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
 				cui.glyph('gateway'),
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ])
 			]) },
 			{ key: 'app', title: _('Application') },
-			{ key: 'status', title: _('Status'), phone: true, render: () => E('span', { 'class': 'u-ok' }, [ _('Online') ]) },
+			{ key: 'status', title: _('Status'), phone: true, render: (d) => d.online ? E('span', { 'class': 'u-ok' }, [ _('Online') ]) : _('Offline') },
 			{ key: 'ip', title: _('IP Address') },
 			{ key: 'uplink', title: _('Uplink'), render: (d) => d.uplink ? E('span', { 'class': 'u-ok' }, [ d.uplink ]) : null },
 			{ key: 'parent', title: _('Parent Device') },
@@ -78,11 +80,25 @@ return view.extend({
 
 		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
 		this.groupsBox = E('div');
+		this.filters = {};
+		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
+		/* DV02: the 10.6 management column. The update notice, Sort by
+		   Topology and Bulk Update Management belong to UniFi's device
+		   management service and are shown in their unavailable state. */
 		const phonebar = cui.side([
-			cui.search(_('Search'), (q) => { this.query = q; this.draw(); }),
+			search,
+			E('div', { 'class': 'u-snote' }, [ data.icon('info'),
+				E('span', {}, [ _('Firmware for this router is managed under System › Firmware.'), ' ',
+					E('a', { 'href': L.url('admin/settings/system') + '#firmware' }, [ _('Open') ]) ]) ]),
+			cui.toggle(_('Sort by Topology'), false, null, _('There is a single managed device.')),
+			cui.toggle(_('Bulk Update Management'), false, null, _('UniFi update management is not available on OpenWrt.')),
 			this.groupsBox,
-			cui.links([ [ _('Customize Columns'), () => this.table.customize() ] ])
+			cui.links([
+				[ _('Clear Filters'), () => { search.querySelector('input').value = ''; this.query = ''; this.filters = {}; this.draw(); }, false ],
+				[ _('Device Updates & Settings'), () => location.href = L.url('admin/settings/system') + '#firmware' ],
+				[ _('Customize Columns'), () => this.table.customize() ]
+			])
 		]);
 
 		const root = E('div', { 'class': 'u-list' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
@@ -92,7 +108,13 @@ return view.extend({
 		if (/device=/.test(location.hash))
 			window.setTimeout(() => this.open(), 0);
 
-		data.poll(() => data.load().then((s) => {
+		data.poll(() => data.load().catch((e) => {
+			/* DV06: unreachable -> the row greys out until the next answer */
+			this.stale = true;
+			this.draw();
+			throw e;
+		}).then((s) => {
+			this.stale = false;
 			const dev = data.trafficDevice(s);
 			const st = dev ? s.devices[dev.name]?.stats : null;
 			const now = Date.now();
@@ -123,6 +145,10 @@ return view.extend({
 
 		return {
 			id: 'self',
+			/* the page is served by this router, so it is reachable; a failed
+			   poll marks it offline (greyed row, as in 10.6) */
+			online: !this.stale,
+			type: _('Gateway'),
 			name: b.hostname || '?',
 			model: b.model,
 			app: b.release ? `${b.release.distribution} ${b.release.version}` : 'OpenWrt',
@@ -137,18 +163,42 @@ return view.extend({
 		};
 	},
 
+	/* DV02: real filters over the device list (one row on this hardware). */
 	draw() {
 		const d = this.row();
 		const q = this.query;
-		const rows = (!q || [ d.name, d.model, d.ip, d.app ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0)) ? [ d ] : [];
+		const status = (x) => x.online ? _('Online') : _('Offline');
+		const groups = [
+			[ 'status', _('Status'), status, [ _('Pending Adoption'), _('Online'), _('Offline') ] ],
+			[ 'type', _('Devices'), (x) => x.type, [ _('Gateway'), _('Switch'), _('Access Point') ] ],
+			[ 'model', _('Models'), (x) => x.model, null ]
+		];
+		const searched = (!q || [ d.name, d.model, d.ip, d.app ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0)) ? [ d ] : [];
+		const rows = searched.filter((x) => groups.every(([ id, , fn ]) => !this.filters[id]?.length || this.filters[id].indexOf(fn(x)) >= 0));
 
 		dom.content(this.groupsBox, [
-			cui.group('devices.status', _('Status'), [ cui.check(_('Online'), 1, false, () => {}) ]),
-			cui.group('devices.type', _('Devices'), [ cui.check(_('Gateway'), 1, false, () => {}) ]),
-			d.model ? cui.group('devices.model', _('Models'), [ cui.check(d.model, 1, false, () => {}) ]) : ''
+			...groups.map(([ id, title, fn, fixed ]) => {
+				const counts = {};
+
+				(fixed || []).forEach((k) => counts[k] = 0);
+				searched.forEach((x) => { const v = fn(x); if (v != null) counts[v] = (counts[v] || 0) + 1; });
+
+				return Object.keys(counts).length ? cui.group(`devices.${id}`, title, Object.keys(counts).map((k) =>
+					cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
+						const f = (this.filters[id] || []).filter((x) => x != k);
+
+						if (on) f.push(k);
+						if (f.length) this.filters[id] = f; else delete this.filters[id];
+						this.draw();
+					}))) : '';
+			}),
+			cui.group('devices.recovery', _('Device Auto-Recovery'), [ E('label', { 'class': 'u-check u-fdis', 'data-tip': _('This router has no PoE ports.') }, [
+				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('PoE Recovery') ]), E('span', { 'class': 'u-cnt' }, [ '(0)' ]) ]) ]),
+			cui.group('devices.uptime', _('Uptime'), [ cui.ticks([ _('Min'), '1D', '3D', '1W', '1M', _('All') ], 0, null, _('One device: its uptime is shown in the table.')) ]),
+			cui.group('devices.install', _('Install Date'), [ cui.ticks([ _('Min'), '3D', '1W', '1M', '6M', '1Y', _('All') ], 0, null, _('The router does not record an install date.')) ])
 		]);
 
-		this.table.update(rows, q);
+		this.table.update(rows, q || Object.keys(this.filters).length);
 	},
 
 	open(refresh) {
@@ -160,51 +210,56 @@ return view.extend({
 			history.replaceState(null, '', '#device=self');
 
 		this.panel.open(d.name, [
-			{ id: 'overview', icon: 'info', label: _('Overview'), render: () => this.overview(d) },
+			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.overview(d) },
 			{ id: 'insights', icon: 'chart-column', label: _('Insights'), render: () => this.insights() },
 			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings() }
 		], refresh ? this.panel.active : 'overview');
 	},
 
+	/*
+	 * Overview (G10/DV05), the 10.6 cards: identity with the port map and
+	 * Port Manager, then the connection rows. Radios and live uplink
+	 * activity follow as their own sections.
+	 */
 	overview(d) {
 		const s = this.snap;
 		const lan = s.lan;
 		const br = lan ? s.devices[lan.l3_device || lan.device] : null;
 
 		return [
-			cui.card([
-				E('div', { 'class': 'u-ident' }, [
-					E('span', { 'class': 'u-tile' }, [ cui.glyph('gateway') ]),
-					E('div', {}, [
-						E('strong', {}, [ d.name ]),
-						E('span', { 'class': 'u-muted' }, [ d.model ]),
-						E('span', { 'class': 'u-muted' }, [ `${_('Connected To')} `, d.parent ? E('a', { 'href': L.url('admin/clients') }, [ d.parent ]) : '-' ])
-					])
-				]),
-				E('div', { 'class': 'u-actions u-mt' }, [
-					E('a', { 'class': 'btn u-wide', 'href': L.url('admin/ports') }, [ _('Port Manager') ])
-				])
-			]),
-			cui.card([ E('div', { 'class': 'u-card-t' }, [ _('Ports') ]), portMap(s) ]),
-			cui.card(cui.kv([
-				[ _('Firmware'), d.version ],
-				[ _('Kernel'), s.board?.kernel ],
+			cui.section(null, [
+				cui.ident({
+					glyph: cui.glyph('gateway'), off: !d.online, title: d.name, sub: null,
+					link: [ d.parent ? _('Connected to') : _('Uplink'), ' ', d.parent ? E('a', { 'href': L.url('admin/clients') }, [ d.parent ]) : '-' ],
+					when: d.model
+				}),
+				portMap(s),
+				E('a', { 'class': 'btn u-pact', 'href': L.url('admin/ports') }, [ _('Port Manager') ])
+			], { cls: 'u-dv-id' }),
+			d.online ? '' : cui.section(null, [ E('div', { 'class': 'u-pwarn' }, [ data.icon('triangle-alert'),
+				E('span', {}, [ E('strong', {}, [ _('Device Unreachable.') ]), ' ', _('The last refresh did not get an answer from the router.') ]) ]) ]),
+			cui.section(null, cui.kv([
+				[ _('Connected Via'), d.uplink || '-' ],
 				[ _('IP Address'), d.ip ],
-				[ _('Network'), lan ? 'LAN' : null ],
 				[ _('MAC Address'), br?.mac ? br.mac.toUpperCase() : null ],
-				[ _('Uptime'), data.fmtDuration(d.uptime) ]
+				[ _('Uptime'), data.fmtDuration(d.uptime) ],
+				[ _('Firmware'), d.version ]
 			])),
-			cui.card([ E('div', { 'class': 'u-card-t' }, [ _('Uplink') ]) ].concat(cui.kv([
-				[ _('Connection'), d.uplink || '-' ],
-				[ _('Down Activity'), this.rates ? E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.rates[0]) ]) : '-' ],
-				[ _('Up Activity'), this.rates ? E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.rates[1]) ]) : '-' ]
-			]))),
-			cui.card([ E('div', { 'class': 'u-card-t' }, [ _('Radios') ]) ].concat(s.radios.length ? cui.kv(s.radios.map((r) => [
+			cui.section(_('Uplink Activity'), cui.kv([
+				[ _('Download'), this.rates ? E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.rates[0]) ]) : '-' ],
+				[ _('Upload'), this.rates ? E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.rates[1]) ]) : '-' ]
+			]), { id: 'device.uplink' }),
+			cui.section(_('Radios'), s.radios.length ? cui.kv(s.radios.map((r) => [
 				r.band, r.disabled ? E('span', { 'class': 'u-muted' }, [ _('Disabled') ]) : `${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.length} SSID`
-			])) : [ E('span', { 'class': 'u-muted' }, [ _('No radios') ]) ]))
+			])) : [ cui.note(_('This router has no WiFi radios.')) ], { id: 'device.radios' })
 		];
 	},
 
+	/*
+	 * Insights (DV05): History (Device | Clients; the router logs no
+	 * device events, so it shows the reference's empty state), System
+	 * Statistics (memory, storage, load) and the per-interface throughput.
+	 */
 	insights() {
 		const i = this.snap.info || {};
 		const m = i.memory || {};
@@ -214,14 +269,25 @@ return view.extend({
 			E('div', { 'class': 'u-bar' }, [ E('i', { 'style': `width:${Math.min(100, pct).toFixed(1)}%` }) ])
 		]);
 		const load = (i.load || []).map((l) => (l / 65536).toFixed(2));
+		const hist = E('div', {});
+		const drawHist = (v) => dom.content(hist, v == 'clients'
+			? cui.note(_('%d clients connected now; the router keeps no connection history.').format(this.snap.clients.filter((c) => c.online).length))
+			: cui.note(_('No logged activity for this device')));
+
+		this.histView ??= 'device';
+		drawHist(this.histView);
 
 		return [
-			cui.card([
+			cui.section(_('History'), [
+				cui.cap([ { id: 'device', label: _('Device') }, { id: 'clients', label: _('Clients') } ], this.histView, (v) => { this.histView = v; drawHist(v); }, 'u-cap-sm'),
+				E('div', { 'class': 'u-phist' }, [ hist ])
+			], { id: 'device.history' }),
+			cui.section(_('System Statistics'), [
 				meter(_('Memory'), m.total ? used / m.total * 100 : 0, m.total ? `${data.fmtBytes(used)} / ${data.fmtBytes(m.total)}` : '-'),
 				meter(_('Storage'), i.root?.total ? i.root.used / i.root.total * 100 : 0, i.root?.total ? `${data.fmtBytes(i.root.used * 1024)} / ${data.fmtBytes(i.root.total * 1024)}` : '-'),
-				meter(_('Temporary'), i.tmp?.total ? i.tmp.used / i.tmp.total * 100 : 0, i.tmp?.total ? `${data.fmtBytes(i.tmp.used * 1024)} / ${data.fmtBytes(i.tmp.total * 1024)}` : '-')
-			]),
-			cui.card(cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ])),
+				meter(_('Temporary'), i.tmp?.total ? i.tmp.used / i.tmp.total * 100 : 0, i.tmp?.total ? `${data.fmtBytes(i.tmp.used * 1024)} / ${data.fmtBytes(i.tmp.total * 1024)}` : '-'),
+				...cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ])
+			], { id: 'device.stats', open: false }),
 			...this.wifi()
 		];
 	},
@@ -237,10 +303,10 @@ return view.extend({
 		this.wcharts ??= {};
 
 		/* the radios first, disabled ones included */
-		const list = (this.snap.radios || []).length ? [ cui.card([ E('div', { 'class': 'u-card-t' }, [ _('WiFi') ]) ].concat(cui.kv(this.snap.radios.map((r) => [
+		const list = (this.snap.radios || []).length ? [ cui.section(_('WiFi'), cui.kv(this.snap.radios.map((r) => [
 			r.band, r.disabled ? E('span', { 'class': 'u-muted' }, [ _('Disabled') ]) :
 				`${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}`
-		])))) ] : [];
+		])), { id: 'device.wifi' }) ] : [];
 
 		if (!host || !ifs.length)
 			return list;
@@ -267,16 +333,74 @@ return view.extend({
 		}));
 	},
 
+	/*
+	 * Settings (DV04): in-panel controls in the 10.6 order: Name, IP
+	 * Settings, Advanced, Manage. Name, the LAN address and the MTU are
+	 * staged through the shared form and LuCI's apply with rollback; the
+	 * LAN address keeps the browser-reachability warning. UniFi-only
+	 * controls (Network Override, Flow Control, Locate, Set Replacement
+	 * Device) show their unavailable state.
+	 */
 	settings() {
-		const link = (path, label) => E('a', { 'class': 'btn u-wide', 'href': L.url(path) }, [ label ]);
+		const box = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
 
-		return cui.card([ E('div', { 'class': 'u-actions' }, [
-			link('admin/system/system', _('System')),
-			link('admin/network/network', _('Interfaces')),
-			link('admin/network/wireless', _('Wireless')),
-			link('admin/system/flash', _('Backup / Flash Firmware')),
-			link('admin/system/reboot', _('Reboot…'))
-		]) ]);
+		Promise.all([ set.useStyles(), uci.load([ 'system', 'network' ]) ]).then(() => dom.content(box, this.settingsForm()),
+			(e) => dom.content(box, cui.section(null, [ E('span', { 'class': 'u-bad' }, [ e.message ]) ])));
+
+		return box;
+	},
+
+	settingsForm() {
+		const sys = uci.sections('system', 'system')[0] || {};
+		const lan = uci.get('network', 'lan') || {};
+		const devsec = uci.sections('network', 'device').filter((d) => d.name == (lan.device || 'br-lan'))[0];
+		const f = new set.Form();
+
+		/* The router's own address stays in the Networks editor, which owns
+		   the browser-lockout checks; here it is shown with a link. */
+		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
+		f.head(_('IP Settings'));
+		f.check('override', '', false, _('Network Override'), { help: _('Not available: this router is the gateway of its own network.'), helpPopover: true });
+		f.text(_('IP Configuration'), E('span', {}, [ lan.proto == 'dhcp' ? _('DHCP') : `${_('Static')} · ${set.cidr(lan) || '-'}`, ' ',
+			E('a', { 'href': L.url('admin/settings/networks') }, [ _('Edit in Networks') ]) ]));
+		f.head(_('Advanced'));
+		f.input('mtu', _('Jumbo Frames (MTU)'), devsec?.mtu || '', { placeholder: '1500', type: 'number', show: () => !!devsec,
+			validate: (v) => !v || (+v >= 576 && +v <= 9000) ? null : _('Enter 576-9000, or leave empty for 1500.') });
+		f.check('flow', '', false, _('Flow Control'), { help: _('Not configurable on this switch.'), helpPopover: true });
+		f.rows.filter((r) => r.key == 'override' || r.key == 'flow').forEach((r) => {
+			r.row.querySelector('input').disabled = true;
+			r.row.querySelector('.u-fcheck')?.classList.add('u-fdis');
+		});
+
+		const ed = set.editor({
+			flat: true,
+			form: f,
+			back: () => { uci.unload([ 'system', 'network' ]); this.panel.draw(); },
+			save: (v) => {
+				set.put('system', sys['.name'], 'hostname', v.hostname);
+
+				if (devsec && (v.mtu || null) != (devsec.mtu || null))
+					set.put('network', devsec['.name'], 'mtu', v.mtu || null);
+			}
+		});
+
+		const manage = (label, href, tip) => E('div', { 'class': 'u-pman' }, [
+			href ? E('a', { 'href': href }, [ label ]) : E('span', { 'class': 'u-fdis' }, [ label ]),
+			E('span', { 'class': 'u-help-trigger', 'data-tip': tip, 'aria-label': tip, 'role': 'img' }, [ data.icon('info') ])
+		]);
+
+		return [
+			cui.section(null, [ ed ], { cls: 'u-psec-form' }),
+			cui.section(_('Manage'), [
+				E('label', { 'class': 'u-check', 'data-tip': _('LED behaviour is set under System › LED Configuration.') }, [
+					E('input', { 'type': 'checkbox', 'checked': '', 'disabled': '' }), E('span', {}, [ _('LED') ]) ]),
+				manage(_('Set Replacement Device'), null, _('Not available: there is no controller to move settings between devices.')),
+				manage(_('Load Configuration'), L.url('admin/system/flash'), _('Restore a configuration backup (Backup / Flash Firmware).')),
+				manage(_('Manual Firmware Update'), L.url('admin/settings/system') + '#firmware', _('Install firmware with the slot safeguards of System › Firmware.')),
+				manage(_('Locate'), null, _('Not available on this router.')),
+				manage(_('Restart'), L.url('admin/settings/system') + '#maintenance', _('Restart from System › Maintenance, with a confirmation.'))
+			], { id: 'device.manage' })
+		];
 	},
 
 	handleSave: null,

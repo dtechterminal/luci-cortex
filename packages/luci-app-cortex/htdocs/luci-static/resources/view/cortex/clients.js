@@ -6,6 +6,7 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require rpc';
+'require fs';
 'require cortex.chart as chart';
 
 /*
@@ -30,15 +31,19 @@ function rate(v, cls, arrow) {
 	return (v == null) ? null : E('span', { 'class': cls }, [ arrow ? E('span', { 'class': 'u-arrow' }, [ arrow ]) : '', data.fmtRate(v) ]);
 }
 
-/* Filter groups: [ id, title, value(client) ] */
+/* Filter groups, in the 10.6 order: [ id, title, value(client), fixed keys ]
+   Fixed keys stay listed with a zero count (e.g. WiFi with radios off). */
 const GROUPS = [
-	[ 'status', _('Status'), (c) => c.online ? _('Online') : _('Offline') ],
-	[ 'conn', _('Connection'), (c) => c.wireless ? _('WiFi') : _('Wired') ],
-	[ 'net', _('Networks'), (c) => c.network ],
+	[ 'status', _('Status'), (c) => c.online ? _('Online') : _('Offline'), [ _('Online'), _('Offline') ] ],
+	[ 'conn', _('Connection'), (c) => c.wireless ? _('WiFi') : _('Wired'), [ _('Wired'), _('WiFi') ] ],
+	[ 'net', _('VLANs'), (c) => c.network ],
 	[ 'port', _('Ports'), (c) => c.port ? c.via : null ],
 	[ 'vendor', _('Vendors'), (c) => c.vendor ],
-	[ 'speed', _('Link Speeds'), (c) => c.wireless ? null : c.tech ]
+	[ 'speed', _('Link Speeds'), (c) => c.wireless ? null : c.tech ],
+	[ 'cfg', _('Configuration'), (c) => c.lease && !(c.lease.expires > 0) ? _('Fixed IP') : _('Default') ]
 ];
+
+const NO_HISTORY = _('Last-seen history is kept only for this browser session; the router keeps no client history.');
 
 const CLASS_NAME = {
 	phone: _('Phone'), tablet: _('Tablet'), laptop: _('Laptop'), desktop: _('Desktop'), tv: _('TV'), streaming: _('Streaming'),
@@ -68,7 +73,7 @@ return view.extend({
 			{ key: 'ssid', title: _('WiFi'), value: (c) => c.wireless ? c.wireless.iface.ssid : null },
 			{ key: 'experience', title: _('Experience'), tip: EXP_TIP, render: (c) => c.experience ? E('span', { 'class': expTone(c.experience) }, [ c.experience ]) : null },
 			{ key: 'tech', title: _('Technology'), render: (c) => c.tech ? E('span', { 'class': c.wireless ? '' : 'u-ok' }, [ c.tech ]) : null },
-			{ key: 'channel', title: _('Channel'), hidden: true, value: (c) => c.wireless ? c.wireless.iface.radio.channel : null },
+			{ key: 'channel', title: _('Channel'), value: (c) => c.wireless ? c.wireless.iface.radio.channel : null },
 			{ key: 'ip', title: _('IP Address'), value: (c) => ipKey(c.ip), render: (c) => c.ip || null },
 			{ key: 'mac', title: _('MAC Address'), hidden: true, cls: 'u-mono' },
 			{ key: 'activity', title: _('Activity'), phone: true, render: (c) => rate(c.activity, '') },
@@ -84,14 +89,25 @@ return view.extend({
 			noData: [ _('No clients yet'), _('Devices appear here once they talk to the router.') ]
 		});
 
-		this.groupsBox = E('div');
 		this.note = E('p', { 'class': 'u-tbl-note' });
 		this.panel = new cui.Panel({ onclose: () => this.closed() });
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
+		/* CL01: Main | Visibility | Global View. Visibility keeps the
+		   filter column's own controls; Global View needs a multi-site
+		   controller and shows its unavailable state. */
+		this.view = 'main';
+		this.viewBox = E('div');
+		const views = cui.cap([
+			{ id: 'main', icon: 'binoculars', label: _('Main') },
+			{ id: 'visibility', icon: 'eye', label: _('Visibility'), text: false },
+			{ id: 'global', icon: 'globe', label: _('Global View'), text: false }
+		], this.view, (v) => { this.view = v; this.draw(); });
+
 		const phonebar = cui.side([
+			views,
 			search,
-			this.groupsBox,
+			this.viewBox,
 			cui.links([
 				[ _('Clear Filters'), () => {
 					search.querySelector('input').value = '';
@@ -99,6 +115,7 @@ return view.extend({
 					this.filters = {};
 					this.draw();
 				} ],
+				[ _('Add Client'), () => location.href = L.url('admin/network/dhcp') ],
 				[ _('Customize Columns'), () => this.table.customize() ]
 			])
 		]);
@@ -162,15 +179,16 @@ return view.extend({
 			return !f || !f.length || f.indexOf(fn(c)) >= 0;
 		}));
 
-		dom.content(this.groupsBox, GROUPS.map(([ id, title, fn ]) => {
+		const group = ([ id, title, fn, fixed ]) => {
 			const counts = {};
 
+			(fixed || []).forEach((k) => counts[k] = 0);
 			searched.forEach((c) => {
 				const v = fn(c);
 				if (v != null) counts[v] = (counts[v] || 0) + 1;
 			});
 
-			const keys = Object.keys(counts).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+			const keys = fixed ? Object.keys(counts) : Object.keys(counts).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
 			if (!keys.length)
 				return '';
@@ -183,7 +201,33 @@ return view.extend({
 
 				this.draw();
 			})));
-		}));
+		};
+		const G = (id) => group(GROUPS.filter((g) => g[0] == id)[0]);
+		const wifi = all.filter((c) => c.wireless);
+		const radios = (this.snap.radios || []).length;
+
+		if (this.view == 'global') {
+			dom.content(this.viewBox, cui.group('clients.global', _('Global View'), [
+				E('p', { 'class': 'u-muted' }, [ _('Global View lists clients across several sites. This router is a single site.') ]) ]));
+		}
+		else if (this.view == 'visibility') {
+			dom.content(this.viewBox, [ G('status'), G('conn') ]);
+		}
+		else {
+			dom.content(this.viewBox, [
+				E('div', {}, [ G('status'), cui.ticks([ '1D', '3D', '1W', '2W', '1M', '6M', _('All') ], 0, null, NO_HISTORY) ]),
+				G('conn'),
+				cui.toggle(_('WiFi Usage Diagram'), false, null, radios ? _('Needs WiFi clients.') : _('This router has no WiFi radios.')),
+				cui.group('clients.groups', _('Groups'), [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '',
+					'data-tip': _('Client groups are not available on this router.') }, [ _('Create New') ]) ]),
+				G('net'), G('port'), G('vendor'), G('speed'),
+				cui.group('clients.signal', _('Signal'), [ cui.ticks([ '-90', '-70', '-50', '-30' ], 0, null,
+					wifi.length ? _('Signal filtering is not available yet.') : _('No WiFi clients.')) ]),
+				cui.group('clients.usage', _('24h Usage'), [ cui.ticks([ _('Min'), '100 MB', '1 GB', _('Max') ], 0, null,
+					_('The router counts usage per accounting period, not per 24 hours.')) ]),
+				G('cfg')
+			]);
+		}
 
 		this.table.update(rows, q || Object.keys(this.filters).length);
 
@@ -219,7 +263,7 @@ return view.extend({
 		this.table.select(mac);
 
 		this.panel.open(c.display, [
-			{ id: 'overview', icon: 'info', label: _('Overview'), render: () => this.overview(c) },
+			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.overview(c) },
 			{ id: 'insights', icon: 'chart-column', label: _('Insights'), render: () => this.insights(c) },
 			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings(c) }
 		], refresh ? this.panel.active : 'overview');
@@ -233,40 +277,46 @@ return view.extend({
 			history.replaceState(history.state, '', location.pathname + location.search);
 	},
 
+	/*
+	 * Overview (CL04): one card, as in 10.6: the identity block (image
+	 * slot, MAC and name, where it is connected, when), Open Observability
+	 * (the router's activity view for this client: the Insights tab), then
+	 * the key/value rows. Diagnostic rows follow in their own card.
+	 */
 	overview(c) {
 		const w = c.wireless;
 		const addrs = (list) => list && list.length ? E('span', { 'class': 'u-addrs' }, list.map((a) => E('span', {}, [ a ]))) : null;
+		const via = c.via ? E('a', { 'href': w ? L.url('admin/settings/wifi') : L.url('admin/ports') }, [ c.via ]) : null;
+		const usage = c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null;
 
 		return [
-			cui.card([
-				E('div', { 'class': 'u-ident' }, [
-					E('span', { 'class': `u-tile${c.online ? '' : ' off'}` }, [ cui.glyph(c.kind) ]),
-					E('div', {}, [
-						E('strong', {}, [ c.display ]),
-						E('span', { 'class': 'u-muted u-mono' }, [ c.mac ]),
-						E('span', {}, [
-							c.via ? E('a', { 'href': w ? L.url('admin/network/wireless') : L.url('admin/ports') }, [ c.via ]) : '',
-							c.tech ? E('span', { 'class': 'u-ok' }, [ ' ', c.tech ]) : ''
-						])
-					])
+			cui.section(null, [
+				cui.ident({
+					glyph: cui.glyph(c.kind), off: !c.online,
+					sub: c.mac, title: c.display,
+					link: via ? [ c.online ? _('Connected to') : _('Last Connected to'), ' ', via, c.tech ? E('span', { 'class': 'u-ok' }, [ ' ', c.tech ]) : '' ] : null,
+					when: c.uptime ? _('Connected for %s').format(data.fmtDuration(c.uptime)) : (c.online ? null : _('Offline')),
+					action: cui.cardAction('eye', _('Open Observability'), () => { this.panel.active = 'insights'; this.panel.draw(); })
+				}),
+				...cui.kv([
+					[ _('IP Address'), addrs(c.ipaddrs) || _('Unknown') ],
+					[ _('Network'), c.network ],
+					[ _('Period Activity'), usage ],
+					[ _('Manufacturer'), c.vendor ]
 				])
 			]),
-			cui.card(cui.kv([
+			cui.section(_('Details'), cui.kv([
 				[ _('Status'), E('span', {}, [ cui.dot(c.online ? 'ok' : ''), ' ', c.online ? _('Online') : _('Offline') ]) ],
-				[ _('IP Address'), addrs(c.ipaddrs) ],
 				[ _('IPv6 Address'), addrs(c.ip6addrs) ],
-				[ _('Network'), c.network ],
 				[ _('Hostname'), c.hostname || c.ident?.fqdn ],
-				[ _('Manufacturer'), c.vendor ],
 				[ _('Model'), c.model ],
 				[ _('Operating System'), c.os ],
 				[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : null ],
 				[ _('Signal'), w ? `${w.sta.signal} dBm${w.sta.noise ? ` (${_('noise')} ${w.sta.noise} dBm)` : ''}` : null ],
 				[ _('Channel'), w ? [ w.iface.radio.band, w.iface.radio.channel ].filter(Boolean).join(' · ') : null ],
 				[ _('Rate ↓/↑'), w ? `${data.fmtRate(c.rxrate)} / ${data.fmtRate(c.txrate)}` : null ],
-				[ _('Uptime'), c.uptime ? data.fmtDuration(c.uptime) : null ],
 				[ _('DHCP Lease'), c.lease ? (c.lease.expires > 0 ? `${_('expires in')} ${data.fmtDuration(c.lease.expires)}` : _('static / unlimited')) : null ]
-			]))
+			]), { id: 'client.details', open: false })
 		];
 	},
 
@@ -282,7 +332,7 @@ return view.extend({
 		}
 
 		node = this.charts[c.mac] = chart.card({
-			title: _('Traffic'), key: 'client', poll: 60, height: 160, ranges: [ '1h', '1d' ],
+			title: _('Traffic Activity'), key: 'client', poll: 60, height: 160, ranges: [ '1h', '1d' ],
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
 			fmt: (v) => data.fmtRate(v),
 			empty: [ _('Needs More Data'), _('Sampled once a minute from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
@@ -304,25 +354,42 @@ return view.extend({
 		return node;
 	},
 
+	/*
+	 * Insights (CL05), in the 10.6 order: the connection experience with
+	 * live rates, Traffic Activity (history with its ranges) and
+	 * Connection Logs (system log lines that name this client).
+	 */
 	insights(c) {
-		if (c.rx_bytes == null && !c.mac)
-			return cui.card([ cui.empty('chart-column', _('No traffic data'),
-				_('Per-client traffic comes from the bandwidth monitor (nlbwmon). It only counts traffic that leaves the local network.')) ]);
+		const w = c.wireless;
+		const logs = E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
+
+		L.resolveDefault(fs.exec_direct('/sbin/logread'), '').then((text) => {
+			const mac = c.mac.toLowerCase();
+			const lines = String(text || '').split('\n').filter((l) => l.toLowerCase().indexOf(mac) >= 0).slice(-20).reverse();
+
+			dom.content(logs, lines.length ? E('ul', { 'class': 'u-plog' }, lines.map((l) => E('li', {}, [ l.replace(/^\w{3} \w{3} +\d+ /, '') ])))
+				: cui.note(_('No logs for this client in the current system log.')));
+		});
 
 		return [
-			cui.card([ this.history(c) ]),
-			c.rx_bytes == null ? '' : cui.card([
+			cui.section(w ? _('WiFi Experience') : _('Wired Experience'), [
+				...cui.kv([
+					[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : '-' ],
+					[ E('span', {}, [ rate(c.down || 0, 'u-down', '↓'), '  ', rate(c.up || 0, 'u-up', '↑') ]), c.uptime ? data.fmtDuration(c.uptime) : '-' ]
+				])
+			]),
+			cui.section(null, [ this.history(c) ], { cls: 'u-psec-chart' }),
+			c.rx_bytes == null ? '' : cui.section(_('Period Totals'), [
 				E('div', { 'class': 'u-pair' }, [
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(c.rx_bytes) ]) ]),
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Upload') ]), E('strong', { 'class': 'u-up' }, [ data.fmtBytes(c.tx_bytes) ]) ])
+				]),
+				...cui.kv([
+					[ _('Connections'), c.conns != null ? String(c.conns) : null ],
+					[ _('Period'), _('Current bandwidth monitor period') ]
 				])
 			]),
-			cui.card(cui.kv([
-				[ _('Current Download'), c.down != null ? data.fmtRate(c.down) : null ],
-				[ _('Current Upload'), c.up != null ? data.fmtRate(c.up) : null ],
-				[ _('Connections'), c.conns != null ? String(c.conns) : null ],
-				[ _('Period'), _('Current bandwidth monitor period') ]
-			]))
+			cui.section(_('Connection Logs'), [ logs ], { id: 'client.logs' })
 		];
 	},
 
@@ -331,35 +398,38 @@ return view.extend({
 	handleReset: null,
 
 	/*
-	 * Client actions. Fixed IP and block are staged as ordinary UCI changes
-	 * (dhcp host / firewall rule) and take effect through LuCI's Unsaved
-	 * Changes -> Save & Apply, with its rollback; disconnect is immediate.
+	 * Settings (CL05), the 10.6 hierarchy: Name (Alias) / Groups / Note,
+	 * IP Settings, Quick Actions, then Block and Remove. Fixed IP, its DNS
+	 * record and Block are staged as ordinary UCI changes (dhcp host /
+	 * firewall rule) and take effect through LuCI's Unsaved Changes ->
+	 * Save & Apply, with its rollback; Disconnect is immediate.
 	 */
 	settings(c) {
-		const box = E('div', { 'class': 'u-acts' }, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
+		const box = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
 
 		Promise.all([ uci.load('dhcp'), uci.load('firewall') ]).then(() => dom.content(box, this.actions(c)), (e) =>
-			dom.content(box, E('span', { 'class': 'u-bad' }, [ e.message ])));
+			dom.content(box, cui.section(null, [ E('span', { 'class': 'u-bad' }, [ e.message ]) ])));
 
-		return [
-			cui.card(this.identity(c)),
-			cui.card([ box ]),
-			cui.card([ E('a', { 'class': 'btn u-wide', 'href': L.url('admin/network/dhcp') }, [ _('DHCP Settings') ]) ])
-		];
+		return [ cui.section(null, this.identity(c)), box ];
 	},
 
-	/* Name and icon (cortex-clientid alias), saved straight away. */
+	/* Name (Alias), icon and note (cortex-clientid), saved straight away;
+	   Groups are not a router feature and show the reference's empty state. */
 	identity(c) {
+		const groups = [ E('label', { 'class': 'u-flabel' }, [ _('Groups') ]),
+			E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '', 'data-tip': _('Client groups are not available on this router.') }, [ _('Create a Group') ]) ];
+
 		if (!this.snap.identify)
-			return [ E('div', { 'class': 'u-card-t' }, [ _('Name & Icon') ]),
-				E('p', { 'class': 'u-muted' }, [ _('Install the cortex-clientid package to name devices and choose their icons.') ]) ];
+			return [ E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
+				E('p', { 'class': 'u-muted' }, [ _('Install the cortex-clientid package to name devices and choose their icons.') ]), ...groups ];
 
 		const alias = c.ident?.name_source == 'alias';
 		const msg = this.idMsg || [ '', '' ];
 		const status = E('div', { 'class': `u-acts-msg ${msg[1]}` }, [ msg[0] ]);
 		let pick = alias ? (c.ident?.icon || c.ident?.class) : null;
 		const nameIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': alias ? c.name : '',
-			'placeholder': c.display, 'aria-label': _('Name') });
+			'placeholder': c.display, 'aria-label': _('Name (Alias)') });
+		const noteIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 256, 'value': c.ident?.note || '', 'aria-label': _('Note') });
 		const grid = E('div', { 'class': 'u-icons', 'role': 'radiogroup', 'aria-label': _('Icon') }, data.classes.map((k) => E('button', {
 			'type': 'button', 'role': 'radio', 'data-k': k, 'data-tip': CLASS_NAME[k], 'aria-label': CLASS_NAME[k], 'aria-checked': String(pick ? k == pick : data.classGlyph(k) == c.kind),
 			'click': (ev) => {
@@ -378,14 +448,17 @@ return view.extend({
 		const fail = (e) => { dom.content(status, e.message || String(e)); status.className = 'u-acts-msg u-bad'; };
 
 		return [
-			E('div', { 'class': 'u-card-t' }, [ _('Name & Icon') ]),
-			E('div', { 'class': 'u-acts-row' }, [ nameIn ]),
+			E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
+			nameIn,
 			grid,
+			...groups,
+			E('label', { 'class': 'u-flabel' }, [ _('Note') ]),
+			noteIn,
 			E('div', { 'class': 'u-acts-row u-mt8' }, [
 				E('button', { 'class': 'btn cbi-button-positive', 'click': () =>
-					data.setAlias(c.mac, nameIn.value, pick).then(done(_('Saved.')), fail) }, [ _('Save') ]),
+					data.setAlias(c.mac, nameIn.value, pick, noteIn.value.trim()).then(done(_('Saved.')), fail) }, [ _('Save') ]),
 				alias ? E('button', { 'class': 'btn', 'click': () =>
-					data.setAlias(c.mac, '', null).then(done(_('Detected name and icon restored.')), fail) }, [ _('Use detected') ]) : ''
+					data.setAlias(c.mac, '', null, noteIn.value.trim() || undefined).then(done(_('Detected name and icon restored.')), fail) }, [ _('Use detected') ]) : ''
 			]),
 			status
 		];
@@ -397,8 +470,10 @@ return view.extend({
 		const rule = uci.sections('firewall', 'rule').filter((r) => hasMac(r, 'src_mac') && /^(REJECT|DROP)$/.test(r.target) && r.enabled != '0')[0];
 		const synthetic = c.mac == '00:00:00:00:00:00';
 		const ipIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': host?.ip || c.ip || '', 'placeholder': '192.168.1.100', 'aria-label': _('Fixed IP Address') });
+		const dnsIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': host?.name || '', 'placeholder': String(c.hostname || c.name || '').replace(/[^A-Za-z0-9-]/g, '-'), 'aria-label': _('Local DNS Record') });
 		const msg = this.actMsg || [ '', '' ];
 		const status = E('div', { 'class': `u-acts-msg ${msg[1]}` }, [ msg[0] ]);
+		const protectedWhy = c.gateway ? _('This is the upstream gateway.') : synthetic ? _('Not a real device.') : null;
 
 		this.actMsg = null;
 
@@ -408,36 +483,47 @@ return view.extend({
 			this.panel.draw();
 		}, (e) => { dom.content(status, e.message); status.className = 'u-acts-msg u-bad'; });
 
+		const bad = (text) => { dom.content(status, text); status.className = 'u-acts-msg u-bad'; };
+
 		const saveIp = () => {
 			const ip = ipIn.value.trim();
+			const dns = dnsIn.value.trim();
 
-			if (!/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(ip)) {
-				dom.content(status, _('Enter a valid IPv4 address.'));
-				status.className = 'u-acts-msg u-bad';
-				return;
-			}
+			if (!/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(ip))
+				return bad(_('Enter a valid IPv4 address.'));
+
+			if (dns && !/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(dns))
+				return bad(_('Letters, digits and hyphens; up to 63 characters.'));
 
 			const taken = uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h !== host)[0];
 
-			if (taken) {
-				dom.content(status, _('%s is already reserved for another device.').format(ip));
-				status.className = 'u-acts-msg u-bad';
-				return;
-			}
+			if (taken)
+				return bad(_('%s is already reserved for another device.').format(ip));
 
 			const sid = host ? host['.name'] : uci.add('dhcp', 'host');
 
-			if (!host) {
-				const name = String(c.hostname || c.name || '').replace(/[^A-Za-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
-
-				if (name) uci.set('dhcp', sid, 'name', name);
+			if (!host)
 				uci.set('dhcp', sid, 'mac', c.mac);
-			}
 
+			uci.set('dhcp', sid, 'name', dns || null);
 			uci.set('dhcp', sid, 'ip', ip);
 
 			return stage(_('Fixed IP %s staged.').format(ip));
 		};
+
+		const fixed = E('input', { 'type': 'checkbox', 'checked': host ? '' : null, 'disabled': protectedWhy ? '' : null, 'change': (ev) => {
+			editor.hidden = !ev.target.checked;
+			if (!ev.target.checked && host) {
+				uci.remove('dhcp', host['.name']);
+				stage(_('Reservation removal staged.'));
+			}
+		} });
+		const editor = E('div', { 'class': 'u-pfix', 'hidden': host ? null : '' }, [
+			ipIn,
+			E('label', { 'class': 'u-flabel' }, [ _('Local DNS Record') ]),
+			dnsIn,
+			E('div', { 'class': 'u-acts-row u-mt8' }, [ E('button', { 'class': 'btn', 'click': saveIp }, [ host ? _('Update') : _('Reserve') ]) ])
+		]);
 
 		const block = () => ui.showModal(_('Block %s?').format(c.display), [
 			E('p', {}, [ _('Adds a firewall rule that rejects traffic this device sends through the router (MAC %s).').format(c.mac) ]),
@@ -469,28 +555,39 @@ return view.extend({
 					return data.kick(c.wireless.iface.ifname, c.mac).then(() => {
 						dom.content(status, _('Disconnected.'));
 						status.className = 'u-acts-msg u-ok';
-					}, (e) => { dom.content(status, e.message); status.className = 'u-acts-msg u-bad'; });
+					}, (e) => bad(e.message));
 				} }, [ _('Disconnect') ])
 			])
 		]);
 
-		const protectedWhy = c.gateway ? _('This is the upstream gateway.') : synthetic ? _('Not a real device.') : null;
+		/* Remove: forget what the router stores about this client (its
+		   reservation and alias); the neighbour entry itself is live data. */
+		const forget = () => {
+			const tasks = [];
+
+			if (host) uci.remove('dhcp', host['.name']);
+			if (this.snap.identify && c.ident?.name_source == 'alias') tasks.push(data.setAlias(c.mac, '', null, ''));
+
+			return Promise.all(tasks).then(() => host ? stage(_('Reservation removal staged.')) : this.panel.draw(), (e) => bad(e.message));
+		};
 
 		return [
-			E('div', { 'class': 'u-card-t' }, [ _('Fixed IP Address') ]),
-			host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : '',
-			E('div', { 'class': 'u-acts-row' }, [
-				ipIn,
-				E('button', { 'class': 'btn', 'disabled': protectedWhy ? '' : null, 'click': saveIp }, [ host ? _('Update') : _('Reserve') ])
+			cui.section(_('IP Settings'), [
+				E('label', { 'class': 'u-check' }, [ fixed, E('span', {}, [ _('Fixed IP Address') ]) ]),
+				editor,
+				host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : ''
+			], { id: 'client.ip' }),
+			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, [
+				cui.quick('activity', _('Ping Test'), null, true, _('Not available on this router.')),
+				cui.quick('ban', _('Block App'), null, true, _('Application blocking needs a DPI engine this router does not have.')),
+				cui.quick('unplug', _('Disconnect'), kick, !(c.wireless && !protectedWhy), c.wireless ? protectedWhy : _('Only Wi-Fi clients can be disconnected.'))
+			]) ], { id: 'client.quick' }),
+			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
+				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',
+			cui.danger([
+				rule ? null : [ _('Block'), block, !!protectedWhy, protectedWhy ],
+				[ _('Remove'), forget, !(host || c.ident?.name_source == 'alias'), _('Nothing stored for this client.') ]
 			]),
-			host ? E('button', { 'class': 'u-link', 'click': () => { uci.remove('dhcp', host['.name']); return stage(_('Reservation removal staged.')); } }, [ _('Remove reservation') ]) : '',
-			E('div', { 'class': 'u-card-t u-mt' }, [ _('Access') ]),
-			rule ?
-				E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
-					E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) :
-				E('button', { 'class': 'btn u-wide u-danger', 'disabled': protectedWhy ? '' : null, 'data-tip': protectedWhy, 'click': block }, [ _('Block') ]),
-			E('button', { 'class': 'btn u-wide u-mt8', 'disabled': c.wireless && !protectedWhy ? null : '', 'click': kick,
-				'data-tip': c.wireless ? protectedWhy : _('Only Wi-Fi clients can be disconnected.') }, [ _('Disconnect') ]),
 			status
 		];
 	}

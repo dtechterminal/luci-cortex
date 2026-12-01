@@ -24,7 +24,7 @@ body.u-fallback {
 /* side filter panel */
 .u-sidep-in { display: flex; flex-direction: column; min-height: 100%; padding: 12px 18px 16px 12px; }
 .u-sidep-in > .u-search, .u-sidep-in > .u-cap { margin-bottom: 8px; }
-.u-sidep-in > .u-cap { display: flex; }
+.u-sidep-in > .u-cap { display: flex; flex: none; }
 .u-sidep-in > .u-cap > * { flex: 1; }
 
 .u-fgrp { border-bottom: 1px solid var(--u-div); padding-bottom: 6px; }
@@ -50,6 +50,14 @@ body.u-fallback {
 	min-height: 40px; padding: 0 4px; border-bottom: 1px solid var(--u-div);
 	color: var(--u-t1); font-size: 11px; font-weight: 600; cursor: pointer;
 }
+
+/* stepped range with tick labels (cui.ticks) */
+.u-ticks { padding: 4px 4px 8px; }
+.u-ticks-in { width: 100%; height: 16px; margin: 0; accent-color: var(--u-blue); }
+.u-ticks-l { display: flex; justify-content: space-between; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-ticks.off .u-ticks-l { color: var(--u-t4); }
+.u-tgl-row:has(input:disabled) { color: var(--u-t4); cursor: default; }
+.u-fgrp-body > .u-link { display: block; min-height: 28px; }
 
 .u-side-links { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: auto; padding: 16px 4px 0; }
 
@@ -157,11 +165,13 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-pnl-x { position: absolute; top: 6px; right: 6px; }
 .u-pnl-x .cx-icon { width: 20px; height: 20px; }
 
-.u-pnl-tabs { display: flex; flex: none; gap: 4px; margin: 0 16px 16px; padding: 4px; border-radius: 8px; background: var(--u-card); }
+/* G10: 368 x 40 white capsule, 4 px padding, 120 x 32 tabs (radius 4);
+   the active tab takes the panel colour and a blue icon. */
+.u-pnl-tabs { display: flex; flex: none; height: 40px; margin: 0 16px 16px; padding: 4px; border-radius: 8px; background: var(--u-card); }
 .u-pnl-tabs:empty { display: none; }
-.u-pnl-tabs > button { flex: 1; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--u-t2); }
+.u-pnl-tabs > button { flex: 1; height: 32px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t3); }
 .u-pnl-tabs > button:hover { --b-bg: none; color: var(--u-t1); }
-.u-pnl-tabs > button.active { background: var(--u-n02); color: var(--u-blue); }
+.u-pnl-tabs > button.active { background: var(--u-panel); color: var(--u-blue); }
 .u-pnl-tabs .cx-icon { width: 20px; height: 20px; stroke-width: 1.25; }
 
 .u-pnl-body { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
@@ -171,6 +181,91 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-pnl .u-kv > :first-child { color: var(--u-t2); }
 .u-pnl .u-kv > :last-child { color: var(--u-t3); }
 .u-addrs > span { display: block; }
+
+/* G10 drawer sections (cui.section / ident / quick / danger) */
+.u-psec-t {
+	display: flex; align-items: center; justify-content: space-between; gap: 8px;
+	width: 100%; min-height: 24px; margin: 0 0 12px; padding: 0; border: 0; background: none;
+	color: var(--u-t1); font: inherit; font-weight: 600; text-align: left;
+}
+button.u-psec-t { min-height: 48px; margin: -16px 0 0; cursor: pointer; }
+button.u-psec-t:hover { --b-bg: none; background: none; }
+.u-psec-t .cx-icon { width: 16px; height: 16px; color: var(--u-t3); transition: transform var(--u-motion-fold, 150ms) var(--u-ease-out, ease-out); }
+.u-psec-fold.shut .u-psec-t .cx-icon { transform: rotate(180deg); }
+.u-psec-c { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--u-motion-fold, 150ms) var(--u-ease-out, ease-out); }
+.u-psec-fold.shut .u-psec-c { grid-template-rows: 0fr; }
+.u-psec-fold.shut { padding-bottom: 0; }
+.u-psec-c > .u-psec-b { min-height: 0; overflow: hidden; }
+.u-psec-b > .u-kv:first-child { margin-top: -6px; }
+.u-psec-b > .u-kv:last-child { margin-bottom: -6px; }
+.u-psec-b > .u-flabel { display: block; margin: 0 0 4px; color: var(--u-t3); font-size: 11px; line-height: 20px; }
+.u-psec-b > .u-flabel ~ .u-flabel { margin-top: 16px; }
+.u-psec-b input.cbi-input-text { width: 100%; }
+
+.u-pid { display: flex; flex-direction: column; gap: 16px; }
+.u-pid + .u-kv { margin-top: 10px; }
+.u-pid-row { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.u-pid-t { display: flex; flex-direction: column; min-width: 0; color: var(--u-t2); }
+.u-pid-t > div { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.u-pid-l1 { display: flex; gap: 12px; }
+.u-pid-l1 strong { overflow: hidden; color: var(--u-t1); font-weight: 600; text-overflow: ellipsis; }
+.u-pid-sub { flex: none; max-width: 40%; overflow: hidden; color: var(--u-t4); font-weight: 600; text-overflow: ellipsis; }
+.u-pid-when { color: var(--u-t2); }
+.u-pid .u-tile { width: 64px; height: 64px; background: none; }
+.u-pact { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 32px;
+	border: 1px solid var(--u-blue); border-radius: 4px; background: none; color: var(--u-blue); }
+.u-pact .cx-icon { width: 16px; height: 16px; }
+.u-pact[disabled] { border-color: var(--u-n04); color: var(--u-t4); }
+
+.u-qacts { display: flex; flex-wrap: wrap; gap: 8px; }
+.u-qact {
+	display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+	width: 82px; height: 54px; padding: 0; border: 1px solid var(--u-n04); border-radius: 4px;
+	background: none; color: var(--u-n09); font-size: 11px; line-height: 16px;
+}
+.u-qact .cx-icon { width: 20px; height: 20px; stroke-width: 1.25; }
+.u-qact:hover:not([disabled]) { --b-bg: none; border-color: var(--u-blue); color: var(--u-blue); }
+.u-qact[disabled] { color: var(--u-t4); cursor: default; }
+
+.u-pdanger { padding-block: 0; }
+.u-pdanger-i {
+	display: flex; align-items: center; justify-content: flex-start; width: 100%; height: 48px; padding: 0; border: 0; border-radius: 0;
+	background: none; color: var(--u-red); font: inherit; text-align: left;
+}
+.u-pdanger-i + .u-pdanger-i { border-top: 1px solid var(--u-div); }
+.u-pdanger-i:hover:not([disabled]) { --b-bg: none; background: none; text-decoration: underline; }
+.u-pdanger-i[disabled] { color: var(--u-t4); }
+
+/* a settings form inside a drawer card: labels above the controls (the
+   page form's 256 px label column does not fit in 368 px) */
+.u-psec-form .u-form { padding: 0; }
+.u-psec-form .u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 4px 0; }
+.u-psec-form .u-flabel { color: var(--u-t3); font-size: 11px; }
+.u-psec-form .u-fctl input:not([type="checkbox"]):not([type="radio"]), .u-psec-form .u-fctl select { width: 100%; }
+.u-psec-form .u-ebar { position: static; margin: 12px 0 0; padding: 12px 0 0; background: none; }
+.u-psec-form .u-ebar .btn { flex: 1; }
+.u-psec-form .u-ebar-msg { flex-basis: 100%; }
+
+.u-snote { display: flex; gap: 8px; margin: 0 0 8px; padding: 8px; border-radius: 4px; background: var(--u-tint); color: var(--u-t2); font-size: 13px; line-height: 20px; }
+.u-snote .cx-icon { flex: none; width: 16px; height: 20px; color: var(--u-blue); }
+.u-pwarn { display: flex; gap: 12px; color: var(--u-t2); }
+.u-pwarn .cx-icon { flex: none; width: 20px; height: 20px; color: var(--u-orange); }
+.u-pwarn strong { color: var(--u-t1); }
+.u-pman { display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-top: 1px solid var(--u-div); }
+.u-pman .u-fdis { color: var(--u-t4); }
+.u-pman .cx-icon { width: 16px; height: 16px; color: var(--u-blue); }
+.u-psec-b > .u-check + .u-pman { margin-top: 8px; }
+.u-phist { display: grid; place-items: center; min-height: 96px; }
+.u-psec-b > .u-cap { margin-bottom: 8px; }
+.u-dv-id .u-pmap { margin-top: 12px; }
+.u-dv-id .u-pact { margin-top: 12px; }
+.u-check.u-fdis { color: var(--u-t4); cursor: default; }
+.u-plog { margin: 0; padding: 0; list-style: none; color: var(--u-t2); font-size: 11px; line-height: 16px; }
+.u-plog li { padding: 4px 0; border-top: 1px solid var(--u-div); overflow-wrap: anywhere; }
+.u-plog li:first-child { border-top: 0; }
+
+.u-pnote { display: flex; align-items: center; gap: 12px; color: var(--u-t2); }
+.u-pnote .cx-icon { flex: none; width: 18px; height: 18px; color: #fff; fill: var(--u-blue); stroke: #fff; opacity: .5; }
 
 .u-ident { display: flex; align-items: center; gap: 16px; }
 .u-ident > div { display: flex; flex-direction: column; min-width: 0; }
