@@ -347,3 +347,57 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	.u-slot-btns { width: 100%; margin-left: 0; }
 	.u-slot-btns .btn { flex: 1; }
 }
+
+/* ================================================================== *
+ * Interactive charts (cortex/chart.js): crosshair, dots, tooltip and
+ * legend chips, measured against UniFi Network 10.6.
+ * ================================================================== */
+
+/* the chart's own height is inline: keep the theme's LuCI realtime-graph backdrop off it */
+#view .u-cx > svg.u-chart { background: none !important; border-radius: 0; }
+.u-cx { touch-action: pan-y; outline: none; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+.u-cx:focus-visible { box-shadow: 0 0 0 2px var(--u-blue-tint); border-radius: 4px; }
+.u-cx-plot { position: absolute; inset: 0; pointer-events: none; }
+.u-cx-line { position: absolute; top: 0; left: 0; bottom: 18px; width: 0; border-left: 1px dashed var(--u-t2); will-change: transform; }
+.u-cx-dot {
+	position: absolute; top: -5px; left: -5px; width: 10px; height: 10px; border-radius: 50%;
+	background: var(--u-down); box-shadow: 0 0 0 1.5px #fff; will-change: transform;
+}
+.u-cx-dot.up { background: var(--u-up); }
+.u-cx-tip {
+	--u-down: #63bde3; --u-up: #b47cde;
+	position: absolute; top: 0; left: 0; z-index: 5; min-width: 160px; max-width: 280px; padding: 8px 16px; border-radius: 4px;
+	background: #2b2b2b; color: #f9fafa; font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
+	box-shadow: 0 8px 24px rgba(33, 35, 39, .08), 0 0 1px rgba(33, 35, 39, .08); will-change: transform;
+}
+.u-cx-tt { margin-bottom: 4px; color: #dee0e3; }
+.u-cx-row { display: flex; align-items: center; gap: 4px; height: 20px; }
+.u-cx-row > span { flex: 1; margin-right: 16px; }
+.u-cx-sw { flex: none; width: 8px; height: 3px; border-radius: 1px; background: var(--u-down); }
+.u-cx-sw.up, .u-cx-v.up { --u-down: var(--u-up); }
+.u-cx-v { color: var(--u-down); font-weight: 400; font-variant-numeric: tabular-nums; }
+.u-cx-arrow {
+	position: absolute; top: var(--u-cx-ay, 50%); left: -4px; width: 8px; height: 8px; margin-top: -4px;
+	background: inherit; transform: rotate(45deg);
+}
+.u-cx-tip.u-cx-l .u-cx-arrow { left: auto; right: -4px; }
+.u-cx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+
+.u-cx-legend { gap: 8px; }
+.u-cx-chip {
+	display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border: 1px solid var(--u-div); border-radius: 4px;
+	background: none; color: var(--u-t1); font: inherit; font-size: 13px; cursor: pointer;
+}
+.u-cx-chip:hover { background: var(--u-hover); }
+.u-cx-chip:focus-visible { outline: 2px solid var(--u-blue); outline-offset: 1px; }
+.u-cx-box { position: relative; width: 14px; height: 14px; border: 1px solid var(--u-n05, #cdd1d5); border-radius: 3px; }
+.u-cx-chip[aria-pressed="true"] .u-cx-box { border-color: var(--u-blue); background: var(--u-blue); }
+.u-cx-chip[aria-pressed="true"] .u-cx-box::after {
+	content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px;
+	border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.u-cx-chip[aria-pressed="false"] { color: var(--u-t3); }
+.u-cx-chip .u-sw { width: 8px; height: 3px; border-radius: 1px; }
+@media (max-width: 768px) {
+	.u-cx-chip { height: 32px; }
+}

@@ -1,0 +1,382 @@
+'use strict';
+'require baseclass';
+
+/*
+ * Time-series area chart for every Cortex graph, interactive like UniFi's:
+ *
+ *  - hover, tap or drag: a dashed crosshair snapped to the nearest sample,
+ *    a dot on each series and a tooltip (local time, then each series with
+ *    its swatch and value, formatted like the axis); it flips sides near
+ *    the edges and stays inside the chart;
+ *  - one pointer-events path for mouse, pen and touch; touch-action pan-y
+ *    leaves vertical page scrolling to the browser, so only horizontal
+ *    drags reach the chart; a tap outside hides the tooltip;
+ *  - keyboard: the chart is focusable, Left/Right (Home/End) step through
+ *    the samples, Escape hides; the tooltip text goes to an aria-live region;
+ *  - legend chips toggle series, and the y scale follows the visible ones;
+ *  - update() swaps the data in place, and an open tooltip stays on its
+ *    timestamp while that is still in range.
+ *
+ * Pointer moves only record the position; the work happens once per frame
+ * (requestAnimationFrame), writes are transforms, and the geometry is read
+ * on enter and on resize, not per move. No external libraries. Styles:
+ * cortex/app.css ("chart.js" block). Licensed to the public under the
+ * Apache License 2.0.
+ *
+ *   const c = chart.create({ series: [{ label, cls, arrow }], fmt, height,
+ *                            hidden: [index...], onToggle(hidden) });
+ *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
+ *   c.node, c.legend
+ */
+
+const NS = 'http://www.w3.org/2000/svg';
+const W = 600;
+const TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+
+function svgEl(tag, attrs) {
+	const el = document.createElementNS(NS, tag);
+
+	Object.keys(attrs || {}).forEach((k) => el.setAttribute(k, attrs[k]));
+
+	return el;
+}
+
+const Chart = baseclass.extend({
+	__init__(opts) {
+		this.o = opts;
+		this.H = opts.height || 160;
+		this.pad = 18;
+		this.fmt = opts.fmt || String;
+		this.tfmt = opts.tfmt || ((t) => this.dtf.format(new Date(t)));
+		this.dtf = new Intl.DateTimeFormat(undefined, opts.time || TIME);
+		this.hidden = new Set(opts.hidden || []);
+		this.d = { times: [], values: [], labels: [] };
+		this.n = 2;
+		this.idx = null;    /* sample under the crosshair, null = hidden */
+		this.px = null;     /* pending pointer position (plot coordinates) */
+		this.raf = 0;
+		this.geo = null;    /* cached plot geometry */
+
+		this.svg = svgEl('svg', { 'viewBox': `0 0 ${W} ${this.H}`, 'preserveAspectRatio': 'none', 'class': 'u-chart', 'aria-hidden': 'true' });
+		this.yax = E('div', { 'class': 'u-chart-y', 'aria-hidden': 'true' });
+		this.xax = E('div', { 'class': 'u-chart-x', 'aria-hidden': 'true' });
+		this.cross = E('div', { 'class': 'u-cx-line', 'hidden': '' });
+		this.dots = opts.series.map((s) => E('i', { 'class': `u-cx-dot ${s.cls || ''}`, 'hidden': '' }));
+		this.tip = E('div', { 'class': 'u-cx-tip', 'role': 'presentation', 'hidden': '' });
+		this.live = E('div', { 'class': 'u-cx-sr', 'aria-live': 'polite' });
+		this.plot = E('div', { 'class': 'u-cx-plot' }, [ this.cross ].concat(this.dots));
+
+		this.node = E('div', {
+			'class': 'u-chart-wrap u-cx',
+			'style': `height:${this.H}px`,
+			'tabindex': '0',
+			'role': 'group',
+			'aria-label': `${opts.title || _('Chart')}. ${_('Use the left and right arrow keys to read the values.')}`
+		}, [ this.svg, this.yax, this.xax, this.plot, this.tip, this.live ]);
+
+		this.legend = E('div', { 'class': 'u-legend u-chart-legend u-cx-legend' }, opts.series.map((s, i) => {
+			const b = E('button', { 'type': 'button', 'class': 'u-cx-chip', 'aria-pressed': String(!this.hidden.has(i)) }, [
+				E('i', { 'class': `u-cx-box ${s.cls || ''}` }), E('i', { 'class': `u-sw ${s.cls || ''}` }), s.label
+			]);
+
+			b.addEventListener('click', () => this.toggle(i));
+
+			return b;
+		}));
+
+		this.bind();
+	},
+
+	/* ---- data ---- */
+
+	update(d) {
+		const t = this.idx != null ? this.d.times[this.idx] : null;
+
+		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [] };
+		this.n = Math.max(2, this.d.times.length, ...this.d.values.map((v) => v.length));
+		this.draw();
+
+		/* keep an open tooltip on its timestamp, if still in range */
+		if (this.idx != null) {
+			const ts = this.d.times;
+
+			if (t != null && ts.length && t >= ts[0] && t <= ts[ts.length - 1])
+				this.show(this.nearestTime(t));
+			else if (t == null && this.idx < this.n)
+				this.show(this.idx);
+			else
+				this.hide();
+		}
+	},
+
+	nearestTime(t) {
+		const ts = this.d.times;
+		let lo = 0, hi = ts.length - 1;
+
+		while (hi - lo > 1) {
+			const m = (lo + hi) >> 1;
+
+			if (ts[m] <= t) lo = m; else hi = m;
+		}
+
+		return (t - ts[lo] <= ts[hi] - t) ? lo : hi;
+	},
+
+	toggle(i) {
+		const vis = this.o.series.filter((s, k) => !this.hidden.has(k)).length;
+
+		if (!this.hidden.has(i) && vis <= 1)
+			return;
+
+		this.hidden.has(i) ? this.hidden.delete(i) : this.hidden.add(i);
+		this.legend.children[i].setAttribute('aria-pressed', String(!this.hidden.has(i)));
+		this.o.onToggle?.([ ...this.hidden ]);
+		this.draw();
+
+		if (this.idx != null)
+			this.show(this.idx);
+	},
+
+	/* x index -> viewBox x; series k may be shorter (right-aligned) */
+	off(k) { return this.n - (this.d.values[k]?.length || 0); },
+	val(k, i) { const j = i - this.off(k); return j >= 0 ? this.d.values[k][j] : null; },
+
+	draw() {
+		const H = this.H, pad = this.pad, n = this.n;
+		const vis = this.d.values.map((v, k) => this.hidden.has(k) ? [] : v.filter((x) => x != null));
+		const top = Math.max(1, ...vis.map((v) => Math.max(0, ...v)));
+		const max = top * 1.1;
+		const x = (i) => (i / (n - 1)) * W;
+		const y = (v) => H - pad - (v / max) * (H - pad - 4);
+		const frag = document.createDocumentFragment();
+
+		this.x = x;
+		this.y = y;
+
+		for (let g = 0; g <= 4; g++)
+			frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * g / 4), 'y2': y(top * g / 4) }));
+
+		this.o.series.forEach((s, k) => {
+			if (this.hidden.has(k))
+				return;
+
+			const pts = (this.d.values[k] || []).map((v, j) => (v == null) ? null : [ x(j + this.off(k)), y(v) ]).filter(Boolean);
+
+			if (pts.length < 2)
+				return;
+
+			const line = pts.map((p, j) => `${j ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
+
+			frag.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${line}L${pts[pts.length - 1][0].toFixed(1)},${H - pad}L${pts[0][0].toFixed(1)},${H - pad}Z` }));
+			frag.appendChild(svgEl('path', { 'class': `u-line ${s.cls}`, 'd': line, 'vector-effect': 'non-scaling-stroke' }));
+		});
+
+		this.svg.replaceChildren(frag);
+		this.yax.replaceChildren(...[ 4, 2, 0 ].map((g) => E('span', { 'style': `top:${(y(top * g / 4) / H * 100).toFixed(1)}%` }, [ this.fmt(top * g / 4) ])));
+		this.xax.replaceChildren(...this.d.labels.map(([ i, t ]) => E('span', { 'style': `left:${(x(i) / W * 100).toFixed(1)}%` }, [ t ])));
+	},
+
+	/* ---- interaction ---- */
+
+	bind() {
+		const el = this.node;
+		const outside = (e) => { if (!el.contains(e.target)) this.hide(); };
+
+		this.outside = outside;
+
+		el.addEventListener('pointerenter', () => this.measure());
+		el.addEventListener('pointerdown', (e) => {
+			this.measure();
+
+			if (e.pointerType != 'mouse')
+				el.setPointerCapture?.(e.pointerId);
+
+			this.move(e);
+		});
+		el.addEventListener('pointermove', (e) => {
+			/* a mouse moving over the axes or the tooltip still tracks */
+			if (e.pointerType == 'mouse' || el.hasPointerCapture?.(e.pointerId))
+				this.move(e);
+		});
+		el.addEventListener('pointerleave', (e) => { if (e.pointerType == 'mouse') this.hide(); });
+		/* the browser took over (vertical scroll): leave the tooltip as it is */
+		el.addEventListener('pointercancel', () => {});
+
+		el.addEventListener('keydown', (e) => {
+			const last = this.n - 1;
+			let i = this.idx;
+
+			switch (e.key) {
+			case 'ArrowLeft': i = (i == null) ? last : Math.max(0, i - 1); break;
+			case 'ArrowRight': i = (i == null) ? last : Math.min(last, i + 1); break;
+			case 'Home': i = 0; break;
+			case 'End': i = last; break;
+			case 'Escape': if (this.idx == null) return; this.hide(); e.preventDefault(); return;
+			default: return;
+			}
+
+			e.preventDefault();
+			this.measure();
+			this.py = null;
+			this.show(i, true);
+		});
+		el.addEventListener('blur', () => { if (!el.matches(':hover')) this.hide(); });
+
+		if (window.ResizeObserver)
+			new ResizeObserver(() => { this.geo = null; if (this.idx != null) { this.measure(); this.place(); } }).observe(el);
+	},
+
+	/* plot geometry, read once per enter / resize */
+	measure() {
+		if (this.geo)
+			return this.geo;
+
+		const r = this.node.getBoundingClientRect();
+		const s = this.svg.getBoundingClientRect();
+
+		this.geo = { left: r.left, top: r.top, w: r.width, h: r.height, pl: s.left - r.left, pw: s.width };
+
+		return this.geo;
+	},
+
+	move(e) {
+		this.px = [ e.clientX, e.clientY ];
+
+		if (!this.raf)
+			this.raf = requestAnimationFrame(() => this.frame());
+	},
+
+	frame() {
+		this.raf = 0;
+
+		if (!this.px)
+			return;
+
+		const g = this.measure();
+		const fx = (this.px[0] - g.left - g.pl) / g.pw;
+
+		this.py = this.px[1] - g.top;
+		this.px = null;
+
+		if (fx < -0.02 || fx > 1.02 || this.py < 0 || this.py > g.h)
+			return this.hide();
+
+		this.show(Math.round(Math.min(1, Math.max(0, fx)) * (this.n - 1)));
+	},
+
+	show(i, announce) {
+		const changed = i !== this.idx || !this.tip.firstChild;
+
+		this.idx = i;
+
+		if (this.cross.hidden) {
+			this.cross.hidden = false;
+			this.tip.hidden = false;
+			document.addEventListener('pointerdown', this.outside, true);
+		}
+
+		if (changed || announce)
+			this.content(announce);
+
+		this.place();
+	},
+
+	content(announce) {
+		const i = this.idx;
+		const t = this.d.times[i];
+		const rows = this.o.series.map((s, k) => {
+			const v = this.val(k, i);
+			const val = v == null ? '—' : this.fmt(v);
+
+			return [ s, k, `${s.arrow ? `${s.arrow} ` : ''}${val}` ];
+		}).filter(([ s, k ]) => !this.hidden.has(k));
+		const title = t != null ? this.tfmt(t) : '';
+
+		this.tip.replaceChildren(
+			title ? E('div', { 'class': 'u-cx-tt' }, [ title ]) : '',
+			...rows.map(([ s, k, v ]) => E('div', { 'class': 'u-cx-row' }, [
+				E('i', { 'class': `u-cx-sw ${s.cls || ''}` }),
+				E('span', {}, [ s.label ]),
+				E('strong', { 'class': `u-cx-v ${s.cls || ''}` }, [ v ])
+			])),
+			E('i', { 'class': 'u-cx-arrow' })
+		);
+		this.tw = null;
+
+		/* screen readers: what the tooltip says, not on every mouse frame */
+		window.clearTimeout(this.sr);
+		this.sr = window.setTimeout(() => {
+			this.live.textContent = [ title ].concat(rows.map(([ s, , v ]) => `${s.label} ${v}`)).filter(Boolean).join(', ');
+		}, announce ? 0 : 400);
+	},
+
+	/* crosshair, dots and tooltip position: transforms only */
+	place() {
+		const g = this.measure();
+		const i = this.idx;
+		const fx = this.x(i) / W;
+		const cx = g.pl + fx * g.pw;
+		const usable = g.h - this.pad;
+
+		this.cross.style.transform = `translateX(${cx.toFixed(1)}px)`;
+		this.dots.forEach((d, k) => {
+			const v = this.hidden.has(k) ? null : this.val(k, i);
+
+			d.hidden = v == null;
+
+			if (v != null)
+				d.style.transform = `translate(${cx.toFixed(1)}px, ${(this.y(v) / this.H * g.h).toFixed(1)}px)`;
+		});
+
+		/* one layout read per content change */
+		if (!this.tw) {
+			this.tw = this.tip.offsetWidth;
+			this.th = this.tip.offsetHeight;
+		}
+
+		const gap = 12;
+		const right = cx + gap + this.tw <= g.w;
+		const left = right ? cx + gap : Math.max(0, cx - gap - this.tw);
+		const py = this.py ?? usable / 2;
+		const top = Math.min(Math.max(0, py - this.th / 2), Math.max(0, g.h - this.th));
+		const arrow = Math.min(Math.max(10, py - top), this.th - 10);
+
+		this.tip.classList.toggle('u-cx-l', !right);
+		this.tip.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
+		this.tip.style.setProperty('--u-cx-ay', `${arrow.toFixed(1)}px`);
+	},
+
+	hide() {
+		if (this.idx == null && this.cross.hidden)
+			return;
+
+		this.idx = null;
+		this.cross.hidden = true;
+		this.tip.hidden = true;
+		this.dots.forEach((d) => { d.hidden = true; });
+		document.removeEventListener('pointerdown', this.outside, true);
+	}
+});
+
+return baseclass.extend({
+	Chart: Chart,
+
+	create(opts) {
+		return new Chart(opts);
+	},
+
+	/* x-axis labels at round times: every `every` seconds */
+	labels(times, every, fmt) {
+		const out = [];
+
+		times.forEach((t, i) => {
+			const s = t / 1000;
+			const step = i ? (t - times[i - 1]) / 1000 : 0;
+
+			if (step && (s % every) < step && i > 2 && i < times.length - 2)
+				out.push([ i, fmt.format(new Date(t)) ]);
+		});
+
+		return out;
+	}
+});

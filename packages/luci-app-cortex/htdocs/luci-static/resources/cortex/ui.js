@@ -3,11 +3,12 @@
 'require dom';
 'require ui as lui';
 'require cortex.data as data';
+'require cortex.chart as cchart';
 
 /*
  * Shared building blocks for the Cortex views: the side filter panel,
  * capsule switches, filter groups, the list table, the properties panel,
- * empty states and an SVG area chart. Styles are in cortex/app.css and
+ * empty states and the area chart (cortex/chart.js). Styles are in cortex/app.css and
  * the theme's primitives. Licensed to the public under the Apache License 2.0.
  */
 
@@ -351,41 +352,19 @@ return baseclass.extend({
 	},
 
 	/*
-	 * Area chart. series: [{ values: [n...], cls: 'down'|'up' }], all of the
-	 * same length; opts: { height, labels: [[index, text]...], fmt(v) }.
+	 * Area chart, kept for callers of the old one-shot API: series [{ values,
+	 * cls, label?, arrow? }], opts { height, labels, fmt, times? }. Draws
+	 * with the shared interactive chart (cortex/chart.js); new code should
+	 * use chart.create() and update() so a poll keeps the tooltip.
 	 */
 	chart(series, opts) {
 		opts = opts || {};
 
-		const W = 600, H = opts.height || 160, pad = 18;
-		const n = Math.max(2, ...series.map((s) => s.values.length));
-		const max = Math.max(1, ...series.map((s) => Math.max(0, ...s.values.filter((v) => v != null)))) * 1.1;
-		const x = (i) => (i / (n - 1)) * W;
-		const y = (v) => H - pad - (v / max) * (H - pad - 4);
-		const svg = svgEl('svg', { 'viewBox': `0 0 ${W} ${H}`, 'preserveAspectRatio': 'none', 'class': 'u-chart' });
+		const c = cchart.create({ height: opts.height, fmt: opts.fmt, title: opts.title,
+			series: series.map((s) => ({ label: s.label || (s.cls == 'up' ? _('Upload') : _('Download')), cls: s.cls, arrow: s.arrow })) });
 
-		for (let g = 0; g <= 4; g++)
-			svg.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(max / 1.1 * g / 4), 'y2': y(max / 1.1 * g / 4) }));
+		c.update({ times: opts.times, values: series.map((s) => s.values), labels: opts.labels });
 
-		series.forEach((s) => {
-			const pts = s.values.map((v, i) => (v == null) ? null : [ x(i + n - s.values.length), y(v) ]).filter(Boolean);
-
-			if (pts.length < 2)
-				return;
-
-			const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
-
-			svg.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${line}L${pts[pts.length - 1][0].toFixed(1)},${H - pad}L${pts[0][0].toFixed(1)},${H - pad}Z` }));
-			svg.appendChild(svgEl('path', { 'class': `u-line ${s.cls}`, 'd': line, 'vector-effect': 'non-scaling-stroke' }));
-		});
-
-		const fmt = opts.fmt || String;
-		const wrap = E('div', { 'class': 'u-chart-wrap' }, [
-			svg,
-			E('div', { 'class': 'u-chart-y' }, [ 4, 2, 0 ].map((g) => E('span', { 'style': `top:${(y(max / 1.1 * g / 4) / H * 100).toFixed(1)}%` }, [ fmt(max / 1.1 * g / 4) ]))),
-			E('div', { 'class': 'u-chart-x' }, (opts.labels || []).map(([ i, t ]) => E('span', { 'style': `left:${(x(i) / W * 100).toFixed(1)}%` }, [ t ])))
-		]);
-
-		return wrap;
+		return c.node;
 	}
 });

@@ -7,6 +7,7 @@
 'require cortex.ui as cui';
 'require cortex.slot as slot';
 'require cortex.hw as hw';
+'require cortex.chart as chart';
 
 /*
  * Cortex dashboard: a console column (this router, device counts, key
@@ -18,11 +19,11 @@
 
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
 
-/* range -> [ rrd start, resolution (s), axis label step (s), label format ] */
+/* range -> [ rrd start, resolution (s), axis label step (s), label format, tooltip time format ] */
 const RANGES = {
-	'1h': [ '-1h', 30, 900, { hour: '2-digit', minute: '2-digit' } ],
-	'1d': [ '-1d', 300, 14400, { hour: 'numeric' } ],
-	'1w': [ '-1w', 2100, 86400, { weekday: 'short' } ]
+	'1h': [ '-1h', 30, 900, { hour: '2-digit', minute: '2-digit' }, { hour: 'numeric', minute: '2-digit', second: '2-digit' } ],
+	'1d': [ '-1d', 300, 14400, { hour: 'numeric' }, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } ],
+	'1w': [ '-1w', 2100, 86400, { weekday: 'short' }, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } ]
 };
 
 function box(title, body, extra, cls) {
@@ -68,10 +69,17 @@ return view.extend({
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.widgets = E('div', { 'class': 'u-dgrid' });
 
-		const legend = E('div', { 'class': 'u-legend u-chart-legend' }, [
-			E('span', {}, [ E('i', { 'class': 'u-sw down' }), _('Download') ]),
-			E('span', {}, [ E('i', { 'class': 'u-sw up' }), _('Upload') ])
-		]);
+		/* interactive throughput chart (cortex/chart.js), kept across polls */
+		this.chart = chart.create({
+			title: _('Throughput'),
+			height: 220,
+			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
+			fmt: (v) => data.fmtRate(v),
+			hidden: cui.store('cortex.dash.hidden') || [],
+			onToggle: (h) => cui.store('cortex.dash.hidden', h)
+		});
+
+		const legend = this.chart.legend;
 
 		const root = E('div', { 'class': 'u-dash' }, [
 			this.console,
@@ -158,6 +166,7 @@ return view.extend({
 		const r = RANGES[this.range];
 
 		if (!this.dev || !host) {
+			this.chart.hide();
 			dom.content(this.chartBody, cui.empty('chart-no-axes-column', _('No traffic source')));
 			return Promise.resolve();
 		}
@@ -172,6 +181,7 @@ return view.extend({
 			const have = down.filter((v) => v != null).length;
 
 			if (have < 5) {
+				this.chart.hide();
 				dom.content(this.chartBody, cui.empty('chart-no-axes-column', _('Needs More Data'),
 					res ? _('History is kept in RAM by the statistics service and starts again after each reboot.') :
 						_('The statistics service (collectd with rrdtool) is not available.')));
@@ -186,10 +196,15 @@ return view.extend({
 					labels.push([ i, fmt.format(new Date(p.t * 1000)) ]);
 			});
 
-			dom.content(this.chartBody, cui.chart([
-				{ values: down.map((v) => v == null ? null : v * 8), cls: 'down' },
-				{ values: up.map((v) => v == null ? null : v * 8), cls: 'up' }
-			], { height: 220, labels: labels, fmt: (v) => data.fmtRate(v) }));
+			this.chart.dtf = new Intl.DateTimeFormat(undefined, r[4]);
+			this.chart.update({
+				times: rows.map((p) => p.t * 1000),
+				values: [ down.map((v) => v == null ? null : v * 8), up.map((v) => v == null ? null : v * 8) ],
+				labels: labels
+			});
+
+			if (this.chartBody.firstChild !== this.chart.node)
+				dom.content(this.chartBody, this.chart.node);
 		});
 	},
 
