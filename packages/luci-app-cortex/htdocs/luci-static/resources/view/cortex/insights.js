@@ -63,6 +63,8 @@ return view.extend({
 			this.groupsBox,
 			cui.links([
 				[ _('Clear Filters'), () => { this.filters = {}; this.draw(); } ],
+				[ _('Customize Columns'), () => this.table.customize() ],
+				[ _('Download activity CSV'), () => this.download() ],
 				[ _('Bandwidth Monitor Settings'), () => location.href = L.url('admin/services/nlbw/config') ]
 			])
 		]);
@@ -104,13 +106,22 @@ return view.extend({
 
 	appName(proto, port) {
 		const num = PNUM[String(proto).toUpperCase()] ?? proto;
+		const service = [ proto || _('Protocol'), port || null ].filter(Boolean).join('/');
 
-		return this.names[`${num} ${port}`] || (port ? `${proto}/${port}` : String(proto));
+		return this.names[`${num} ${port}`] || _('Unknown (%s)').format(service);
+	},
+
+	download() {
+		const period = this.period || _('Current period');
+		const subject = this.mode == 'clients' ? _('Client') : _('Application');
+		const columns = [ subject, _('Period'), _('Download bytes'), _('Upload bytes'), _('Connections') ];
+		const rows = (this.table.rows || []).map((row) => [ row.name, period, row.rx, row.tx, row.conns ]);
+		cui.downloadCSV('cortex-activity.csv', [ columns, ...rows ]);
 	},
 
 	/* Raw (mac, proto, port) rows -> client or application rows. */
 	rows() {
-		const by = {};
+		const by = Object.create(null);
 		const clients = {};
 
 		this.snap.clients.forEach((c) => clients[c.mac] = c);

@@ -83,10 +83,15 @@ const Form = baseclass.extend({
 
 		const i = E('input', { 'type': o.password ? 'password' : (o.type || 'text'), 'class': 'cbi-input-text', 'value': val ?? '',
 			'placeholder': o.placeholder || '', 'autocomplete': o.password ? 'new-password' : 'off', 'input': () => this.changed() });
-		const ctl = o.password ? E('div', { 'class': 'u-pw' }, [ i, E('button', { 'type': 'button', 'class': 'u-link', 'click': (ev) => {
-			i.type = i.type == 'password' ? 'text' : 'password';
-			ev.target.textContent = i.type == 'password' ? _('Show') : _('Hide');
-		} }, [ _('Show') ]) ]) : i;
+		const ctl = o.password ? E('div', { 'class': 'u-pw' }, [ i, E('button', {
+			'type': 'button', 'class': 'u-pw-reveal', 'aria-label': _('Show password'), 'aria-pressed': 'false',
+			'click': (ev) => {
+				const show = i.type === 'password';
+				i.type = show ? 'text' : 'password';
+				ev.currentTarget.setAttribute('aria-pressed', String(show));
+				dom.content(ev.currentTarget, data.icon(show ? 'eye-off' : 'eye'));
+			}
+		}, [ data.icon('eye') ]) ]) : i;
 
 		return this.add(Object.assign({ key, ctl, get: () => i.value.trim(), set: (v) => { i.value = v ?? ''; } }, o), label);
 	},
@@ -125,11 +130,27 @@ const Form = baseclass.extend({
 	/* segmented chips (channel width) */
 	chips(key, label, val, choices, o) {
 		let cur = String(val);
-		const box = E('div', { 'class': 'u-chips', 'role': 'radiogroup' });
-		const draw = () => dom.content(box, choices.map(([ v, t ]) => E('button', { 'type': 'button', 'role': 'radio', 'aria-checked': String(String(v) == cur),
-			'click': () => { cur = String(v); draw(); this.changed(); } }, [ t ])));
-
-		draw();
+		const take = (index) => {
+			cur = String(choices[index][0]);
+			buttons.forEach((button, i) => {
+				button.setAttribute('aria-checked', String(i === index));
+				button.tabIndex = i === index ? 0 : -1;
+			});
+			buttons[index].focus();
+			this.changed();
+		};
+		const active = choices.findIndex(([ v ]) => String(v) === cur);
+		const buttons = choices.map(([ , text ], index) => E('button', { 'type': 'button', 'role': 'radio',
+			'aria-checked': String(index === active), 'tabindex': index === Math.max(active, 0) ? 0 : -1,
+			'click': () => take(index), 'keydown': (ev) => {
+				const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+				if (move) {
+					ev.preventDefault();
+					take((index + move + choices.length) % choices.length);
+				}
+			}
+		}, [ text ]));
+		const box = E('div', { 'class': 'u-chips', 'role': 'radiogroup', 'aria-label': label }, buttons);
 
 		return this.add(Object.assign({ key, ctl: box, get: () => cur }, o), label);
 	},
@@ -274,17 +295,22 @@ return baseclass.extend({
 	box(title, icon, body, links, id) {
 		const shut = id && !!(() => { try { return JSON.parse(localStorage.getItem(`cortex.box.${id}`)); } catch (e) { return false; } })();
 		const node = E('section', { 'class': `u-sbox${shut ? ' shut' : ''}` });
+		const content = E('div', { 'class': 'u-sbox-inner', 'inert': shut ? '' : null }, [].concat(body, [ this.links(links) ]));
 
 		if (title)
 			node.appendChild(E('div', { 'class': 'u-sbox-h' }, [
 				icon ? data.icon(icon) : '', E('span', {}, [ title ]),
-				id ? E('button', { 'type': 'button', 'class': 'u-sbox-fold', 'aria-label': _('Collapse'), 'click': () => {
+				id ? E('button', { 'type': 'button', 'class': 'u-sbox-fold', 'aria-label': shut ? _('Expand') : _('Collapse'),
+					'aria-expanded': String(!shut), 'click': (ev) => {
 					const s = node.classList.toggle('shut');
+					content.inert = s;
+					ev.currentTarget.setAttribute('aria-expanded', String(!s));
+					ev.currentTarget.setAttribute('aria-label', s ? _('Expand') : _('Collapse'));
 					try { localStorage.setItem(`cortex.box.${id}`, JSON.stringify(s)); } catch (e) {}
 				} }, [ data.icon('chevron-up') ]) : ''
 			]));
 
-		node.appendChild(E('div', { 'class': 'u-sbox-b' }, [].concat(body, [ this.links(links) ])));
+		node.appendChild(E('div', { 'class': 'u-sbox-b' }, [ content ]));
 
 		return node;
 	},

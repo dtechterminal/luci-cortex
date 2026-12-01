@@ -109,13 +109,9 @@ return view.extend({
 				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; } ],
 				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; } ]
 			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ] ]),
-			vm ? set.box(_('Port Profiles'), 'ethernet-port', set.table([
-				[ _('Port'), (p) => E('strong', {}, [ data.portLabel(p) ]) ],
-				[ _('Native VLAN'), (p) => vui.summary(vm, p)?.native ],
-				[ _('Tagged VLANs'), (p) => vui.summary(vm, p)?.tagged ]
-			], vm.bridge.ports, (p) => location.href = L.url('admin/ports') + `#port=${p}&tab=settings`), [], 'net-ports') : '',
 			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
 			set.links([
+				vm ? [ _('Manage port VLAN assignments'), L.url('admin/ports') ] : null,
 				[ _('Interfaces (LuCI)'), L.url('admin/network/network') ],
 				[ _('DHCP and DNS (LuCI)'), L.url('admin/network/dhcp') ],
 				[ _('Routing (LuCI)'), L.url('admin/network/routes') ]
@@ -196,10 +192,13 @@ return view.extend({
 		f.input('dns', '', dns, { show: (v) => v.dhcp == 'server' && v.dnsmode == 'manual', placeholder: '1.1.1.1 8.8.8.8',
 			validate: (v) => v.split(/[\s,]+/).filter(Boolean).length && v.split(/[\s,]+/).filter(Boolean).every((x) => set.IP4.test(x)) ? null : _('Enter one or more IPv4 addresses.') });
 		f.fold();
-		f.radios('v6', _('IPv6'), s?.ip6assign ? 'pd' : 'off', [ [ 'off', _('Off') ], [ 'pd', _('Prefix Delegation') ] ], { adv: true });
+		f.radios('v6', _('IPv6'), s?.ip6assign ? 'pd' : 'off', [ [ 'off', _('Off') ], [ 'pd', _('Prefix Delegation') ] ], {
+			adv: true, helpPopover: true, help: _('Assign part of an IPv6 prefix delegated to this router to the network.') });
 		f.select('v6size', _('IPv6 Prefix Size'), s?.ip6assign || '64', [ 64, 63, 62, 60, 56 ].map((x) => [ String(x), `/${x}` ]), { adv: true, show: (v) => v.v6 == 'pd' });
-		f.check('ra', _('Router Advertisement'), !d || d.ra == 'server', _('SLAAC'), { adv: true, show: (v) => v.v6 == 'pd' });
-		f.check('dhcpv6', _('DHCPv6 Server'), d?.dhcpv6 == 'server', null, { adv: true, show: (v) => v.v6 == 'pd' });
+		f.check('ra', _('Router Advertisement'), !d || d.ra == 'server', _('SLAAC'), { adv: true, show: (v) => v.v6 == 'pd',
+			helpPopover: true, help: _('Advertise the prefix so clients can configure their own IPv6 addresses.') });
+		f.check('dhcpv6', _('DHCPv6 Server'), d?.dhcpv6 == 'server', null, { adv: true, show: (v) => v.v6 == 'pd',
+			helpPopover: true, help: _('Offer IPv6 addressing and other settings to clients that request DHCPv6.') });
 
 		if (n) {
 			f.input('gateway', _('Upstream Gateway'), s.gateway || '', { adv: true, validate: (v) => set.vIp(v), placeholder: _('none'),

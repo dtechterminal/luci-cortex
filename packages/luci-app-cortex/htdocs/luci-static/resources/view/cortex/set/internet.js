@@ -92,6 +92,7 @@ return view.extend({
 				_('No Internet connection is configured on this router.'), ' ',
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
 			])), [ [ _('Create New'), () => this.edit(null) ] ]),
+			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
 			this.fibre(),
 			/* speed test (package cortex-speedtest): only when it is installed */
@@ -223,9 +224,12 @@ return view.extend({
 				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is still experimental.')
 					: _('Fibre WAN is not supported yet: this firmware has no driver for the fibre port. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
 			]),
-			f.node,
-			E('div', { 'class': 'u-fhead' }, [ _('Progress') ]),
-			hw.steps(hw.gponSteps(st))
+			E('details', { 'class': 'u-hw-details' }, [
+				E('summary', {}, [ _('Fibre hardware details') ]),
+				f.node,
+				E('div', { 'class': 'u-fhead' }, [ _('Progress') ]),
+				hw.steps(hw.gponSteps(st))
+			])
 		], [ [ _('GPON notes on GitHub'), `${hw.NOTES}gpon.md` ] ], 'net-fibre'));
 	},
 

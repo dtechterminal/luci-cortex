@@ -361,6 +361,12 @@ Implemented CL03, CL06, DV01, DV03, PT02, PT04, and TO02–TO04 (9 P2). Clients 
 
 Live checks passed in all four viewport variants. They exercised browser navigation, clearing a search, device map visibility, port selection, the Custom VLAN field, and topology keyboard controls. No settings were submitted. Ports moved from FAIL (56) to FAIL (58), Topology from FAIL (76) to FAIL (72), and Clients and Devices remained FAIL (63). The other page results carried forward. All six deployed files were checksum-verified.
 
+### 2026-12-02 — Insights, Logs, and network settings A findings
+
+Implemented IN04–IN05, LG02–LG04, OV02–OV03, IT04–IT05, NW01/NW04, and WF01/WF04/WF05 (14 P2). Insights and Logs export the filtered data and protect CSV cells that begin with spreadsheet formula characters. Logs shows mapped local event levels, event details, and explicit Audit and SIEM availability. Overview folds are keyboard-accessible. Internet includes a read-only fibre disclosure and explains unavailable SLA measurements. Networks takes port assignment to Ports. WiFi lists the router's broadcasting radios and uses labeled, keyboard-operable width chips and an inline password reveal control.
+
+Desktop and phone in both color modes passed the live checks. The tests downloaded the read-only CSV files, opened the Advanced editors and width selector, and left the password hidden. The automatic comparison remained at 16 passing variants, with 342 measured failures and 146 missing. Insights moved from FAIL (63) to FAIL (62), Logs from FAIL (64) to FAIL (63), Overview from FAIL (70) to FAIL (75), Networks from FAIL (63) to FAIL (62), and WiFi from FAIL (60) to FAIL (61). Internet remained FAIL (68) and the other results carried forward. Ten deployed files were checksum-verified. No router configuration changed.
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 

@@ -3,6 +3,7 @@
 'require uci';
 'require cortex.data as data';
 'require cortex.set as set';
+'require cortex.vlanui as vlanui';
 
 /*
  * Settings > Overview: one collapsible box per area (Networks, WiFi,
@@ -14,10 +15,11 @@ const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' };
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'wireless', 'system' ]), set.ifaces(), set.leases() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'wireless', 'system' ]), set.ifaces(), set.leases(),
+			L.resolveDefault(data.load(), null) ]);
 	},
 
-	render([ , , ifaces, leases ]) {
+	render([ , , ifaces, leases, snap ]) {
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
@@ -25,6 +27,22 @@ return view.extend({
 		const dhcp = (n) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n)[0];
 		const radios = {};
 		const lst = leases.dhcp_leases || [];
+		const vlans = snap && vlanui.fromSnap(snap);
+		const capacity = (s) => {
+			const d = dhcp(s['.name']), sub = set.subnet(s);
+			if (!d || d.ignore == '1' || !sub)
+				return null;
+			const [ address, mask ] = sub.split('/');
+			const base = set.ip2n(address), start = Number(d.start ?? 100), limit = Number(d.limit ?? 150);
+			const first = base + start, last = first + limit;
+			if (!Number.isFinite(limit) || !Number.isFinite(start) || start < 0 || limit < 1)
+				return null;
+			const used = lst.filter((lease) => {
+				const ip = set.ip2n(lease.ipaddr || '');
+				return ip != null && ip >= first && ip < last && (ip >>> (32 - Number(mask))) === (base >>> (32 - Number(mask)));
+			}).length;
+			return { used, limit };
+		};
 
 		ifaces.forEach((i) => live[i.interface] = i);
 		uci.sections('wireless', 'wifi-device').forEach((d) => radios[d['.name']] = d);
@@ -38,27 +56,23 @@ return view.extend({
 		return E('div', { 'class': 'u-set' }, [
 			set.box(_('Networks'), 'network', set.table([
 				[ _('Name'), (s) => set.status(live[s['.name']]?.up, lname(s['.name'])) ],
+				[ _('VLAN ID'), (s) => vlans?.vidOfNet(s['.name']) ],
 				[ _('Router'), () => host ],
 				[ _('Subnet'), (s) => set.subnet(s) ],
 				[ _('IPv6 Subnet'), (s) => { const p = (live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : null; } ],
 				[ _('DHCP'), (s) => dhcp(s['.name']) && dhcp(s['.name']).ignore != '1' ? _('Server') : _('None') ],
-				[ _('IP Leases'), (s) => {
-					const d = dhcp(s['.name']), sub = set.subnet(s);
-
-					if (!d || d.ignore == '1' || !sub) return null;
-
-					const m = /^([\d.]+)\/(\d+)$/.exec(sub), b = +m[2], net = set.ip2n(m[1]);
-
-					return `${lst.filter((l) => (set.ip2n(l.ipaddr) & ((0xffffffff << (32 - b)) >>> 0)) >>> 0 == net).length} / ${+d.limit || 150}`;
-				} ]
+				[ _('IP Leases'), (s) => { const pool = capacity(s); return pool ? `${pool.used} / ${pool.limit}` : null; } ],
+				[ _('Available'), (s) => { const pool = capacity(s); return pool ? Math.max(0, pool.limit - pool.used) : null; } ]
 			], set.lans(), () => location.href = S('networks'), _('No local networks.')),
 			[ [ _('Create New'), `${S('networks')}#new` ], [ _('Manage'), S('networks') ] ], 'ov-net'),
 
 			set.box(_('WiFi'), 'wifi', set.table([
 				[ _('Name'), (l) => l[0].ssid || '?' ],
 				[ _('Network'), (l) => L.toArray(l[0].network).join(', ').toUpperCase() ],
-				[ _('Radios'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
-				[ _('Status'), (l) => set.status(l.some((s) => s.disabled != '1' && radios[s.device]?.disabled != '1')) ]
+				[ _('Broadcasting APs'), (l) => snap ? (snap.wifaces.some((w) => w.up && w.mode == 'ap' && w.ssid == l[0].ssid) ? 1 : 0) : null ],
+				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
+				[ _('Clients'), (l) => snap?.wifaces.filter((w) => w.ssid == l[0].ssid).reduce((sum, w) => sum + w.clients.length, 0) ],
+				[ _('Security'), (l) => Array.from(new Set(l.map((s) => s.encryption == 'none' ? _('Open') : s.encryption))).filter(Boolean).join(', ') ]
 			], Object.values(ssids), () => location.href = S('wifi'),
 			Object.keys(radios).length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')),
 			[ Object.keys(radios).length && [ _('Create New'), `${S('wifi')}#new` ], [ _('Manage'), S('wifi') ] ], 'ov-wifi'),

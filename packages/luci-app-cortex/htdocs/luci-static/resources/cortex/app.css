@@ -350,7 +350,9 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-sev { display: inline-flex; gap: 2px; vertical-align: middle; }
 .u-sev i { width: 7px; height: 4px; border-radius: 1px; background: var(--u-n04); }
 .u-sev.s1 i:nth-child(-n+1) { background: var(--u-green); }
-.u-sev.s2 i:nth-child(-n+2) { background: #e8b500; }
+:root { --u-log-notice: #d4a000; }
+:root[data-darkmode="true"] { --u-log-notice: #efc543; }
+.u-sev.s2 i:nth-child(-n+2) { background: var(--u-log-notice, #e8b500); }
 .u-sev.s3 i:nth-child(-n+3) { background: var(--u-orange); }
 .u-sev.s4 i { background: var(--u-red); }
 .u-sevsel { display: flex; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--u-div); }

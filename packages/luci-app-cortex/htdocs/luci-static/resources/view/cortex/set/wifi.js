@@ -78,10 +78,11 @@ return view.extend({
 			set.box(null, null, set.table([
 				[ _('Name'), (g) => E('strong', {}, [ g.ssid ]) ],
 				[ _('Network'), (g) => L.toArray(g.ifaces[0].network).map((n) => this.netName(n)).join(', ') ],
-				[ _('Radios'), (g) => E('span', { 'class': 'u-chips-ro' }, g.ifaces.map((s) => set.chip(band(s), on(s.disabled) ? 'off' : ''))) ],
-				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}` ],
+				[ _('Broadcasting APs'), (g) => this.snap && g.mode == 'ap' ?
+					(this.snap.wifaces.some((w) => w.up && g.ifaces.some((s) => s['.name'] == w.section)) ? 1 : 0) : null ],
+				[ _('Radio Band'), (g) => E('span', { 'class': 'u-chips-ro' }, g.ifaces.map((s) => set.chip(band(s), on(s.disabled) ? 'off' : ''))) ],
 				[ _('Clients'), (g) => String(this.clients(g)) ],
-				[ _('Status'), (g) => set.status(g.ifaces.some((s) => !on(s.disabled) && !on(devs.filter((d) => d['.name'] == s.device)[0]?.disabled))) ]
+				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}` ]
 			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url('admin/network/wireless'),
 			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ] ]),
 			allOff ? set.info(_('All WiFi radios are turned off, so no WiFi network is broadcast. Turn a radio on under Radios.')) : '',
@@ -226,7 +227,8 @@ return view.extend({
 			f.check('enabled', _('Enabled'), !on(d.disabled), _('Radio on'),
 				{ help: _('Turning a radio on starts broadcasting every enabled WiFi network on it.') });
 			f.select('channel', _('Channel'), d.channel || 'auto', chans);
-			f.chips('width', _('Channel Width'), curW || widths[0], widths.map((w) => [ w, w ]), { help: _('MHz') });
+			f.chips('width', _('Channel Width'), curW || widths[0], widths.map((w) => [ w, _('%s MHz').format(w) ]), {
+				helpPopover: true, help: _('Available widths depend on the radio and driver. Unsupported widths and PHY modes are unavailable.') });
 			f.select('txpower', _('Transmit Power'), d.txpower || '', [ [ '', _('Auto') ] ].concat(powers.map((p) => [ String(p.dbm), `${p.dbm} dBm (${p.mw} mW)` ])));
 			f.input('country', _('Country Code'), d.country || '', { placeholder: info.country || '00',
 				validate: (v) => !v || /^[A-Z]{2}$/.test(v) ? null : _('Use a two-letter code, e.g. DE.') });

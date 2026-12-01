@@ -436,6 +436,22 @@ return baseclass.extend({
 			E('button', { 'type': 'button', 'class': 'u-link', 'disabled': disabled ? '' : null, 'click': fn }, [ label ])));
 	},
 
+	downloadCSV(filename, rows) {
+		const cell = (value) => {
+			let text = String(value ?? '');
+			if (typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(text))
+				text = `'${text}`;
+			return `"${text.replace(/"/g, '""')}"`;
+		};
+		const csv = rows.map((row) => row.map(cell).join(',')).join('\r\n');
+		const url = URL.createObjectURL(new Blob([ csv ], { type: 'text/csv;charset=utf-8' }));
+		const link = E('a', { 'href': url, 'download': filename });
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+	},
+
 	empty(icon, title, text) {
 		return E('div', { 'class': 'u-empty' }, [ data.icon(icon || 'chart-no-axes-column'), E('strong', {}, [ title ]), text ? E('span', {}, [ text ]) : '' ]);
 	},
