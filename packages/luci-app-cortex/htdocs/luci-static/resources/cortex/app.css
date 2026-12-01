@@ -822,3 +822,14 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	.u-it-ports { margin-left: 0; }
 	.u-it-ports > .u-frow { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
 }
+
+/* Settings › Networks (NW02/NW03): the computed IPv4 summary in the
+   editor and the page-wide settings under the list */
+.u-ipsum { display: grid; gap: 2px; padding: 8px 12px; border-radius: 6px; background: var(--u-tint); font-size: 12px; }
+.u-ipsum:empty, .u-frow:has(> .u-fctl > .u-ipsum:empty) { display: none; }
+.u-ipsum > div { display: flex; justify-content: space-between; gap: 12px; }
+.u-ipsum > div > span:first-child { color: var(--u-t3); }
+.u-nw-glob { margin-top: 24px; }
+.u-nw-glob .u-fradios { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.u-nw-sub { display: inline-block; margin-top: 4px; font-size: 12px; }
+.u-nw-none { padding: 8px 0 0; text-align: left; }

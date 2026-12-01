@@ -6,6 +6,7 @@
 'require cortex.data as data';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
+'require cortex.ui as cui';
 
 /*
  * Settings > Networks: the local networks (static interfaces outside the
@@ -31,7 +32,8 @@ return view.extend({
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.leases = leases.dhcp_leases || [];
 		this.root = E('div', { 'class': 'u-set' });
-		if (location.hash == '#new') this.edit(null); else this.list();
+		this.list();
+		if (location.hash == '#new') this.edit(null);
 
 		return this.root;
 	},
@@ -108,14 +110,58 @@ return view.extend({
 				[ _('DHCP'), (s) => { const d = this.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); } ],
 				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; } ],
 				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; } ]
-			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ] ]),
+			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
 			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
+			this.globals(),
 			set.links([
 				vm ? [ _('Manage port VLAN assignments'), L.url('admin/ports') ] : null,
 				[ _('Interfaces (LuCI)'), L.url('admin/network/network') ],
 				[ _('DHCP and DNS (LuCI)'), L.url('admin/network/dhcp') ],
 				[ _('Routing (LuCI)'), L.url('admin/network/routes') ]
 			])
+		]);
+	},
+
+	/*
+	 * NW02: the 10.6 page-wide settings under the list. Each row shows the
+	 * router's real setting; the switch-level ones are read from the LAN
+	 * bridge. Values with an editor elsewhere link there (the LAN network
+	 * editor's Advanced has multicast snooping; zones hold the default
+	 * policy); services this firmware lacks are shown unavailable.
+	 */
+	globals() {
+		const lanz = uci.sections('firewall', 'zone').filter((z) => z.name == 'lan')[0];
+		const posture = lanz ? (lanz.forward == 'ACCEPT' && lanz.input == 'ACCEPT' ? 'allow' : 'block') : 'allow';
+		const br = uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == 'br-lan')[0] || {};
+		const stp = br.stp == '1' ? 'stp' : 'off';
+		const dis = (t) => ({ 'disabled': '', 'data-tip': t });
+		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
+			E('label', Object.assign({ 'class': 'u-fcheck u-fdis' }, tip ? { 'data-tip': tip } : {}), [
+				E('input', { 'type': 'radio', 'name': name, 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ])));
+		const check = (on, tip, text) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
+			E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on ? '' : null }), text ? E('span', { 'class': 'u-muted' }, [ text ]) : '' ]);
+		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
+		const link = (t, href, tip) => href ? E('a', { 'href': href }, [ t ]) : E('button', Object.assign({ 'type': 'button', 'class': 'u-link' }, dis(tip)), [ t ]);
+
+		return E('div', { 'class': 'u-form u-nw-glob' }, [
+			row(_('Default Security Posture'), E('div', {}, [ radio('nw-posture', [ [ 'allow', _('Allow All') ], [ 'block', _('Block All') ] ], posture,
+				_('Set by the LAN zone policies; change it in Zones.')), E('a', { 'class': 'u-nw-sub', 'href': L.url('admin/settings/zones') }, [ _('Zones') ]) ])),
+			row(_('Gateway mDNS Proxy'), radio('nw-mdns', [ [ 'auto', _('Auto') ], [ 'off', _('Off') ], [ 'custom', _('Custom') ] ], 'off',
+				_('mDNS reflection between networks is not installed in this firmware.'))),
+			row(_('IGMP Snooping'), check(br.igmp_snooping == '1', _('Change it in the LAN network editor, under Advanced.'),
+				br.igmp_snooping == '1' ? _('On for the LAN bridge') : _('Off for the LAN bridge'))),
+			row(_('Network Lists'), link(_('Create New'), null, _('Network lists are not available; use firewall IP sets in Advanced (LuCI).'))),
+			row(_('RADIUS Servers'), E('div', {}, [
+				set.table([ [ _('Name'), () => '-' ], [ _('Authentication'), () => '-' ], [ _('Accounting'), () => '-' ] ], []),
+				E('div', { 'class': 'u-sempty u-nw-none' }, [ _('No RADIUS servers. This firmware has no RADIUS service.') ]),
+				E('div', { 'class': 'u-slinks' }, [ link(_('Create New'), null, _('This firmware has no RADIUS service.')), link(_('Local Credentials'), null, _('This firmware has no RADIUS service.')) ]) ])),
+			E('div', { 'class': 'u-fhead' }, [ _('Global Switch Settings') ]),
+			row(_('Spanning Tree Protocol'), radio('nw-stp', [ [ 'stp', _('STP') ], [ 'rstp', _('RSTP') ], [ 'off', _('Disabled') ] ], stp,
+				_('Spanning tree is a property of the LAN bridge device; change it in Advanced (LuCI) › Interfaces › Devices.'))),
+			row(_('Rogue DHCP Server Detection'), check(false, _('Rogue DHCP detection is not available in this firmware.'))),
+			row(_('Jumbo Frames'), check(+(br.mtu || 1500) > 1500, _('Set the LAN bridge MTU on Devices › Settings.'), br.mtu ? `MTU ${br.mtu}` : 'MTU 1500')),
+			row(_('802.1X Control'), check(false, _('802.1X port authentication is not available in this firmware.'))),
+			row(_('Port Profiles'), link(_('Create New'), L.url('admin/ports') + '#tab=settings'))
 		]);
 	},
 
@@ -155,13 +201,54 @@ return view.extend({
 		const startIp = sb && d ? set.n2ip(sb.net + (+d.start || 100)) : '';
 		const endIp = sb && d ? set.n2ip(sb.net + (+d.start || 100) + (+d.limit || 150) - 1) : '';
 
+		/* NW03: the 10.6 editor groups. Identity (Name, Router, Zone), IPv4
+		   (address/subnet with the computed summary, VLAN ID, isolation),
+		   DHCP, IPv6, then Advanced. Field keys and save() are unchanged. */
 		if (n)
 			f.text(_('Name'), label(n));
 		else
 			f.input('name', _('Name'), '', { placeholder: 'guest', validate: (v) => set.vName(v) || (taken.indexOf(v) >= 0 ? _('This name is already used.') : null) });
 
+		f.text(_('Router'), uci.get('system', '@system[0]', 'hostname') || _('This router'));
+
+		if (!n) {
+			f.radios('fw', _('Zone'), 'isolate', [ [ 'isolate', _('Isolated (own zone)') ], [ 'zone', _('Existing zone') ] ], {
+				helpPopover: true, help: _('Isolated: its own zone (net_<VLAN ID>) that reaches the Internet but not your other networks; the router answers only DHCP and DNS. Fine-tune it in the Policy Engine.') });
+			f.select('zone', '', 'lan', zones, { show: (v) => v.fw == 'zone', help: _('"lan" can reach the Internet and the other local networks.') });
+		}
+		else {
+			f.text(_('Zone'), this.zoneOf(n)?.name || '-');
+		}
+
+		f.head(_('IPv4'));
 		f.input('cidr', _('Gateway IP/Subnet'), sb ? `${sb.ip}/${sb.bits}` : '', { placeholder: '192.168.10.1/24', validate: (v) => set.vCidr(v),
 			helpPopover: true, help: _('The address of this router on the network, with the subnet size.') });
+
+		/* the 10.6 summary under the address: computed from the field, read-only */
+		const summary = E('div', { 'class': 'u-ipsum' });
+		const drawSummary = () => {
+			const m = /^([\d.]+)\/(\d+)$/.exec(f.values().cidr || '');
+			const ip = m && set.ip2n(m[1]);
+
+			if (ip == null || !m || +m[2] > 30 || +m[2] < 8) {
+				dom.content(summary, '');
+				return;
+			}
+
+			const bits = +m[2], mask = (0xffffffff << (32 - bits)) >>> 0, net = (ip & mask) >>> 0, bc = (net | (~mask >>> 0)) >>> 0;
+			const v = f.values();
+			const a = set.ip2n(v.start) ?? net + 100, b = set.ip2n(v.end) ?? net + 249;
+
+			dom.content(summary, [
+				[ _('Gateway IP'), m[1] ], [ _('Broadcast IP'), set.n2ip(bc) ], [ _('Usable IPs'), String(bc - net - 1) ],
+				[ _('IP Range'), `${set.n2ip(net + 1)} - ${set.n2ip(bc - 1)}` ], [ _('Subnet Mask'), set.bits2mask(bits) ],
+				v.dhcp == 'server' ? [ _('DHCP Pool Size'), String(Math.max(0, b - a + 1)) ] : null,
+				v.dhcp == 'server' ? [ _('DHCP Range'), `${set.n2ip(a)} - ${set.n2ip(b)}` ] : null
+			].filter(Boolean).map(([ k, x ]) => E('div', {}, [ E('span', {}, [ k ]), E('span', {}, [ x ]) ])));
+		};
+		f.text('', summary);
+		f.node.addEventListener('cortex-form-change', drawSummary);
+		f.node.addEventListener('input', drawSummary);
 
 		const vlanHelp = !vm ? _('Device br-lan.ID. Leave empty for a WiFi-only network.') : allow.length
 			? _('Carried tagged on the ports set to Allow All (%s); change ports under Port Profiles. Leave empty for a WiFi-only network.').format(allow.join(', '))
@@ -175,30 +262,30 @@ return view.extend({
 			f.text(_('VLAN ID'), E('span', { 'class': 'u-vid' }, [ `${net.vid} (${_('Default, untagged')})` ]));
 		}
 
-		if (!n) {
-			f.radios('fw', _('Firewall'), 'isolate', [ [ 'isolate', _('Isolate Network') ], [ 'zone', _('Join a zone') ] ], {
-				help: _('Isolated: its own zone (net_<VLAN ID>) that reaches the Internet but not your other networks; the router answers only DHCP and DNS. Fine-tune it in the Policy Engine.') });
-			f.check('inet', _('Internet Access'), true, _('Allow Internet Access'), { show: (v) => v.fw == 'isolate' });
-			f.select('zone', _('Firewall Zone'), 'lan', zones, { show: (v) => v.fw == 'zone', help: _('"lan" can reach the Internet and the other local networks.') });
-		}
+		if (!n)
+			f.check('inet', '', true, _('Allow Internet Access'), { show: (v) => v.fw == 'isolate' });
 
-		f.radios('dhcp', _('DHCP Mode'), d && d.ignore != '1' ? 'server' : (n ? 'none' : 'server'), [ [ 'server', _('DHCP Server') ], [ 'none', _('None') ] ]);
+		f.radios('dhcp', _('DHCP Mode'), d && d.ignore != '1' ? 'server' : (n ? 'none' : 'server'), [ [ 'none', _('None') ], [ 'server', _('DHCP Server') ], [ 'relay', _('DHCP Relay'), true ] ], {
+			helpPopover: true, help: _('DHCP Relay needs the relayd package, which this firmware does not include.') });
 		f.input('start', _('DHCP Range Start'), startIp, { show: (v) => v.dhcp == 'server', validate: inSub, placeholder: _('auto') });
-		f.input('end', _('DHCP Range End'), endIp, { show: (v) => v.dhcp == 'server', placeholder: _('auto'),
+		f.input('end', _('DHCP Range Stop'), endIp, { show: (v) => v.dhcp == 'server', placeholder: _('auto'),
 			validate: (v, all) => inSub(v, all) || (set.ip2n(v) < set.ip2n(all.start) ? _('The range ends before it starts.') : null) });
-		f.input('lease', _('Lease Time'), d?.leasetime || '12h', { show: (v) => v.dhcp == 'server',
-			validate: (v) => /^(\d+[smhdw]?|infinite)$/.test(v) ? null : _('E.g. 12h, 30m, 7d or infinite.') });
 		f.radios('dnsmode', _('DNS Server'), dns ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ], { show: (v) => v.dhcp == 'server' });
 		f.input('dns', '', dns, { show: (v) => v.dhcp == 'server' && v.dnsmode == 'manual', placeholder: '1.1.1.1 8.8.8.8',
 			validate: (v) => v.split(/[\s,]+/).filter(Boolean).length && v.split(/[\s,]+/).filter(Boolean).every((x) => set.IP4.test(x)) ? null : _('Enter one or more IPv4 addresses.') });
-		f.fold();
-		f.radios('v6', _('IPv6'), s?.ip6assign ? 'pd' : 'off', [ [ 'off', _('Off') ], [ 'pd', _('Prefix Delegation') ] ], {
-			adv: true, helpPopover: true, help: _('Assign part of an IPv6 prefix delegated to this router to the network.') });
-		f.select('v6size', _('IPv6 Prefix Size'), s?.ip6assign || '64', [ 64, 63, 62, 60, 56 ].map((x) => [ String(x), `/${x}` ]), { adv: true, show: (v) => v.v6 == 'pd' });
-		f.check('ra', _('Router Advertisement'), !d || d.ra == 'server', _('SLAAC'), { adv: true, show: (v) => v.v6 == 'pd',
+		f.input('lease', _('Lease Time'), d?.leasetime || '12h', { show: (v) => v.dhcp == 'server',
+			validate: (v) => /^(\d+[smhdw]?|infinite)$/.test(v) ? null : _('E.g. 12h, 30m, 7d or infinite.') });
+
+		f.head(_('IPv6'));
+		f.radios('v6', _('Interface Type'), s?.ip6assign ? 'pd' : 'off', [ [ 'off', _('None') ], [ 'pd', _('Prefix Delegation') ], [ 'static', _('Static'), true ] ], {
+			helpPopover: true, help: _('Prefix Delegation assigns part of an IPv6 prefix delegated to this router to the network.') });
+		f.select('v6size', _('IPv6 Prefix Size'), s?.ip6assign || '64', [ 64, 63, 62, 60, 56 ].map((x) => [ String(x), `/${x}` ]), { show: (v) => v.v6 == 'pd' });
+		f.check('ra', _('Router Advertisement'), !d || d.ra == 'server', _('SLAAC'), { show: (v) => v.v6 == 'pd',
 			helpPopover: true, help: _('Advertise the prefix so clients can configure their own IPv6 addresses.') });
-		f.check('dhcpv6', _('DHCPv6 Server'), d?.dhcpv6 == 'server', null, { adv: true, show: (v) => v.v6 == 'pd',
+		f.check('dhcpv6', _('DHCPv6 Server'), d?.dhcpv6 == 'server', null, { show: (v) => v.v6 == 'pd',
 			helpPopover: true, help: _('Offer IPv6 addressing and other settings to clients that request DHCPv6.') });
+
+		f.fold();
 
 		if (n) {
 			f.input('gateway', _('Upstream Gateway'), s.gateway || '', { adv: true, validate: (v) => set.vIp(v), placeholder: _('none'),
@@ -218,17 +305,25 @@ return view.extend({
 				helpPopover: true, help: _('Needed when nothing else on this network sends IGMP/MLD queries. Another querier (e.g. an upstream router) takes over automatically.') });
 		}
 
-		dom.content(this.root, set.editor({
-			title: n ? label(n) : _('Create New Network'),
-			creating: !n,
-			form: f,
-			back: () => this.list(),
-			save: (v) => this.save(n, v),
-			note: n && n == sess ? _('This browser reaches the router through this network.') : null,
-			remove: n && n != 'lan' && n != sess ? () => this.remove(n) : null,
-			removeLabel: _('Remove Network'),
-			removeText: _('Remove the network %s, its DHCP server and its firewall zone membership?').format(n)
-		}));
+		/* 10.6: the editor is the right-hand drawer over the list */
+		cui.drawer(n ? label(n) : _('Create New Network'), (close) => {
+			const ed = set.editor({
+				creating: !n,
+				form: f,
+				back: () => { close(); history.replaceState(null, '', location.pathname); },
+				saved: () => { close(); this.list(); },
+				applyLabel: n ? null : _('Create'),
+				save: (v) => this.save(n, v),
+				note: n && n == sess ? _('This browser reaches the router through this network.') : null,
+				remove: n && n != 'lan' && n != sess ? () => this.remove(n) : null,
+				removeLabel: _('Remove Network'),
+				removeText: _('Remove the network %s, its DHCP server and its firewall zone membership?').format(n)
+			});
+
+			drawSummary();
+
+			return ed;
+		});
 	},
 
 	save(n, v) {
