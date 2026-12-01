@@ -434,8 +434,9 @@ return baseclass.extend({
 	},
 
 	links(items) {
-		return E('div', { 'class': 'u-side-links' }, items.filter(Boolean).map(([ label, fn, disabled ]) =>
-			E('button', { 'type': 'button', 'class': 'u-link', 'disabled': disabled ? '' : null, 'click': fn }, [ label ])));
+		/* [ label, fn, disabled, tip ]: a disabled link carries its reason */
+		return E('div', { 'class': 'u-side-links' }, items.filter(Boolean).map(([ label, fn, disabled, tip ]) =>
+			E('button', { 'type': 'button', 'class': 'u-link', 'disabled': disabled ? '' : null, 'data-tip': tip || null, 'click': fn }, [ label ])));
 	},
 
 	downloadCSV(filename, rows) {
