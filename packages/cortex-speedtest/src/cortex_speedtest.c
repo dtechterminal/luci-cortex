@@ -31,7 +31,8 @@
  *                (before start). The module holds its own reference, so
  *                the caller may close <fd> afterwards.
  *   nr 2  write  "<ms>"  start all streams; they stop by themselves after
- *                <ms> (capped by the max_ms parameter).
+ *                <ms> (capped by the max_ms parameter). If it fails, the
+ *                sockets have not been touched and the session stays idle.
  *   nr 3  none   stop all streams (shuts their sockets down).
  *   nr 4  read   one line of JSON, padded with spaces to the read size:
  *                {"state", "ns", "bytes", "streams", "active", "errors",
@@ -427,8 +428,16 @@ static int cst_start(struct cst_session *s, const char *arg)
 	for (i = 0; i < s->n; i++)
 		up |= s->st[i]->kind == CST_UP;
 
+	/*
+	 * Everything that can fail comes first, before the sockets are
+	 * touched: a failed START leaves them as they were handed over (no
+	 * shutdown, no timeouts) and the session idle, so the client can
+	 * close it and run its userspace loop on the same connections.
+	 */
 	if (up) {
 		for (i = 0; i < CST_UP_PAGES; i++) {
+			if (s->pages[i])	/* kept from an earlier failed START */
+				continue;
 			s->pages[i] = alloc_page(GFP_KERNEL);
 			if (!s->pages[i])
 				return -ENOMEM;
@@ -436,10 +445,26 @@ static int cst_start(struct cst_session *s, const char *arg)
 		}
 	}
 
+	/* created, not woken: kthread_stop() on them never runs cst_thread */
+	for (i = 0; i < s->n; i++) {
+		struct cst_stream *t = s->st[i];
+		struct task_struct *k;
+
+		k = kthread_create(cst_thread, t, "cst/%d-%s", i, t->kind == CST_DOWN ? "down" : "up");
+		if (IS_ERR(k)) {
+			while (--i >= 0) {
+				kthread_stop(s->st[i]->task);
+				s->st[i]->task = NULL;
+			}
+			return PTR_ERR(k);
+		}
+		t->task = k;
+	}
+
 	/* optional NIC view: the route's egress device and its counters */
 	dst = sk_dst_get(s->st[0]->sock->sk);
 	if (dst) {
-		if (dst_dev(dst)) {
+		if (dst_dev(dst) && !s->dev) {
 			s->dev = dst_dev(dst);
 			dev_hold(s->dev);
 			strscpy(s->devname, s->dev->name, sizeof(s->devname));
@@ -456,21 +481,9 @@ static int cst_start(struct cst_session *s, const char *arg)
 	s->state = CST_RUNNING;
 
 	for (i = 0; i < s->n; i++) {
-		struct cst_stream *t = s->st[i];
-		struct task_struct *k;
-
-		t->active = true;
-		k = kthread_create(cst_thread, t, "cst/%d-%s", i, t->kind == CST_DOWN ? "down" : "up");
-		if (IS_ERR(k)) {
-			t->active = false;
-			t->err = PTR_ERR(k);
-			cst_stop(s);
-			return PTR_ERR(k);
-		}
-		t->task = k;
-	}
-	for (i = 0; i < s->n; i++)
+		s->st[i]->active = true;
 		wake_up_process(s->st[i]->task);
+	}
 
 	return 0;
 }

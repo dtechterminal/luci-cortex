@@ -29,8 +29,8 @@ function eq(a, b, what) {
  * polled (the module does it in kernel threads), framed the same way: the
  * request line `depth` times then a new one whenever fewer than one
  * response is owed (down); request line + payload to `size` bytes ending
- * in "\n" (up). fail: 'add' refuses the first socket, 'stats' stops
- * answering after two polls.
+ * in "\n" (up). fail: 'add' refuses the first socket, 'start' refuses
+ * to start, 'stats' stops answering after two polls.
  */
 function fake_driver(log, fail) {
 	const S = { started: false, stopped: false, closed: false, polls: 0 };
@@ -97,6 +97,9 @@ function fake_driver(log, fail) {
 			return length(streams) - 1;
 		},
 		start: function(ms) {
+			/* the module fails START before it touches the sockets */
+			if (fail == 'start') { last = 'Cannot allocate memory'; return null; }
+
 			S.started = true;
 			t0 = st.now();
 
@@ -278,6 +281,15 @@ if (port) {
 	ok(r4.fallback && d4.state.closed && !d4.state.started, `kernel refused: ${r4.error}`);
 	ok(st.ping(c4[0], 1000) != null, 'kernel refused: socket still usable');
 	c4[0].close();
+
+	/* START fails (e.g. no memory for a thread): same fallback, socket usable */
+	const c8 = [ st.open(`127.0.0.1:${port}`) ];
+	const d8 = fake_driver([], 'start');
+	const r8 = st.transfer_kernel('up', c8, 1000, null, d8);
+
+	ok(r8.fallback && d8.state.closed && !d8.state.started, `kernel start refused: ${r8.error}`);
+	ok(st.ping(c8[0], 1000) != null, 'kernel start refused: socket still usable');
+	c8[0].close();
 
 	/* a device that is not the module (ioctl ENOTTY): fallback */
 	const plain = `${tmp}/notadev`;

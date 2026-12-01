@@ -38,6 +38,7 @@ assert len(s['live']['down']) >= 4 and len(s['live']['up']) >= 4, s['live']
 assert s['engine'] == 'userspace' and s['engines'] == {'down': 'userspace', 'up': 'userspace'}, s
 assert s2['state'] == 'failed' and 'kernel engine' in s2['error'], s2
 assert len(h) == 2 and h[0]['id'] == 't1' and h[0]['down'] == s['down'] and h[0]['engine'] == 'userspace', h
+assert h[0]['engines'] == {'down': 'userspace', 'up': 'userspace'}, h
 assert h[1]['id'] == 't2' and h[1]['error'], h
 print('cli run: down %s up %s Mbit/s, latency %s ms, jitter %s ms, engine %s' % (s['down'], s['up'], s['latency'], s['jitter'], s['engine']))
 print('cli run, kernel engine forced without the module: %s' % s2['error'])

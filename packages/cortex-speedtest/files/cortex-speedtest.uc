@@ -207,7 +207,7 @@ function cmd_run(o) {
 				id: S.job, time: S.started, trigger: S.trigger,
 				down: S.down, up: S.up, latency: S.latency, jitter: S.jitter,
 				server: S.server, iface: S.iface, gateway: S.gateway, src: S.src,
-				streams: S.streams, bytes: S.bytes, engine: S.engine, nic: S.nic, error: err
+				streams: S.streams, bytes: S.bytes, engine: S.engine, engines: S.engines, nic: S.nic, error: err
 			}, 100);
 		}
 
