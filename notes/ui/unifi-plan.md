@@ -881,3 +881,17 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
   while both radios are disabled.
 - "Data Usage" (UniFi: Monthly Data Usage) is the nlbwmon period total over all clients, with a
   tooltip saying so.
+
+### M6 – Topology
+- Top-down SVG tree: Internet → upstream gateway (from data.js `gateway` client, link label = port and
+  speed it is seen on) → this router → ports in use and enabled radios → clients behind each. Wired
+  clients the bridge FDB has not placed on a port hang directly off the router.
+- Tidy layout (equal leaf slots, parent centred over children), orthogonal links, a blue junction dot
+  under every parent that folds/unfolds its branch (shows "+N" when folded; remembered in
+  localStorage). Pan by dragging, wheel zoom at the cursor, and a Fit / + / − toolbar bottom-left.
+  Nodes link to the client, port or device panel.
+- Side panel: Client Devices and Unused Ports toggles, Labels (IP address, link speed), Expand All.
+  "Infrastructure" view, Show Internet Traffic and STP labels are omitted (single device, no data).
+- The canvas height is set from JS so it fills the window below the password banner.
+- Theme fix found here: `.u-toggle` switches were being drawn as square checkboxes by the generic
+  checkbox rule; the switch rules now come after it.

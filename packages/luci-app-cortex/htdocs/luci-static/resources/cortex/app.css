@@ -1143,6 +1143,7 @@ body.u-k-side:not(.u-fold) .u-list { padding-left: 16px; }
 
 @media (max-width: 768px) {
 	.u-list { padding: 0 12px; }
+	.u-topo-page > .u-phonebar { margin: 0; }
 	.u-phonebar {
 		display: flex; align-items: center; gap: 8px;
 		height: 48px; margin: 0 -12px; padding: 0 12px;
@@ -1256,4 +1257,29 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 
 @media (max-width: 1000px) {
 	.u-dash { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* topology */
+.u-topo { position: relative; height: calc(100vh - 82px); height: calc(100dvh - 82px); min-height: 360px; overflow: hidden; }
+.u-topo-svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+.u-topo-svg.grab { cursor: grabbing; }
+.u-topo-links path { fill: none; stroke: var(--u-blue); stroke-opacity: .45; stroke-width: 1.5; }
+.u-tnode { cursor: pointer; }
+.u-tnode-hit { fill: transparent; }
+.u-tnode:hover .u-tnode-hit { fill: var(--u-hover); }
+.u-tnode-g { color: var(--u-t2); stroke-width: 1.25; }
+.u-tnode-l, .u-tnode-s { text-anchor: middle; fill: var(--u-t1); font-size: 11px; }
+.u-tnode-s { fill: var(--u-t3); font-size: 10px; }
+.u-tlink-l { text-anchor: start; }
+.u-tnode.off .u-tnode-g, .u-tnode.off .u-tnode-l { opacity: .45; }
+.u-junc { cursor: pointer; }
+.u-junc circle { fill: var(--u-blue); }
+.u-junc text { fill: #fff; font-size: 11px; font-weight: 600; text-anchor: middle; pointer-events: none; }
+.u-junc:hover circle, .u-junc:focus circle { fill: var(--u-blue-2); stroke: var(--u-blue); stroke-opacity: .3; stroke-width: 6; outline: none; }
+.u-zoom { position: absolute; left: 16px; bottom: 16px; display: flex; flex-direction: column; padding: 4px; border-radius: 8px; background: var(--u-card); box-shadow: var(--u-sh-low); }
+.u-zoom button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t2); font-size: 18px; cursor: pointer; }
+.u-zoom button:hover { background: var(--u-hover); color: var(--u-blue); }
+.u-zoom .cx-icon { width: 18px; height: 18px; }
+@media (max-width: 768px) {
+	.u-topo { height: calc(100vh - 160px); height: calc(100dvh - 160px); }
 }
