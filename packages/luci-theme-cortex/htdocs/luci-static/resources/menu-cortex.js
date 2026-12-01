@@ -46,6 +46,10 @@ const GROUPS = [
 /* A divider follows these groups. */
 const SEP_AFTER = { overview: 1, traffic: 1 };
 
+/* Native settings pages (luci-app-cortex, admin/settings/*): icons. When
+   they exist, every other page moves under "Advanced (LuCI)". */
+const NATIVE_ICON = { overview: 'layout-grid', wifi: 'wifi', networks: 'network', internet: 'globe', security: 'shield', system: 'server-cog' };
+
 function media() {
 	return document.body.getAttribute('data-media') || '';
 }
@@ -132,13 +136,14 @@ return baseclass.extend({
 		const path = L.env.dispatchpath || [];
 		const cats = ui.menu.getChildren(admin);
 		const pages = this.settingsPages(cats);
-		const groups = this.groupPages(pages);
-		const first = groups.length ? groups[0].pages[0] : null;
+		const native = pages.filter((p) => p.cat == 'settings');
+		const groups = this.groupPages(pages.filter((p) => p.cat != 'settings'));
+		const first = native[0] || (groups.length ? groups[0].pages[0] : null);
 
 		this.renderRail(cats, path, first);
 
 		if (document.body.classList.contains('u-k-set'))
-			this.renderSettingsNav(groups, path);
+			this.renderSettingsNav(groups, path, native);
 
 		this.renderTabs(tree, path);
 	},
@@ -235,7 +240,7 @@ return baseclass.extend({
 		});
 	},
 
-	renderSettingsNav(groups, path) {
+	renderSettingsNav(groups, path, native) {
 		const list = byId('u-snav-list');
 		const query = byId('u-snav-q');
 		const cur = (p) => (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}`;
@@ -248,6 +253,9 @@ return baseclass.extend({
 			const nodes = [];
 
 			q = (q || '').trim().toLowerCase();
+
+			if (native.length)
+				return list.replaceChildren(...this.nativeNav(groups, native, cur, q, (c) => current = current || c));
 
 			groups.forEach((g) => {
 				const hit = (p) => !q || g.title.toLowerCase().indexOf(q) >= 0 || p.title.toLowerCase().indexOf(q) >= 0;
@@ -303,6 +311,51 @@ return baseclass.extend({
 			if (ev.target.closest('a'))
 				document.body.classList.remove('u-side-open');
 		});
+	},
+
+	/* Native pages, then "Advanced (LuCI)" holding the grouped LuCI pages. */
+	nativeNav(groups, native, cur, q, setCur) {
+		const hit = (t) => !q || t.toLowerCase().indexOf(q) >= 0;
+		const nodes = [];
+		const advCur = groups.some((g) => g.pages.some(cur));
+
+		native.filter((p) => hit(p.title)).forEach((p) => {
+			if (cur(p))
+				setCur({ group: { title: p.title, pages: [ p ] }, page: p });
+
+			nodes.push(E('li', {}, E('a', { 'class': `u-snav-i${cur(p) ? ' active' : ''}`, 'href': p.url },
+				[ icon(NATIVE_ICON[p.key.split('/')[1]] || 'settings'), E('span', {}, [ p.title ]) ])));
+		});
+
+		const adv = groups.map((g) => {
+			const shown = g.pages.filter((p) => hit(p.title) || hit(g.title));
+			const isCur = g.pages.some(cur);
+
+			if (!shown.length)
+				return '';
+
+			if (isCur)
+				setCur({ group: { title: `${_('Advanced')} › ${g.title}`, pages: g.pages }, page: g.pages.filter(cur)[0] });
+
+			return E('li', {}, [
+				E('a', { 'class': isCur ? 'cur' : null, 'href': shown[0].url }, [ g.title ]),
+				(isCur || q) && g.pages.length > 1 ? E('ul', { 'class': 'u-snav-sub' }, shown.map((p) => E('li', {}, E('a', {
+					'class': cur(p) ? 'active' : null, 'href': p.url }, [ p.title ])))) : ''
+			]);
+		}).filter(Boolean);
+
+		if (adv.length) {
+			if (nodes.length)
+				nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
+
+			nodes.push(E('li', {}, [
+				E('a', { 'class': `u-snav-i${advCur ? ' active' : ''}`, 'href': groups[0].pages[0].url },
+					[ icon('layers'), E('span', {}, [ _('Advanced (LuCI)') ]) ]),
+				advCur || q ? E('ul', { 'class': 'u-snav-sub u-snav-adv' }, adv) : ''
+			]));
+		}
+
+		return nodes;
 	},
 
 	/* Third menu level and deeper: capsule tabs above the page. */

@@ -1,14 +1,14 @@
 {
 	"luci-app-cortex": {
-		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events), their client actions and client naming",
+		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events), client actions, client naming and the settings pages",
 		"read": {
 			"ubus": {
 				"system": [ "board", "info" ],
 				"network.interface": [ "dump" ],
 				"network.device": [ "status" ],
 				"luci-rpc": [ "getNetworkDevices", "getWirelessDevices", "getHostHints", "getDHCPLeases" ],
-				"luci": [ "getBuiltinEthernetPorts" ],
-				"iwinfo": [ "assoclist" ],
+				"luci": [ "getBuiltinEthernetPorts", "getTimezones", "getLEDs" ],
+				"iwinfo": [ "assoclist", "freqlist", "txpowerlist" ],
 				"file": [ "read", "list", "exec" ],
 				"uci": [ "get", "changes" ],
 				"cortex.clientid": [ "list" ]
@@ -28,16 +28,18 @@
 				"/usr/share/nlbwmon/protocols": [ "read" ],
 				"/sbin/logread": [ "exec" ]
 			},
-			"uci": [ "network", "dhcp", "firewall" ],
+			"uci": [ "network", "dhcp", "firewall", "wireless", "system" ],
 			"cgi-io": [ "exec" ]
 		},
 		"write": {
 			"ubus": {
 				"hostapd.*": [ "del_client" ],
 				"uci": [ "add", "set", "delete", "order", "rename" ],
-				"cortex.clientid": [ "refresh", "set_alias", "del_alias" ]
+				"cortex.clientid": [ "refresh", "set_alias", "del_alias" ],
+				"luci": [ "setPassword" ],
+				"system": [ "reboot" ]
 			},
-			"uci": [ "dhcp", "firewall" ]
+			"uci": [ "dhcp", "firewall", "network", "wireless", "system" ]
 		}
 	}
 }

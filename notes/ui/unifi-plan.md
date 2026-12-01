@@ -1002,3 +1002,69 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
 - Tested against a mocked ubus object in the browser (the backend is not on the box yet): names, icons,
   vendor, OS rows, and a UI rename + reset of the synthetic MAC 02:00:5E:10:00:99 (calls captured:
   `set_alias {mac, name, icon, class}`, then `del_alias {mac}`); nothing was written on the box.
+
+### M9 – Native settings pages
+- **Menu**: `admin/settings/{overview,wifi,networks,internet,security,system}` (luci-app-cortex views
+  `cortex/set/*.js`). When they exist the theme's settings nav lists them first (UniFi order), then a
+  divider and **"Advanced (LuCI)"**, which expands on any LuCI page into the previous groups (WiFi,
+  Networks, …, Other) with their pages, so nothing becomes unreachable. Search covers both. The rail's
+  Settings icon opens Settings › Overview. Without the app, the nav is unchanged.
+- **Saving**: editors never write directly. Save = `uci.set` + `uci.save()` (staged, shows LuCI's
+  Unsaved Changes indicator); **Apply Changes** = the same, then `ui.changes.apply(true)`, which is
+  exactly what LuCI's Save & Apply does (rollback if the browser loses the router). `set.put()` only
+  records a change when a value really differs, so opening and saving an unchanged item stages
+  nothing (tested for every editor). Options a page does not show are left alone.
+- **Shared module** `cortex/set.js` + `cortex/set.css` (loaded only by settings pages): bordered
+  boxes with collapse, list tables, two-column form (256 px label / 345 px control, 40 px pitch;
+  stacked on phones), validation with inline errors, dependent rows, an "Advanced" fold, segmented
+  chips, and the editor page (back chevron, title, sticky Cancel / Save / Apply Changes bar).
+- **WiFi**: one row per WiFi name (OpenWrt keeps one wifi-iface per radio; they are grouped by SSID):
+  Name, Network, Radios (band chips, grey when that iface is disabled), Security, Clients, Status.
+  Editor: Name, Password, Network, Radios (2.4/5 GHz checkboxes; adding a band creates a wifi-iface on
+  that radio, removing deletes it), Enabled; Advanced: security protocol (WPA2, WPA2/WPA3, WPA3,
+  Enhanced Open, Open; the box's wpad-basic-mbedtls 2.12 supports SAE and OWE and mt76 is MFP-capable; no
+  Enterprise modes, which need the full wpad), hide name, client
+  isolation, PMF (follows the protocol when it changes: WPA3 and Enhanced Open Required, WPA2/WPA3 Optional, WPA2 Disabled;
+  WPA3/OWE refuse anything but Required), DTIM. Band steering is
+  not offered: it needs usteer/DAWN, which the image does not have. A **Radios** box lists each
+  wifi-device; its editor: Enabled (with a warning), Channel (iwinfo freqlist, restricted channels
+  hidden), Channel Width chips read from iwinfo htmodes: HT20/40 on the MT7603E (2.4 GHz, 11n), VHT20/40/80 on the
+  MT7663 (5 GHz, 11ac). No HE/EHT modes are offered (neither radio has them), and nothing wider than 80 MHz even
+  though mt76 advertises VHT160/80+80 (a wider value already configured is kept and shown), Transmit Power
+  (txpowerlist), Country code. An info strip says when all radios are off.
+- **Networks**: static interfaces that are not WAN-type and not in the wan zone. Columns as UniFi
+  (Name, Router, Subnet, IPv6 Subnet, DHCP, IP Leases, Available). Editor: Gateway IP/Subnet (CIDR,
+  stored as ipaddr + netmask), DHCP mode (server/none), range start/end as addresses (stored as
+  start/limit), lease time, DNS auto/manual (dhcp_option 6); Advanced: IPv6 prefix delegation with
+  size, RA, DHCPv6, and for existing networks the upstream gateway and the router's own DNS (the box
+  uses the LAN gateway). New networks: name, optional VLAN ID → device `br-lan.<id>` (empty = WiFi-only
+  network), firewall zone (default lan). LAN cannot be removed here.
+- **Internet**: interfaces in the wan zone with a WAN protocol. The box has none, so the page shows
+  the honest empty state ("reaches the Internet through 192.168.1.1 on LAN") plus Create New. Editor:
+  DHCP / Static IP / PPPoE, Port (built-in ports; the chosen port is taken out of br-lan, with a
+  warning), VLAN ID (device `<port>.<id>`), static address/gateway, PPPoE user/password, DNS
+  auto/manual, IPv6 (a `<name>6` DHCPv6 interface, or `ipv6 auto` for PPPoE), MTU. Removing a WAN gives
+  its port back to br-lan when nothing else uses it. Creating one shows a note that LuCI rolls back
+  if access is lost.
+- **Firewall & Security**: Port Forwarding (redirect/DNAT: From zone, protocol, port, forward IP and
+  port; Advanced: destination zone, source IP limit), Traffic Rules (rule: action, protocol, source
+  zone/IP/MAC, destination zone or "This router", IP, port; Advanced: IP version; new rules go last,
+  the order stays a LuCI task), and a read-only Zones table linking to LuCI.
+- **System**: capsule tabs General | Password | Maintenance (UniFi: General | Backups). General:
+  Device Name, Timezone (luci getTimezones, writes zonename + timezone), NTP (Auto, servers, serve
+  clients) and the theme choice (per browser). Password: warning when none is set, new/confirm, "Set
+  Password" via `luci setPassword` (applied at once like LuCI's own page; **never used in testing**).
+  The no-password banner links here (`#password`). Maintenance: Backup / Restore and Firmware Update
+  (LuCI's flash page), Reboot (confirm modal, `system reboot`, then awaitReconnect; not clicked in
+  testing), links to LEDs (7 configured; the box exposes no brightness control), Scheduled Tasks and
+  LuCI's System page.
+- **Overview**: collapsible boxes Networks, WiFi, Internet, VPN Server (WireGuard interfaces), each
+  with Create New / Manage.
+- ACL additions: uci read wireless/system, write network/wireless/system; ubus luci getTimezones,
+  getLEDs, setPassword; iwinfo freqlist/txpowerlist; system reboot.
+- **Testing** (all stage-only, then reverted with LuCI's revert): no-op save on the existing WiFi,
+  radio, LAN, a traffic rule and System → 0 changes; WiFi create (2 wifi-iface, 14 changes), network
+  create (VLAN 77, DHCP range, zone list), WAN create (PPPoE on lan4.7, lan4 out of br-lan), port
+  forward create; password validation. The only applied change was System → Device Name via our Apply
+  Changes button (g2425g-su-test-tmp, then back to g2425g-su-test), which showed LuCI's apply
+  countdown and confirmed. Radios were never enabled; no network/firewall/wireless change was applied.

@@ -1,0 +1,94 @@
+/*!
+ * Cortex settings pages (cortex/set.js). Tokens come from luci-theme-cortex
+ * (or body.u-fallback in app.css). Licensed under the Apache License 2.0.
+ */
+
+.u-set { max-width: 1120px; padding: 16px 16px 0; }
+.u-set h2 { margin: 0; color: var(--u-t1); font-size: 16px; font-weight: 600; line-height: 24px; }
+
+/* bordered boxes and tables */
+.u-sbox { margin-bottom: 16px; padding: 12px 16px 16px; border: 1px solid var(--u-div); border-radius: 4px; }
+.u-sbox-h { display: flex; align-items: center; gap: 8px; height: 32px; margin-bottom: 4px; color: var(--u-t1); font-size: 13px; }
+.u-sbox-h > .cx-icon { width: 16px; height: 16px; color: var(--u-blue); }
+.u-sbox-h > span { flex: 1; }
+.u-sbox-fold { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--u-t3); cursor: pointer; }
+.u-sbox-fold .cx-icon { width: 16px; height: 16px; transition: transform .15s; }
+.u-sbox.shut .u-sbox-fold .cx-icon { transform: rotate(180deg); }
+.u-sbox.shut .u-sbox-b { display: none; }
+.u-stbl-wrap { overflow-x: auto; }
+.u-stbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.u-stbl th { height: 36px; padding: 0 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t1); font-weight: 600; text-align: left; white-space: nowrap; }
+.u-stbl td { height: 36px; padding: 4px 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t2); white-space: nowrap; }
+.u-stbl td strong { color: var(--u-t1); font-weight: 400; }
+.u-stbl tr.u-click { cursor: pointer; }
+.u-stbl tr.u-click:hover td, .u-stbl tr.u-click:focus td { background: var(--u-hover); outline: 0; }
+.u-two { display: flex; flex-direction: column; line-height: 16px; }
+.u-two small { color: var(--u-t3); font-size: 11px; }
+.u-slinks { display: flex; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 13px; }
+.u-slinks > * + * { margin-left: 16px; padding-left: 16px; border-left: 1px solid var(--u-div); }
+.u-slinks a, .u-slinks .u-link { color: var(--u-blue); }
+.u-set > .u-slinks { margin: 0 0 16px; }
+.u-sempty { padding: 12px 8px; color: var(--u-t3); font-size: 13px; }
+.u-chip { display: inline-block; height: 20px; padding: 0 6px; border-radius: 4px; background: var(--u-blue-tint); color: var(--u-blue); font-size: 11px; line-height: 20px; }
+.u-chip.off { background: var(--u-n02); color: var(--u-t3); }
+.u-chip.bad { background: none; color: var(--u-red); border: 1px solid currentColor; line-height: 18px; }
+.u-chips-ro { display: inline-flex; gap: 4px; }
+.u-stat { white-space: nowrap; }
+.u-sinfo { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding: 8px 12px; border-radius: 4px; background: var(--u-n02); color: var(--u-t1); font-size: 13px; line-height: 20px; }
+.u-sinfo > .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--u-blue); }
+.u-sinfo.warn > .cx-icon { color: var(--u-orange); }
+.u-sinfo .u-link, .u-sinfo a { color: var(--u-blue); }
+
+/* two-column form: 256 px labels, 345 px controls, 40 px pitch */
+.u-form { padding: 4px 0; }
+.u-frow { display: grid; grid-template-columns: 256px minmax(0, 345px); column-gap: 0; min-height: 40px; }
+.u-frow[hidden] { display: none; }
+.u-flabel { padding: 10px 16px 0 0; color: var(--u-t2); font-size: 13px; line-height: 20px; }
+.u-fctl { padding: 4px 0; min-width: 0; }
+.u-fctl > input, .u-fctl > select, .u-pw > input { width: 100%; height: 32px; }
+.u-fstatic { padding-top: 6px; color: var(--u-t1); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.u-fhelp { margin-top: 4px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-ferr { color: var(--u-red); font-size: 11px; line-height: 16px; }
+.u-ferr:empty { display: none; }
+.u-invalid input, .u-invalid select { box-shadow: inset 0 0 0 1px var(--u-red); }
+.u-fcheck { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--u-t1); font-size: 13px; cursor: pointer; }
+.u-fcheck > input { flex: none; margin: 0; }
+.u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.u-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.u-chips button { min-width: 40px; height: 32px; padding: 0 10px; border: 1px solid var(--u-n04); border-radius: 4px; background: none; color: var(--u-t2); font-size: 13px; cursor: pointer; }
+.u-chips button[aria-checked="true"] { border-color: var(--u-blue); background: var(--u-blue-tint); color: var(--u-blue); }
+.u-fhead { margin: 20px 0 4px; color: var(--u-t1); font-size: 13px; font-weight: 600; }
+.u-fold { display: inline-flex; align-items: center; gap: 4px; height: 32px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--u-blue); font-size: 13px; cursor: pointer; }
+.u-fold .cx-icon { width: 14px; height: 14px; transition: transform .15s; }
+.u-fold[aria-expanded="true"] .cx-icon { transform: rotate(180deg); }
+.u-pw { display: flex; align-items: center; gap: 8px; }
+.u-pw > input { flex: 1; min-width: 0; }
+
+/* editor page */
+.u-ehead { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.u-back { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t2); cursor: pointer; }
+.u-back:hover { background: var(--u-hover); color: var(--u-blue); }
+.u-ebar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 24px -16px 0; padding: 12px 16px; border-top: 1px solid var(--u-div); background: var(--u-page); }
+.u-ebar-msg { flex: 1 1 200px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-ebar-msg.u-ok { color: var(--u-green); }
+.u-ebar-msg.u-bad { color: var(--u-red); }
+
+/* settings overview / system */
+.u-sact { display: flex; flex-wrap: wrap; gap: 8px; }
+.u-sact .btn .cx-icon { width: 16px; height: 16px; }
+.u-sbox.u-alert { border-color: var(--u-orange); }
+
+@media (max-width: 768px) {
+	.u-set { padding: 12px 12px 0; }
+	.u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 6px 0; }
+	.u-flabel { padding: 0 0 4px; }
+	.u-fctl { padding: 0; }
+	.u-frow-fold .u-flabel { display: none; }
+	.u-ebar { margin: 16px -12px 0; padding: 10px 12px; }
+	.u-ebar .btn { flex: 1; }
+	.u-ebar-msg { flex-basis: 100%; }
+	.u-sbox { padding: 8px 12px 12px; }
+	.u-fctl input, .u-fctl select { font-size: 16px; }
+}
+.u-stabs { margin-bottom: 16px; }
+.u-stab > .u-sinfo, .u-stab > p { max-width: 601px; }

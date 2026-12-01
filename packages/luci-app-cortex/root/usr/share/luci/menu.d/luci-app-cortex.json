@@ -7,9 +7,7 @@
 			"path": "cortex/dashboard"
 		},
 		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
+			"acl": [ "luci-app-cortex" ]
 		}
 	},
 	"admin/topology": {
@@ -20,9 +18,7 @@
 			"path": "cortex/topology"
 		},
 		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
+			"acl": [ "luci-app-cortex" ]
 		}
 	},
 	"admin/devices": {
@@ -33,9 +29,7 @@
 			"path": "cortex/devices"
 		},
 		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
+			"acl": [ "luci-app-cortex" ]
 		}
 	},
 	"admin/clients": {
@@ -46,9 +40,7 @@
 			"path": "cortex/clients"
 		},
 		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
+			"acl": [ "luci-app-cortex" ]
 		}
 	},
 	"admin/ports": {
@@ -59,9 +51,7 @@
 			"path": "cortex/ports"
 		},
 		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
+			"acl": [ "luci-app-cortex" ]
 		}
 	},
 	"admin/insights": {
@@ -72,9 +62,7 @@
 			"path": "cortex/insights"
 		},
 		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			],
+			"acl": [ "luci-app-cortex" ],
 			"fs": {
 				"/usr/sbin/nlbw": "executable"
 			}
@@ -88,9 +76,83 @@
 			"path": "cortex/logs"
 		},
 		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings": {
+		"title": "Settings",
+		"order": 7,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/overview": {
+		"title": "Overview",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/wifi": {
+		"title": "WiFi",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/wifi"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/networks": {
+		"title": "Networks",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/networks"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/internet": {
+		"title": "Internet",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/internet"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/security": {
+		"title": "Firewall & Security",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/security"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/system": {
+		"title": "System",
+		"order": 6,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/system"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
 		}
 	}
 }

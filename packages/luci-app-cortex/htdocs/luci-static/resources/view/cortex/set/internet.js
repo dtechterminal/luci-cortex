@@ -1,0 +1,200 @@
+'use strict';
+'require view';
+'require dom';
+'require uci';
+'require cortex.data as data';
+'require cortex.set as set';
+
+/*
+ * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of
+ * this router, optionally VLAN-tagged, in the "wan" firewall zone. Edits
+ * are staged as UCI changes. Licensed to the public under the Apache
+ * License 2.0.
+ */
+
+const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
+const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
+
+return view.extend({
+	load() {
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load() ]);
+	},
+
+	render([ , , ifaces, ports, snap ]) {
+		this.live = {};
+		ifaces.forEach((i) => this.live[i.interface] = i);
+		this.ports = ports.map((p) => p.device).filter(Boolean);
+		this.snap = snap;
+		this.root = E('div', { 'class': 'u-set' });
+		if (location.hash == '#new') this.edit(null); else this.list();
+
+		return this.root;
+	},
+
+	wanZone() {
+		return uci.sections('firewall', 'zone').filter((z) => z.name == 'wan')[0];
+	},
+
+	/* WAN connections: interfaces in the wan zone with a WAN protocol */
+	wans() {
+		const zn = L.toArray(this.wanZone()?.network);
+
+		return uci.sections('network', 'interface').filter((s) => zn.indexOf(s['.name']) >= 0 && WAN_PROTO.test(s.proto || ''));
+	},
+
+	bridge() {
+		return uci.sections('network', 'device').filter((d) => d.name == 'br-lan')[0];
+	},
+
+	portName(dev) {
+		return dev ? `${data.portLabel(dev)} (${dev})` : '-';
+	},
+
+	list() {
+		history.replaceState(null, '', location.pathname);
+		const wans = this.wans();
+		const gw = this.snap?.uplink;
+
+		dom.content(this.root, [
+			set.box(null, null, set.table([
+				[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, s['.name'].toUpperCase()) ],
+				[ _('Connection'), (s) => TYPE[s.proto] || s.proto ],
+				[ _('Port'), (s) => this.portName(String(s.device || '').split('.')[0]) ],
+				[ _('VLAN'), (s) => String(s.device || '').split('.')[1] || null ],
+				[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
+				[ _('IPv6 Address'), (s) => (this.live[`${s['.name']}6`]?.['ipv6-address'] || this.live[s['.name']]?.['ipv6-address'] || []).map((a) => a.address)[0] ],
+				[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ]
+			], wans, (s) => this.edit(s), E('span', {}, [
+				_('No Internet connection is configured on this router.'), ' ',
+				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
+			])), [ [ _('Create New'), () => this.edit(null) ] ]),
+			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
+		]);
+	},
+
+	edit(s) {
+		const n = s ? s['.name'] : null;
+		const f = new set.Form();
+		const taken = uci.sections('network', 'interface').map((x) => x['.name']);
+		const [ port, vid ] = String(s?.device || '').split('.');
+		const br = L.toArray(this.bridge()?.ports);
+		const up = (p) => this.snap?.ports?.filter((x) => x.device == p)[0]?.up;
+		const v6 = n ? (s.proto == 'pppoe' ? s.ipv6 == 'auto' || s.ipv6 == '1' : !!uci.get('network', `${n}6`)) : true;
+		const dns = L.toArray(s?.dns).join(' ');
+
+		if (n)
+			f.text(_('Name'), n.toUpperCase());
+		else
+			f.input('name', _('Name'), taken.indexOf('wan') < 0 ? 'wan' : '', { validate: (v) => set.vName(v) || (taken.indexOf(v) >= 0 ? _('This name is already used.') : null) });
+
+		f.radios('proto', _('Connection Type'), s?.proto || 'dhcp', [ [ 'dhcp', 'DHCP' ], [ 'static', _('Static IP') ], [ 'pppoe', 'PPPoE' ] ]);
+		f.select('port', _('Port'), port || '', [ [ '', _('Select') ] ].concat(this.ports.map((p) => [ p, `${this.portName(p)}${up(p) ? ` · ${_('in use')}` : ''}` ])), {
+			validate: (v) => v ? null : _('Select the port the modem or ONT is connected to.'),
+			help: br.length ? _('A port used for the Internet is taken out of the LAN bridge. Do not pick the port your computer is on.') : null });
+		f.input('vlan', _('VLAN ID'), vid || '', { placeholder: _('none'), validate: (v) => !v || (/^\d+$/.test(v) && +v >= 1 && +v <= 4094) ? null : _('Enter 1-4094.'),
+			help: _('Only if your provider requires a tagged VLAN.') });
+		f.input('cidr', _('IP Address'), s?.proto == 'static' ? set.cidr(s) || '' : '', { show: (v) => v.proto == 'static', placeholder: '203.0.113.2/24', validate: (v) => set.vCidr(v) });
+		f.input('gateway', _('Gateway'), s?.gateway || '', { show: (v) => v.proto == 'static', validate: (v) => set.vIp(v, true) });
+		f.input('user', _('Username'), s?.username || '', { show: (v) => v.proto == 'pppoe', validate: (v) => v ? null : _('Required.') });
+		f.input('pass', _('Password'), s?.password || '', { show: (v) => v.proto == 'pppoe', password: true });
+		f.radios('dnsmode', _('DNS Server'), dns ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ]);
+		f.input('dns', '', dns, { show: (v) => v.dnsmode == 'manual' || v.proto == 'static', placeholder: '1.1.1.1 9.9.9.9',
+			validate: (v, all) => (!v && all.dnsmode == 'auto') || (v && v.split(/[\s,]+/).filter(Boolean).every((x) => set.IP4.test(x))) ? null : _('Enter one or more IPv4 addresses.') });
+		f.check('v6', _('IPv6'), v6, _('Request an IPv6 address and prefix'));
+		f.fold();
+		f.input('mtu', _('MTU'), s?.mtu || '', { adv: true, placeholder: '1500', validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 9200) ? null : _('Enter 576-9200.') });
+
+		dom.content(this.root, set.editor({
+			title: n ? n.toUpperCase() : _('Create New Internet Connection'),
+			note: !n ? _('Nothing changes until you apply. Applying with the wrong port can cut off the router; LuCI rolls the change back if you lose access.') : null,
+			form: f,
+			back: () => this.list(),
+			save: (v) => this.save(n, v),
+			remove: n ? () => this.remove(n) : null,
+			removeLabel: _('Remove Connection'),
+			removeText: _('Remove the Internet connection %s?').format(n?.toUpperCase())
+		}));
+	},
+
+	save(n, v) {
+		const name = n || v.name;
+		const put = set.put;
+		const dev = v.vlan ? `${v.port}.${v.vlan}` : v.port;
+		const dnsl = v.dns.split(/[\s,]+/).filter(Boolean);
+		const z = this.wanZone();
+		const join = (x) => { if (z && L.toArray(z.network).indexOf(x) < 0) put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ x ])); };
+
+		if (!n) {
+			uci.add('network', 'interface', name);
+			join(name);
+		}
+
+		put('network', name, 'proto', v.proto);
+		put('network', name, 'device', dev);
+
+		const want = {};
+
+		if (v.proto == 'static') {
+			const m = /^([\d.]+)\/(\d+)$/.exec(v.cidr);
+
+			Object.assign(want, { ipaddr: m[1], netmask: set.bits2mask(+m[2]), gateway: v.gateway });
+		}
+		else if (v.proto == 'pppoe') {
+			Object.assign(want, { username: v.user, password: v.pass, ipv6: v.v6 ? 'auto' : '0' });
+		}
+
+		[ 'ipaddr', 'netmask', 'gateway', 'username', 'password', 'ipv6' ].forEach((k) => put('network', name, k, want[k]));
+
+		put('network', name, 'peerdns', v.proto != 'static' && v.dnsmode == 'manual' ? '0' : null);
+		put('network', name, 'dns', v.dnsmode == 'manual' || v.proto == 'static' ? dnsl : null);
+		put('network', name, 'mtu', v.mtu);
+
+		/* IPv6 over DHCP/static: a companion "<name>6" DHCPv6 interface */
+		const six = `${name}6`;
+
+		if (v.v6 && v.proto != 'pppoe') {
+			if (!uci.get('network', six)) {
+				uci.add('network', 'interface', six);
+				join(six);
+			}
+
+			put('network', six, 'proto', 'dhcpv6');
+			put('network', six, 'device', dev);
+		}
+		else if (uci.get('network', six)?.proto == 'dhcpv6') {
+			this.remove(six);
+		}
+
+		/* the port leaves the LAN bridge */
+		const b = this.bridge();
+
+		if (b && L.toArray(b.ports).indexOf(v.port) >= 0)
+			put('network', b['.name'], 'ports', L.toArray(b.ports).filter((p) => p != v.port));
+	},
+
+	remove(n) {
+		const s = uci.get('network', n);
+		const port = String(s?.device || '').split('.')[0];
+
+		uci.remove('network', n);
+		uci.sections('firewall', 'zone').forEach((z) => {
+			const l = L.toArray(z.network);
+
+			if (l.indexOf(n) >= 0) set.put('firewall', z['.name'], 'network', l.filter((x) => x != n));
+		});
+
+		if (uci.get('network', `${n}6`)?.proto == 'dhcpv6' && n.slice(-1) != '6')
+			this.remove(`${n}6`);
+
+		/* give the port back to the LAN when nothing else uses it */
+		const b = this.bridge();
+		const used = uci.sections('network', 'interface').some((x) => String(x.device || '').split('.')[0] == port);
+
+		if (b && port && this.ports.indexOf(port) >= 0 && !used && L.toArray(b.ports).indexOf(port) < 0)
+			set.put('network', b['.name'], 'ports', L.toArray(b.ports).concat([ port ]));
+	},
+
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});

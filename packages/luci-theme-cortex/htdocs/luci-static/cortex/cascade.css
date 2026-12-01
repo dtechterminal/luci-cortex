@@ -551,6 +551,9 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 .u-snav-sub a:hover { background: var(--u-tint); color: var(--u-t1); }
 .u-snav-sub a.active { color: var(--u-blue); }
 .u-snav-sep { height: 1px; margin: 8px 0; background: var(--u-div); }
+.u-snav-adv a.cur { color: var(--u-t1); font-weight: 600; }
+.u-snav-adv .u-snav-sub { margin: 0; }
+.u-snav-adv .u-snav-sub a { padding-left: 52px; font-size: 12px; }
 
 .u-snav-foot {
 	margin: 8px 0 0;
@@ -2683,3 +2686,7 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 		animation-duration: .01ms !important;
 	}
 }
+
+/* text-only badges in table cells (nftables actions, set lists) wrap instead of widening the page */
+.td .ifacebadge:not(:has(img)) { flex-wrap: wrap; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ifacebadge .nft-set, .ifacebadge .nft-set-items { max-width: 100%; white-space: normal; }
