@@ -17,9 +17,14 @@ metadata removed and coordinates rounded; its navy is a CSS variable so the
 login page can show the "White & Blue" colourway from OpenWrt's logo usage
 guidelines. It is not covered by this package's Apache-2.0 licence.
 
+htdocs/luci-static/cortex/favicon.ico is Nokia's own site icon, as served by
+https://www.nokia.com/ (16, 32 and 48 px; fetched 2026-12-02, unchanged). It is
+a Nokia trademark, used the same way, and is not covered by this package's
+Apache-2.0 licence.
+
 Logo order: an uploaded logo in /www/luci-static/cortex-custom/logo.svg or
 logo.png (Settings > System > Appearance), then brand-logo.svg, then the
-built-in glyph. The favicon stays generic unless
+built-in glyph. The favicon is favicon.ico unless
 /www/luci-static/cortex-custom/favicon.svg exists.
 
 Inter (OFL) and Lucide icons (ISC): see LICENSE.

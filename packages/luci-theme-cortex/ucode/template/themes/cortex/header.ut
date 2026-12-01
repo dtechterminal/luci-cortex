@@ -300,7 +300,7 @@
 		{% if (cxfav?.type == 'file'): %}
 		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/cortex-custom/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
 		{% else %}
-		<link rel="icon" href="{{ media }}/logo.svg?v={{ cxv }}" sizes="any">
+		<link rel="icon" href="{{ media }}/favicon.ico?v={{ cxv }}" sizes="16x16 32x32 48x48" type="image/x-icon">
 		{% endif %}
 		{% if (dispatched?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ dispatched.css }}">
