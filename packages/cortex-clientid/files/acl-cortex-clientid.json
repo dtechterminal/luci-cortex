@@ -1,0 +1,16 @@
+{
+	"cortex-clientid": {
+		"description": "Grant access to client identification (names, vendors, device types) and client aliases",
+		"read": {
+			"ubus": {
+				"cortex.clientid": [ "list", "schema" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"cortex.clientid": [ "refresh", "set_alias", "del_alias" ]
+			},
+			"uci": [ "cortex" ]
+		}
+	}
+}

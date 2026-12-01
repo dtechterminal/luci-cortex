@@ -1,0 +1,497 @@
+// Host-side unit tests for the cortex-clientid parsers and classifier.
+// Run with tests/run.sh. Fixtures are synthetic: documentation address
+// ranges (192.0.2.0/24, 198.51.100.0/24, MAC 00:00:5E:00:53:xx) and
+// made-up host names.
+'use strict';
+
+import * as fs from 'fs';
+import * as dns from 'cortex.clientid.dns';
+import * as dhcp from 'cortex.clientid.dhcp';
+import * as mdns from 'cortex.clientid.mdns';
+import * as oui from 'cortex.clientid.oui';
+import * as cls from 'cortex.clientid.classify';
+import { be16, ip4bytes, normmac, is_private_mac, clean } from 'cortex.clientid.wire';
+
+let failed = 0, passed = 0, group = '';
+
+function eq(got, want, what) {
+	const g = sprintf('%J', got), w = sprintf('%J', want);
+
+	if (g == w) {
+		passed++;
+	}
+	else {
+		failed++;
+		warn(sprintf('FAIL [%s] %s\n   got:  %s\n   want: %s\n', group, what, g, w));
+	}
+}
+
+function ok(cond, what) {
+	eq(!!cond, true, what);
+}
+
+function section(n) {
+	group = n;
+}
+
+function bytes(...l) {
+	return chr(...l);
+}
+
+/* ------------------------------------------------------------ fixtures */
+
+const MAC1 = '00:00:5E:00:53:01';
+
+function macbytes(m) {
+	return chr(...map(split(m, ':'), (h) => int(h, 16)));
+}
+
+function dhcp_opt(code, val) {
+	return chr(code, length(val)) + val;
+}
+
+// A BOOTP/DHCP message: fields given, options as a raw string.
+function dhcp_pkt(op, mac, ciaddr, yiaddr, opts) {
+	let p = chr(op, 1, 6, 0) + bytes(0x12, 0x34, 0x56, 0x78) + be16(0) + be16(0x8000);
+
+	p += ip4bytes(ciaddr ?? '0.0.0.0') + ip4bytes(yiaddr ?? '0.0.0.0') + ip4bytes('0.0.0.0') + ip4bytes('0.0.0.0');
+	p += macbytes(mac);
+
+	while (length(p) < 236)
+		p += chr(0);
+
+	return p + bytes(99, 130, 83, 99) + opts + chr(255);
+}
+
+function name(n) {
+	return dns.encode_name(n);
+}
+
+function rr(owner, t, cls_, ttl, rdata) {
+	return owner + be16(t) + be16(cls_) + be16(0) + be16(ttl) + be16(length(rdata)) + rdata;
+}
+
+function txt(...strs) {
+	return join('', map(strs, (s) => chr(length(s)) + s));
+}
+
+function dns_hdr(id, flags, qd, an, ns, ar) {
+	return be16(id) + be16(flags) + be16(qd) + be16(an) + be16(ns) + be16(ar);
+}
+
+/* ------------------------------------------------------------ wire */
+
+section('wire');
+eq(normmac('00-00-5e-00-53-01'), MAC1, 'normmac dashes');
+eq(normmac('00005E005301'), MAC1, 'normmac bare');
+eq(normmac('0000.5e00.5301'), MAC1, 'normmac cisco');
+eq(normmac('00:00:5E:00:53'), null, 'normmac short');
+eq(normmac('zz:00:5E:00:53:01'), null, 'normmac garbage');
+eq(is_private_mac('02:00:5E:00:53:01'), true, 'locally administered');
+eq(is_private_mac('DA:A1:19:00:00:01'), true, 'randomised (x2/x6/xA/xE)');
+eq(is_private_mac(MAC1), false, 'universal');
+eq(clean('  a\x01b\x7f  c  '), 'a b c', 'clean control chars');
+eq(clean('Ünïcode-ñame', 4), 'Ün', 'clean cuts on UTF-8 boundary');
+
+/* ------------------------------------------------------------ DHCP */
+
+section('dhcp');
+{
+	const opts = dhcp_opt(53, chr(1)) +
+		dhcp_opt(61, chr(1) + macbytes(MAC1)) +
+		dhcp_opt(12, 'Test-Pixel-8-Pro') +
+		dhcp_opt(60, 'android-dhcp-14') +
+		dhcp_opt(55, bytes(1, 3, 6, 15, 26, 28, 51, 58, 59, 43, 114, 108)) +
+		dhcp_opt(57, be16(1500)) +
+		dhcp_opt(50, ip4bytes('192.0.2.23'));
+	const r = dhcp.parse(dhcp_pkt(1, MAC1, null, null, opts));
+
+	eq(r.op, 'request', 'op');
+	eq(r.type, 'discover', 'message type');
+	eq(r.chaddr, MAC1, 'chaddr');
+	eq(r.hostname, 'Test-Pixel-8-Pro', 'option 12');
+	eq(r.vendor_class, 'android-dhcp-14', 'option 60');
+	eq(r.prl, [ 1, 3, 6, 15, 26, 28, 51, 58, 59, 43, 114, 108 ], 'option 55');
+	eq(r.client_id, '0100005e005301', 'option 61');
+	eq(r.requested_ip, '192.0.2.23', 'option 50');
+	eq(r.max_size, 1500, 'option 57');
+	eq(dhcp.client_ip(r), null, 'no confirmed address in a DISCOVER');
+}
+{
+	// REQUEST with ciaddr (renewal), FQDN option with DNS encoding, RFC 3004 user class
+	const fq = chr(0x05, 0, 0) + dns.encode_name('test-laptop.example.test');
+	const uc = chr(4) + 'iPXE' + chr(7) + 'gPXE-ok';
+	const opts = dhcp_opt(53, chr(3)) + dhcp_opt(81, fq) + dhcp_opt(77, uc) + dhcp_opt(60, 'MSFT 5.0') +
+		dhcp_opt(55, bytes(1, 3, 6, 15, 31, 33, 43, 44, 46, 47, 119, 121, 249, 252));
+	const r = dhcp.parse(dhcp_pkt(1, MAC1, '192.0.2.40', null, opts));
+
+	eq(r.type, 'request', 'request type');
+	eq(r.fqdn, 'test-laptop.example.test', 'option 81 (encoded)');
+	eq(r.user_class, [ 'iPXE', 'gPXE-ok' ], 'option 77 (RFC 3004)');
+	eq(dhcp.client_ip(r), '192.0.2.40', 'ciaddr is the client address');
+}
+{
+	// ASCII FQDN, plain-string user class, option split over two instances (RFC 3396)
+	const opts = dhcp_opt(53, chr(8)) + dhcp_opt(81, chr(0, 0, 0) + 'host-a.example.test') +
+		dhcp_opt(77, 'plainclass') + dhcp_opt(12, 'Split') + dhcp_opt(12, '-Name');
+	const r = dhcp.parse(dhcp_pkt(1, MAC1, null, null, opts));
+
+	eq(r.type, 'inform', 'inform');
+	eq(r.fqdn, 'host-a.example.test', 'option 81 (ASCII)');
+	eq(r.user_class, [ 'plainclass' ], 'option 77 plain string');
+	eq(r.hostname, 'Split-Name', 'concatenated option 12');
+}
+{
+	// server ACK hands out an address
+	const opts = dhcp_opt(53, chr(5)) + dhcp_opt(54, ip4bytes('192.0.2.1'));
+	const r = dhcp.parse(dhcp_pkt(2, MAC1, null, '192.0.2.77', opts));
+
+	eq([ r.op, r.type, r.server_id, dhcp.client_ip(r) ], [ 'reply', 'ack', '192.0.2.1', '192.0.2.77' ], 'ack');
+}
+{
+	const good = dhcp_pkt(1, MAC1, null, null, dhcp_opt(53, chr(1)));
+
+	eq(dhcp.parse(substr(good, 0, 200)), null, 'truncated packet');
+	eq(dhcp.parse(substr(good, 0, 236) + bytes(1, 2, 3, 4) + chr(255)), null, 'bad magic cookie');
+	eq(dhcp.parse(chr(1, 6, 6) + substr(good, 3)), null, 'not ethernet');
+
+	// option running past the end is ignored, earlier ones survive
+	const r = dhcp.parse(substr(good, 0, length(good) - 1) + dhcp_opt(12, 'ok') + chr(60, 200) + 'short');
+
+	eq(r?.hostname, 'ok', 'overlong option ignored');
+	eq(r?.vendor_class, null, 'overlong option dropped');
+
+	// hostile hostname bytes are cleaned
+	const r2 = dhcp.parse(dhcp_pkt(1, MAC1, null, null, dhcp_opt(53, chr(1)) + dhcp_opt(12, 'bad\x00\x1b[31mname')));
+
+	eq(r2.hostname, 'bad [31mname', 'control bytes stripped');
+}
+
+/* ------------------------------------------------------------ DNS / mDNS */
+
+section('dns');
+{
+	const q = dns.ptr_query(0x4242, '192.0.2.5');
+	const m = dns.parse(q);
+
+	eq(m.id, 0x4242, 'query id');
+	eq(m.qr, false, 'is a query');
+	eq(join('.', m.questions[0].labels), '5.2.0.192.in-addr.arpa', 'reverse name');
+	eq(m.questions[0].type, dns.T_PTR, 'PTR question');
+
+	// unicast answer with a compression pointer back to the question
+	const qname = name('5.2.0.192.in-addr.arpa');
+	const ans = dns_hdr(0x4242, 0x8180, 1, 1, 0, 0) + qname + be16(12) + be16(1) +
+		rr(chr(0xc0, 12), 12, 1, 600, name('Test-Host.example.test'));
+
+	eq(dns.ptr_answer(dns.parse(ans)), 'Test-Host.example.test', 'PTR answer');
+
+	const nx = dns_hdr(0x4242, 0x8183, 1, 0, 0, 0) + qname + be16(12) + be16(1);
+
+	eq(dns.ptr_answer(dns.parse(nx)), null, 'NXDOMAIN');
+
+	// pointer loop must not hang
+	const loop = dns_hdr(1, 0x8400, 0, 1, 0, 0) + chr(0xc0, 12) + be16(1) + be16(1) + be16(0) + be16(1) + be16(4) + ip4bytes('192.0.2.9');
+
+	eq(length(dns.parse(loop).records), 0, 'compression loop rejected');
+	eq(dns.parse('short'), null, 'short message');
+	eq(dns.reverse_addr(split('9.2.0.192.in-addr.arpa', '.')), '192.0.2.9', 'reverse_addr');
+	eq(dns.reverse_addr(split('999.2.0.192.in-addr.arpa', '.')), null, 'reverse_addr range');
+}
+
+section('mdns');
+{
+	// An Apple TV style response: PTR, SRV, TXT, A, plus a device-info TXT
+	// and a reverse PTR, with compression pointers into earlier names.
+	const inst = chr(11) + 'Living Room' + name('_airplay._tcp.local');
+	const svc_off = 12 + length(name('_airplay._tcp.local')) + 10 + 1 + 11;   // offset of "_airplay._tcp.local" inside the PTR rdata
+	const host = name('Test-AppleTV.local');
+	let body = '';
+
+	body += rr(name('_airplay._tcp.local'), dns.T_PTR, 1, 4500, inst);
+	body += rr(chr(11) + 'Living Room' + chr(0xc0 | (svc_off >> 8), svc_off & 255), dns.T_SRV, 0x8001, 120,
+		be16(0) + be16(0) + be16(7000) + host);
+	body += rr(chr(11) + 'Living Room' + chr(0xc0 | (svc_off >> 8), svc_off & 255), dns.T_TXT, 0x8001, 4500,
+		txt('model=AppleTV14,1', 'deviceid=00:00:5E:00:53:99', 'features=0x1', 'srcvers=800.1'));
+	body += rr(host, dns.T_A, 0x8001, 120, ip4bytes('192.0.2.50'));
+	body += rr(chr(11) + 'Living Room' + name('_device-info._tcp.local'), dns.T_TXT, 1, 4500, txt('model=J305AP'));
+	body += rr(name('50.2.0.192.in-addr.arpa'), dns.T_PTR, 0x8001, 120, host);
+	body += rr(name('_services._dns-sd._udp.local'), dns.T_PTR, 1, 4500, name('_raop._tcp.local'));
+
+	const pkt = dns_hdr(0, 0x8400, 0, 7, 0, 0) + body;
+	const m = dns.parse(pkt);
+
+	eq(length(m.records), 7, 'all records parsed');
+
+	const f = mdns.extract(m);
+	const k = 'living room._airplay._tcp.local';
+
+	eq(f.hosts, { 'test-appletv.local': [ '192.0.2.50' ] }, 'A record');
+	eq(f.rev, { '192.0.2.50': 'test-appletv.local' }, 'reverse PTR');
+	eq(f.services[k]?.type, '_airplay._tcp', 'service type');
+	eq(f.services[k]?.instance, 'Living Room', 'instance');
+	eq(f.services[k]?.target, 'test-appletv.local', 'SRV target (compressed owner)');
+	eq(f.services[k]?.port, 7000, 'SRV port');
+	eq(f.services[k]?.txt, { model: 'AppleTV14,1', srcvers: '800.1' }, 'TXT whitelist');
+	eq(f.services['living room._device-info._tcp.local']?.txt, { model: 'J305AP' }, 'device-info TXT');
+	eq(f.types, [ '_raop._tcp' ], 'service enumeration');
+	eq(mdns.host_label(split('Test-AppleTV.local', '.')), 'Test-AppleTV', 'host label');
+
+	// queries yield no facts
+	eq(length(mdns.extract(dns.parse(dns_hdr(0, 0, 1, 0, 0, 0) + name('_airplay._tcp.local') + be16(12) + be16(1))).services), 0, 'query ignored');
+
+	// truncated packet keeps the records parsed so far
+	eq(length(dns.parse(substr(pkt, 0, length(pkt) - 3)).records), 6, 'truncated tail');
+}
+{
+	const b = mdns.browse_queries(7, 16);
+	const first = dns.parse(b[0]);
+
+	ok(length(b) >= 2, 'browse split over packets');
+	eq(first.id, 7, 'browse id');
+	eq(join('.', first.questions[0].labels), '_services._dns-sd._udp.local', 'enumeration first');
+	ok(length(first.questions) <= 16, 'at most 16 questions');
+
+	const r = dns.parse(mdns.reverse_queries(0, [ '192.0.2.50' ])[0]);
+
+	eq(join('.', r.questions[0].labels), '50.2.0.192.in-addr.arpa', 'reverse mDNS question');
+
+	const rq = dns.parse(mdns.resolve_query(0, [ [ 'Dotted.Name', '_ipp', '_tcp', 'local' ] ]));
+
+	eq(rq.questions[0].labels, [ 'Dotted.Name', '_ipp', '_tcp', 'local' ], 'instance label with a dot');
+	eq(rq.questions[0].type, dns.T_ANY, 'ANY question');
+}
+
+section('netbios');
+{
+	const q = dns.nbstat_query(0x0101);
+
+	eq(length(q), 50, 'query length');
+	eq(substr(q, 12, 3), chr(32) + 'CK', 'wildcard name encoding');
+
+	const ent = (n, suffix, flags) => {
+		let s = n;
+
+		while (length(s) < 15)
+			s += ' ';
+
+		return s + chr(suffix) + be16(flags);
+	};
+	const rdata = chr(3) + ent('TEST-PC', 0x00, 0x0400) + ent('WORKGROUP', 0x00, 0x8400) + ent('TEST-PC', 0x20, 0x0400) +
+		macbytes(MAC1) + chr(0, 0, 0, 0);
+	const resp = dns_hdr(0x0101, 0x8400, 0, 1, 0, 0) + substr(q, 12, 34) + be16(33) + be16(1) + be16(0) + be16(0) +
+		be16(length(rdata)) + rdata;
+	const st = dns.parse_nbstat(resp);
+
+	eq(length(st.names), 3, 'names');
+	eq(st.mac, MAC1, 'unit id');
+	eq(dns.nbstat_names(st), { host: 'TEST-PC', group: 'WORKGROUP' }, 'host and workgroup');
+	eq(dns.parse_nbstat(substr(resp, 0, 60)), null, 'truncated');
+}
+
+/* ------------------------------------------------------------ OUI */
+
+section('oui');
+{
+	const dir = fs.mkdtemp('/tmp/cortex-clientid-test-XXXXXX');
+	const pack = dir + '/pack.txt';
+
+	// three sections, deltas in hex; filler lines to pass the sanity check
+	const mal = [ [ 0x00005E, 'Example Vendor' ] ];
+
+	for (let i = 0; i < 150; i++)
+		push(mal, [ 0x100 * (i + 1), sprintf('Filler %d', i) ]);
+
+	let p = '#cortex-oui 1\n#6\n', prev = 0;
+
+	for (let e in mal) {
+		p += sprintf('%x\t%s\n', e[0] - prev, e[1]);
+		prev = e[0];
+	}
+
+	p += '#7\n' + sprintf('%x\tSub Vendor\n', 0x00005E0);
+	p += '#9\n' + sprintf('%x\tTiny Vendor\n', 0x00005E005);
+	fs.writefile(pack, p);
+
+	ok(oui.unpack(pack, dir) > 100, 'unpack');
+	ok(oui.ready(dir), 'ready');
+	eq(oui.lookup(dir, '00:00:5E:00:53:01'), { vendor: 'Tiny Vendor', source: 'oui' }, 'MA-S wins');
+	eq(oui.lookup(dir, '00:00:5E:01:00:01'), { vendor: 'Sub Vendor', source: 'oui' }, 'MA-M next');
+	eq(oui.lookup(dir, '00:00:5E:10:00:01'), { vendor: 'Example Vendor', source: 'oui' }, 'MA-L last');
+	eq(oui.lookup(dir, '00:01:00:00:00:01'), { vendor: 'Filler 0', source: 'oui' }, 'first entry');
+	eq(oui.lookup(dir, '00:96:00:00:00:01'), { vendor: 'Filler 149', source: 'oui' }, 'last filler');
+	eq(oui.lookup(dir, '00:00:5D:00:00:01'), { vendor: null, source: null }, 'unknown prefix');
+	eq(oui.lookup(dir, '02:00:5E:00:53:01'), { vendor: null, source: 'private' }, 'private MAC');
+
+	// the real table, when the build produced one (tests/run.sh packs it)
+	const real = getenv('OUI_PACK');
+
+	if (real) {
+		const d2 = fs.mkdtemp('/tmp/cortex-clientid-test-XXXXXX');
+		const lines = oui.unpack(real, d2);
+
+		ok(lines > 50000, 'real table unpacked (' + lines + ' prefixes)');
+		eq(oui.lookup(d2, '00:03:93:00:00:01').vendor, 'Apple', 'well-known Apple prefix');
+		eq(oui.lookup(d2, '00:00:0C:00:00:01').vendor, 'Cisco', 'well-known Cisco prefix');
+		eq(oui.lookup(d2, 'B8:27:EB:00:00:01').vendor, 'Raspberry Pi', 'Raspberry Pi Foundation prefix');
+		eq(oui.lookup(d2, '00:00:5E:00:53:01').vendor, 'ICANN IANA Department', 'IANA documentation prefix');
+
+		for (let f in fs.lsdir(d2))
+			fs.unlink(d2 + '/' + f);
+
+		fs.rmdir(d2);
+	}
+
+	for (let f in fs.lsdir(dir))
+		fs.unlink(dir + '/' + f);
+
+	fs.rmdir(dir);
+}
+
+/* ------------------------------------------------------------ classifier */
+
+section('classify');
+
+function id(rec) {
+	return cls.identify({ mac: MAC1, ...rec });
+}
+
+{
+	let r = id({ oui: { vendor: 'Apple', source: 'oui' }, mdns: { host: 'Test-AppleTV', services: {
+		'_airplay._tcp': { instance: 'Living Room', port: 7000, txt: { model: 'AppleTV14,1' } },
+		'_raop._tcp': { instance: '00005E005399@Living Room', txt: { am: 'AppleTV14,1' } } } } });
+
+	eq([ r.class, r.os, r.model, r.icon, r.name, r.name_source ],
+		[ 'streaming', 'tvOS', 'Apple TV 4K (3rd gen)', 'apple-tv', 'Test-AppleTV', 'mdns' ], 'Apple TV via mDNS model');
+	ok(r.confidence >= 90, 'high confidence');
+	eq(r.services, [ '_airplay._tcp', '_raop._tcp' ], 'services listed');
+	eq(r.evidence, [ 'mdns', 'oui' ], 'evidence');
+	eq(r.fqdn, 'Test-AppleTV.local', 'fqdn from mDNS');
+
+	r = id({ oui: { vendor: null, source: 'private' }, dhcp: { hostname: 'Test-iPhone', prl: [ 1, 121, 3, 6, 15, 108, 114, 119, 252 ] } });
+	eq([ r.class, r.os, r.icon, r.name_source, r.vendor_source ], [ 'phone', 'iOS', 'iphone', 'dhcp', 'private' ], 'iPhone by hostname + fingerprint');
+
+	r = id({ mdns: { services: { '_companion-link._tcp': { instance: 'Test iPad', txt: { rpmd: 'iPad13,4' } } } } });
+	eq([ r.class, r.os, r.icon, r.name ], [ 'tablet', 'iPadOS', 'ipad', 'Test iPad' ], 'iPad by companion-link rpMd');
+
+	r = id({ mdns: { services: { '_device-info._tcp': { instance: 'Test MacBook', txt: { model: 'Mac15,12' } } } } });
+	eq([ r.class, r.os, r.model, r.icon ], [ 'laptop', 'macOS', 'MacBook Air 13" (M3)', 'macbook' ], 'Mac model table');
+
+	r = id({ mdns: { services: { '_device-info._tcp': { instance: 'Test Mac', txt: { model: 'Mac99,1' } } } } });
+	eq([ r.class, r.model ], [ 'laptop', 'Mac99,1' ], 'unknown Mac identifier');
+
+	r = id({ dhcp: { hostname: 'DESKTOP-AB12CD3', vendor_class: 'MSFT 5.0', prl: [ 1, 3, 6, 15, 31, 33, 43, 44, 46, 47, 119, 121, 249, 252 ] },
+		oui: { vendor: 'Intel', source: 'oui' } });
+	eq([ r.class, r.os, r.icon ], [ 'desktop', 'Windows', 'windows-pc' ], 'Windows desktop');
+
+	r = id({ dhcp: { hostname: 'LAPTOP-AB12CD34', vendor_class: 'MSFT 5.0' } });
+	eq([ r.class, r.os ], [ 'laptop', 'Windows' ], 'Windows laptop');
+
+	r = id({ dhcp: { vendor_class: 'android-dhcp-14', prl: [ 1, 3, 6, 15, 26, 28, 51, 58, 59, 43, 114, 108 ] },
+		oui: { vendor: null, source: 'private' } });
+	eq([ r.class, r.os, r.icon, r.name ], [ 'phone', 'Android', 'android-phone', null ], 'Android phone without a name');
+
+	r = id({ dhcp: { hostname: 'Galaxy-S24-Ultra', vendor_class: 'android-dhcp-14' }, oui: { vendor: 'Samsung', source: 'oui' } });
+	eq([ r.class, r.os, r.model ], [ 'phone', 'Android', 'Galaxy S24 Ultra' ], 'Galaxy model from hostname');
+
+	r = id({ dhcp: { hostname: 'Galaxy-Tab-S9' } });
+	eq(r.class, 'tablet', 'Galaxy Tab');
+
+	r = id({ dhcp: { hostname: 'Pixel-8-Pro' } });
+	eq([ r.class, r.model ], [ 'phone', 'Pixel 8 Pro' ], 'Pixel model');
+
+	r = id({ mdns: { services: { '_googlecast._tcp': { instance: 'Chromecast-0123456789abcdef0123456789abcdef', txt: { md: 'Chromecast', fn: 'Test Bedroom TV' } } } } });
+	eq([ r.class, r.icon, r.name, r.model ], [ 'streaming', 'chromecast', 'Test Bedroom TV', 'Chromecast' ], 'Chromecast friendly name');
+
+	r = id({ mdns: { services: { '_googlecast._tcp': { txt: { md: 'Google Nest Mini', fn: 'Test Kitchen' } } } } });
+	eq([ r.class, r.icon ], [ 'speaker', 'google-nest' ], 'Nest speaker');
+
+	r = id({ mdns: { services: { '_ipp._tcp': { instance: 'Test Printer', txt: { ty: 'Example LaserWriter 9000' } }, '_uscan._tcp': {} } } });
+	eq([ r.class, r.model ], [ 'printer', 'Example LaserWriter 9000' ], 'IPP printer');
+
+	r = id({ mdns: { services: { '_hap._tcp': { instance: 'Test Camera', txt: { ci: '17', md: 'Cam 1' } } } } });
+	eq([ r.class, r.icon ], [ 'camera', 'camera' ], 'HomeKit camera category');
+
+	r = id({ mdns: { services: { '_hap._tcp': { instance: 'Test Plug', txt: { ci: '7' } } } }, oui: { vendor: 'Espressif', source: 'oui' } });
+	eq([ r.class, r.icon ], [ 'iot', 'plug' ], 'HomeKit outlet on Espressif');
+
+	r = id({ oui: { vendor: 'Espressif', source: 'oui' } });
+	eq([ r.class, r.icon ], [ 'iot', 'iot' ], 'bare Espressif');
+
+	r = id({ oui: { vendor: 'Sonos', source: 'oui' }, mdns: { services: { '_sonos._tcp': { txt: { mn: 'Sonos One' } }, '_spotify-connect._tcp': {} } } });
+	eq([ r.class, r.icon ], [ 'speaker', 'sonos' ], 'Sonos');
+
+	r = id({ dhcp: { hostname: 'raspberrypi', vendor_class: 'dhcpcd-9.4.1:Linux-6.1.21-v8+:aarch64:Raspberry Pi 4 Model B Rev 1.4' } });
+	eq([ r.class, r.os, r.model, r.icon ], [ 'server', 'Linux', 'Raspberry Pi 4 Model B', 'raspberry-pi' ], 'Raspberry Pi via dhcpcd vendor class');
+
+	r = id({ rdns: { fqdn: 'test-nas.example.test' }, oui: { vendor: 'Synology', source: 'oui' } });
+	eq([ r.class, r.icon, r.name, r.name_source, r.fqdn ], [ 'server', 'nas', 'test-nas', 'rdns', 'test-nas.example.test' ], 'NAS by rDNS + vendor');
+
+	r = id({ nb: { host: 'TEST-WS01', group: 'WORKGROUP' } });
+	eq([ r.name, r.name_source, r.os ], [ 'TEST-WS01', 'netbios', 'Windows' ], 'NetBIOS only');
+
+	r = id({ gateway: true, oui: { vendor: 'Ubiquiti', source: 'oui' }, rdns: { fqdn: 'gw.example.test' } });
+	eq([ r.class, r.icon ], [ 'network', 'router' ], 'gateway');
+
+	r = id({ oui: { vendor: 'Ubiquiti', source: 'oui' } });
+	eq([ r.class, r.icon ], [ 'network', 'unifi' ], 'UniFi device');
+
+	r = id({ dhcp: { hostname: 'PS5-123', vendor_class: 'PS5' } });
+	eq(r.class, 'console', 'PlayStation');
+
+	r = id({ dhcp: { hostname: 'Xbox-Test', vendor_class: 'MSFT 5.0 XBOX' }, oui: { vendor: 'Microsoft', source: 'oui' } });
+	eq([ r.class, r.icon ], [ 'console', 'xbox' ], 'Xbox');
+
+	r = id({ oui: { vendor: 'Nintendo', source: 'oui' } });
+	eq([ r.class, r.icon ], [ 'console', 'nintendo-switch' ], 'Nintendo by vendor');
+
+	r = id({ dhcp: { hostname: 'Test-Apple-Watch' } });
+	eq([ r.class, r.os, r.icon ], [ 'watch', 'watchOS', 'apple-watch' ], 'Apple Watch');
+
+	r = id({ dhcp: { hostname: 'BRN00005E005301' } });
+	eq(r.class, 'printer', 'Brother printer hostname');
+
+	r = id({ dhcp: { hostname: '0123456789abcdef' }, rdns: { fqdn: 'Test-Box.example.test' } });
+	eq([ r.name, r.name_source ], [ 'Test-Box', 'rdns' ], 'junk DHCP name skipped');
+
+	r = id({});
+	eq([ r.class, r.icon, r.confidence, r.name ], [ 'unknown', 'generic', 0, null ], 'nothing known');
+
+	r = id({ mdns: { host: 'android_0123456789abcdef0123456789abcdef', services: {
+		'_googlecast._tcp': { instance: 'BRAVIA-0123456789abcdef0123456789abcdef', txt: { md: 'BRAVIA 4K Example', fn: 'Test Lounge TV' } },
+		'_androidtvremote2._tcp': {} } } });
+	eq([ r.name, r.class, r.os ], [ 'Test Lounge TV', 'tv', 'Android TV' ], 'generated mDNS host name replaced by the cast name');
+
+	r = id({ oui: { vendor: 'Proxmox Server', source: 'oui' }, rdns: { fqdn: 'test-watcher.example.test' } });
+	eq([ r.class, r.os ], [ 'server', 'Linux' ], 'Proxmox guest');
+
+	r = id({ oui: { vendor: 'Espressif', source: 'oui' }, mdns: { host: 'pve-test-proxy', services: { '_esphomelib._tcp': {} } } });
+	eq([ r.class, r.os ], [ 'iot', null ], 'OS of a losing hostname rule is dropped');
+
+	r = id({ dhcp: { hostname: 'P110' }, oui: { vendor: 'TP-Link', source: 'oui' } });
+	eq([ r.class, r.icon ], [ 'iot', 'plug' ], 'Tapo plug');
+
+	r = id({ mdns: { host: 'test-hass-box', services: { '_home-assistant._tcp': {}, '_hap._tcp': { instance: 'Test Camera', txt: { ci: '17', md: 'Test Cam Model' } } } } });
+	eq([ r.class, r.model ], [ 'server', null ], 'HomeKit bridge accessories ignored on Home Assistant');
+
+	eq(cls.junk_name('Chromecast-0123456789abcdef0123'), true, 'generated hex suffix is junk');
+	eq(cls.junk_name('Test-Kitchen-Speaker'), false, 'normal name is fine');
+
+	r = id({ oui: { vendor: 'Apple', source: 'oui' }, dhcp: { prl: [ 1, 121, 3, 6, 15, 108, 114, 119, 252, 95, 44, 46 ] } });
+	eq([ r.class, r.os, r.icon ], [ 'laptop', 'macOS', 'macbook' ], 'macOS fingerprint');
+}
+
+section('classify-helpers');
+eq(cls.first_label('a.b.c.'), 'a', 'first_label');
+eq(cls.icon_for('desktop', 'macOS', 'apple', 'Mac mini (M4)'), 'mac-mini', 'icon_for mac mini');
+eq(cls.icon_class('homepod'), 'speaker', 'icon_class');
+ok(cls.valid_icon('apple-tv') && !cls.valid_icon('nope'), 'valid_icon');
+ok(cls.valid_class('tv') && !cls.valid_class('toaster'), 'valid_class');
+
+for (let i in cls.ICONS)
+	ok(cls.valid_class(cls.icon_class(i)) || i == 'router' || i == 'switch' || i == 'ap', 'icon maps to a class: ' + i);
+
+/* ------------------------------------------------------------ done */
+
+printf('%d passed, %d failed\n', passed, failed);
+exit(failed ? 1 : 0);

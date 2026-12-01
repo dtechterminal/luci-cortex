@@ -1,0 +1,19 @@
+#!/bin/sh /etc/rc.common
+# Client identification collector for the Cortex UI (see cortex-clientid.uc).
+
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	config_load cortex
+	local enabled
+	config_get_bool enabled clientid enabled 1
+	[ "$enabled" = 1 ] || return 0
+
+	procd_open_instance
+	procd_set_param command /usr/sbin/cortex-clientid
+	procd_set_param respawn 3600 5 5
+	procd_set_param stderr 1
+	procd_close_instance
+}
