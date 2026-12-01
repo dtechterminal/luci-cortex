@@ -292,6 +292,7 @@ return view.extend({
 
 		dom.content(this.root, set.editor({
 			title: n ? n.toUpperCase() : _('Create New Internet Connection'),
+			creating: !n,
 			note: !n ? _('Nothing changes until you apply. Applying with the wrong port can cut off the router; LuCI rolls the change back if you lose access.') : null,
 			form: f,
 			back: () => this.list(),

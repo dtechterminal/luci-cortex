@@ -37,7 +37,8 @@ function store(key, val) {
 const Table = baseclass.extend({
 	/*
 	 * cols: [{ key, title, cls, tip, render(row), value(row), hidden, phone, fixed, action }]
-	 * opts: { id, rowKey, onclick(row), canOpen(row), empty(), noun }
+	 * opts: { id, rowKey, onclick(row), canOpen(row), noData, unavailable(), empty(), noun }
+	 * noData and unavailable() supply [title, text] for an empty or unavailable source.
 	 */
 	__init__(cols, opts) {
 		this.cols = cols;
@@ -48,7 +49,10 @@ const Table = baseclass.extend({
 		this.page = 0;
 		this.pageSize = 25;
 		this.pageTable = this.opts.id;
-		this.node = E('div', { 'class': 'u-tbl-wrap' });
+		this.filtered = false;
+		this.status = E('div', { 'class': 'u-note', 'role': 'status' });
+		this.content = E('div');
+		this.node = E('div', { 'class': 'u-tbl-wrap' }, [ this.status, this.content ]);
 		this.range = E('span', { 'role': 'status' });
 		this.previous = this.pageButton(_('Previous'), -1);
 		this.next = this.pageButton(_('Next'), 1);
@@ -80,8 +84,28 @@ const Table = baseclass.extend({
 		return (v == null || v === '') ? null : v;
 	},
 
-	update(rows) {
+	showEmpty() {
+		if (this.opts.empty) {
+			dom.content(this.status, this.opts.empty());
+			return;
+		}
+
+		const unavailable = this.opts.unavailable?.();
+		const kind = unavailable ? 'unavailable' : this.filtered ? 'no-matches' : 'no-data';
+		const [ title, text ] = unavailable || (this.filtered
+			? [ _('No matching results'), _('Try a different search or clear the filters.') ]
+			: this.opts.noData || [ _('No data available') ]);
+
+		/* Keep the live region mounted and announce a status only when it changes. */
+		if (this.status.dataset.emptyKind !== kind || this.status.textContent !== title + (text || '')) {
+			this.status.dataset.emptyKind = kind;
+			dom.content(this.status, [ E('strong', {}, [ title ]), text ? E('span', {}, [ text ]) : '' ]);
+		}
+	},
+
+	update(rows, filtered = this.filtered) {
 		this.rows = rows;
+		this.filtered = !!filtered;
 
 		if (this.pageTable !== this.opts.id) {
 			this.pageTable = this.opts.id;
@@ -111,9 +135,14 @@ const Table = baseclass.extend({
 
 		if (!list.length) {
 			this.page = 0;
-			dom.content(this.node, this.opts.empty ? this.opts.empty() : '');
+			dom.content(this.content, '');
+			this.showEmpty();
 			this.foot.hidden = true;
 			return;
+		}
+		if (this.status.hasChildNodes()) {
+			delete this.status.dataset.emptyKind;
+			dom.content(this.status, '');
 		}
 
 		const lastPage = Math.ceil(list.length / this.pageSize) - 1;
@@ -138,7 +167,7 @@ const Table = baseclass.extend({
 
 		const key = this.opts.rowKey || 'id';
 
-		dom.content(this.node, E('table', { 'class': 'u-tbl' }, [
+		dom.content(this.content, E('table', { 'class': 'u-tbl' }, [
 			E('thead', {}, head),
 			E('tbody', {}, list.slice(start, end).map((r) => {
 				const openable = this.opts.onclick && (!this.opts.canOpen || this.opts.canOpen(r));

@@ -105,6 +105,7 @@ return view.extend({
 
 		dom.content(this.root, set.editor({
 			title: s ? (s.name || _('Port Forward')) : _('Create New Port Forward'),
+			creating: !s,
 			form: f,
 			back: () => this.list(),
 			save: (v) => {
@@ -151,6 +152,7 @@ return view.extend({
 
 		dom.content(this.root, set.editor({
 			title: s ? (s.name || _('Traffic Rule')) : _('Create New Traffic Rule'),
+			creating: !s,
 			note: !s ? _('New rules are added after the existing ones. The order can be changed under Traffic Rules (LuCI).') : null,
 			form: f,
 			back: () => this.list(),

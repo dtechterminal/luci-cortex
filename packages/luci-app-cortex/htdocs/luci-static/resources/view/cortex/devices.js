@@ -142,7 +142,7 @@ return view.extend({
 			d.model ? cui.group('devices.model', _('Models'), [ cui.check(d.model, 1, false, () => {}) ]) : ''
 		]);
 
-		this.table.update(rows);
+		this.table.update(rows, q);
 	},
 
 	open(refresh) {

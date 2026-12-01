@@ -152,8 +152,10 @@ return view.extend({
 
 		dom.content(this.root, set.editor({
 			title: g ? g.ssid : _('Create New WiFi'),
+			creating: !g,
 			form: f,
 			back: () => this.list(),
+			saved: () => this.list(),
 			save: (v) => this.save(g, v),
 			remove: g ? () => g.ifaces.forEach((s) => uci.remove('wireless', s['.name'])) : null,
 			removeLabel: _('Remove WiFi'),

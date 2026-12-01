@@ -38,19 +38,19 @@ PAGES = {
 MEASURE = Path(__file__).with_name('measure.js').read_text()
 
 def click_text(pg, text, nth=0, role=None):
+    if hasattr(pg, 'click_named'):
+        return pg.click_named(text, nth=nth, role=role)
     snap = pg.snapshot()
     refs = [(k,v) for k,v in snap.get('refs',{}).items()
             if v.get('name') == text and (not role or v.get('role') == role)]
     if len(refs) <= nth:
-        if hasattr(pg,'page'):
-            loc=pg.page.get_by_text(text,exact=True)
-            visible=[e for e in loc.element_handles() if e.is_visible()]
-            if len(visible)>nth:visible[nth].click(timeout=3500);return
         raise LookupError('Control absent: ' + text)
     pg.call('click', '--element', '@'+refs[nth][0])
 
 def css_action(pg, selector, action='click', index=0):
     # Safe inspection actions only; no selector for save/apply/enable is used by the manifest.
+    if hasattr(pg, 'selector_action'):
+        return pg.selector_action(selector, action, index)
     if action=='click':
         target=pg.evaluate("(()=>{const e=[...document.querySelectorAll(%s)].filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width&&r.height&&s.visibility!=='hidden'})[%d];return e?{tag:e.tagName,text:e.innerText||'',label:e.getAttribute('aria-label')||'',role:e.getAttribute('role')}:null})()" % (json.dumps(selector),index))
         if not target:raise LookupError('Selector absent: '+selector)
@@ -59,15 +59,14 @@ def css_action(pg, selector, action='click', index=0):
         role=target.get('role') or {'TR':'row','TH':'columnheader','BUTTON':'button'}.get(target['tag'])
         matches=[k for k,v in refs.items() if (not role or v.get('role')==role) and
                  normalize(v.get('name')) in {normalize(target['text']),normalize(target['label'])} and v.get('name')]
-        if not matches and target['tag']=='TR':matches=[k for k,v in refs.items() if v.get('role')=='row' and v.get('name')]
-        if matches:
+        if len(matches) == 1:
             pg.call('click','--element','@'+matches[0]);return
     expr = "(()=>{const es=[...document.querySelectorAll(%s)].filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width&&r.height&&s.visibility!=='hidden'});const e=es[%d];if(!e)return false;" % (json.dumps(selector),index)
     if action == 'click': expr += "if(e.click)e.click();else e.dispatchEvent(new MouseEvent('click',{bubbles:true}));return true})()"
     elif action == 'focus': expr += 'e.focus();return true})()'
     elif action == 'scroll': expr += 'e.scrollTop=e.scrollHeight;return true})()'
     else:
-        expr += 'const r=e.getBoundingClientRect();return {x:r.x+r.width*.55,y:r.y+r.height*.5}})()'
+        expr += "e.scrollIntoView({block:'nearest',inline:'nearest'});const r=e.getBoundingClientRect(),l=Math.max(r.left,0),t=Math.max(r.top,0),rr=Math.min(innerWidth,r.right),b=Math.min(innerHeight,r.bottom);return rr>l&&b>t?{x:(l+rr)/2,y:(t+b)/2}:null})()"
         box=pg.evaluate(expr)
         if not box: raise LookupError('Selector absent: '+selector)
         pg.call('mouse','move','--x',box['x'],'--y',box['y'])
@@ -115,63 +114,135 @@ def capture(pg, out, page, state, side, size, mode, manifest, full=False, status
     with Image.open(path) as im: pixels=list(im.size)
     item=dict(page=page,state=state,side=side,size=size,mode=mode,status=status,note=note,
               screenshot=str(path),measurement=str(out/side/(name+'.json')),pixels=pixels,
-              viewport=data.get('viewport'),engine=getattr(pg,'engine','Orca Browser'))
+              viewport=data.get('viewport'),full=full,engine=getattr(pg,'engine','Orca Browser'))
     manifest[name+'--'+side]=item
     (out/'manifest.json').write_text(json.dumps(manifest,indent=1))
     print(side,page,state,size,mode,status,flush=True)
 
 def deep_states(pg, side, page, size, shot, reset):
     """Finite interaction inventory. Absence is recorded, never silently counted as a capture."""
-    def attempt(state, fn, full=False):
+    is_c=side=='cortex'
+
+    def visible(selector):
+        return "[...document.querySelectorAll(%s)].some(e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible')" % json.dumps(selector)
+
+    def attempt(state, fn, full=False, require=None):
         try:
-            fn();time.sleep(.35);shot(state,full=full)
+            fn()
+            time.sleep(.35)
+            if is_c and require:
+                for _ in range(10):
+                    if pg.evaluate(require):
+                        break
+                    time.sleep(.1)
+                else:
+                    raise LookupError(f'No evidence that the {state} state opened')
+            shot(state,full=full)
         except Exception as e:
             shot(state,status='unavailable',note=str(e).split('\n')[0][:180],full=full)
-    is_c=side=='cortex'
+
+    def open_filters():
+        css_action(pg, '.u-phonebar button')
+
+    side_open = "document.body.classList.contains('u-side-open')"
+    panel_open = visible('.u-pnl[aria-hidden=false]')
+    editor = visible('.u-set .u-editor')
+    editor_advanced = visible('.u-editor .u-fold[aria-expanded=true]')
     rows='.u-tbl tbody tr' if is_c else 'tbody tr'
     settings=page in ('overview','internet','networks','wifi','zones','policies','security','phone','system')
     if page=='login':
-        attempt('focus',lambda:css_action(pg,'input[type=text],input:not([type])','focus'))
+        login_input='input[type=text],input:not([type])'
+        attempt('focus',lambda:css_action(pg,login_input,'focus'),
+                require=f'document.activeElement.matches({json.dumps(login_input)})')
         return
     if page in ('clients','devices','ports','insights','logs'):
-        attempt('row-hover',lambda:css_action(pg,rows,'hover'))
+        attempt('row-hover',lambda:css_action(pg,rows,'hover'),require=visible('.u-tbl tbody tr:hover'))
         def sort_header():
+            if is_c:
+                current = "[...document.querySelectorAll('.u-tbl th[aria-sort]')].map(th => [th.textContent.trim(), th.getAttribute('aria-sort')])"
+                before = pg.evaluate(current)
+                css_action(pg, '.u-tbl .u-tbl-sort')
+                after = pg.evaluate(current)
+                if not after or before == after:
+                    raise LookupError('Sort did not change')
+                return
             if not pg.evaluate("(()=>{const es=[...document.querySelectorAll('thead th')];const e=es.find(e=>e.innerText.trim()==='Name')||es.find(e=>e.innerText.trim());if(!e)return false;(e.querySelector('button')||e).click();return true})()"):
                 raise LookupError('Sortable header absent')
-        attempt('sort',sort_header)
+        attempt('sort',sort_header,require=visible('.u-tbl th[aria-sort]'))
         if page in ('clients','devices','ports'):
-            attempt('panel-overview',lambda:css_action(pg,rows))
+            attempt('panel-overview',lambda:css_action(pg,rows+'.u-click' if is_c else rows),
+                    require=visible('.u-pnl[aria-hidden=false] [role=tab][aria-label=Overview][aria-selected=true]'))
             for tab in ('Insights','Settings') if page!='ports' else ('Settings',):
                 def tabclick(tab=tab):
                     if is_c: css_action(pg,f'.u-pnl [role=tab][aria-label="{tab}"]')
                     else:
                         css_action(pg,'section[class*=inner__] button[class*=tab__]',index=1 if tab=='Insights' else 2)
-                attempt('panel-'+tab.lower(),tabclick)
-            attempt('panel-bottom',lambda:css_action(pg,'.u-pnl-body' if is_c else 'section[class*=inner__] [class*=scroll], section[class*=inner__]','scroll'))
-            attempt('panel-escape',lambda:pg.key('Escape'))
+                attempt('panel-'+tab.lower(),tabclick,require=visible(f'.u-pnl [role=tab][aria-label="{tab}"][aria-selected=true]'))
+            at_bottom = "[...document.querySelectorAll('.u-pnl[aria-hidden=false] .u-pnl-body')].some(e => e.scrollTop + e.clientHeight >= e.scrollHeight - 1)"
+            attempt('panel-bottom',lambda:css_action(pg,'.u-pnl-body' if is_c else 'section[class*=inner__] [class*=scroll], section[class*=inner__]','scroll'),require=at_bottom)
+            def close_panel():
+                if is_c and not pg.evaluate(panel_open):
+                    raise LookupError('Open panel absent before Escape')
+                pg.key('Escape')
+            attempt('panel-escape',close_panel,require=f'!({panel_open})')
             reset()
         if size=='phone' and is_c:
-            attempt('filters-open',lambda:click_text(pg,'Filters',role='button'))
-        attempt('columns',lambda:click_text(pg,'Customize Columns',role='button'))
+            attempt('filters-open',open_filters,require=side_open)
+        elif is_c and pg.evaluate("document.body.classList.contains('u-fold')"):
+            css_action(pg,'.u-fold-btn')
+        attempt('columns',lambda:click_text(pg,'Customize Columns',role='button'),require=visible('.modal .u-colpick'))
         pg.key('Escape')
         reset()
-        attempt('search-focus',lambda:pg.key('/'))
-        if size=='phone' and is_c:
-            try:click_text(pg,'Filters',role='button')
-            except LookupError:pass
-        attempt('empty-search',lambda:pg.search('cortex_diff_no_results_zzzz'))
+        def reveal_search():
+            if not is_c:
+                return
+            if size=='phone':
+                open_filters()
+            elif pg.evaluate("document.body.classList.contains('u-fold')"):
+                css_action(pg,'.u-fold-btn')
+        def focus_search():
+            reveal_search()
+            if is_c and size == 'phone':
+                selector = '.u-sidep input[type=search]'
+                for _ in range(10):
+                    if pg.evaluate(visible(selector)):
+                        break
+                    time.sleep(.1)
+                css_action(pg, selector, 'focus')
+            else:
+                pg.key('/')
+        attempt('search-focus',focus_search,require="document.activeElement.matches('.u-sidep input[type=search]')")
+        def empty_search():
+            reveal_search()
+            pg.search('cortex_diff_no_results_zzzz')
+            if is_c and size == 'phone':
+                css_action(pg, '#u-scrim')
+        search_has_query = "document.querySelector('.u-sidep input[type=search]')?.value === 'cortex_diff_no_results_zzzz'"
+        no_results = visible('.u-tbl-wrap [data-empty-kind=no-matches], .u-tbl-wrap .u-empty, .u-tbl-wrap .u-note:not([data-empty-kind])')
+        attempt('empty-search',empty_search,require=no_results + ' && ' + search_has_query)
         reset()
-        attempt('filters-collapsed',lambda:css_action(pg,'.u-fold-btn' if is_c else 'button[class*=toggleDividerButton]'))
+        def collapse_filters():
+            if is_c and size == 'phone':
+                open_filters()
+                pg.key('Escape')
+            else:
+                if is_c and pg.evaluate("document.body.classList.contains('u-fold')"):
+                    css_action(pg,'.u-fold-btn')
+                css_action(pg,'.u-fold-btn' if is_c else 'button[class*=toggleDividerButton]')
+        attempt('filters-collapsed',collapse_filters,
+                require=f'!({side_open})' if size == 'phone' else "document.body.classList.contains('u-fold')")
         return
     if page=='dashboard':
         attempt('chart-hover',lambda:css_action(pg,'.u-chart-wrap' if is_c else 'svg[class^=chart__], [class*=recharts-wrapper], [class*=ChartContainer], canvas','hover'))
-        attempt('chart-focus',lambda:css_action(pg,'.u-chart-wrap[tabindex],.u-chart[tabindex]' if is_c else '[class*=recharts-wrapper], [role=application]','focus'))
+        attempt('chart-focus',lambda:css_action(pg,'.u-chart-wrap[tabindex],.u-chart[tabindex]' if is_c else '[class*=recharts-wrapper], [role=application]','focus'),
+                require="document.activeElement.matches('.u-chart-wrap[tabindex]')")
         for text in ('1h','1D','1W','1M'):
-            attempt('range-'+text.lower(),lambda text=text:click_text(pg,text,role='button'))
+            range_selected=f'.u-chart-bar button[aria-label="{text}"][aria-pressed=true]'
+            attempt('range-'+text.lower(),lambda text=text:click_text(pg,text,role='button'),require=visible(range_selected))
         attempt('wifi',lambda:click_text(pg,'WiFi',role='button'))
         attempt('widgets',lambda:click_text(pg,'Dashboard Widgets',role='button'))
         pg.key('Escape');reset()
-        attempt('latency-editor',lambda:click_text(pg,'Edit latency targets',role='button'))
+        attempt('latency-editor',lambda:click_text(pg,'Edit latency targets',role='button'),require=visible('#modal_overlay .u-lat-modal'))
         pg.key('Escape')
         return
     if page=='topology':
@@ -179,57 +250,69 @@ def deep_states(pg, side, page, size, shot, reset):
         attempt('branch-fold',lambda:css_action(pg,'.u-junc' if is_c else '[class*=collapse],svg circle'))
         attempt('zoom',lambda:css_action(pg,'.u-zoom button:nth-child(2)' if is_c else '[aria-label="Zoom In"],[aria-label="Zoom in"]'))
         attempt('infrastructure',lambda:click_text(pg,'Infrastructure',role='button'))
-        if size=='phone' and is_c:attempt('filters-open',lambda:click_text(pg,'Filters',role='button'))
+        if size=='phone' and is_c:attempt('filters-open',open_filters,require=side_open)
         return
     if settings:
         if size=='phone':
-            attempt('navigation',lambda:click_text(pg,'Settings',role='button'))
+            attempt('navigation',lambda:css_action(pg,'.u-setbar-btn') if is_c else click_text(pg,'Settings',role='button'),require=side_open)
             reset()
         if page=='overview':
             attempt('collapsed',lambda:css_action(pg,'.u-sbox-fold' if is_c else '[aria-label="Collapse"]'))
         elif page in ('wifi','networks','internet'):
-            attempt('row-hover',lambda:css_action(pg,'.u-stbl tbody tr' if is_c else 'tbody tr','hover'))
-            attempt('edit',lambda:css_action(pg,'.u-stbl tbody tr.u-click' if is_c else 'tbody tr'))
-            attempt('edit-full',lambda:None,full=True)
+            data_rows = '.u-set > .u-sbox:first-child .u-stbl tbody tr'
+            attempt('row-hover',lambda:css_action(pg,data_rows if is_c else 'tbody tr','hover'),require=visible(data_rows+':hover'))
+            attempt('edit',lambda:css_action(pg,data_rows+'.u-click' if is_c else 'tbody tr'),require=editor)
+            attempt('edit-full',lambda:None,full=True,require=editor)
             reset()
-            attempt('new',lambda:click_text(pg,'Create New',role='button'))
-            attempt('new-advanced',lambda:click_text(pg,'Advanced',role='button') if is_c else click_text(pg,'Manual'))
-            attempt('new-full',lambda:None,full=True)
-            attempt('input-focus',lambda:css_action(pg,'.u-editor input[type=text]' if is_c else 'input[type=text]','focus'))
+            attempt('new',lambda:click_text(pg,'Create New',role='button'),require=editor)
+            attempt('new-advanced',lambda:click_text(pg,'Advanced',role='button') if is_c else click_text(pg,'Manual'),require=editor_advanced)
+            attempt('new-full',lambda:None,full=True,require=editor_advanced)
+            attempt('input-focus',lambda:css_action(pg,'.u-editor input[type=text]' if is_c else 'input[type=text]','focus'),
+                    require="document.activeElement.matches('.u-editor input[type=text]')")
             # No submit, even for invalid input: reference may write immediately.
             reset()
             if page=='wifi' and is_c:
-                attempt('radio-editor',lambda:css_action(pg,'.u-stbl tbody tr.u-click','click',1))
+                attempt('radio-editor',lambda:css_action(pg,'.u-sbox:has(.u-sbox-h) .u-stbl tbody tr.u-click'),require=editor)
         elif page in ('zones','policies'):
             if page=='zones':
                 attempt('matrix-pair',lambda:css_action(pg,'.u-zc.allow') if is_c else click_text(pg,'Allow All'))
                 reset()
-                attempt('zone-new',lambda:click_text(pg,'Create Zone',role='button'))
-                attempt('zone-new-full',lambda:None,full=True)
+                attempt('zone-new',lambda:click_text(pg,'Create Zone',role='button'),require=editor)
+                attempt('zone-new-full',lambda:None,full=True,require=editor)
                 reset()
-                attempt('zone-edit',lambda:css_action(pg,'.u-stbl tbody tr.u-click' if is_c else 'tbody tr'))
+                attempt('zone-edit',lambda:css_action(pg,'.u-stbl tbody tr.u-click' if is_c else 'tbody tr'),require=editor)
                 reset()
-            attempt('policy-new',lambda:click_text(pg,'Create Policy',role='button'))
-            attempt('policy-new-full',lambda:None,full=True)
+            attempt('policy-new',lambda:click_text(pg,'Create Policy',role='button'),require=editor)
+            attempt('policy-new-full',lambda:None,full=True,require=editor)
             reset()
             attempt('reorder',lambda:click_text(pg,'Reorder',role='button'))
         elif page=='security':
-            attempt('forward-new',lambda:click_text(pg,'Create New' if is_c else 'Create New Policy',role='button'))
-            attempt('forward-advanced',lambda:click_text(pg,'Advanced',role='button'))
+            attempt('forward-new',lambda:click_text(pg,'Create New' if is_c else 'Create New Policy',role='button'),require=editor)
+            attempt('forward-advanced',lambda:click_text(pg,'Advanced',role='button'),require=editor_advanced)
             reset()
             if is_c:
-                attempt('rule-new',lambda:click_text(pg,'Create New',nth=1,role='button'))
-                attempt('rule-advanced',lambda:click_text(pg,'Advanced',role='button'))
+                attempt('rule-new',lambda:click_text(pg,'Create New',nth=1,role='button'),require=editor)
+                attempt('rule-advanced',lambda:click_text(pg,'Advanced',role='button'),require=editor_advanced)
         elif page=='system':
-            for tab in ('Password','Maintenance','Firmware') if is_c else ('Backups',):
-                attempt(tab.lower(),lambda tab=tab:click_text(pg,tab,role='button'))
             if is_c:
-                reset();click_text(pg,'Maintenance',role='button')
-                attempt('reboot-confirm',lambda:click_text(pg,'Reboot',role='button'))
-                pg.key('Escape')
+                attempt('password',lambda:css_action(pg,'.u-stabs button[aria-label^=Password]'),require=visible('.u-stab input[type=password]'))
+                attempt('maintenance',lambda:click_text(pg,'Maintenance',role='button'),require=visible('.u-stab .u-sact .u-danger'))
+                modal_title = "document.querySelector('#modal_overlay .modal > h4')?.textContent.trim() === 'Reboot the router?'"
+                attempt('reboot-confirm',lambda:css_action(pg,'.u-stab .u-sact button.u-danger'),
+                        require=visible('#modal_overlay .modal') + ' && ' + modal_title)
+                if pg.evaluate(visible('#modal_overlay .modal')):
+                    click_text(pg,'Cancel',role='button')
+                attempt('firmware',lambda:css_action(pg,'.u-stabs button[aria-label^=Firmware]'),require=visible('.u-slot'))
+                def backups():
+                    click_text(pg,'Maintenance',role='button')
+                    click_text(pg,'Backup / Restore',role='link')
+                    stable(pg,side)
+                attempt('backups',backups,require="location.pathname.endsWith('/admin/system/flash')")
+            else:
+                attempt('backups',lambda:click_text(pg,'Backups',role='button'))
         elif page=='phone' and is_c:
-            attempt('account-new',lambda:click_text(pg,'Add Account',role='button'))
-            attempt('account-full',lambda:None,full=True)
+            attempt('account-new',lambda:click_text(pg,'Add Account',role='button'),require=editor)
+            attempt('account-full',lambda:None,full=True,require=editor)
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)

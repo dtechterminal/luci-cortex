@@ -70,6 +70,7 @@
 .u-back { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t2); cursor: pointer; }
 .u-back:hover { background: var(--u-hover); color: var(--u-blue); }
 .u-ebar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 24px -16px 0; padding: 12px 16px; border-top: 1px solid var(--u-div); background: var(--u-page); }
+.u-ebar .btn[hidden] { display: none; }
 .u-ebar-msg { flex: 1 1 200px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
 .u-ebar-msg.u-ok { color: var(--u-green); }
 .u-ebar-msg.u-bad { color: var(--u-red); }

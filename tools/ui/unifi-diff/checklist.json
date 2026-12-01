@@ -4,6 +4,31 @@
   "modes": ["light", "dark"],
   "size_tolerance_px": 1,
   "color_tolerance": 0,
+  "extensions": {
+    "description": "Cortex-specific settings states use the shared Cortex frame, color tokens, text roles, and relevant component dimensions. A current Cortex capture is required in every applicable viewport and mode. These states have no UniFi counterpart. Only declared states count for pages covered entirely by shared checks.",
+    "wholePages": ["phone"],
+    "states": {
+      "phone": {
+        "base": ["sections"],
+        "account-new": ["editor", "formLabels", "formControls", "editorActions"],
+        "account-full": ["editor", "formLabels", "formControls", "editorActions"]
+      },
+      "system": {
+        "firmware": ["slot", "slotDetails", "slotActions"]
+      }
+    },
+    "frame": {"headerHeight": 50, "desktopRailWidth": 51, "desktopSettingsWidth": 221, "phoneRailHeight": 45},
+    "components": {
+      "sectionHeight": 32, "tableHeaderHeight": 36, "tableMinRowHeight": 36,
+      "formControlHeight": 32, "desktopFormControlWidth": 345, "actionHeight": 32, "slotMinRowHeight": 32,
+      "fontFamily": "Inter Cortex", "textSize": 13, "phoneControlTextSize": 16,
+      "lineHeight": 20, "controlLineHeight": 18, "textWeight": "400", "tableHeaderWeight": "600"
+    },
+    "tokens": {
+      "light": {"--u-page": "#fff", "--u-t1": "#212327", "--u-t2": "#50565e", "--u-t3": "#808893", "--u-div": "rgba(33,35,39,.07)", "--u-blue": "#006eff"},
+      "dark": {"--u-page": "#131416", "--u-t1": "#f9fafa", "--u-t2": "#dee0e3", "--u-t3": "#b7bcc2", "--u-div": "rgba(249,250,250,.07)", "--u-blue": "#4797ff"}
+    }
+  },
   "pages": {
     "dashboard": ["base", "chart-hover", "chart-focus", "range-1h", "range-1d", "range-1w", "range-1m", "wifi", "widgets", "latency-editor"],
     "clients": ["base", "row-hover", "sort", "panel-overview", "panel-insights", "panel-settings", "panel-bottom", "panel-escape", "columns", "search-focus", "empty-search", "filters-collapsed"],

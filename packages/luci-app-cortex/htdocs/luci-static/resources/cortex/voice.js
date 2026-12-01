@@ -233,6 +233,7 @@ return baseclass.extend({
 
 		dom.content(root, set.editor({
 			title: a ? (a.display_name || a.user || _('Account %s').format(a.instance || a.id)) : _('Add SIP Account'),
+			creating: !a,
 			note: a?.source == 'tr069' ? _('Provisioned by your provider over TR-069 (account %s). Fields owned by TR-069 are read-only.').format(a.id) : null,
 			form: f,
 			back: back,

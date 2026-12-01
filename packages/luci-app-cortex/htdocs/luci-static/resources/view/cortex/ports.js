@@ -63,7 +63,8 @@ return view.extend({
 			{ key: 'err', title: _('Errors'), value: (p) => (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0),
 				render: (p) => { const n = (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0); return E('span', { 'class': n ? 'u-bad' : '' }, [ String(n) ]); } },
 			{ key: 'drops', title: _('Drops'), hidden: true, value: (p) => (p.stats.rx_dropped || 0) + (p.stats.tx_dropped || 0) }
-		], { id: 'ports', rowKey: 'device', noun: _('Ports'), onclick: (p) => this.open(p.device) });
+		], { id: 'ports', rowKey: 'device', noun: _('Ports'), onclick: (p) => this.open(p.device),
+			noData: [ _('No ports available'), _('The router did not report any network ports.') ] });
 
 		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
 		this.groupsBox = E('div');
@@ -150,7 +151,7 @@ return view.extend({
 			}))) : '';
 		}));
 
-		this.table.update(rows);
+		this.table.update(rows, q || Object.keys(this.filters).length);
 	},
 
 	open(dev, refresh) {

@@ -221,6 +221,7 @@ return view.extend({
 
 		dom.content(this.root, set.editor({
 			title: n ? label(n) : _('Create New Network'),
+			creating: !n,
 			form: f,
 			back: () => this.list(),
 			save: (v) => this.save(n, v),

@@ -95,8 +95,8 @@ return view.extend({
 			{ key: 'level', title: _('Severity'), phone: true, render: (r) => sevBar(r.level) },
 			{ key: 't', title: _('Date / Time'), value: (r) => r.t.getTime(), render: (r) => when(r.t) }
 		], { id: 'logs', rowKey: 'id', noun: _('Events'),
-			empty: () => E('div', { 'class': 'u-note' }, [ E('strong', {}, [ this.ok ? _('No Events') : _('Log unavailable') ]),
-				E('span', {}, [ this.ok ? _('Nothing matches the search or filters.') : _('The system log could not be read.') ]) ]) });
+			noData: [ _('No events yet'), _('The system log is empty.') ],
+			unavailable: () => this.ok ? null : [ _('Log unavailable'), _('The system log could not be read.') ] });
 
 		this.groupsBox = E('div');
 		this.note = E('p', { 'class': 'u-tbl-note' });
@@ -158,7 +158,7 @@ return view.extend({
 			}))) : '';
 		}));
 
-		this.table.update(rows.slice(0, MAX));
+		this.table.update(rows.slice(0, MAX), q || this.minLevel || Object.keys(this.filters).length);
 
 		this.note.textContent = rows.length > MAX ? _('Newest %d of %d shown').format(MAX, rows.length) : '';
 	},

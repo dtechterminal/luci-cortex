@@ -75,19 +75,19 @@ def readonly_proxy(side, sid=None):
             allowed = self.command in ('GET', 'HEAD')
             if side == 'cortex' and self.command == 'POST':
                 try:
-                    if self.path.endswith('/cgi-exec'):
+                    if urllib.parse.urlsplit(self.path).path.endswith('/cgi-exec'):
                         form=urllib.parse.parse_qs(body.decode())
                         argv=shlex.split(form.get('command',[''])[0])
                         allowed=bool(argv) and readonly_rpc({'method':'call','params':['','file','exec',{'command':argv[0],'params':argv[1:]}]})
                         if not allowed:audit['blocked'].append({'path':'cgi-exec','command':argv[0] if argv else ''})
-                        calls=[]
                     else:
                         calls = json.loads(body)
                         calls = calls if isinstance(calls, list) else [calls]
                         allowed = all(readonly_rpc(c) for c in calls)
-                    if not allowed:
-                        audit['blocked'].append([str(c.get('params', [None, '', ''])[1:3]) for c in calls])
-                except (ValueError, TypeError): pass
+                        if not allowed:
+                            audit['blocked'].append([str(c.get('params', [None, '', ''])[1:3]) for c in calls])
+                except (ValueError, TypeError):
+                    audit['blocked'].append({'path': 'request', 'reason': 'malformed RPC or CGI form'})
             if not allowed:
                 self.send_response(403); self.end_headers(); self.wfile.write(b'{"error":"read-only capture"}'); return
             audit['requests'] += 1

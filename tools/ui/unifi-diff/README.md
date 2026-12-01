@@ -23,6 +23,10 @@ python3 tools/ui/unifi-diff/verify.py "$SCRATCH/codex-diff/recheck"
 
 The verifier exits **1** when fidelity or coverage fails. That is an expected comparison result, not a tool failure. A failed/unavailable state is retained in `manifest.json`; its exported screenshot is context only and must not be represented as a successful matching-state capture. `--skip-existing` avoids exporting successful states again while replaying the actions needed to reach subsequent states.
 
+For a focused Cortex recheck, use `--sides cortex --pages clients,devices,ports --sizes phone --states sort,search-focus,empty-search,panel-settings,panel-escape --deep`. Chromium acts on the requested row or control directly. The Cortex recipes check their resulting state, including focus, sort direction, selected panel tab, and an empty result with the query still present. The mobile capture closes the filter overlay using the scrim after entering a query so the empty result is unobstructed. System captures open and cancel the reboot confirmation, and inspect the Backup / Restore screen without starting an operation.
+
+Phone and System › Firmware use the shared Cortex settings profile in `checklist.json`. Capture those states in both viewports and modes with the current measurement script. The profile checks the Cortex frame, palette, type, components, and native raster evidence without requiring a UniFi capture for the extension. System's other states still use the regular comparison.
+
 For the Orca comparison, open the Nokia and signed-in UniFi Network tabs first. Their IDs and the console URL are discovered at runtime, never checked into the repository:
 
 ```sh

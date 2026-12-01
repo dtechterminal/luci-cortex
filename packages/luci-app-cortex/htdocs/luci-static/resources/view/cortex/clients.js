@@ -81,9 +81,7 @@ return view.extend({
 			rowKey: 'mac',
 			noun: _('Client Devices'),
 			onclick: (c) => this.open(c.mac),
-			empty: () => cui.empty('monitor-smartphone',
-				this.query || Object.keys(this.filters).length ? _('No clients match the filters') : _('No clients yet'),
-				this.query || Object.keys(this.filters).length ? null : _('Devices appear here once they talk to the router.'))
+			noData: [ _('No clients yet'), _('Devices appear here once they talk to the router.') ]
 		});
 
 		this.groupsBox = E('div');
@@ -177,7 +175,7 @@ return view.extend({
 			})));
 		}));
 
-		this.table.update(rows);
+		this.table.update(rows, q || Object.keys(this.filters).length);
 
 		const ll = (this.snap.llonly || []).length;
 

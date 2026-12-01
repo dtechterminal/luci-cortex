@@ -123,6 +123,136 @@ def compare_metrics(ref, ours):
                 add('control.'+label+'.'+prop,r['style'][prop],o['style'][prop])
     return checks
 
+def capture_checks(side, item, size, state):
+    viewport = item.get('viewport') or {}
+    expected = CHECKLIST['viewports'][size]
+    touch = viewport.get('touch')
+    actual = [viewport.get('width'), viewport.get('height'), viewport.get('dpr'), None if touch is None else bool(touch)]
+    pixels = [expected[0] * expected[2], expected[1] * expected[2]]
+    raster = item.get('pixels') or []
+
+    def record(name, ref, actual, passed):
+        return dict(check=f'capture.{side}.{name}', reference=ref, cortex=actual, status='PASS' if passed else 'FAIL')
+
+    checks = [record('viewport', expected, actual, actual == expected)]
+    full = state.endswith('full')
+    if 'full' in item:
+        checks.append(record('full-page', full, item['full'], item['full'] is full))
+    valid = len(raster) == 2 and raster[0] == pixels[0] and raster[1] >= pixels[1] if full else raster == pixels
+    checks.append(record('raster', {'width': pixels[0], 'minHeight': pixels[1]} if full else pixels, raster, valid))
+    if item.get('engine') == 'Orca Browser':
+        checks.append(dict(check=f'capture.{side}.native-export-review', reference='No repeated tiles',
+                           cortex='Orca emulation export requires review', status='MISSING'))
+    return checks
+
+
+def compare_extension(ours, size, mode, required):
+    profile = CHECKLIST['extensions']
+    shared = ours.get('sharedSettings')
+    if shared is None:
+        return [dict(check='capture.cortex.shared-settings', reference='A current settings measurement',
+                     cortex=None, status='MISSING')]
+
+    checks = []
+
+    def add(name, expected, actual, tolerance=None):
+        if actual is None:
+            status = 'MISSING'
+        elif tolerance is not None:
+            status = 'PASS' if abs(actual - expected) <= tolerance else 'FAIL'
+        else:
+            status = 'PASS' if actual == expected else 'FAIL'
+        checks.append(dict(check=name, reference=expected, cortex=actual, status=status))
+
+    desktop = size == 'desktop'
+    frame = profile['frame']
+    components = profile['components']
+    tokens = ours.get('tokens', {})
+    tolerance = CHECKLIST['size_tolerance_px']
+
+    def dimension(role, axis, value):
+        measured = (shared.get(role) or {}).get('box', {}).get(axis)
+        add(f'frame.{role}.{axis}', value, measured, tolerance)
+
+    dimension('header', 'height', frame['headerHeight'])
+    if desktop:
+        dimension('rail', 'width', frame['desktopRailWidth'])
+        dimension('sidebar', 'width', frame['desktopSettingsWidth'])
+    else:
+        dimension('rail', 'height', frame['phoneRailHeight'])
+    add('frame.horizontal-overflow', 0, ours.get('overflow'), tolerance)
+    add('token.color.dark-mode', mode == 'dark', shared.get('dark'))
+    for token, expected in profile['tokens'][mode].items():
+        add(f'token.color.{token}', color(expected), color(tokens[token]) if token in tokens else None)
+
+    def role(name, sample, *, height=None, font=None, line_height=None, weight=None, token=None):
+        style = sample.get('style', {})
+        if height is not None:
+            add(f'{name}.height', height, sample.get('box', {}).get('height'), tolerance)
+        if font is not None:
+            add(f'{name}.fontSize', f'{font}px', style.get('fontSize'))
+            family = style.get('fontFamily')
+            add(f'{name}.fontFamily', components['fontFamily'], family.split(',')[0].strip(' "\'') if family else None)
+        if line_height is not None:
+            add(f'{name}.lineHeight', f'{line_height}px', style.get('lineHeight'))
+        if weight is not None:
+            add(f'{name}.fontWeight', weight, style.get('fontWeight'))
+        if token is not None:
+            fill = style.get('color')
+            add(f'{name}.color', color(profile['tokens'][mode][token]), color(fill) if fill else None)
+
+    def minimum_height(name, sample, minimum):
+        height = sample.get('box', {}).get('height')
+        add(f'{name}.minimum-height', True, None if height is None else height >= minimum - tolerance)
+
+    for role_name in required:
+        add(f'content.{role_name}.present', True, bool(shared.get(role_name)))
+
+    size_text = components['textSize']
+    line_height = components['lineHeight']
+    weight = components['textWeight']
+    for i, section in enumerate(shared.get('sections', [])):
+        role(f'section.{i}', section, height=components['sectionHeight'], font=size_text,
+             line_height=line_height, weight=weight, token='--u-t1')
+    for i, label in enumerate(shared.get('formLabels', [])):
+        role(f'form.label.{i}', label, font=size_text, line_height=line_height, weight=weight)
+    for i, control in enumerate(shared.get('formControls', [])):
+        name = f'form.control.{i}'
+        role(name, control, height=components['formControlHeight'], font=size_text if desktop else components['phoneControlTextSize'],
+             line_height=components['controlLineHeight'], weight=weight)
+        if desktop:
+            add(f'{name}.fieldWidth', components['desktopFormControlWidth'], control.get('fieldWidth'), tolerance)
+    for i, slot in enumerate(shared.get('slot', [])):
+        role(f'slot.status.{i}', slot, font=size_text, line_height=line_height, weight=weight, token='--u-t1')
+    for i, cell in enumerate(shared.get('slotDetails', [])):
+        name = f'slot.detail.{i}'
+        minimum_height(name, cell, components['slotMinRowHeight'])
+        role(name, cell, font=size_text, line_height=line_height, weight=weight)
+    for family in ('editorActions', 'slotActions'):
+        for i, action in enumerate(shared.get(family, [])):
+            add(f'{family}.{i}.height', components['actionHeight'], action.get('height'), tolerance)
+    for i, table in enumerate(ours.get('tables', [])):
+        if 'u-stbl' not in table['table']['cls'].split():
+            continue
+        add(f'content.table.{i}.header.present', True, bool(table['headers']))
+        for j, head in enumerate(table['headers']):
+            role(f'table.{i}.header.{j}', head, height=components['tableHeaderHeight'], font=size_text,
+                 line_height=line_height, weight=components['tableHeaderWeight'], token='--u-t1')
+        for j, row in enumerate(table['rows']):
+            minimum_height(f'table.{i}.row.{j}', row['row'], components['tableMinRowHeight'])
+            for k, cell in enumerate(row['cells']):
+                role(f'table.{i}.row.{j}.cell.{k}', cell, font=size_text, line_height=line_height, weight=weight, token='--u-t2')
+    return checks
+
+
+def read_measurement(item):
+    try:
+        data = json.loads(Path(item['measurement']).read_text())
+    except (KeyError, OSError, TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def verify(out):
     manifest_path=out/'manifest-comparison.json'
     if not manifest_path.exists():manifest_path=out/'manifest.json'
@@ -136,27 +266,41 @@ def verify(out):
     for (page,state,size,mode),sides in sorted(pairs.items()):
         checks=[];status='MISSING'
         r,o=sides.get('unifi'),sides.get('cortex')
-        if r and r.get('status')=='no-equivalent':status='NO-EQUIVALENT'
+        extensions = CHECKLIST['extensions']['states'].get(page, {})
+        shared = state in extensions
+        if shared:
+            if o and o.get('status') == 'captured':
+                ours = read_measurement(o) or {}
+                checks = compare_extension(ours, size, mode, extensions[state]) + capture_checks('cortex', o, size, state)
+                statuses = {c['status'] for c in checks}
+                status = 'FAIL' if 'FAIL' in statuses else 'MISSING' if 'MISSING' in statuses else 'PASS'
+        elif page in CHECKLIST['extensions']['wholePages'] and state not in CHECKLIST['pages'][page]:
+            # Older captures include exploratory settings navigation. Only the
+            # declared extension states have a desktop/phone acceptance contract.
+            continue
+        elif r and r.get('status')=='no-equivalent':status='NO-EQUIVALENT'
         elif r and o and r.get('status')=='captured' and o.get('status')=='captured':
-            ref=json.loads(Path(r['measurement']).read_text());ours=json.loads(Path(o['measurement']).read_text())
-            checks=compare_metrics(ref,ours)
-            for label in CONTROLS.get(page,[]):
-                if label.casefold() in ref.get('bodyText','').casefold():
-                    present=label.casefold() in ours.get('bodyText','').casefold()
-                    checks.append(dict(check='content.control.'+label,reference=True,cortex=present,status='PASS' if present else 'FAIL'))
-            for side,item in [('unifi',r),('cortex',o)]:
-                vp=item.get('viewport',{});expected=CHECKLIST['viewports'][size]
-                valid=(vp.get('width'),vp.get('height'),vp.get('dpr'),bool(vp.get('touch'))) == (expected[0],expected[1],expected[2],bool(expected[3]))
-                checks.append(dict(check='capture.'+side+'.viewport',reference=expected,cortex=list(vp.values()),status='PASS' if valid else 'FAIL'))
-                if not state.endswith('full'):
-                    pixels=[expected[0]*expected[2],expected[1]*expected[2]]
-                    checks.append(dict(check='capture.'+side+'.raster',reference=pixels,cortex=item.get('pixels'),status='PASS' if pixels==item.get('pixels') else 'FAIL'))
-                if item.get('engine')=='Orca Browser':
-                    checks.append(dict(check='capture.'+side+'.native-export-review',reference='No repeated tiles',cortex='Orca emulation export requires review',status='MISSING'))
-            status='PASS' if all(c['status']=='PASS' for c in checks) else 'FAIL'
+            ref, ours = read_measurement(r), read_measurement(o)
+            if ref is None or ours is None:
+                for side, measured in [('unifi', ref), ('cortex', ours)]:
+                    if measured is None:
+                        checks.append(dict(check=f'capture.{side}.measurement', reference='JSON object',
+                                           cortex=None, status='MISSING'))
+            else:
+                checks=compare_metrics(ref,ours)
+                for label in CONTROLS.get(page,[]):
+                    if label.casefold() in ref.get('bodyText','').casefold():
+                        present=label.casefold() in ours.get('bodyText','').casefold()
+                        checks.append(dict(check='content.control.'+label,reference=True,cortex=present,status='PASS' if present else 'FAIL'))
+                for side,item in [('unifi',r),('cortex',o)]:
+                    checks.extend(capture_checks(side, item, size, state))
+                status='PASS' if all(c['status']=='PASS' for c in checks) else 'FAIL'
         elif r and o and (r.get('status')=='no-equivalent' or o.get('status')=='no-equivalent'):
             status='NO-EQUIVALENT'
-        checks.append(dict(check='state.present',reference='Both matching states captured',cortex=[(s,sides.get(s,{}).get('status','missing')) for s in ('unifi','cortex')],status='PASS' if r and o and r.get('status')==o.get('status')=='captured' else 'MISSING'))
+        expected_sides = ('cortex',) if shared else ('unifi', 'cortex')
+        captured = [(s, sides.get(s, {}).get('status', 'missing')) for s in expected_sides]
+        checks.append(dict(check='state.present', reference=list(expected_sides), cortex=captured,
+                           status='PASS' if all(s == 'captured' for _, s in captured) else 'MISSING'))
         if size=='phone':checks.append(dict(check='mobile.state-present',reference=True,cortex=status=='PASS',status='PASS' if status=='PASS' else 'FAIL'))
         result.append(dict(page=page,state=state,size=size,mode=mode,status=status,checks=checks))
         totals[status]+=1;by_page[page][status]+=1

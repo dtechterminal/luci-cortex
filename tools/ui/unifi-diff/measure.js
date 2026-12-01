@@ -85,6 +85,23 @@
       (s.boxShadow!=='none' || e.matches('aside.u-pnl,section[class*=inner__]')) &&
       s.backgroundColor!=='rgba(0, 0, 0, 0)');
   }).map(describe);
+  const settings = document.querySelector('body.u-k-set .u-set');
+  const select = (s, key) => [...settings.querySelectorAll(s)].filter(visible).map(e => key ? describe(e)[key] : describe(e));
+  const sharedSettings = settings ? {
+    header: describe(document.getElementById('u-header')),
+    rail: describe(document.getElementById('u-rail')),
+    sidebar: describe(document.getElementById('u-side')),
+    dark: document.documentElement.dataset.darkmode === 'true',
+    sections: select('.u-sbox-h'),
+    editor: select('.u-editor', 'box'),
+    editorActions: select('.u-ebar button', 'box'),
+    formLabels: select('.u-flabel').filter(label => label.text),
+    formControls: [...settings.querySelectorAll('.u-form .cbi-input-text, .u-form .cbi-input-select')]
+      .filter(visible).map(e => ({...describe(e), fieldWidth: rect(e.closest('.u-fctl') || e).width})),
+    slot: select('.u-slot .u-sinfo'),
+    slotDetails: select('.u-slot .u-kv'),
+    slotActions: select('.u-slot .u-sact button', 'box')
+  } : null;
   return {
     viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio,touch:navigator.maxTouchPoints},
     url:location.pathname+location.search+location.hash, title:document.title,
@@ -94,7 +111,7 @@
       rail:innerWidth>600?at(25,450,80,2000):at(25,70,1000,60),
       side:at(150,Math.min(600,innerHeight-20),400,2000),
       content:at(Math.min(innerWidth-20,900),Math.min(600,innerHeight-20),2000,2000)},
-    textRoles:[...textRoles.values()],surfaces:[...surfaces.values()],tokens,tables,panels,
+    textRoles:[...textRoles.values()],surfaces:[...surfaces.values()],tokens,tables,panels,sharedSettings,
     buttons:query('button,[role=button]',200),inputs:query('input,select,textarea,[role=combobox]',150),
     tabs:query('[role=tab],.u-cap>button,.tabs>li,section[class*=inner__] button[class*=tab__]',60),
     nav:query('nav a,#u-rail a,[class*=mainnav] a',50),

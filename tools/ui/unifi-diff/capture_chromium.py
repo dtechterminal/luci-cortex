@@ -10,17 +10,15 @@ import json
 import math
 from pathlib import Path
 import re
-import time
 import urllib.parse
 
-from playwright.sync_api import sync_playwright
-from orca_browser import command, Page as OrcaPage
-from capture import PAGES, MEASURE, capture, deep_states, route_base, stable
-from support import ROOT, SCRATCH, router_batch, router_session, readonly_proxy, ROUTER, UNIFI
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+from capture import PAGES, capture, deep_states, stable
+from support import ROOT, SCRATCH, router_batch, router_session, readonly_proxy, UNIFI
 
 class Page:
     engine='Chromium raster / local 10.6 reference'
-    def __init__(self, page):self.page=page;self.handles={}
+    def __init__(self, page, side):self.page=page;self.side=side
     def evaluate(self,expr):return self.page.evaluate(expr)
     def go(self,url,size,mode):
         self.page.goto(url,wait_until='domcontentloaded',timeout=60000)
@@ -28,35 +26,60 @@ class Page:
     def key(self,key):self.page.keyboard.press(key)
     def snapshot(self):
         es=self.page.locator('a,button,input,select,textarea,li[tabindex],tr,th,[role=tab],[role=button],[role=radio]')
-        refs={};self.handles={}
-        for i,el in enumerate(es.element_handles()):
-            if not el.is_visible():continue
-            d=el.evaluate("e=>({tag:e.tagName,role:e.getAttribute('role'),name:e.getAttribute('aria-label')||e.innerText||e.getAttribute('placeholder')||'',type:e.type})")
+        items = es.evaluate_all("""elements => elements.flatMap((e, i) => {
+            const box = e.getBoundingClientRect();
+            if (!box.width || !box.height || getComputedStyle(e).visibility !== 'visible') return [];
+            return [{i, tag:e.tagName, role:e.getAttribute('role'),
+                name:e.getAttribute('aria-label')||e.innerText||e.getAttribute('placeholder')||'', type:e.type}];
+        })""")
+        refs={}
+        for d in items:
             role=d['role'] or {'A':'link','BUTTON':'button','TR':'row','TH':'columnheader','LI':'listitem','SELECT':'combobox','TEXTAREA':'textbox'}.get(d['tag'])
-            if d['tag']=='INPUT':role={'checkbox':'checkbox','radio':'radio','search':'searchbox'}.get(d['type'],'textbox')
-            key='e'+str(i);self.handles[key]=el;refs[key]={'role':role,'name':re.sub(r'\s+',' ',d['name']).strip()}
+            if d['tag']=='INPUT':role={'checkbox':'checkbox','radio':'radio','search':'searchbox'}.get(d.get('type'),'textbox')
+            refs['e'+str(d['i'])]={'role':role,'name':re.sub(r'\s+',' ',d['name']).strip()}
         return {'refs':refs,'snapshot':'\n'.join('- '+str(v['role'])+' '+json.dumps(v['name'])+' [ref='+k+']' for k,v in refs.items())}
-    def call(self,name,*args):
-        args=list(args)
-        value=lambda flag:args[args.index(flag)+1]
-        if name=='click':
-            el=self.handles[value('--element').lstrip('@')]
-            if not el.is_enabled():raise LookupError('Control disabled in this reference state')
-            try:el.click(timeout=1500)
-            except Exception:
-                # Horizontally overflowing reference tables can place an otherwise visible
-                # control outside the viewport. Dispatch its actual DOM click, then measure
-                # the resulting component; no markup or vendor implementation is copied.
-                el.evaluate('e=>e.click()')
-        elif name=='fill':self.handles[value('--element').lstrip('@')].fill(value('--value'))
-        elif name=='mouse' and args[0]=='move':self.page.mouse.move(float(value('--x')),float(value('--y')),steps=4)
-        elif name=='keypress':self.key(value('--key'))
-        else:raise RuntimeError('Unsupported capture adapter action '+name)
+
+    @staticmethod
+    def _click(control):
+        if not control.is_enabled(timeout=1500):
+            raise LookupError('Control disabled in this state')
+        try:
+            control.click(timeout=1500)
+        except PlaywrightTimeout:
+            # Wide tables and the mobile scrim can have a covered center.
+            control.dispatch_event('click', timeout=1500)
+
+    def click_named(self, text, nth, role):
+        candidates = self.page.get_by_role(role, name=text, exact=True) if role else self.page.get_by_text(text, exact=True)
+        control = candidates.filter(visible=True).nth(nth)
+        if not control.count() and role and self.side == 'unifi':
+            # Some simulator controls expose a name without a matching semantic role.
+            control = self.page.get_by_text(text, exact=True).filter(visible=True).nth(nth)
+        if not control.count():
+            raise LookupError(f'Control absent: {text}')
+        self._click(control)
+
+    def selector_action(self, selector, action, index):
+        control = self.page.locator(selector).filter(visible=True).nth(index)
+        if not control.count():
+            raise LookupError(f'Selector absent: {selector}')
+        if action == 'click':
+            self._click(control)
+        elif action == 'focus':
+            control.focus(timeout=1500)
+        elif action == 'hover':
+            control.hover(timeout=1500)
+        elif action == 'scroll':
+            control.evaluate('e => { e.scrollTop = e.scrollHeight; }', timeout=1500)
+        else:
+            raise ValueError(f'Unsupported selector action: {action}')
+
     def search(self,value):
-        loc=self.page.locator('input[type=search],input[placeholder*=Search]')
-        for el in loc.element_handles():
-            if el.is_visible():el.fill(value);return
-        raise LookupError('Search absent')
+        selector = '.u-sidep input[type=search]' if self.side == 'cortex' else 'input[type=search],input[placeholder*=Search]'
+        control = self.page.locator(selector).filter(visible=True).first
+        if not control.count():
+            raise LookupError('Search absent')
+        control.fill(value, timeout=1500)
     def screenshot(self,path,full=False):self.page.screenshot(path=str(path),full_page=full)
 
 def fix_theme_response(route, mode):
@@ -159,7 +182,7 @@ def main():
                                 if a.chart_fixture:install_chart_fixture(ctx)
                                 ctx.route(re.compile(r'.*/(?:api|v2/api)/.*(?:self|setting|preference).*'),lambda r,mode=mode:fix_theme_response(r,mode) if r.request.method=='GET' else r.continue_())
                             else:ctx.add_init_script("localStorage.setItem('cortex.mode','auto')")
-                            pg=Page(ctx.new_page())
+                            pg=Page(ctx.new_page(),side)
                             try:
                                 for page in a.pages.split(','):
                                     route=PAGES[page][0 if side=='cortex' else 1]

@@ -68,6 +68,8 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 
 /* list table */
 .u-list { padding: 14px 16px 0 16px; }
+.u-tbl-wrap > .u-note:empty { padding: 0; }
+.u-tbl-wrap > .u-note:not(:empty) { margin-block: 8px; padding: 12px; border-inline-start: 2px solid var(--u-div); }
 
 .u-tbl { width: 100%; border-collapse: collapse; }
 

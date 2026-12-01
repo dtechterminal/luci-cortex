@@ -61,6 +61,7 @@ const Form = baseclass.extend({
 	changed() {
 		this.refresh();
 		this.onchange?.(this);
+		this.node.dispatchEvent(new Event('cortex-form-change'));
 	},
 
 	input(key, label, val, o) {
@@ -167,6 +168,13 @@ const Form = baseclass.extend({
 
 	dirty() {
 		return this.rows.some((f) => f.key && f.get && JSON.stringify(f.get()) != f.init);
+	},
+
+	markClean(values) {
+		this.rows.forEach((f) => {
+			if (f.key && f.get)
+				f.init = JSON.stringify(values[f.key]);
+		});
 	},
 
 	/* Marks invalid rows; returns true when all visible rows are valid. */
@@ -297,49 +305,121 @@ return baseclass.extend({
 
 	/*
 	 * Editor page: back link, title, form and the action bar.
-	 * o: { back, title, form, save() -> promise (stages UCI), remove() }
+	 * o: { back, title, form, creating, save() -> promise (stages UCI), remove() }
 	 */
 	editor(o) {
-		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
 		const fail = (e) => { dom.content(msg, e?.message || String(e)); msg.className = 'u-ebar-msg u-bad'; };
-		const stage = () => {
-			if (!o.form.validate())
-				return Promise.reject(new Error(_('Check the highlighted fields.')));
-
-			return Promise.resolve(o.save(o.form.values())).then(() => uci.save()).then(() => ui.changes.init());
+		let saving = false;
+		let creating = !!o.creating;
+		const isPending = () => creating || o.form.dirty();
+		const syncActions = () => {
+			const pending = isPending();
+			o.form.node.inert = saving;
+			for (const button of [ cancel, headerBack, remove ]) {
+				if (button)
+					button.disabled = saving;
+			}
+			for (const b of [ save, apply ]) {
+				const focused = document.activeElement === b;
+				b.hidden = !pending;
+				b.disabled = saving;
+				if (b.hidden && focused)
+					cancel.focus();
+			}
 		};
-		const bar = E('div', { 'class': 'u-ebar' }, [
-			msg,
-			E('button', { 'type': 'button', 'class': 'btn', 'click': o.back }, [ o.flat ? _('Reset') : _('Cancel') ]),
-			E('button', { 'type': 'button', 'class': 'btn', 'click': () => stage().then(() => {
-				dom.content(msg, _('Saved. Apply it with Save & Apply under Unsaved Changes.'));
-				msg.className = 'u-ebar-msg u-ok';
-				o.saved?.();
-			}, fail) }, [ _('Save') ]),
-			E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => stage().then(() => ui.changes.apply(true), fail) }, [ _('Apply Changes') ])
-		]);
+		const stage = async (operation) => {
+		if (saving)
+			return;
+
+			saving = true;
+			syncActions();
+			try {
+				await operation();
+			}
+			catch (e) {
+				fail(e);
+			}
+			finally {
+				saving = false;
+				syncActions();
+			}
+		};
+		const refreshChanges = async (leaving) => {
+			try {
+				await ui.changes.init();
+				return true;
+			}
+		catch {
+				const notice = _('Changes were staged. Reload this page to refresh Unsaved Changes before applying.');
+				if (leaving)
+					ui.addNotification(null, E('p', {}, [ notice ]), 'warning');
+				else
+					fail(new Error(notice));
+				return false;
+			}
+		};
+		const submit = (applyNow) => {
+			if (saving || !isPending())
+				return;
+			if (!o.form.validate()) {
+				fail(new Error(_('Check the highlighted fields.')));
+				return;
+			}
+
+			const values = o.form.values();
+			return stage(async () => {
+				await o.save(values);
+				await uci.save();
+				const leave = o.saved || (creating ? o.back : null);
+				creating = false;
+				o.form.markClean(values);
+				const ready = await refreshChanges(!!leave);
+
+				if (ready && !applyNow) {
+					dom.content(msg, _('Saved. Apply it with Save & Apply under Unsaved Changes.'));
+					msg.className = 'u-ebar-msg u-ok';
+				}
+				leave?.();
+				if (ready && applyNow)
+					ui.changes.apply(true);
+			});
+		};
+		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': o.back }, [ o.flat ? _('Reset') : _('Cancel') ]);
+		const headerBack = o.flat ? null : E('button', { 'type': 'button', 'class': 'u-back', 'click': o.back, 'aria-label': _('Back') }, [ data.icon('chevron-left') ]);
+		const save = E('button', { 'type': 'button', 'class': 'btn', 'click': () => submit(false) }, [ _('Save') ]);
+		const apply = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => submit(true) }, [ _('Apply Changes') ]);
+		const bar = E('div', { 'class': 'u-ebar' }, [ msg, cancel, save, apply ]);
+		const remove = o.remove ? E('button', { 'type': 'button', 'class': 'u-link u-bad', 'click': () => {
+			ui.showModal(o.removeLabel || _('Remove'), [
+				E('p', {}, [ o.removeText || _('Remove this entry?') ]),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+					E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
+						ui.hideModal();
+						return stage(async () => {
+							await o.remove();
+							await uci.save();
+							await refreshChanges(true);
+							o.back();
+						});
+					} }, [ o.removeLabel || _('Remove') ])
+				])
+			]);
+		} }, [ o.removeLabel || _('Remove') ]) : null;
 
 		o.form.refresh();
+		o.form.node.addEventListener('cortex-form-change', syncActions);
+		syncActions();
 
 		return E('div', { 'class': 'u-editor' }, [
 			o.title ? E('div', { 'class': 'u-ehead' }, [
-				o.flat ? '' : E('button', { 'type': 'button', 'class': 'u-back', 'click': o.back, 'aria-label': _('Back') }, [ data.icon('chevron-left') ]),
+				headerBack || '',
 				E('h2', {}, [ o.title ])
 			]) : '',
 			o.note ? E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [ o.note ]) ]) : '',
 			o.form.node,
-			o.remove ? E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('button', { 'type': 'button', 'class': 'u-link u-bad', 'click': () => {
-				ui.showModal(o.removeLabel || _('Remove'), [
-					E('p', {}, [ o.removeText || _('Remove this entry?') ]),
-					E('div', { 'class': 'right' }, [
-						E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
-						E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
-							ui.hideModal();
-							Promise.resolve(o.remove()).then(() => uci.save()).then(() => ui.changes.init()).then(o.back, fail);
-						} }, [ o.removeLabel || _('Remove') ])
-					])
-				]);
-			} }, [ o.removeLabel || _('Remove') ]) ]) : '',
+			remove ? E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), remove ]) : '',
 			bar
 		]);
 	},

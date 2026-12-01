@@ -303,6 +303,46 @@ The before run used the archived comparison manifest. The after run replaced 20 
 | Inventory, WAN, Wi-Fi, telemetry, controller services, accounts, Phone, and firmware slots | The router's hardware, telemetry sources, and LuCI authentication limit the states that can be produced. The substitute table above records each exception and the evidence ledger records missing states. |
 | Phone's automatic result | The written checklist accepts a Cortex extension. `verify.py` treats its 16 `NO-EQUIVALENT` variants as a failed page. |
 
+### 2026-12-02 — Settings actions and extension verification
+
+- **G07 (P2), list behavior.** Client Devices, Devices, Ports, Insights, and Logs now distinguish no matching results, an empty data source, and an unavailable source. A persistent status region announces a changed message once. Chart history retains its existing treatment. The separate Flows view remains open.
+- **G13 (P1), editor behavior.** Existing forms show Save and Apply after a value changes, and hide them when it is restored. New forms can stage their defaults. Editors suspend editing, navigation, and removal controls while an operation is pending. A staged creation leaves its editor even if refreshing the Unsaved Changes indicator fails, so retrying Apply cannot create it twice. Checked apply still waits for the indicator refresh and then uses LuCI rollback.
+- **Extensions.** `checklist.json` defines Cortex shared settings checks for Phone and System › Firmware. `verify.py` now uses the current Cortex measurements and native raster evidence to verify these states. The System page still needs its other required states. This supersedes the earlier blanket Phone failure.
+- **Capture coverage.** The browser harness uses the intended row and control directly and verifies that interaction states actually opened. Mobile search keeps the entered query when the filter sheet closes. The System crawl opens the reboot confirmation, cancels it, and visits the existing Backup / Restore route without performing an operation. The read-only relay now recognizes CGI reads with cache-busting query strings so the crawl can use real Logs and Insights data.
+- **Deployment.** The router received `cortex/{app.css,ui.js,set.css,set.js,fw.js,hw.js,voice.js}`, `view/cortex/{clients,devices,insights,logs,ports}.js`, and `view/cortex/set/{networks,internet,wifi,security}.js`. The stale router copy of `hw.js` lacked `offload()`. Syncing the repository copy restored the Internet settings view. Desktop and phone smoke tests exercised the new Internet editor, form edits and reversions on System, and no-match searches on Ports. An isolated browser fixture exercised staging, validation, rollback entry, and the indicator-failure case. The original backup remains under the rollback directory. Router configuration was untouched.
+- **Host checks.** All 11 host VLAN cases, five harness tests, the JavaScript and Python syntax checks, and both Cortex package compile targets passed.
+
+The requested benchmark is now 10.6 classic. Exact frame, mobile layout, and detailed page appearance remain open and require permission to reproduce the UniFi design. The independent table and settings changes use Cortex components.
+
+The after run used fresh Cortex interaction captures and kept the archived references. It recovered 47 Cortex variants across 18 page states that previously lacked a valid Cortex capture. The comparison recorded 16 pass, 338 fail, and 150 missing variants. All 12 Phone variants and all four firmware-slot variants passed the shared-settings profile. Firmware contributes four passing variants to System, whose remaining comparisons still fail or lack evidence.
+
+| Page | Before, result and score | After, result and score |
+|---|---|---|
+| Dashboard | FAIL (58) | FAIL (58) |
+| Client Devices | FAIL (61) | FAIL (63) |
+| Devices | FAIL (65) | FAIL (63) |
+| Ports | FAIL (60) | FAIL (56) |
+| Settings Overview | FAIL (70) | FAIL (70) |
+| Internet | FAIL (68) | FAIL (68) |
+| Networks | FAIL (62) | FAIL (62) |
+| WiFi | FAIL (60) | FAIL (60) |
+| Zones | FAIL (67) | FAIL (67) |
+| Firewall Policies | FAIL (68) | FAIL (68) |
+| Firewall & Security | FAIL (68) | FAIL (68) |
+| Phone | FAIL (0) | PASS (100) |
+| System | FAIL (67) | FAIL (79) |
+| Topology | FAIL (76) | FAIL (76) |
+| Insights | FAIL (64) | FAIL (63) |
+| Logs | FAIL (66) | FAIL (64) |
+| Login | FAIL (40) | FAIL (40) |
+
+| Unresolved state | Evidence or reason |
+|---|---|
+| Dashboard one-month history | The chart selects one hour, one day, or one week. The router's configured RRD archives lack a one-month series. |
+| Internet WAN row hover and existing-WAN editor | The router has no configured GPON WAN connection to show in the list or open. The new-connection editor works. |
+| Dashboard Widgets, Topology Infrastructure, Insights Flows and column controls | These controls are absent from the current Cortex implementation. Their functional work remains open. |
+| Missing reference states | A matching reference export is still required wherever the evidence ledger marks the UniFi side missing. Refreshing a Cortex capture only closes the Cortex side of that gap. |
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 

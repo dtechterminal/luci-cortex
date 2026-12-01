@@ -69,11 +69,8 @@ return view.extend({
 
 		this.table = new cui.Table([], { id: 'ins' });
 		this.summary = E('div');
-		this.unavailable = E('div', { 'hidden': '' }, E('div', { 'class': 'u-note' }, [ E('strong', {}, [ _('No Activity Data') ]),
-			E('span', {}, [ _('The bandwidth monitor (nlbwmon) is not running or returned no data.') ]) ]));
-		this.results = E('div', { 'hidden': '' }, [ this.summary, this.table.node,
+		const body = E('div', { 'class': 'u-ins' }, [ this.summary, this.table.node,
 			E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
-		const body = E('div', { 'class': 'u-ins' }, [ this.unavailable, this.results ]);
 
 		this.fetch();
 		data.poll(() => this.period ? Promise.resolve() : this.fetch(), 30);
@@ -184,15 +181,6 @@ return view.extend({
 	},
 
 	draw() {
-		const unavailable = this.raw == null;
-		this.unavailable.hidden = !unavailable;
-		this.results.hidden = unavailable;
-
-		if (unavailable) {
-			dom.content(this.groupsBox, '');
-			return;
-		}
-
 		const groups = this.mode == 'clients' ?
 			[ [ 'vendor', _('Vendor'), (r) => r.vendor ], [ 'net', _('Network'), (r) => this.snap.clients.filter((c) => c.mac == r.mac)[0]?.network ] ] :
 			[ [ 'proto', _('Protocol'), (r) => r.proto ] ];
@@ -225,13 +213,13 @@ return view.extend({
 			id: `ins-${this.mode}`, rowKey: 'id', noun: this.mode == 'clients' ? _('Clients') : _('Applications'),
 			onclick: this.mode == 'clients' ? (r) => { location.href = L.url('admin/clients') + `#client=${r.mac}`; } : null,
 			canOpen: (r) => r.mac != '00:00:00:00:00:00',
-			empty: () => E('div', { 'class': 'u-note' }, [ E('strong', {}, [ _('No Activity') ]),
-				E('span', {}, [ q || Object.keys(this.filters).length ? _('Nothing matches the search or filters.') :
-					_('Traffic will be listed here once clients talk to hosts outside the local networks.') ]) ])
+			noData: [ _('No activity for this period'), _('Traffic will be listed here once clients talk to hosts outside the local networks.') ],
+			unavailable: () => this.raw == null ? [ _('Activity unavailable'),
+				_('The bandwidth monitor (nlbwmon) is not running or returned no data.') ] : null
 		};
 		this.table.sort = cui.store(`cortex.sort.ins-${this.mode}`) || { key: 'total', dir: -1 };
 		this.table.shown = cui.store(`cortex.cols.ins-${this.mode}`);
-		this.table.update(rows);
+		this.table.update(rows, q || Object.keys(this.filters).length);
 
 		dom.content(this.summary, rows.length ? E('div', { 'class': 'u-ins-sum' }, [
 			E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(sum('rx')) ]) ]),

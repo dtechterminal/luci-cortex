@@ -504,6 +504,7 @@ return baseclass.extend({
 
 		dom.content(root, set.editor({
 			title: z ? m.label(name) : _('Create Zone'),
+			creating: !z,
 			note: !z ? _('New zones are blocked from all other zones except the ones you allow. Networks can only be placed in a single zone.') : null,
 			form: f,
 			back: back,
@@ -630,6 +631,7 @@ return baseclass.extend({
 
 		dom.content(root, set.editor({
 			title: r ? (r.name || _('Firewall Policy')) : _('Create Policy'),
+			creating: !r,
 			note: !r ? _('New policies are added after the existing ones; fw4 checks them in order. Use Reorder to move one up.') : null,
 			form: f,
 			back: back,
