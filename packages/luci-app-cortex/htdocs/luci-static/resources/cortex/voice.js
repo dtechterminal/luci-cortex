@@ -10,7 +10,8 @@
  * Phone settings cards for Settings > Phone, on the rpcd object
  * cortex.voice (packages g2425g-voice and g2425g-cwmp; API in
  * notes/research/voice-tr069.md §7): SIP accounts with their registration
- * state, the line (tone region, caller ID) and TR-069 provisioning.
+ * state, the line (tone region, caller ID), TR-069 provisioning and the
+ * phone service itself (g2425g-voice: state and the Enable switch).
  *
  * Writes are staged in this browser's rpcd session, like LuCI form changes,
  * and applied with Save & Apply (rollback-protected). The API validates on
@@ -33,6 +34,7 @@ const callDelAccount = rpc.declare({ object: 'cortex.voice', method: 'del_accoun
 const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1 }, expect: { '': {} } });
 const callLine = rpc.declare({ object: 'cortex.voice', method: 'set_line', params: { id: 1, callerid_name: 1, callerid_number: 1, outgoing_account: 1 }, expect: { '': {} } });
 const callInform = rpc.declare({ object: 'cortex.voice', method: 'inform', expect: { '': {} } });
+const callService = rpc.declare({ object: 'cortex.voice', method: 'set_service', params: { enabled: 1 }, expect: { '': {} } });
 const callRevert = rpc.declare({ object: 'uci', method: 'revert', params: [ 'config' ] });
 
 /*
@@ -59,6 +61,8 @@ const REGIONS = { at: 'Austria', au: 'Australia', be: 'Belgium', bg: 'Bulgaria',
 	'us-old': 'United States (old)', ve: 'Venezuela', za: 'South Africa' };
 const MODES = [ [ 'off', _('Off') ], [ 'voice-only', _('Voice only') ], [ 'full', _('Full') ] ];
 const KEEP = _('Set; leave empty to keep');
+
+const FWDOC = 'https://github.com/dtechterminal/g2425g-openwrt-port#phone-port-fxs';
 
 const same = (a, b) => JSON.stringify(a ?? '') == JSON.stringify(b ?? '');
 const num = (v) => v === '' || v == null ? undefined : +v;
@@ -163,7 +167,7 @@ return baseclass.extend({
 		const rows = st.accounts || [];
 
 		return [
-			st.voice.enabled ? '' : set.info(_('The phone service is off, so these accounts are kept but not registered. It is switched on together with the phone port (see Bring-up below).')),
+			st.voice.enabled ? '' : set.info(_('The phone service is off, so these accounts are kept but not registered. Turn it on under Phone Service above.')),
 			set.table([
 				[ _('Account'), (a) => E('span', { 'class': 'u-two' }, [ E('strong', {}, [ a.display_name || a.user || _('Account %s').format(a.instance || a.id) ]), E('small', {}, [ a.id ]) ]) ],
 				[ _('Registrar'), (a) => a.registrar ? `${a.registrar}${a.registrar_port ? `:${a.registrar_port}` : ''}` : '-' ],
@@ -258,6 +262,38 @@ return baseclass.extend({
 		}));
 
 		lock();
+	},
+
+	/* the g2425g-voice service: state line and the Enable switch (staged like the rest) */
+	service(st) {
+		const sv = st.service;
+		const missing = sv.firmware_missing || [];
+		const f = new set.Form();
+		let state, icon, cls;
+
+		if (missing.length) {
+			state = [ E('strong', {}, [ _('Phone service: Firmware missing.') ]), ' ',
+				_('The voice chip needs %s, extracted from the stock firmware.').format(missing.join(', ')), ' ',
+				E('a', { 'href': FWDOC, 'target': '_blank', 'rel': 'noreferrer' }, [ _('How to extract it') ]) ];
+			icon = 'triangle-alert'; cls = ' warn';
+		}
+		else if (sv.running) {
+			state = [ E('strong', {}, [ _('Phone service: Running') ]) ];
+			icon = 'circle-check'; cls = '';
+		}
+		else {
+			state = [ E('strong', {}, [ _('Phone service: Stopped') ]), sv.enabled && sv.detail ? ` (${sv.detail})` : '' ];
+			icon = 'info'; cls = sv.enabled ? ' warn' : '';
+		}
+
+		f.check('enabled', _('Enable'), !!sv.enabled, _('Run the phone service, now and at boot'));
+
+		const init = f.values();
+
+		return [
+			E('div', { 'class': `u-sinfo${cls}`, 'data-state': missing.length ? 'firmware' : sv.running ? 'running' : 'stopped' }, [ data.icon(icon), E('span', {}, state) ]),
+			...card(f, (v) => v.enabled == init.enabled ? 0 : callService({ enabled: v.enabled }).then(check(f)).then(() => 1))
+		];
 	},
 
 	/* line: tone region and caller ID of the phone port */

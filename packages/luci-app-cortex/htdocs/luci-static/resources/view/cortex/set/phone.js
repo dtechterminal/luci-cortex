@@ -7,14 +7,12 @@
 'require cortex.voice as voice';
 
 /*
- * Settings > Phone: SIP accounts, the line and TR-069 provisioning
- * (cortex.voice, see cortex/voice.js), then the analog phone port (FXS):
- * what the g2425g-fxs package reports (service, bring-up stage,
- * device-tree nodes, firmware files, loaded modules) and the bring-up
- * checklist. The FXS part is read-only: loading the
- * voice drivers, driving GPIO2 or starting the service needs the owner at
- * the router, so those controls are shown disabled. Licensed to the public
- * under the Apache License 2.0.
+ * Settings > Phone: the phone service (state, Enable), SIP accounts, the
+ * line and TR-069 provisioning (cortex.voice, see cortex/voice.js), then
+ * the analog phone port (FXS): what the g2425g-fxs package reports
+ * (bring-up stage, device-tree nodes, firmware files, loaded modules) and
+ * the bring-up checklist, read-only. Licensed to the public under the
+ * Apache License 2.0.
  */
 
 const STAGE = {
@@ -27,7 +25,6 @@ const STAGE = {
 };
 const DT = { pcm: 'PCM', csi: 'CSI', dxs: 'SLIC' };
 const MOD = { 'en75xx-lec': _('Echo canceller'), 'en75xx-pcm': 'PCM', 'en75xx-voice': _('Voice'), 'en75xx-isi-spi': 'CSI', 'drv_tapi_dxs': 'TAPI DXS', 'en75xx-slic-dxs': _('SLIC bridge') };
-const SIGNOFF = _('Needs physical access and the owner\'s sign-off');
 
 return view.extend({
 	load() {
@@ -52,6 +49,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			vs ? voice.bar() : '',
+			vs?.service?.installed ? set.box(_('Phone Service'), 'power', voice.service(vs), null, 'phone-service') : '',
 			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
 			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',
 			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : '',
@@ -62,11 +60,8 @@ return view.extend({
 				]) ])
 			], notes, 'phone-status'),
 			set.box(_('Bring-up'), 'list-filter', [
-				E('p', { 'class': 'u-muted' }, [ _('Every runtime step loads drivers that write chip registers, and one drives GPIO2, which is also the power-fail line. Each needs the owner at the router and is run over SSH, one stage at a time.') ]),
-				hw.steps(hw.fxsSteps(f)),
-				E('div', { 'class': 'u-sacts' }, [ _('Run Identify Test'), _('Start Voice Stack'), _('Start at Boot') ].map((t) =>
-					E('button', { 'type': 'button', 'class': 'btn cbi-button', 'disabled': '', 'title': SIGNOFF }, [ t ]))),
-				E('div', { 'class': 'u-fhelp' }, [ SIGNOFF ])
+				E('p', { 'class': 'u-muted' }, [ _('How the phone port was brought up on this router, stage by stage. Each driver stage writes chip registers and is run over SSH.') ]),
+				hw.steps(hw.fxsSteps(f))
 			], null, 'phone-steps')
 		]);
 	},
@@ -94,7 +89,7 @@ return view.extend({
 		fm.text(_('Service'), set.status(f.enabled, f.enabled ? (f.boot ? _('Enabled, starts at boot') : _('Enabled, manual start')) : _('Disabled')));
 		fm.text(_('Bring-up Stage'), STAGE[f.mode] || f.mode || '-');
 		fm.text(_('Device Tree'), chips(Object.keys(DT), (k) => f.dt[k] == 'okay', (k) => `${DT[k]} ${f.dt[k] == 'okay' ? _('enabled') : f.dt[k] == 'absent' ? _('absent') : _('disabled')}`));
-		fm.text(_('SLIC Reset (GPIO2)'), f.reset_gpios ? _('Driven by the voice driver when it loads') : _('Not used by this firmware'));
+		fm.text(_('SLIC Reset (GPIO2)'), f.reset_gpios ? _('Driven by the voice driver when it loads') : _('Not used; the SLIC works with it high'));
 		fm.text(_('Voice Firmware'), fwMissing.length ? _('Missing: %s').format(fwMissing.join(', ')) : f.firmware.join(', '));
 		fm.text(_('Drivers'), loaded.length ? chips(mods, (m) => f.modules[m], (m) => MOD[m] || m) : _('None loaded'));
 		fm.text(_('Line Device'), f.devices.length ? f.devices.map((d) => `/dev/${d}`).join(', ') : _('None'));
