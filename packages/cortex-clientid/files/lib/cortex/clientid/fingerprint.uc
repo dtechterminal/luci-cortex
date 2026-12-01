@@ -488,7 +488,7 @@ export function match(db, q) {
 			if (r && r.s >= 0.55)
 				return result(db, r.c, 'model');
 
-			/* the product line without the numbers: "BRAVIA 4K AE2" ->
+			/* the product line without the numbers: "BRAVIA 4K XY9" ->
 			   a generic BRAVIA TV of the same kind */
 			if (length(alpha) && grp) {
 				const f = best(db, candidates(db, alpha), alpha, bv, grp, true);
