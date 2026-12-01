@@ -23,7 +23,7 @@ panel-left-open search info triangle-alert circle-check circle-x arrow-down
 arrow-up plug ellipsis refresh-cw power log-out list-filter columns-3 zoom-in
 zoom-out scan chart-no-axes-column users cable clock cpu memory-stick ban
 unplug pin external-link check plus menu hard-drive phone eye eye-off
-circle-dashed
+circle-dashed grid-2x2 list-checks
 """.split()
 
 # Our own device glyphs, drawn on the same 24 px grid with the same stroke

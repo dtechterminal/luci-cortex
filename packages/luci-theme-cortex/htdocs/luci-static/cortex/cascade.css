@@ -573,6 +573,8 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 .u-snav-sub a:hover { background: var(--u-tint); color: var(--u-t1); }
 .u-snav-sub a.active { color: var(--u-blue); }
 .u-snav-sep { height: 1px; margin: 8px 0; background: var(--u-div); }
+.u-snav-cap { padding: 0 8px 4px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-snav-sep + .u-snav-cap { margin-top: -2px; }
 .u-snav-adv a.cur { color: var(--u-t1); font-weight: 600; }
 .u-snav-adv .u-snav-sub { margin: 0; }
 .u-snav-adv .u-snav-sub a { padding-left: 52px; font-size: 12px; }

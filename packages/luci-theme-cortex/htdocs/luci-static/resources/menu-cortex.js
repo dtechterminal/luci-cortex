@@ -48,7 +48,8 @@ const SEP_AFTER = { overview: 1, traffic: 1 };
 
 /* Native settings pages (luci-app-cortex, admin/settings/*): icons. When
    they exist, every other page moves under "Advanced (LuCI)". */
-const NATIVE_ICON = { overview: 'layout-grid', wifi: 'wifi', networks: 'network', internet: 'globe', security: 'shield', phone: 'phone', system: 'server-cog' };
+const NATIVE_ICON = { overview: 'layout-grid', wifi: 'wifi', networks: 'network', internet: 'globe', security: 'shield', phone: 'phone', system: 'server-cog',
+	zones: 'grid-2x2', policies: 'list-checks' };
 
 function media() {
 	return document.body.getAttribute('data-media') || '';
@@ -165,9 +166,12 @@ return baseclass.extend({
 
 			kids.forEach((kid) => {
 				const key = `${cat.name}/${kid.name}`;
+				/* a native section with pages of its own (Policy Engine) */
+				const sub = cat.name == 'settings' ? ui.menu.getChildren(kid).map((k) => ({
+					key: `${key}/${k.name}`, name: k.name, url: L.url('admin', cat.name, kid.name, k.name), title: _(k.title) })) : [];
 
 				if (!NOT_SETTINGS[key])
-					out.push({ key: key, cat: cat.name, url: L.url('admin', cat.name, kid.name), title: _(kid.title) });
+					out.push({ key: key, cat: cat.name, url: L.url('admin', cat.name, kid.name), title: _(kid.title), kids: sub.length ? sub : null });
 			});
 		});
 
@@ -243,7 +247,7 @@ return baseclass.extend({
 	renderSettingsNav(groups, path, native) {
 		const list = byId('u-snav-list');
 		const query = byId('u-snav-q');
-		const cur = (p) => (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}`;
+		const cur = (p) => (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}` || p.key == path.slice(1, 4).join('/');
 		let current = null;
 
 		if (!list)
@@ -319,7 +323,27 @@ return baseclass.extend({
 		const nodes = [];
 		const advCur = groups.some((g) => g.pages.some(cur));
 
-		native.filter((p) => hit(p.title)).forEach((p) => {
+		native.filter((p) => p.kids || hit(p.title)).forEach((p) => {
+			/* a section: captioned group of its pages, set off by dividers */
+			if (p.kids) {
+				const kids = p.kids.filter((k) => hit(k.title) || hit(p.title));
+
+				if (!kids.length)
+					return;
+
+				nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }), E('li', { 'class': 'u-snav-cap' }, [ p.title ]));
+				kids.forEach((k) => {
+					if (cur(k))
+						setCur({ group: { title: p.title, pages: p.kids }, page: k });
+
+					nodes.push(E('li', {}, E('a', { 'class': `u-snav-i${cur(k) ? ' active' : ''}`, 'href': k.url, 'aria-current': cur(k) ? 'page' : null },
+						[ icon(NATIVE_ICON[k.name] || 'settings'), E('span', {}, [ k.title ]) ])));
+				});
+				nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
+
+				return;
+			}
+
 			if (cur(p))
 				setCur({ group: { title: p.title, pages: [ p ] }, page: p });
 
@@ -345,7 +369,7 @@ return baseclass.extend({
 		}).filter(Boolean);
 
 		if (adv.length) {
-			if (nodes.length)
+			if (nodes.length && !nodes[nodes.length - 1].classList.contains('u-snav-sep'))
 				nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
 
 			nodes.push(E('li', {}, [
@@ -367,7 +391,8 @@ return baseclass.extend({
 		for (let i = 0; node && i < 3; i++)
 			node = node.children?.[path[i]];
 
-		if (node && path.length >= 3)
+		/* native settings sections list their pages in the settings navigation */
+		if (node && path.length >= 3 && path[1] != 'settings')
 			this.renderTabMenu(node, path.slice(0, 3).join('/'), 0);
 	},
 

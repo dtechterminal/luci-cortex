@@ -144,9 +144,41 @@
 			"acl": [ "luci-app-cortex" ]
 		}
 	},
+	"admin/settings/policy": {
+		"title": "Policy Engine",
+		"order": 6,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/policy/zones": {
+		"title": "Zones",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/zones"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/policy/policies": {
+		"title": "Firewall Policies",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/policies"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
 	"admin/settings/phone": {
 		"title": "Phone",
-		"order": 6,
+		"order": 7,
 		"action": {
 			"type": "view",
 			"path": "cortex/set/phone"
@@ -157,7 +189,7 @@
 	},
 	"admin/settings/system": {
 		"title": "System",
-		"order": 7,
+		"order": 8,
 		"action": {
 			"type": "view",
 			"path": "cortex/set/system"

@@ -111,11 +111,66 @@
 .u-reveal .cx-icon { width: 14px; height: 14px; }
 .u-sacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .u-sinfo.warn { background: rgba(var(--u-orange-rgb), .08); }
+
+/* Policy Engine (cortex/fw.js): zone matrix, policy table, pair panel.
+   Cells follow UniFi's: 148x32, 4px radius, tinted by the result. */
+:root { --u-zc-ok: #ebfaef; --u-zc-ok-b: #b1ecc3; --u-zc-no: #fdeced; --u-zc-no-b: #f9aeb1; --u-zc-ret: #fff6e6; --u-zc-ret-b: #fbd99c; --u-zc-sel: #e6f1ff; }
+:root[data-darkmode="true"] { --u-zc-ok: #123f20; --u-zc-ok-b: #21733a; --u-zc-no: #3e1416; --u-zc-no-b: #913034; --u-zc-ret: #3d2c0b; --u-zc-ret-b: #8a6417; --u-zc-sel: #05254d; }
+.u-zm-title { display: flex; align-items: flex-start; gap: 8px; margin: 24px 0 12px; color: var(--u-t1); font-size: 13px; line-height: 20px; }
+.u-zm-title .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--u-t2); }
+.u-zm-title strong { font-weight: 600; }
+.u-zm-wrap { padding: 8px 24px 24px 0; border: 1px solid var(--u-div); border-radius: 8px; }
+.u-zm-dst { padding-left: 24px; color: var(--u-t2); font-size: 13px; line-height: 20px; text-align: center; }
+.u-zm-body { display: flex; }
+.u-zm-src { display: flex; flex: none; align-items: center; justify-content: center; width: 24px; }
+.u-zm-src span { color: var(--u-t2); font-size: 13px; white-space: nowrap; transform: rotate(-90deg); }
+.u-zm-scroll { flex: 1; min-width: 0; overflow-x: auto; }
+.u-zm { border-collapse: collapse; margin: 0 auto 0 0; }
+.u-zm th, .u-zm td { padding: 0; font-weight: 400; }
+.u-zc { display: flex; align-items: center; justify-content: center; gap: 16px; box-sizing: border-box; width: 148px; height: 32px; margin: 0; padding: 0 8px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--u-t2); font: inherit; font-size: 13px; line-height: 20px; white-space: nowrap; }
+button.u-zc { cursor: pointer; }
+button.u-zc:hover { filter: brightness(.97); }
+button.u-zc:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -2px; }
+.u-zc-h { border-color: var(--u-div); background: var(--u-n01); }
+.u-zc-all { border-color: var(--u-div); color: var(--u-blue); }
+.u-zc-all.sel { background: var(--u-zc-sel); }
+.u-zc.allow { border-color: var(--u-zc-ok-b); background: var(--u-zc-ok); }
+.u-zc.block { border-color: var(--u-zc-no-b); background: var(--u-zc-no); }
+.u-zc.ret { border-color: var(--u-zc-ret-b); background: var(--u-zc-ret); }
+.u-zc.allow.sel { background: var(--u-zc-ok-b); }
+.u-zc.block.sel { background: var(--u-zc-no-b); }
+.u-zc.ret.sel { background: var(--u-zc-ret-b); }
+.u-zc-n { color: var(--u-blue); }
+.u-zc-none { color: var(--u-t3); }
+.u-pairh { margin-top: 16px; padding: 12px 16px; border-radius: 4px; background: var(--u-n01); }
+.u-pairh > strong { display: block; margin-bottom: 4px; color: var(--u-t1); font-size: 13px; font-weight: 600; }
+.u-zpair .u-sacts { align-items: center; margin-top: 0; }
+.u-pfilt { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 20px 0 8px; }
+.u-pname { display: inline-flex; align-items: center; gap: 8px; }
+.u-pname .cx-icon { flex: none; width: 16px; height: 16px; color: var(--u-t3); }
+.u-lock .cx-icon { width: 14px; height: 14px; margin-left: 6px; color: var(--u-t3); vertical-align: -2px; }
+.u-mvc { width: 56px; }
+.u-mv { display: inline-flex; gap: 2px; }
+.u-mv button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--u-div); border-radius: 4px; background: none; color: var(--u-t2); cursor: pointer; }
+.u-mv button[disabled] { opacity: .35; cursor: default; }
+.u-mv .cx-icon { width: 14px; height: 14px; }
+.u-ptools { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.u-pzsel { display: inline-flex; align-items: center; gap: 8px; color: var(--u-t2); font-size: 13px; }
+.u-pzsel select { width: auto; min-width: 140px; }
+@media (max-width: 768px) {
+	.u-zm-wrap { padding-right: 8px; }
+	.u-zc { width: 120px; gap: 8px; }
+}
+.u-chip.u-zchip { background: var(--u-n02); color: var(--u-t1); }
+
 /* Settings > System > Appearance: custom logo (cortex/brand.js) */
 .u-logo-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .u-logo-box { display: grid; place-items: center; width: 160px; height: 56px; border: 1px solid var(--u-div); border-radius: 4px; background: var(--u-n01); }
 .u-logo-prev { max-width: 136px; max-height: 28px; }
 .u-logo-side { display: flex; flex-direction: column; gap: 6px; }
 .u-logo-side .u-sacts { margin: 0; }
+.u-logo-msg { color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-logo-msg.u-ok { color: var(--u-green); }
+.u-logo-msg.u-bad { color: var(--u-red); }
 .u-sinfo.u-laser { background: rgba(var(--u-green-rgb), .1); }
 .u-sinfo.u-laser strong { font-weight: 600; }

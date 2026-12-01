@@ -1137,3 +1137,41 @@ files and never touches GPIOs, I2C, registers or `/dev/mem`.
   - The bring-up checklist from notes/research/fxs.md §8 ticks off what it can see.
   - The controls (identify test, start, start at boot) are shown disabled: "needs physical access and
     the owner's sign-off". Each step is run over SSH as described in the notes.
+
+### Policy Engine (zone-based firewall on fw4)
+UniFi Network 9/10 has a "Policy Engine" with Zones, a zone matrix and Firewall Policies. fw4 is
+zone-based already, so this is a view and editor over `/etc/config/firewall`: new rail section
+**Settings › Policy Engine** with **Zones** and **Firewall Policies** (luci-app-cortex `cortex/fw.js`,
+`view/cortex/set/zones.js`, `view/cortex/set/policies.js`). The settings navigation lists the section's
+pages under a caption, so it gets no tab strip.
+- **Names:** `lan` is Internal, `wan` is External, zones whose networks are all VPN protocols are VPN,
+  others are capitalised; the router itself is Gateway. The fw4 name stays visible as a sub-line.
+- **Matrix verdicts** follow fw4's chains (`/usr/share/firewall4/templates/ruleset.uc`):
+  S→Gateway is S's `input`, Gateway→D is D's `output`, S→S is S's `forward`, and S→D is Allow when a
+  forwarding exists, otherwise the global `defaults.forward`. A blocked direction whose reverse is
+  allowed shows **Allow Return**, because established/related traffic always passes. Cells count the
+  rules and port forwards between the pair (`*` matches every zone but Gateway). A cell opens the
+  pair's default control (zone policy or forwarding) and filters the policy table below; Create
+  Policy is prefilled with the pair.
+- **Policies:** fw4 rules in order, port forwards (read-only; they link to Firewall & Security) and
+  the built-in zone verdicts and forwardings (lock icon). Filters: IPv4/IPv6/Built-In/Custom, source
+  and destination zone. Reorder moves a rule with `uci.move` (staged as `uci order`). The enabled
+  toggle stages `enabled 0`.
+- **Editors** keep UniFi's order (Name, Source Zone/address/port, Action, Destination, IP version,
+  protocol, schedule, logging). Only shown options are written, so unknown fw4 options survive an
+  edit. Targets other than Allow/Block/Reject and custom schedules are shown read-only and kept. A
+  rule without `target` is "Count only" (fw4 renders it without a verdict). Checks: zone names are
+  1–11 characters `[A-Za-z0-9_]` and unique; addresses must match the IP version; ports only for
+  TCP/UDP; `weekdays` is written as one option, since fw4 rejects it as a list. A zone rename updates
+  the forwardings, rules and redirects that use it. A new zone gets an Internet forwarding to wan by
+  default (UniFi parity), and a network moved into it leaves its old zone.
+- **Lock-out guard:** before staging anything that could block the browser's zone (the zone of the
+  interface whose address the page was loaded from, else lan) from reaching the Gateway, a modal asks
+  first. This covers a zone input of Reject/Block, moving the network out, a Block/Reject rule to
+  Gateway from that zone or `*`, and the matrix default.
+- **Testing:** nothing was applied on the box. A Playwright run staged a new zone, a scheduled
+  policy, a lock-out policy, a disabled rule and a reorder in a throwaway LuCI session. It checked
+  `uci changes`, rendered that session's view of the config with a copy of fw4 pointed at
+  `/tmp/fwtest`, ran `nft -c` on the result, then reverted through LuCI and compared
+  `/etc/config/firewall` checksums. rpcd keeps a session's deltas in a directory with its own random
+  name, so the session view comes from `ubus call uci get` with the session id.
