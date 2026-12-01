@@ -329,39 +329,37 @@ form.inline { display: inline; margin-bottom: 0; }
 	background: var(--u-header);
 }
 
+/* 10.6 classic frame (body.u-frame-classic, set in header.ut): the 50x50
+   application tile, our own white Cortex glyph on the measured blue
+   (#006eff at the top centre to #003c9e at the foot), then the app label
+   at x=66: the brand wordmark and the router name in the quiet 19/28
+   text-3 role. A later console frame adds its own rules under its class. */
 .u-brand {
 	display: grid;
 	place-items: center;
 	flex: none;
 	width: 50px;
 	height: 50px;
-	background: linear-gradient(180deg, #0059d5, #003c9e);
+	background: radial-gradient(120% 100% at 50% 0, #006eff 0, #0059d5 45%, #003c9e 100%);
 	color: #fff;
 }
 
+.u-brand, .u-brand:is(:hover, :focus, :visited) { color: #fff; }
 .u-brand svg { width: 30px; height: 30px; }
 
-/* Wordmark logo (shipped brand-logo.svg or an upload): 17 px high, its
-   left edge on the rail icons' (13 px), tinted through a mask so dark mode
-   gets a lighter blue; a PNG upload is shown as is. */
-.u-brand.u-brand-logo {
-	display: flex;
-	align-items: center;
-	width: auto;
-	padding: 0 4px 0 13px;
-	background: none;
-	color: var(--u-t3);
-	text-decoration: none;
-}
+/* Wordmark (shipped brand-logo.svg or an upload), 17 px high, tinted
+   through a mask so dark mode gets a lighter blue; a PNG is shown as is. */
 .u-logo { display: block; flex: none; width: auto; height: 17px; max-width: 136px; object-fit: contain; }
 span.u-logo, span.u-login-logo {
 	background: var(--u-logo-c);
 	-webkit-mask: var(--u-logo-src) center / contain no-repeat;
 	mask: var(--u-logo-src) center / contain no-repeat;
 }
-.u-brand-logo + .u-appname { margin-left: 6px; }
 
 .u-appname {
+	display: flex;
+	align-items: center;
+	gap: 8px;
 	flex: 0 1 auto;
 	min-width: 0;
 	margin: 0 16px;
@@ -370,8 +368,8 @@ span.u-logo, span.u-login-logo {
 	font-size: 19px;
 	line-height: 28px;
 	white-space: nowrap;
-	text-overflow: ellipsis;
 }
+.u-appname-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 #indicators {
 	display: flex;
@@ -2456,18 +2454,21 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 .u-login .alert-message { margin: 0; }
 
 /* ------------------------------------------------------------------ *
- * Phone (<= 768 px): icon strip under the header, side column as a
- * sheet, stacked form rows, tables collapse into cards
+ * Phone (<= 768 px), the 10.6 web frame as measured at 412 px: the rail
+ * becomes a 45 px icon strip (32 px items at a 40 px pitch from x=0);
+ * filter pages keep their 277 px column at x=0 beside a horizontally
+ * scrolling table; settings pages get a 48 px menu button in the
+ * content's corner that opens the 220 px navigation as a sheet. Text keeps
+ * the desktop roles. Generic LuCI tables still collapse into cards.
  * ------------------------------------------------------------------ */
 
 @media (max-width: 768px) {
-	:root { --u-strip-h: 45px; }
+	:root { --u-strip-h: 45px; --u-rail-w: 0px; }
 
-	body.u-k-set,
-	body.u-k-side { --u-side-w: 0px; }
+	body.u-k-set { --u-side-w: 0px; }
+	body.u-k-side { --u-side-w: 277px; }
+	body.u-k-side.u-fold { --u-side-w: 0px; }
 
-	.u-appname { margin: 0 12px; font-size: 15px; }
-	.u-logo { height: 15px; }
 	#indicators > span { padding: 0 8px; }
 
 	#u-rail {
@@ -2479,7 +2480,7 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 		align-items: center;
 		width: auto;
 		height: var(--u-strip-h);
-		padding: 0 4px;
+		padding: 0;
 		border-right: 0;
 		border-bottom: 1px solid var(--u-div);
 		overflow-x: auto;
@@ -2487,22 +2488,28 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 	}
 
 	#u-rail::-webkit-scrollbar { display: none; }
-	#u-rail ul { display: flex; flex: none; }
+	#u-rail ul { display: flex; flex: none; gap: 8px; }
+	#u-railbot { margin-left: 8px; }
 
-	#u-railbot::before { width: 1px; height: 24px; margin: 0 6px; align-self: center; }
+	#u-railbot::before { width: 1px; height: 24px; margin: 0 7px 0 0; align-self: center; }
 
 	.u-rail-i,
-	#u-railbot li:last-child .u-rail-i { width: 32px; height: 32px; margin: 0 4px; }
+	#u-railbot li:last-child .u-rail-i { width: 32px; height: 32px; margin: 0; }
 	.u-rail-i::after { display: none; }
 
-	#u-main { margin-left: 0; padding-top: calc(var(--u-head-h) + var(--u-strip-h)); }
+	#u-main { margin-left: var(--u-side-w); padding-top: calc(var(--u-head-h) + var(--u-strip-h)); }
 	#maincontent { padding: 12px 12px 24px; }
+	body.u-k-side #u-main { min-width: 0; overflow-x: auto; }
 
-	#u-side {
+	/* filter pages: the column stays in place, as on the desktop web */
+	body.u-k-side #u-side { top: calc(var(--u-head-h) + var(--u-strip-h)); left: 0; }
+
+	/* settings: the navigation opens over the page */
+	body.u-k-set #u-side {
 		top: calc(var(--u-head-h) + var(--u-strip-h));
 		left: 0;
 		z-index: 460;
-		width: min(320px, 88vw);
+		width: 220px;
 		box-shadow: var(--u-sh-panel);
 		transform: translateX(-105%);
 		visibility: hidden;
@@ -2522,23 +2529,28 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 		transition: opacity .2s var(--u-ease), visibility .2s;
 	}
 
-	body.u-side-open #u-scrim { opacity: 1; visibility: visible; }
+	body.u-k-set.u-side-open #u-scrim { opacity: 1; visibility: visible; }
 
+	/* 48 x 48 menu button over the content's top-left corner */
 	.u-setbar {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		height: 40px;
-		margin: -12px -12px 12px;
-		padding: 0 4px;
-		border-bottom: 1px solid var(--u-div);
-		color: var(--u-t3);
-		white-space: nowrap;
-		overflow: hidden;
+		position: fixed;
+		top: calc(var(--u-head-h) + var(--u-strip-h) + 16px);
+		left: 0;
+		z-index: 440;
+		display: grid;
+		place-items: center;
+		width: 48px;
+		height: 48px;
+		padding: 0;
+		border: 1px solid var(--u-div);
+		border-left: 0;
+		border-radius: 0 4px 4px 0;
+		background: var(--u-page);
+		color: var(--u-n07);
 	}
 
-	.u-setbar button { height: 32px; padding: 0 8px; border: 0; color: var(--u-blue); }
-	.u-setbar span { overflow: hidden; text-overflow: ellipsis; }
+	.u-setbar .cx-icon { width: 16px; height: 16px; }
+	body.u-k-set #maincontent { padding-left: 16px; }
 
 	.cbi-page-actions { margin: 16px -12px -24px; padding: 8px 12px; }
 	.cbi-page-actions > * { flex: 1 1 auto; }

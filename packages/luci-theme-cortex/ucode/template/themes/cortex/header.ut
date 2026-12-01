@@ -154,6 +154,13 @@
 
 	const url = (p) => dispatcher.build_url(p);
 
+	/* The application frame. 'classic' is the UniFi Network 10.6 frame: a
+	   50 px header holding a 50x50 application tile and a quiet app label,
+	   and the 50 px icon rail. Pages never test this; a later 'console'
+	   frame (11.x portal header) only needs its own branch below and its
+	   body.u-frame-console rules in cascade.css. */
+	const CX_FRAME = 'classic';
+
 	http.prepare_content('text/html; charset=UTF-8');
 -%}
 
@@ -305,23 +312,25 @@
 		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time ?? 0 }}"></script>
 	</head>
 
-	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
+	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
 		{% if (!blank_page): %}
 		<header id="u-header">
-			{% if (cxbrand): %}
-			<a class="u-brand u-brand-logo" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
-				{% if (cxbrand.svg): %}
-				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" aria-hidden="true"></span>
-				{% else %}
-				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
-				{% endif %}
-			</a>
-			{% else %}
+			{% if (CX_FRAME == 'classic'): %}
+			{#- 10.6 classic: the application tile (our own Cortex glyph, never a
+			    vendor mark), then the app label: the brand wordmark (shipped
+			    Nokia logo or an upload) and the router's name. -#}
 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
 				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
 			</a>
+			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
+				{% if (cxbrand?.svg): %}
+				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : 'Nokia' }}"></span>
+				{% elif (cxbrand): %}
+				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
+				{% endif %}
+				<span class="u-appname-t">{{ striptags(hostname) }}</span>
+			</span>
 			{% endif %}
-			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">{{ striptags(hostname) }}</span>
 			<div id="indicators"></div>
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
 				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>

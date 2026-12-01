@@ -185,23 +185,17 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-wide { width: 100%; }
 .u-actions { display: flex; flex-direction: column; gap: 8px; }
 
+/* G11 phone: the desktop web table policy at 412 px. The filter column
+   stays beside the list (theme frame), every default column is kept, rows
+   keep the 33 px density and the list scrolls sideways; no Filters bar. */
 @media (max-width: 768px) {
-	.u-list { padding: 0 12px; }
-	.u-topo-page > .u-phonebar { margin: 0; }
-	.u-phonebar {
-		display: flex; align-items: center; gap: 8px;
-		height: 48px; margin: 0 -12px; padding: 0 12px;
-		border-bottom: 1px solid var(--u-div);
-	}
-	.u-phonebar .btn { height: 32px; padding: 0 12px; }
-	.u-tbl th:not(.u-ph), .u-tbl td:not(.u-ph) { display: none; }
-	.u-tbl th { top: calc(var(--u-head-h) + var(--u-strip-h)); }
-	.u-tbl td { height: auto; padding: 8px 4px; }
-	.u-tbl td.u-c-name { max-width: none; width: 100%; white-space: normal; }
-	.u-tbl td:last-child { text-align: right; }
-	.u-sub { display: block; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+	.u-list { padding: 12px 16px 0; }
+	.u-list .u-tbl-viewport { overflow-x: auto; }
+	.u-list .u-tbl-viewport > .u-tbl { width: max-content; min-width: 100%; }
+	.u-tbl th { top: 0; }
 	.u-pnl { z-index: 470; }
-	.u-fold-btn { display: none; }
+	.u-fold-btn { top: 107px; left: calc(var(--u-side-w) - 14px); }
+	body.u-fold .u-fold-btn { left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -365,10 +359,8 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-logs .u-tbl td { height: 24px; padding-block: 0; }
 .u-logs .u-tbl td.u-c-msg { max-width: 640px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 @media (max-width: 768px) {
-	.u-topo { height: calc(100vh - 160px); height: calc(100dvh - 160px); }
-	.u-logs .u-tbl td { height: auto; padding-block: 6px; }
-	.u-logs .u-tbl td.u-c-msg { max-width: none; white-space: normal; word-break: break-word; }
-	.u-logs .u-tbl td.u-c-msg .u-sub { display: block; }
+	/* TO05: the canvas fills the frame below the 95 px header + strip */
+	.u-topo { height: calc(100vh - 95px); height: calc(100dvh - 95px); }
 }
 .u-icons{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:8px 0}
 .u-icons button{display:grid;place-items:center;height:36px;padding:0;border:1px solid transparent;border-radius:6px;background:var(--u-n02);color:var(--u-t2)}

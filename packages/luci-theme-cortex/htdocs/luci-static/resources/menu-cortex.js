@@ -9,17 +9,30 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-/* [ menu node under admin, icon, label, group ] */
+/* [ menu node under admin, icon, label, group ]. The 10.6 classic rail
+   order: Dashboard, Topology, Devices, Client Devices, Ports, AirView,
+   Insights, Admins, then Settings and Logs below the divider. AirView and
+   Admins open the router's real counterparts (see RAIL_ALIAS). */
 const RAIL = [
 	[ 'dashboard', 'gauge', _('Dashboard'), 0 ],
 	[ 'topology', 'waypoints', _('Topology'), 0 ],
 	[ 'devices', 'router', _('Devices'), 0 ],
 	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
 	[ 'ports', 'ethernet-port', _('Ports'), 0 ],
+	[ 'airview', 'radio-tower', _('AirView'), 0 ],
 	[ 'insights', 'chart-column', _('Insights'), 0 ],
+	[ 'admins', 'users-round', _('Admins'), 0 ],
 	[ 'settings', 'settings', _('Settings'), 1 ],
 	[ 'status/logs', 'scroll-text', _('Logs'), 1 ]
 ];
+
+/* Rail slots without a Cortex view of their own: the first installed page
+   wins. AirView is the radio spectrum view (LuCI's channel analysis, else
+   the WiFi settings); Admins is the local administrator account. */
+const RAIL_ALIAS = {
+	airview: [ 'status/channel_analysis', 'settings/wifi' ],
+	admins: [ 'settings/system#password', 'system/admin' ]
+};
 
 /* Nodes that are not settings pages. */
 const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, ports: 1, insights: 1, logout: 1, 'status/logs': 1 };
@@ -214,15 +227,29 @@ return baseclass.extend({
 				has['status/logs'] = c.children?.logs?.children?.events ? 'status/logs/events' : 'status/logs';
 		});
 
+		const node = (key) => key.split('/').reduce((n, k) => n?.children?.[k], { children: has });
+
 		RAIL.forEach(([ name, ic, label, group ]) => {
 			let href, active;
 
-			if (name == 'settings') {
+			if (RAIL_ALIAS[name]) {
+				const to = RAIL_ALIAS[name].filter((k) => node(k.split('#')[0]))[0];
+
+				if (!to)
+					return;
+
+				const [ key, frag ] = to.split('#');
+
+				href = L.url.apply(L, [ 'admin' ].concat(key.split('/'))) + (frag ? `#${frag}` : '');
+				active = !frag && key.split('/').every((p, i) => path[i + 1] == p);
+			}
+			else if (name == 'settings') {
 				if (!firstSettings)
 					return;
 
 				href = firstSettings.url;
-				active = document.body.classList.contains('u-k-set');
+				active = document.body.classList.contains('u-k-set') &&
+					!(path[1] == 'status' && path[2] == 'channel_analysis') && !(path[1] == 'system' && path[2] == 'admin');
 			}
 			else if (!has[name]) {
 				return;
@@ -295,20 +322,20 @@ return baseclass.extend({
 		draw('');
 		query?.addEventListener('input', () => draw(query.value));
 
-		/* Phone: a bar above the page opens the navigation as a sheet. */
+		/* Phone (10.6 web at 412 px): no bar above the page; a 48 px menu
+		   button in the content's top-left corner opens the navigation as
+		   a sheet over the page. */
 		const main = byId('maincontent');
 
 		if (main) {
 			const crumbs = current ? [ current.group.title ].concat(current.page && current.group.pages.length > 1 ? [ current.page.title ] : []) : [];
 
-			main.insertBefore(E('div', { 'class': 'u-setbar' }, [
-				E('button', {
-					'type': 'button',
-					'class': 'u-setbar-btn',
-					'click': () => document.body.classList.add('u-side-open')
-				}, [ icon('menu'), _('Settings') ]),
-				crumbs.length ? E('span', {}, [ '› ', crumbs.join(' › ') ]) : ''
-			]), main.firstChild);
+			main.insertBefore(E('button', {
+				'type': 'button',
+				'class': 'u-setbar',
+				'aria-label': crumbs.length ? `${_('Settings')} › ${crumbs.join(' › ')}` : _('Settings'),
+				'click': () => document.body.classList.add('u-side-open')
+			}, [ icon('menu') ]), main.firstChild);
 		}
 
 		list.addEventListener('click', (ev) => {

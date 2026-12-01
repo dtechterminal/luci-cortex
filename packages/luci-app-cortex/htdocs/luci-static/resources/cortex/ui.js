@@ -331,7 +331,7 @@ return baseclass.extend({
 	},
 
 	/* Puts the filter panel into the theme's side column (or above the
-	   view under another theme), with the fold handle and the phone bar. */
+	   view under another theme), with the fold handle. */
 	side(nodes, opts) {
 		const host = document.getElementById('u-side');
 
@@ -357,11 +357,10 @@ return baseclass.extend({
 			}, [ data.icon('panel-left-close') ]));
 		}
 
-		return E('div', { 'class': 'u-phonebar' }, [
-			E('button', { 'class': 'btn', 'type': 'button', 'click': () => document.body.classList.add('u-side-open') },
-				[ data.icon('list-filter'), opts.label || _('Filters') ]),
-			opts.extra || ''
-		]);
+		/* G11: phones keep the filter column beside the list (10.6 web
+		   behaviour), so there is no Filters bar; views still place the
+		   returned node, which stays empty. */
+		return E('div', { 'class': 'u-phonebar', 'hidden': '' });
 	},
 
 	/* items: [{ id, label, icon }] */
