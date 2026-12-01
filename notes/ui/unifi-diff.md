@@ -262,6 +262,47 @@ Validation: the final native Cortex batch produced **68/68 valid page baselines*
 
 The final generated appendix below is the authoritative capture/skip ledger. It enumerates page/state/viewport/mode status, literal screenshot paths, per-page measured scores and omitted operations. An absent control is distinguished from a selector/harness failure and from a reference page that has no equivalent. Failed attempts are not silently relabelled as successful states.
 
+## Implementation log
+
+### 2026-12-02 — Shared table controls
+
+- **G05 (P2).** The Cortex pager now shows the current range and count, previous and next buttons, and a choice of 25, 50, or 100 rows per page. It pages the filtered, sorted results and clamps the page when results shrink. Logs retains its cap disclosure across page changes.
+- **G06 (P2).** Sort buttons show the direction and expose it through `aria-sort`. Openable rows have native buttons in their identifying cells. A refresh restores focus to the same header or row control when it is still present. The unattributed Insights row has no action.
+- **Finding count.** Functional changes address 0 P1, 2 P2, and 0 P3 findings. The other 96 findings are open. The pager uses Cortex controls and spacing.
+- **Validation.** All 11 host VLAN cases, JavaScript syntax checks, and both Cortex package compile targets passed. Live browser checks at desktop/light and phone/dark exercised sorting in both directions, Enter and Space activation, focus retention, row opening and Escape closing, and the 25/50/100 pager against 64 synthetic browser-only records. The test also covered filtering, page clamping, empty-result recovery, and existing desktop row density.
+- **Router state.** The original seven UI files were restored and checksum verified. The temporary RPC sessions were destroyed after each batch. The read-only relay reported zero blocked browser requests. Router configuration was untouched.
+
+The before run used the archived comparison manifest. The after run replaced 20 Cortex base captures for the five affected pages, spanning desktop and phone in light and dark. It reused the reference captures and all other archived states. The verdicts below are automatic 10.6 benchmark results. Both runs reported 306 failed, 186 missing, and 16 no-equivalent variants, with zero passing variants.
+
+| Page | Before, result and score | After, result and score |
+|---|---|---|
+| Dashboard | FAIL (58) | FAIL (58) |
+| Client Devices | FAIL (61) | FAIL (61) |
+| Devices | FAIL (66) | FAIL (65) |
+| Ports | FAIL (61) | FAIL (60) |
+| Settings Overview | FAIL (70) | FAIL (70) |
+| Internet | FAIL (68) | FAIL (68) |
+| Networks | FAIL (62) | FAIL (62) |
+| WiFi | FAIL (60) | FAIL (60) |
+| Zones | FAIL (67) | FAIL (67) |
+| Firewall Policies | FAIL (68) | FAIL (68) |
+| Firewall & Security | FAIL (68) | FAIL (68) |
+| Phone | FAIL (0) | FAIL (0) |
+| System | FAIL (67) | FAIL (67) |
+| Topology | FAIL (76) | FAIL (76) |
+| Insights | FAIL (68) | FAIL (64) |
+| Logs | FAIL (66) | FAIL (66) |
+| Login | FAIL (40) | FAIL (40) |
+
+### Limits of exact acceptance
+
+| Checklist scope | Reason |
+|---|---|
+| Every page's common design, the G16 shell, G11 mobile layout, and vendor-specific page hierarchies | Exact reproduction requires permission to reproduce the UniFi design. The table changes use the Cortex interface. |
+| 11.1 shell and version-specific settings hierarchy | `checklist.json` and the verifier comparisons use the 10.6 classic reference. The 11.1 captures are supplementary and do not establish comparable desktop and mobile coverage. |
+| Inventory, WAN, Wi-Fi, telemetry, controller services, accounts, Phone, and firmware slots | The router's hardware, telemetry sources, and LuCI authentication limit the states that can be produced. The substitute table above records each exception and the evidence ledger records missing states. |
+| Phone's automatic result | The written checklist accepts a Cortex extension. `verify.py` treats its 16 `NO-EQUIVALENT` variants as a failed page. |
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 

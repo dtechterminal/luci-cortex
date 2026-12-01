@@ -45,7 +45,7 @@ return view.extend({
 
 		/* For a switch port, what the port transmits goes to the client. */
 		this.table = new cui.Table([
-			{ key: 'idx', title: _('Port'), fixed: true, phone: true, cls: 'u-c-port',
+			{ key: 'idx', title: _('Port'), fixed: true, phone: true, action: true, cls: 'u-c-port',
 				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ String(p.idx) ]), E('span', { 'class': 'u-name-t' }, [
 					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
 			{ key: 'device', title: _('Interface'), cls: 'u-mono' },

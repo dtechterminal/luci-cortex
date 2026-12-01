@@ -54,7 +54,7 @@ return view.extend({
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: () => cui.dot('ok') },
 			{ key: 'type', title: _('Type'), render: () => cui.glyph('gateway') },
-			{ key: 'name', title: _('Name'), fixed: true, phone: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
+			{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ])
 			]) },
 			{ key: 'model', title: _('Model') },

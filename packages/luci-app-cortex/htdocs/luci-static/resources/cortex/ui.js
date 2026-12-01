@@ -36,8 +36,8 @@ function store(key, val) {
 
 const Table = baseclass.extend({
 	/*
-	 * cols: [{ key, title, cls, tip, render(row), value(row), hidden, phone, fixed }]
-	 * opts: { id, rowKey, onclick(row), empty(), noun }
+	 * cols: [{ key, title, cls, tip, render(row), value(row), hidden, phone, fixed, action }]
+	 * opts: { id, rowKey, onclick(row), canOpen(row), empty(), noun }
 	 */
 	__init__(cols, opts) {
 		this.cols = cols;
@@ -45,8 +45,29 @@ const Table = baseclass.extend({
 		this.sort = store(`cortex.sort.${this.opts.id}`) || { key: null, dir: 1 };
 		this.shown = store(`cortex.cols.${this.opts.id}`);
 		this.selected = null;
+		this.page = 0;
+		this.pageSize = 25;
+		this.pageTable = this.opts.id;
 		this.node = E('div', { 'class': 'u-tbl-wrap' });
-		this.foot = E('div', { 'class': 'u-tbl-foot' });
+		this.range = E('span', { 'role': 'status' });
+		this.previous = this.pageButton(_('Previous'), -1);
+		this.next = this.pageButton(_('Next'), 1);
+		this.size = E('select', { 'change': (ev) => {
+			this.pageSize = Number(ev.target.value);
+			this.page = 0;
+			this.update(this.rows);
+		} }, [ 25, 50, 100 ].map((n) => E('option', { 'value': n }, [ String(n) ])));
+		this.foot = E('div', { 'class': 'u-tbl-foot', 'hidden': '' }, [
+			E('div', { 'class': 'u-tbl-pager' }, [ this.previous, this.range, this.next,
+				E('label', { 'class': 'u-tbl-pagesize' }, [ _('Rows per page'), this.size ]) ])
+		]);
+	},
+
+	pageButton(label, step) {
+		return E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+			this.page += step;
+			this.update(this.rows);
+		} }, [ label ]);
 	},
 
 	visible(c) {
@@ -62,8 +83,15 @@ const Table = baseclass.extend({
 	update(rows) {
 		this.rows = rows;
 
+		if (this.pageTable !== this.opts.id) {
+			this.pageTable = this.opts.id;
+			this.page = 0;
+		}
+
 		const cols = this.cols.filter((c) => this.visible(c));
 		const s = this.sort;
+		const active = document.activeElement;
+		const focusKey = this.node.contains(active) ? active.getAttribute('data-table-focus') : null;
 		let list = rows;
 
 		if (s.key) {
@@ -82,38 +110,75 @@ const Table = baseclass.extend({
 		}
 
 		if (!list.length) {
+			this.page = 0;
 			dom.content(this.node, this.opts.empty ? this.opts.empty() : '');
-			dom.content(this.foot, '');
+			this.foot.hidden = true;
 			return;
 		}
 
+		const lastPage = Math.ceil(list.length / this.pageSize) - 1;
+		this.page = Math.max(0, Math.min(this.page, lastPage));
+		const start = this.page * this.pageSize;
+		const end = Math.min(start + this.pageSize, list.length);
+
 		const head = E('tr', {}, cols.map((c) => E('th', {
 			'class': [ c.cls, c.phone ? 'u-ph' : '', s.key == c.key ? 'sorted' : '' ].join(' '),
+			'scope': 'col',
 			'data-tip': c.tip || null,
 			'aria-sort': s.key == c.key ? (s.dir > 0 ? 'ascending' : 'descending') : null,
 			'click': c.title ? () => {
 				this.sort = { key: c.key, dir: (s.key == c.key) ? -s.dir : 1 };
 				store(`cortex.sort.${this.opts.id}`, this.sort);
+				this.page = 0;
 				this.update(this.rows);
 			} : null
-		}, [ c.title || '' ])));
+		}, c.title ? E('button', {
+			'type': 'button', 'class': 'u-tbl-sort', 'data-table-focus': `sort:${c.key}`
+		}, [ c.title, s.key == c.key ? data.icon(s.dir > 0 ? 'arrow-up' : 'arrow-down') : '' ]) : '')));
 
 		const key = this.opts.rowKey || 'id';
 
-		dom.content(this.node, E('table', { 'class': 'u-tbl' + (this.opts.onclick ? ' u-click' : '') }, [
+		dom.content(this.node, E('table', { 'class': 'u-tbl' }, [
 			E('thead', {}, head),
-			E('tbody', {}, list.map((r) => E('tr', {
-				'class': [ this.selected == r[key] ? 'sel' : '', r.online === false ? 'off' : '' ].join(' '),
-				'data-key': r[key],
-				'click': this.opts.onclick ? () => this.opts.onclick(r) : null
-			}, cols.map((c) => {
-				const v = c.render ? c.render(r) : this.value(c, r);
+			E('tbody', {}, list.slice(start, end).map((r) => {
+				const openable = this.opts.onclick && (!this.opts.canOpen || this.opts.canOpen(r));
 
-				return E('td', { 'class': [ c.cls, c.phone ? 'u-ph' : '' ].join(' ') }, [ (v == null || v === '') ? '-' : v ]);
-			}))))
+				return E('tr', {
+					'class': [ openable ? 'u-click' : '', this.selected == r[key] ? 'sel' : '', r.online === false ? 'off' : '' ].join(' '),
+					'data-key': r[key],
+					'click': openable ? () => this.opts.onclick(r) : null
+				}, cols.map((c) => {
+					const v = c.render ? c.render(r) : this.value(c, r);
+					const content = (v == null || v === '') ? '-' : v;
+
+					return E('td', { 'class': [ c.cls, c.phone ? 'u-ph' : '' ].join(' ') }, [
+						openable && c.action ? E('button', {
+							'type': 'button', 'class': 'u-tbl-action', 'data-table-focus': `row:${r[key]}`
+						}, [ content ]) : content
+					]);
+				}));
+			}))
 		]));
 
-		dom.content(this.foot, [ `1-${list.length} ${_('of')} ${rows.length} ${this.opts.noun || ''}` ]);
+		if (focusKey) {
+			const target = this.node.querySelector(`[data-table-focus="${CSS.escape(focusKey)}"]`);
+			target?.focus({ preventScroll: true });
+		}
+
+		this.foot.hidden = false;
+		const range = _('%d–%d of %d').format(start + 1, end, list.length);
+		const caption = [ range, this.opts.noun ].filter(Boolean).join(' ');
+
+		if (this.range.textContent !== caption)
+			this.range.textContent = caption;
+
+		this.previous.disabled = this.page === 0;
+		this.next.disabled = this.page === lastPage;
+
+		if (active === this.previous && this.previous.disabled)
+			(this.next.disabled ? this.size : this.next).focus();
+		else if (active === this.next && this.next.disabled)
+			(this.previous.disabled ? this.size : this.previous).focus();
 	},
 
 	select(k) {

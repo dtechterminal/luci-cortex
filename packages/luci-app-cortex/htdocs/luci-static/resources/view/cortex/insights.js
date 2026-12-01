@@ -46,7 +46,6 @@ return view.extend({
 
 		const list = (periods && Array.isArray(periods.periods)) ? periods.periods.slice().sort().reverse() : [];
 
-		this.body = E('div', { 'class': 'u-ins' });
 		this.groupsBox = E('div');
 
 		const sel = E('select', { 'class': 'cbi-input-select u-wide', 'change': (ev) => { this.period = ev.target.value; this.fetch(); } },
@@ -69,11 +68,17 @@ return view.extend({
 		]);
 
 		this.table = new cui.Table([], { id: 'ins' });
+		this.summary = E('div');
+		this.unavailable = E('div', { 'hidden': '' }, E('div', { 'class': 'u-note' }, [ E('strong', {}, [ _('No Activity Data') ]),
+			E('span', {}, [ _('The bandwidth monitor (nlbwmon) is not running or returned no data.') ]) ]));
+		this.results = E('div', { 'hidden': '' }, [ this.summary, this.table.node,
+			E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
+		const body = E('div', { 'class': 'u-ins' }, [ this.unavailable, this.results ]);
 
 		this.fetch();
 		data.poll(() => this.period ? Promise.resolve() : this.fetch(), 30);
 
-		return E('div', { 'class': 'u-list' }, [ phonebar, this.body ]);
+		return E('div', { 'class': 'u-list' }, [ phonebar, body ]);
 	},
 
 	fetch() {
@@ -148,7 +153,7 @@ return view.extend({
 
 		if (this.mode == 'clients')
 			return [
-				{ key: 'name', title: _('Name'), fixed: true, phone: true, cls: 'u-c-name', render: (r) => E('span', { 'class': 'u-name' }, [ cui.glyph(r.kind),
+				{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (r) => E('span', { 'class': 'u-name' }, [ cui.glyph(r.kind),
 					E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ r.name ]), E('span', { 'class': 'u-sub' }, [ r.ip || r.mac ]) ]) ]) },
 				{ key: 'ip', title: _('IP Address') },
 				{ key: 'vendor', title: _('Vendor'), hidden: true },
@@ -179,10 +184,12 @@ return view.extend({
 	},
 
 	draw() {
-		if (this.raw == null) {
+		const unavailable = this.raw == null;
+		this.unavailable.hidden = !unavailable;
+		this.results.hidden = unavailable;
+
+		if (unavailable) {
 			dom.content(this.groupsBox, '');
-			dom.content(this.body, E('div', { 'class': 'u-note' }, [ E('strong', {}, [ _('No Activity Data') ]),
-				E('span', {}, [ _('The bandwidth monitor (nlbwmon) is not running or returned no data.') ]) ]));
 			return;
 		}
 
@@ -216,7 +223,8 @@ return view.extend({
 		this.table.cols = this.columns(total);
 		this.table.opts = {
 			id: `ins-${this.mode}`, rowKey: 'id', noun: this.mode == 'clients' ? _('Clients') : _('Applications'),
-			onclick: this.mode == 'clients' ? (r) => { if (r.mac != '00:00:00:00:00:00') location.href = L.url('admin/clients') + `#client=${r.mac}`; } : null,
+			onclick: this.mode == 'clients' ? (r) => { location.href = L.url('admin/clients') + `#client=${r.mac}`; } : null,
+			canOpen: (r) => r.mac != '00:00:00:00:00:00',
 			empty: () => E('div', { 'class': 'u-note' }, [ E('strong', {}, [ _('No Activity') ]),
 				E('span', {}, [ q || Object.keys(this.filters).length ? _('Nothing matches the search or filters.') :
 					_('Traffic will be listed here once clients talk to hosts outside the local networks.') ]) ])
@@ -225,16 +233,12 @@ return view.extend({
 		this.table.shown = cui.store(`cortex.cols.ins-${this.mode}`);
 		this.table.update(rows);
 
-		dom.content(this.body, [
-			rows.length ? E('div', { 'class': 'u-ins-sum' }, [
-				E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(sum('rx')) ]) ]),
-				E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Upload') ]), E('strong', { 'class': 'u-up' }, [ data.fmtBytes(sum('tx')) ]) ]),
-				E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Connections') ]), E('strong', {}, [ String(sum('conns')) ]) ]),
-				E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Period') ]), E('strong', {}, [ this.period || _('Current') ]) ])
-			]) : '',
-			this.table.node,
-			E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ])
-		]);
+		dom.content(this.summary, rows.length ? E('div', { 'class': 'u-ins-sum' }, [
+			E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(sum('rx')) ]) ]),
+			E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Upload') ]), E('strong', { 'class': 'u-up' }, [ data.fmtBytes(sum('tx')) ]) ]),
+			E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Connections') ]), E('strong', {}, [ String(sum('conns')) ]) ]),
+			E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Period') ]), E('strong', {}, [ this.period || _('Current') ]) ])
+		]) : '');
 	},
 
 	handleSave: null,

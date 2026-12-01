@@ -61,7 +61,7 @@ return view.extend({
 
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (c) => cui.dot(c.online ? 'ok' : '') },
-			{ key: 'display', title: _('Name'), fixed: true, phone: true, cls: 'u-c-name', render: (c) => this.nameCell(c) },
+			{ key: 'display', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (c) => this.nameCell(c) },
 			{ key: 'vendor', title: _('Vendor') },
 			{ key: 'via', title: _('Connection') },
 			{ key: 'network', title: _('Network') },

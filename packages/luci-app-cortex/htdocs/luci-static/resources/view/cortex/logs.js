@@ -99,6 +99,7 @@ return view.extend({
 				E('span', {}, [ this.ok ? _('Nothing matches the search or filters.') : _('The system log could not be read.') ]) ]) });
 
 		this.groupsBox = E('div');
+		this.note = E('p', { 'class': 'u-tbl-note' });
 		this.sev = E('div', { 'class': 'u-sevsel', 'role': 'group', 'aria-label': _('Minimum severity') }, [ 1, 2, 3, 4 ].map((n) =>
 			E('button', { 'type': 'button', 'data-tip': `${LEVEL_NAME[n]}+`, 'click': () => { this.minLevel = (this.minLevel == n) ? 0 : n; this.draw(); } }, [ sevBar(n) ])));
 
@@ -116,7 +117,7 @@ return view.extend({
 		this.draw();
 		data.poll(() => this.refresh(), 15);
 
-		return E('div', { 'class': 'u-list u-logs' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
+		return E('div', { 'class': 'u-list u-logs' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot, this.note ]) ]);
 	},
 
 	refresh() {
@@ -159,8 +160,7 @@ return view.extend({
 
 		this.table.update(rows.slice(0, MAX));
 
-		if (rows.length > MAX)
-			this.table.foot.appendChild(E('span', { 'class': 'u-muted' }, [ ` · ${_('newest %d of %d shown').format(MAX, rows.length)}` ]));
+		this.note.textContent = rows.length > MAX ? _('Newest %d of %d shown').format(MAX, rows.length) : '';
 	},
 
 	handleSave: null,

@@ -75,10 +75,24 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 	position: sticky; top: var(--u-head-h); z-index: 2;
 	height: 28px; padding: 4px; border: 0;
 	background: var(--u-page); color: var(--u-t1);
-	font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer;
+	font-weight: 600; text-align: left; white-space: nowrap;
 }
 .u-tbl th.sorted { color: var(--u-blue); }
 .u-tbl th[data-tip] { text-decoration: underline dotted var(--u-t4); text-underline-offset: 3px; }
+.u-tbl .u-tbl-sort, .u-tbl .u-tbl-action {
+	min-width: 0; min-height: 0; height: auto; padding: 0; border: 0; border-radius: 2px;
+	background: transparent; box-shadow: none; color: inherit; font: inherit;
+	text-align: inherit; text-decoration: inherit; white-space: inherit; cursor: pointer;
+}
+.u-tbl .u-tbl-sort {
+	display: flex; align-items: center; justify-content: flex-start; gap: 4px;
+	width: 100%;
+}
+.u-tbl-sort .cx-icon { width: 13px; height: 13px; flex: none; }
+.u-tbl .u-tbl-action { display: inline-block; max-width: 100%; vertical-align: middle; }
+.u-tbl .u-tbl-sort:focus-visible, .u-tbl .u-tbl-action:focus-visible {
+	outline: 2px solid var(--u-focus, var(--u-blue)); outline-offset: 0;
+}
 
 .u-tbl td {
 	max-width: 200px; height: 33px; padding: 6px 4px;
@@ -86,8 +100,8 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 	color: var(--u-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .u-tbl tbody tr:last-child td { border-bottom: 1px solid var(--u-div); }
-.u-tbl.u-click tbody tr { cursor: pointer; }
-.u-tbl tbody tr:hover td { background: var(--u-hover); }
+.u-tbl tbody tr.u-click { cursor: pointer; }
+.u-tbl tbody tr:hover td, .u-tbl tbody tr:focus-within td { background: var(--u-hover); }
 .u-tbl tbody tr.sel td { background: rgba(var(--u-blue-rgb), .2); }
 .u-tbl tbody tr.off td, .u-tbl tbody tr.off td .u-ok { color: var(--u-t4); }
 .u-tbl .u-c-dot { width: 20px; padding: 0 4px 0 6px; }
@@ -104,6 +118,10 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 
 .u-tbl-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; padding: 12px 0 24px; font-size: 11px; line-height: 16px; }
 .u-tbl-foot { color: var(--u-t2); }
+.u-tbl-pager, .u-tbl-pagesize { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.u-tbl-pager { gap: 8px 12px; }
+.u-tbl-pager button, .u-tbl-pagesize select { height: 32px; }
+.u-tbl-pagesize { color: var(--u-t2); }
 .u-tbl-note { margin: 0; color: var(--u-t3); }
 .u-colpick { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 16px; }
 
