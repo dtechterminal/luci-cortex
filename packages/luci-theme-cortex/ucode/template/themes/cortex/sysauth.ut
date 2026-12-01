@@ -17,7 +17,8 @@
 		{% else %}
 		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
 		{% endif %}
-		<h1>{{ striptags(board.hostname ?? '') }}</h1>
+		{# LI01: the 10.6 version line under the wordmark carries the router's name #}
+		<h1 class="u-login-ver">{{ striptags(board.hostname ?? '') }}</h1>
 	</div>
 
 	<form method="post" class="u-login-form">
@@ -61,6 +62,7 @@
 			{% endif %}
 		{% endfor %}
 
+		{# The 10.6 "Remember me" row is left out: a LuCI session lasts until sign-out or its timeout either way #}
 		<button type="submit" class="btn cbi-button-positive important u-login-btn">{{ _('Sign In') }}</button>
 	</form>
 

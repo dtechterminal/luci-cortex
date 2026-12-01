@@ -29,3 +29,17 @@ body.cx-blank .u-login-form .u-field input:focus {
 	line-height: normal;
 	letter-spacing: .0714286em;
 }
+
+/* LI01: the measured 10.6 form rhythm. A 36 px wordmark, the 12 px
+   version line 50 px below it, then 24 px to the first label; labels sit
+   5 px above their 340 x 34 inputs, rows and the button are 24 px apart.
+   The block is centred a little below the middle, as in the reference. */
+.u-login { gap: 0; padding: 83px 16px 0; }
+.u-login-head { margin-bottom: 24px; }
+.u-login-head .u-login-logo { height: 36px; max-width: 280px; margin: 0 auto 50px; }
+.u-login-head .u-login-mark { width: 36px; height: 36px; margin: 0 auto 50px; }
+.u-login-head h1.u-login-ver { color: #969ba3; font-size: 12px; line-height: 15px; font-weight: 400; }
+.u-login-form { gap: 24px; }
+.u-login-form .u-field { gap: 5px; }
+.u-login-form .u-login-btn { margin-top: 0; }
+.u-login-owrt { margin-top: 28px; }
