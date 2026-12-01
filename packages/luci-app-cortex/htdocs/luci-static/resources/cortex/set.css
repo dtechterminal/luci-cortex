@@ -174,3 +174,7 @@ button.u-zc:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -2
 .u-logo-msg.u-bad { color: var(--u-red); }
 .u-sinfo.u-laser { background: rgba(var(--u-green-rgb), .1); }
 .u-sinfo.u-laser strong { font-weight: 600; }
+.u-frow.u-ro .u-flabel { color: var(--u-t3); }
+.u-vbar { align-items: center; flex-wrap: wrap; }
+.u-vbar > span:nth-child(2) { flex: 1 1 280px; }
+.u-vbar .u-sacts { margin: 0; }

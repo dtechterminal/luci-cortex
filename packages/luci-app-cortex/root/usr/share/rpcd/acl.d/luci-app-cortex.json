@@ -37,7 +37,7 @@
 		"write": {
 			"ubus": {
 				"hostapd.*": [ "del_client" ],
-				"uci": [ "add", "set", "delete", "order", "rename" ],
+				"uci": [ "add", "set", "delete", "order", "rename", "revert" ],
 				"cortex.clientid": [ "refresh", "set_alias", "del_alias" ],
 				"cortex.brand": [ "logo_set", "logo_remove" ],
 				"luci": [ "setPassword" ],

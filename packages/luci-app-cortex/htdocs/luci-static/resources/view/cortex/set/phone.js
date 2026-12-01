@@ -1,13 +1,17 @@
 'use strict';
 'require view';
+'require dom';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.hw as hw';
+'require cortex.voice as voice';
 
 /*
- * Settings > Phone: the analog phone port (FXS). Shows what the g2425g-fxs
- * package reports (service, bring-up stage, device-tree nodes, firmware
- * files, loaded modules) and the bring-up checklist. Read-only: loading the
+ * Settings > Phone: SIP accounts, the line and TR-069 provisioning
+ * (cortex.voice, see cortex/voice.js), then the analog phone port (FXS):
+ * what the g2425g-fxs package reports (service, bring-up stage,
+ * device-tree nodes, firmware files, loaded modules) and the bring-up
+ * checklist. The FXS part is read-only: loading the
  * voice drivers, driving GPIO2 or starting the service needs the owner at
  * the router, so those controls are shown disabled. Licensed to the public
  * under the Apache License 2.0.
@@ -27,13 +31,30 @@ const SIGNOFF = _('Needs physical access and the owner\'s sign-off');
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), hw.fxs() ]);
+		return Promise.all([ set.useStyles(), hw.fxs(), voice.status() ]);
 	},
 
-	render([ , f ]) {
-		const notes = [ [ _('Phone port notes on GitHub'), `${hw.NOTES}fxs.md#8-packages-and-bring-up-procedure-2026-12-01` ] ];
+	render([ , f, vs ]) {
+		this.f = f;
+		this.vs = vs;
+		this.staged = {};
+		this.root = E('div', { 'class': 'u-set' });
+		this.list();
 
-		return E('div', { 'class': 'u-set' }, [
+		return this.root;
+	},
+
+	list() {
+		const f = this.f;
+		const vs = this.vs;
+		const notes = [ [ _('Phone port notes on GitHub'), `${hw.NOTES}fxs.md#8-packages-and-bring-up-procedure-2026-12-01` ] ];
+		const vnotes = [ [ _('Phone and TR-069 notes on GitHub'), `${hw.NOTES}voice-tr069.md` ] ];
+
+		dom.content(this.root, [
+			vs ? voice.bar() : '',
+			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
+			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',
+			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : '',
 			set.box(_('Phone (FXS)'), 'phone', f?.installed ? this.status(f) : [
 				E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [
 					f ? _('Phone support arrives with the next firmware update. This firmware does not include the phone port software (g2425g-fxs), so the port is not used.')
