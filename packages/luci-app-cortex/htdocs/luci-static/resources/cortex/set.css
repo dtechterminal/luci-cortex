@@ -104,6 +104,26 @@
 .u-ebar-msg.u-ok { color: var(--u-green); }
 .u-ebar-msg.u-bad { color: var(--u-red); }
 
+/* Focused setup forms for Internet and WiFi. */
+.u-setup-editor { max-width: 640px; min-width: 0; }
+.u-setup-editor .u-form {
+	padding: 12px 20px;
+	border: 1px solid var(--u-div);
+	border-radius: 8px;
+	background: var(--u-card);
+}
+.u-setup-editor .u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding-block: 8px; }
+.u-setup-editor .u-flabel { padding: 0; color: var(--u-t1); font-weight: 500; }
+.u-setup-editor .u-flabel:empty { display: none; }
+.u-setup-editor .u-fctl > input,
+.u-setup-editor .u-fctl > select,
+.u-setup-editor .u-pw > input { height: 36px; }
+.u-setup-editor .u-pw .u-pw-reveal { inset-block-start: 4px; }
+.u-setup-editor .u-fhead { margin: 16px 0 2px; font-size: 14px; }
+.u-setup-editor .u-fold { justify-self: start; }
+.u-setup-editor .u-ebar { margin-inline: 0; padding-inline: 0; }
+.u-setup-editor .u-ebar-msg:empty { display: none; }
+
 /* settings overview / system */
 .u-sact { display: flex; flex-wrap: wrap; gap: 8px; }
 .u-sact .btn .cx-icon { width: 16px; height: 16px; }

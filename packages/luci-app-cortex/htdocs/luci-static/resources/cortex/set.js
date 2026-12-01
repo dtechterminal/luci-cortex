@@ -82,7 +82,8 @@ const Form = baseclass.extend({
 		o = o || {};
 
 		const i = E('input', { 'type': o.password ? 'password' : (o.type || 'text'), 'class': 'cbi-input-text', 'value': val ?? '',
-			'placeholder': o.placeholder || '', 'autocomplete': o.password ? 'new-password' : 'off', 'input': () => this.changed() });
+			'aria-label': typeof label == 'string' && label ? label : null, 'placeholder': o.placeholder || '',
+			'autocomplete': o.password ? 'new-password' : 'off', 'input': () => this.changed() });
 		const ctl = o.password ? E('div', { 'class': 'u-pw' }, [ i, E('button', {
 			'type': 'button', 'class': 'u-pw-reveal', 'aria-label': _('Show password'), 'aria-pressed': 'false',
 			'click': (ev) => {
@@ -93,11 +94,12 @@ const Form = baseclass.extend({
 			}
 		}, [ data.icon('eye') ]) ]) : i;
 
-		return this.add(Object.assign({ key, ctl, get: () => i.value.trim(), set: (v) => { i.value = v ?? ''; } }, o), label);
+		return this.add(Object.assign({ key, ctl, get: () => o.trim === false ? i.value : i.value.trim(), set: (v) => { i.value = v ?? ''; } }, o), label);
 	},
 
 	select(key, label, val, choices, o) {
-		const s = E('select', { 'class': 'cbi-input-select', 'change': () => this.changed() },
+		const s = E('select', { 'class': 'cbi-input-select', 'aria-label': typeof label == 'string' && label ? label : null,
+			'change': () => this.changed() },
 			choices.map(([ v, t ]) => E('option', { 'value': v, 'selected': String(v) == String(val ?? '') ? '' : null }, [ t ])));
 
 		return this.add(Object.assign({ key, ctl: s, get: () => s.value }, o), label);
@@ -113,7 +115,7 @@ const Form = baseclass.extend({
 	multi(key, label, val, choices, o) {
 		const boxes = choices.map(([ v, t ]) => [ v, E('input', { 'type': 'checkbox', 'checked': (val || []).indexOf(v) >= 0 ? '' : null, 'change': () => this.changed() }), t ]);
 
-		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios' }, boxes.map(([ , c, t ]) => E('label', { 'class': 'u-fcheck' }, [ c, E('span', {}, [ t ]) ]))),
+		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios', 'role': 'group', 'aria-label': label }, boxes.map(([ , c, t ]) => E('label', { 'class': 'u-fcheck' }, [ c, E('span', {}, [ t ]) ]))),
 			get: () => boxes.filter((b) => b[1].checked).map((b) => b[0]) }, o), label);
 	},
 
@@ -123,7 +125,7 @@ const Form = baseclass.extend({
 		const rs = choices.map(([ v, t, dis ]) => [ v, E('input', { 'type': 'radio', 'name': name, 'value': v, 'checked': String(v) == String(val) ? '' : null,
 			'disabled': dis ? '' : null, 'change': () => this.changed() }), t ]);
 
-		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios' }, rs.map(([ , r, t ]) => E('label', { 'class': `u-fcheck${r.disabled ? ' u-fdis' : ''}` }, [ r, E('span', {}, [ t ]) ]))),
+		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': label }, rs.map(([ , r, t ]) => E('label', { 'class': `u-fcheck${r.disabled ? ' u-fdis' : ''}` }, [ r, E('span', {}, [ t ]) ]))),
 			get: () => (rs.filter((r) => r[1].checked)[0] || [ '' ])[0] }, o), label);
 	},
 
@@ -173,13 +175,12 @@ const Form = baseclass.extend({
 	fold(title) {
 		this.advOpen = false;
 
-		const b = E('button', { 'type': 'button', 'class': 'u-fold', 'aria-expanded': 'false', 'click': () => {
+		this.foldButton = E('button', { 'type': 'button', 'class': 'u-fold', 'aria-expanded': 'false', 'click': () => {
 			this.advOpen = !this.advOpen;
-			b.setAttribute('aria-expanded', String(this.advOpen));
 			this.refresh();
 		} }, [ title || _('Advanced'), data.icon('chevron-down') ]);
 
-		this.node.appendChild(E('div', { 'class': 'u-frow u-frow-fold' }, [ E('div', { 'class': 'u-flabel' }), b ]));
+		this.node.appendChild(E('div', { 'class': 'u-frow u-frow-fold' }, [ E('div', { 'class': 'u-flabel' }), this.foldButton ]));
 	},
 
 	values() {
@@ -192,6 +193,7 @@ const Form = baseclass.extend({
 
 	refresh() {
 		const v = this.values();
+		this.foldButton?.setAttribute('aria-expanded', String(this.advOpen));
 
 		this.rows.forEach((f) => {
 			const on = (!f.show || f.show(v)) && (!f.adv || this.advOpen);
@@ -345,7 +347,7 @@ return baseclass.extend({
 
 	/*
 	 * Editor page: back link, title, form and the action bar.
-	 * o: { back, title, form, creating, save() -> promise (stages UCI), remove() }
+	 * o: { back, title, form, creating, setup, applyLabel, save() -> promise (stages UCI), remove() }
 	 */
 	editor(o) {
 		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
@@ -417,8 +419,12 @@ return baseclass.extend({
 				const ready = await refreshChanges(!!leave);
 
 				if (ready && !applyNow) {
-					dom.content(msg, _('Saved. Apply it with Save & Apply under Unsaved Changes.'));
-					msg.className = 'u-ebar-msg u-ok';
+					if (o.setup && o.creating)
+						ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
+					else {
+						dom.content(msg, _('Saved. Apply it with Save & Apply under Unsaved Changes.'));
+						msg.className = 'u-ebar-msg u-ok';
+					}
 				}
 				leave?.();
 				if (ready && applyNow)
@@ -427,8 +433,9 @@ return baseclass.extend({
 		};
 		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': o.back }, [ o.flat ? _('Reset') : _('Cancel') ]);
 		const headerBack = o.flat ? null : E('button', { 'type': 'button', 'class': 'u-back', 'click': o.back, 'aria-label': _('Back') }, [ data.icon('chevron-left') ]);
-		const save = E('button', { 'type': 'button', 'class': 'btn', 'click': () => submit(false) }, [ _('Save') ]);
-		const apply = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => submit(true) }, [ _('Apply Changes') ]);
+		const save = E('button', { 'type': 'button', 'class': 'btn', 'click': () => submit(false) }, [ o.setup && o.creating ? _('Save for Later') : _('Save') ]);
+		const apply = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => submit(true) },
+			[ o.applyLabel || _('Apply Changes') ]);
 		const bar = E('div', { 'class': 'u-ebar' }, [ msg, cancel, save, apply ]);
 		const remove = o.remove ? E('button', { 'type': 'button', 'class': 'u-link u-bad', 'click': () => {
 			ui.showModal(o.removeLabel || _('Remove'), [
@@ -452,7 +459,7 @@ return baseclass.extend({
 		o.form.node.addEventListener('cortex-form-change', syncActions);
 		syncActions();
 
-		return E('div', { 'class': 'u-editor' }, [
+		return E('div', { 'class': o.setup ? 'u-editor u-setup-editor' : 'u-editor' }, [
 			o.title ? E('div', { 'class': 'u-ehead' }, [
 				headerBack || '',
 				E('h2', {}, [ o.title ])

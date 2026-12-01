@@ -412,6 +412,14 @@ The A deployment touched the following 30 router assets. At handoff, 26 still ma
 | `luci-static/resources/view/cortex/set` | `internet.js`, `networks.js`, `overview.js`, `phone.js`, `policies.js`, `security.js`, `system.js`, `wifi.js`, `zones.js` |
 | LuCI menu and theme template | `luci-app-cortex.json`, `sysauth.ut` |
 
+### 2026-12-02 — Internet and WiFi creation
+
+Reworked the two create flows using the supported behavior in IT03 and WF03. Internet asks for the physical port and connection type first. DHCP needs no extra fields. Static IP uses separate address, subnet mask, and gateway fields. PPPoE shows only the provider credentials. VLAN tagging, DNS, IPv6, MTU, and the automatically assigned profile name are under Advanced. The browser-port guard and rollback apply remain in place.
+
+WiFi starts with name, local network, bands, and security. WPA2/WPA3 Personal is the default and password-free modes hide the password field. Advanced contains broadcast, isolation, protected management frames, and DTIM controls. The form reports when the selected radios are off. Updating an existing network preserves untouched per-radio options. Both flows offer a primary create action and a secondary Save for Later action that stages settings.
+
+Read-only live checks and source checksums passed in desktop and phone layouts, light and dark. Synthetic fixtures covered configuration staging, rollback-enabled apply, the WAN port guard and IPv6 companion-name collision, and preservation of existing WiFi options. No router settings were submitted. The broader verifier remains FAIL for Internet (68→68) and WiFi (61→61). The archived 10.6 reference Internet creation states are unavailable. The four updated UI files were left deployed with originals backed up under `/tmp/uibackup`.
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 

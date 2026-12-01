@@ -15,7 +15,13 @@
  */
 
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
-const SEC = [ [ 'psk2', 'WPA2' ], [ 'sae-mixed', 'WPA2/WPA3' ], [ 'sae', 'WPA3' ], [ 'owe', _('Enhanced Open') ], [ 'none', _('Open') ] ];
+const SEC = [
+	[ 'sae-mixed', _('WPA2/WPA3 Personal (Recommended)') ],
+	[ 'sae', _('WPA3 Personal') ],
+	[ 'psk2', _('WPA2 Personal') ],
+	[ 'owe', _('Enhanced Open (No Password)') ],
+	[ 'none', _('Open (No Password)') ]
+];
 const SEC_NAME = { psk: 'WPA', psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', owe: _('Enhanced Open'), none: _('Open'),
 	wpa: 'WPA Enterprise', wpa2: 'WPA2 Enterprise', wpa3: 'WPA3 Enterprise', 'wpa3-mixed': 'WPA2/WPA3 Enterprise' };
 
@@ -24,10 +30,11 @@ const PMF = { psk2: '0', 'sae-mixed': '1', sae: '2', owe: '2' };
 
 const enc = (s) => String(s?.encryption || 'none').split('+')[0];
 const on = (v) => v == '1' || v === true;
+const personal = (v) => v == 'psk2' || v == 'sae-mixed' || v == 'sae';
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network' ]), set.radios(), data.load() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall' ]), set.radios(), data.load() ]);
 	},
 
 	render([ , , radios, snap ]) {
@@ -78,13 +85,13 @@ return view.extend({
 			set.box(null, null, set.table([
 				[ _('Name'), (g) => E('strong', {}, [ g.ssid ]) ],
 				[ _('Network'), (g) => L.toArray(g.ifaces[0].network).map((n) => this.netName(n)).join(', ') ],
-				[ _('Broadcasting APs'), (g) => this.snap && g.mode == 'ap' ?
+				[ _('Broadcasting APs'), (g) => this.snap?.wifaces && g.mode == 'ap' ?
 					(this.snap.wifaces.some((w) => w.up && g.ifaces.some((s) => s['.name'] == w.section)) ? 1 : 0) : null ],
 				[ _('Radio Band'), (g) => E('span', { 'class': 'u-chips-ro' }, g.ifaces.map((s) => set.chip(band(s), on(s.disabled) ? 'off' : ''))) ],
 				[ _('Clients'), (g) => String(this.clients(g)) ],
 				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}` ]
 			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url('admin/network/wireless'),
-			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ] ]),
+			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Add WiFi Network'), () => this.edit(null) ] ]),
 			allOff ? set.info(_('All WiFi radios are turned off, so no WiFi network is broadcast. Turn a radio on under Radios.')) : '',
 			devs.length ? set.box(_('Radios'), 'wifi', set.table([
 				[ _('Radio'), (d) => E('span', { 'class': 'u-two' }, [ E('strong', {}, [ BAND[d.band] || d.band ]), E('small', {}, [ `${d['.name']} · ${this.rinfo[d['.name']]?.iwinfo?.hardware?.name || ''}` ]) ]) ],
@@ -107,92 +114,149 @@ return view.extend({
 		return v != null && this.vm.nets.length > 1 ? `${vui.label(n)} (VLAN ${v})` : vui.label(n);
 	},
 
-	nets() {
-		return uci.sections('network', 'interface').map((s) => s['.name']).filter((n) => n != 'loopback').map((n) => [ n, this.netName(n) ]);
-	},
-
 	edit(g) {
 		const devs = this.devices();
-		const s0 = g ? g.ifaces[0] : {};
-		/* PMF follows the protocol (WPA3/OWE: required, WPA2/WPA3: optional) unless set by hand */
-		let lastEnc = null;
+		if (!devs.length && !g)
+			return this.list();
+
+		const source = g?.ifaces[0];
+		const currentSecurity = g ? enc(source) : 'sae-mixed';
+		const securityChoices = SEC.some(([ value ]) => value == currentSecurity)
+			? SEC
+			: [ [ currentSecurity, _('Current Setting: %s').format(SEC_NAME[currentSecurity] || currentSecurity) ], ...SEC ];
+
+		const nets = set.lans().map((s) => [ s['.name'], this.netName(s['.name']) ]);
+		const defaultNetwork = nets.find(([ name ]) => name == 'lan')?.[0] ?? (nets.length == 1 ? nets[0][0] : '');
+		const network = g ? L.toArray(source.network)[0] || '' : defaultNetwork;
+		const choices = [ [ '', g && !network ? _('Unassigned') : _('Select a Network') ], ...nets ];
+		if (network && !nets.some(([ name ]) => name == network))
+			choices.push([ network, this.netName(network) ]);
+
+		const enabledRadios = devs.filter((d) => !on(d.disabled));
+		const selected = g ? g.ifaces.map((s) => s.device) : (enabledRadios.length ? enabledRadios : devs).map((d) => d['.name']);
+		const addsRadio = (radios) => radios.some((radio) => !selected.includes(radio));
+		let lastSecurity = currentSecurity;
 		const f = new set.Form((form) => {
-			const v = form.values(), pf = form.rows.filter((r) => r.key == 'pmf')[0];
-
-			if (lastEnc != null && v.encryption != lastEnc && pf && PMF[v.encryption]) {
-				const r = pf.row.querySelector(`input[value="${PMF[v.encryption]}"]`);
-
-				if (r) r.checked = true;
-			}
-
-			lastEnc = v.encryption;
+			const { encryption } = form.values();
+			if (encryption != lastSecurity && Object.hasOwn(PMF, encryption))
+				pmf.ctl.querySelector('input[value="' + PMF[encryption] + '"]').checked = true;
+			lastSecurity = encryption;
 		});
-		const e = g ? enc(s0) : 'psk2';
 
-		f.input('ssid', _('Name'), g ? g.ssid : '', { validate: (v) => v && new TextEncoder().encode(v).length <= 32 ? null : _('Enter a name of 1-32 bytes.') });
-		f.input('key', _('Password'), s0.key || '', { password: true, show: (v) => v.encryption != 'none' && v.encryption != 'owe',
-			validate: (v) => v.length >= 8 && v.length <= 63 ? null : _('Use 8-63 characters.') });
-		f.select('network', _('Network'), L.toArray(s0.network)[0] || 'lan', this.nets(), {
-			help: _('Clients of this WiFi join that network; on a VLAN network the WiFi is an untagged member of its VLAN on the LAN bridge.') });
-		f.multi('radios', _('Radios'), g ? g.ifaces.map((s) => s.device) : devs.map((d) => d['.name']),
-			devs.map((d) => [ d['.name'], `${BAND[d.band] || d.band}${on(d.disabled) ? ` (${_('radio off')})` : ''}` ]),
-			{ validate: (v) => v.length ? null : _('Select at least one radio.') });
-		f.check('enabled', _('Enabled'), g ? g.ifaces.some((s) => !on(s.disabled)) : true, _('Broadcast this WiFi network'),
-			{ help: devs.some((d) => on(d.disabled)) ? _('A radio that is turned off broadcasts nothing; see Radios.') : null });
+		f.input('ssid', _('WiFi Name'), g?.ssid || '', {
+			validate: (v) => {
+				if (!v || new TextEncoder().encode(v).length > 32)
+					return _('Enter a WiFi name of 1–32 bytes.');
+				if (v != g?.ssid && this.groups().some((other) => other.mode == 'ap' && other.ssid == v))
+					return _('A WiFi network with this name already exists.');
+				return null;
+			}
+		});
+		f.select('network', _('Local Network'), network, choices, {
+			helpPopover: true, help: _('Devices that connect to this WiFi join the selected local network.'),
+			validate: (v) => v || (g && !network) ? null : _('Choose a local network for connected devices.')
+		});
+		f.multi('radios', _('WiFi Bands'), selected, devs.map((d) => {
+			const label = BAND[d.band] || d.band;
+			return [ d['.name'], on(d.disabled) ? _('%s (Radio Off)').format(label) : label ];
+		}), {
+			validate: (v, all) => {
+				if (!v.length)
+					return _('Select at least one WiFi band.');
+				if (!SEC.some(([ value ]) => value == all.encryption) && addsRadio(v))
+					return _('Choose a supported security mode before adding a band.');
+				return null;
+			}
+		});
+		f.text('', _('The selected radios are off. Enable one under Radios to start broadcasting.'), {
+			show: (v) => v.radios.length > 0 && !enabledRadios.some((d) => v.radios.includes(d['.name']))
+		});
+
+		f.select('encryption', _('Security'), currentSecurity, securityChoices);
+
+		const key = personal(currentSecurity) ? source?.key || '' : '';
+		f.input('key', _('Password'), key, {
+			password: true, trim: false, show: (v) => personal(v.encryption),
+			validate: (v, all) => {
+				if (g && all.encryption == currentSecurity && v == key && !addsRadio(all.radios))
+					return null;
+				if (all.encryption == 'psk2' && /^[a-fA-F0-9]{64}$/.test(v))
+					return null;
+				const size = new TextEncoder().encode(v).length;
+				return size >= 8 && size <= 63 ? null : _('Enter a password of 8–63 bytes.');
+			}
+		});
 		f.fold();
-		f.radios('encryption', _('Security Protocol'), SEC.some((x) => x[0] == e) ? e : 'psk2', SEC, { adv: true });
-		f.check('hidden', _('Hide WiFi Name'), on(s0.hidden), _('Do not broadcast the name'), { adv: true });
-		f.check('isolate', _('Client Device Isolation'), on(s0.isolate), _('Devices on this WiFi cannot reach each other'), { adv: true });
-		f.radios('pmf', _('Protected Management Frames'), s0.ieee80211w ?? PMF[e] ?? '0',
+		f.check('enabled', _('Broadcasting'), g ? g.ifaces.some((s) => !on(s.disabled)) : true, _('Broadcast this WiFi network'), { adv: true });
+		f.check('hidden', _('Hide WiFi Name'), on(source?.hidden), _('Do not broadcast the name'), { adv: true });
+		f.check('isolate', _('Client Device Isolation'), on(source?.isolate), _('Devices on this WiFi cannot reach each other'), { adv: true });
+		const pmfDefault = Object.hasOwn(PMF, currentSecurity) ? PMF[currentSecurity] : '0';
+		const pmf = f.radios('pmf', _('Protected Management Frames'), source?.ieee80211w ?? pmfDefault,
 			[ [ '0', _('Disabled') ], [ '1', _('Optional') ], [ '2', _('Required') ] ],
-			{ adv: true, show: (v) => v.encryption != 'none', validate: (v, all) => (all.encryption == 'sae' || all.encryption == 'owe') && v != '2' ? _('%s requires PMF.').format(SEC_NAME[all.encryption]) : null });
-		f.input('dtim', _('DTIM Period'), s0.dtim_period || '2', { adv: true,
-			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 255 ? null : _('Enter 1-255.') });
+			{ adv: true, show: (v) => Object.hasOwn(PMF, v.encryption),
+				validate: (v, all) => PMF[all.encryption] == '2' && v != '2'
+					? _('%s requires protected management frames.').format(SEC_NAME[all.encryption]) : null });
+		f.input('dtim', _('DTIM Period'), source?.dtim_period || '2', {
+			adv: true, helpPopover: true, help: _('Controls how often WiFi tells sleeping devices about waiting broadcast traffic.'),
+			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 255 ? null : _('Enter 1-255.')
+		});
 
-		lastEnc = f.values().encryption;
-
+		const initial = f.values();
 		dom.content(this.root, set.editor({
-			title: g ? g.ssid : _('Create New WiFi'),
+			title: g ? g.ssid : _('Create WiFi Network'),
+			setup: true,
 			creating: !g,
+			applyLabel: !g ? _('Create WiFi Network') : null,
 			form: f,
 			back: () => this.list(),
 			saved: () => this.list(),
-			save: (v) => this.save(g, v),
+			save: (v) => this.save(g, v, initial),
 			remove: g ? () => g.ifaces.forEach((s) => uci.remove('wireless', s['.name'])) : null,
 			removeLabel: _('Remove WiFi'),
 			removeText: _('Remove the WiFi network %s from every radio?').format(g?.ssid)
 		}));
 	},
 
-	save(g, v) {
-		this.devices().forEach((d) => {
-			const name = d['.name'];
-			const ex = g ? g.ifaces.filter((s) => s.device == name)[0] : null;
+	save(g, v, initial) {
+		const source = g?.ifaces[0];
+		const securityChanged = v.encryption != initial.encryption;
+		const open = v.encryption == 'none' || v.encryption == 'owe';
 
-			if (v.radios.indexOf(name) < 0) {
-				if (ex) uci.remove('wireless', ex['.name']);
-				return;
+		for (const d of this.devices()) {
+			const name = d['.name'];
+			const ex = g?.ifaces.find((s) => s.device == name);
+
+			if (!v.radios.includes(name)) {
+				if (ex)
+					uci.remove('wireless', ex['.name']);
+				continue;
 			}
 
 			const sid = ex ? ex['.name'] : uci.add('wireless', 'wifi-iface');
 			const put = (k, val) => set.put('wireless', sid, k, val);
-			const open = v.encryption == 'none' || v.encryption == 'owe';
+			/* Each band can have different legacy settings. Only change edited fields. */
+			const putChanged = (field, option, val) => {
+				if (!ex || v[field] != initial[field])
+					put(option, val);
+			};
 
 			if (!ex) {
 				put('device', name);
 				put('mode', 'ap');
 			}
 
-			put('ssid', v.ssid);
-			put('network', v.network);
-			put('encryption', v.encryption);
-			put('key', open ? null : v.key);
-			put('hidden', v.hidden ? '1' : null);
-			put('isolate', v.isolate ? '1' : null);
-			put('ieee80211w', v.encryption == 'none' || (ex?.ieee80211w == null && v.pmf == PMF[v.encryption]) ? null : v.pmf);
-			put('dtim_period', v.dtim == '2' ? null : v.dtim);
-			put('disabled', v.enabled ? (ex?.disabled == '0' ? '0' : null) : '1');
-		});
+			putChanged('ssid', 'ssid', v.ssid);
+			putChanged('network', 'network', source && v.network == initial.network ? source.network : v.network);
+			putChanged('encryption', 'encryption', !securityChanged ? source?.encryption ?? v.encryption : v.encryption);
+			if (!ex || securityChanged || v.key != initial.key)
+				put('key', open ? null : v.key);
+			putChanged('hidden', 'hidden', v.hidden ? '1' : null);
+			putChanged('isolate', 'isolate', v.isolate ? '1' : null);
+			if (!ex || securityChanged || v.pmf != initial.pmf)
+				put('ieee80211w', v.encryption == 'none' || (ex?.ieee80211w == null && v.pmf == PMF[v.encryption]) ? null : v.pmf);
+			putChanged('dtim', 'dtim_period', v.dtim == '2' ? null : v.dtim);
+			putChanged('enabled', 'disabled', v.enabled ? null : '1');
+		}
 	},
 
 	editRadio(name) {

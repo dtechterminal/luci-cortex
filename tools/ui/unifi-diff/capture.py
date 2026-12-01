@@ -264,7 +264,16 @@ def deep_states(pg, side, page, size, shot, reset):
             attempt('edit',lambda:css_action(pg,data_rows+'.u-click' if is_c else 'tbody tr'),require=editor)
             attempt('edit-full',lambda:None,full=True,require=editor)
             reset()
-            attempt('new',lambda:click_text(pg,'Create New',role='button'),require=editor)
+            add = {'internet': 'Add Internet Connection', 'wifi': 'Add WiFi Network'}
+            def open_new():
+                if is_c and page in add:
+                    try:
+                        click_text(pg,add[page],role='button')
+                        return
+                    except LookupError:
+                        pass
+                click_text(pg,'Create New',role='button')
+            attempt('new',open_new,require=editor)
             attempt('new-advanced',lambda:click_text(pg,'Advanced',role='button') if is_c else click_text(pg,'Manual'),require=editor_advanced)
             attempt('new-full',lambda:None,full=True,require=editor_advanced)
             attempt('input-focus',lambda:css_action(pg,'.u-editor input[type=text]' if is_c else 'input[type=text]','focus'),

@@ -23,6 +23,8 @@
 
 const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
 const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
+const CONNECTIONS = [ [ 'dhcp', _('Automatic (DHCP)') ], [ 'static', TYPE.static ], [ 'pppoe', TYPE.pppoe ] ];
+const dnsServers = (value) => value.split(/[\s,]+/).filter(Boolean);
 
 return view.extend({
 	load() {
@@ -91,7 +93,7 @@ return view.extend({
 			], wans, (s) => this.edit(s), E('span', {}, [
 				_('No Internet connection is configured on this router.'), ' ',
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
-			])), [ [ _('Create New'), () => this.edit(null) ] ]),
+			])), [ [ _('Add Internet Connection'), () => this.edit(null) ] ]),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
 			this.fibre(),
@@ -263,41 +265,79 @@ return view.extend({
 
 	edit(s) {
 		const n = s ? s['.name'] : null;
+
+		if (s && !CONNECTIONS.some(([ id ]) => id === s.proto)) {
+			dom.content(this.root, [
+				set.info(_('The %s connection uses %s. Manage it in the full interface settings.').format(n.toUpperCase(), TYPE[s.proto] || s.proto)),
+				set.links([ [ _('Back to Internet'), () => this.list() ], [ _('Interface settings'), L.url('admin/network/network') ] ])
+			]);
+			return;
+		}
+
 		const f = new set.Form();
-		const taken = uci.sections('network', 'interface').map((x) => x['.name']);
 		const [ port, vid ] = String(s?.device || '').split('.');
 		const br = L.toArray(this.bridge()?.ports);
-		const up = (p) => this.snap?.ports?.filter((x) => x.device == p)[0]?.up;
-		const v6 = n ? (s.proto == 'pppoe' ? s.ipv6 == 'auto' || s.ipv6 == '1' : !!uci.get('network', `${n}6`)) : true;
+		const ports = new Set(this.ports);
+		if (port) ports.add(port);
+
+		const up = (p) => this.snap?.ports?.find((x) => x.device === p)?.up;
+		const guarded = (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null;
+		const companion = n ? uci.get('network', `${n}6`) : null;
+		const v6 = n ? (s.proto === 'pppoe' ? s.ipv6 === 'auto' || s.ipv6 === '1' : companion?.proto === 'dhcpv6') : true;
 		const dns = L.toArray(s?.dns).join(' ');
+		const [ address, prefix ] = s?.proto === 'static' ? (set.cidr(s) || '').split('/') : [];
+		const isStatic = (v) => v.proto === 'static';
+		const isPppoe = (v) => v.proto === 'pppoe';
 
-		if (n)
-			f.text(_('Name'), n.toUpperCase());
-		else
-			f.input('name', _('Name'), taken.indexOf('wan') < 0 ? 'wan' : '', { validate: (v) => set.vName(v) || (taken.indexOf(v) >= 0 ? _('This name is already used.') : null) });
+		f.select('port', _('Internet Port'), port || '',
+			[ [ '', _('Select a port') ], ...Array.from(ports, (p) => [ p, up(p) ? _('%s (link active)').format(data.portLabel(p)) : data.portLabel(p) ]) ], {
+				validate: (v, all) => !v ? _('Select the port connected to your modem or ONT.') : all.override ? null : guarded(v),
+				help: br.length ? _('Connect your modem or ONT here. This port will stop serving local devices.') : _('Select the port connected to your modem or ONT.')
+			});
+		f.check('override', _('Access warning'), false, _('I have another way to reach the router. Use this port anyway.'),
+			{ show: (v) => !!guarded(v.port) });
+		f.radios('proto', _('Connection Type'), s?.proto || 'dhcp', CONNECTIONS);
+		f.input('address', _('IPv4 Address'), address, { show: isStatic, validate: (v) => set.vIp(v, true) });
+		f.input('netmask', _('Subnet Mask'), prefix ? set.bits2mask(Number(prefix)) : '', { show: isStatic, placeholder: '255.255.255.0',
+			validate: (v) => set.IP4.test(v) && set.mask2bits(v) > 0 && set.bits2mask(set.mask2bits(v)) === v ? null : _('Enter a valid subnet mask, such as 255.255.255.0.') });
+		f.input('gateway', _('Gateway'), s?.gateway || '', { show: isStatic, validate: (v) => set.vIp(v, true) });
+		f.input('user', _('PPPoE Username'), s?.username || '', { show: isPppoe, validate: (v) => v ? null : _('Enter the username from your provider.') });
+		f.input('pass', _('PPPoE Password'), s?.password || '', { show: isPppoe, password: true, trim: false });
 
-		f.radios('proto', _('Connection Type'), s?.proto || 'dhcp', [ [ 'dhcp', 'DHCP' ], [ 'static', _('Static IP') ], [ 'pppoe', 'PPPoE' ] ]);
-		f.select('port', _('Port'), port || '', [ [ '', _('Select') ] ].concat(this.ports.map((p) => [ p, `${this.portName(p)}${up(p) ? ` · ${_('in use')}` : ''}` ])), {
-			validate: (v, all) => !v ? _('Select the port the modem or ONT is connected to.') : (v != port && !all.override ? vui.wanGuard(this.snap, v) : null),
-			help: br.length ? _('A port used for the Internet is taken out of the LAN bridge. Do not pick the port your computer is on.') : null });
-		f.check('override', '', false, _('I have another way in; use this port anyway'), { show: (v) => v.port && v.port != port && !!vui.wanGuard(this.snap, v.port) });
-		f.input('vlan', _('VLAN ID'), vid || '', { placeholder: _('none'), validate: (v) => !v || (/^\d+$/.test(v) && +v >= 1 && +v <= 4094) ? null : _('Enter 1-4094.'),
-			help: _('Only if your provider requires a tagged VLAN.') });
-		f.input('cidr', _('IP Address'), s?.proto == 'static' ? set.cidr(s) || '' : '', { show: (v) => v.proto == 'static', placeholder: '203.0.113.2/24', validate: (v) => set.vCidr(v) });
-		f.input('gateway', _('Gateway'), s?.gateway || '', { show: (v) => v.proto == 'static', validate: (v) => set.vIp(v, true) });
-		f.input('user', _('Username'), s?.username || '', { show: (v) => v.proto == 'pppoe', validate: (v) => v ? null : _('Required.') });
-		f.input('pass', _('Password'), s?.password || '', { show: (v) => v.proto == 'pppoe', password: true });
-		f.radios('dnsmode', _('DNS Server'), dns ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ]);
-		f.input('dns', '', dns, { show: (v) => v.dnsmode == 'manual' || v.proto == 'static', placeholder: '1.1.1.1 9.9.9.9',
-			validate: (v, all) => (!v && all.dnsmode == 'auto') || (v && v.split(/[\s,]+/).filter(Boolean).every((x) => set.IP4.test(x))) ? null : _('Enter one or more IPv4 addresses.') });
-		f.check('v6', _('IPv6'), v6, _('Request an IPv6 address and prefix'));
 		f.fold();
+		f.check('tagged', _('VLAN Tag'), !!vid, _('My provider supplied a VLAN ID'), { adv: true });
+		f.input('vlan', _('VLAN ID'), vid || '', { adv: true, show: (v) => v.tagged,
+			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
+		f.radios('dnsmode', _('DNS'), dns || s?.peerdns === '0' ? 'manual' : 'auto',
+			[ [ 'auto', _('Automatic') ], [ 'manual', _('Manual') ] ], { adv: true, show: (v) => !isStatic(v) });
+		f.input('dns', _('DNS Servers'), dns, { adv: true, show: (v) => v.dnsmode === 'manual' || isStatic(v),
+			help: _('Separate IPv4 addresses with a comma or space.'),
+			validate: (v, all) => {
+				const servers = dnsServers(v);
+				return (servers.length || isStatic(all)) && servers.every((ip) => set.IP4.test(ip)) ? null : _('Enter one or more IPv4 addresses.');
+			} });
+		f.check('v6', _('IPv6'), v6, _('Request an IPv6 address and prefix'), { adv: true,
+			validate: (v, all) => v && !isPppoe(all) && companion && companion.proto !== 'dhcpv6' ?
+				_('Another interface already uses this connection’s IPv6 companion name.') : null });
 		f.input('mtu', _('MTU'), s?.mtu || '', { adv: true, placeholder: '1500', validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 9200) ? null : _('Enter 576-9200.') });
 
+		if (!n) {
+			const taken = new Set(uci.sections('network', 'interface').map((x) => x['.name']));
+			let name = 'wan';
+			for (let suffix = 2; taken.has(name) || taken.has(`${name}6`); suffix++)
+				name = `wan${suffix}`;
+
+			f.input('name', _('Profile Name'), name, { adv: true, validate: (v, all) => set.vName(v) ||
+				(taken.has(v) ? _('This profile name is already used.') :
+					all.v6 && !isPppoe(all) && taken.has(`${v}6`) ? _('Choose a different name. Its IPv6 companion name is already used.') : null) });
+		}
+
 		dom.content(this.root, set.editor({
-			title: n ? n.toUpperCase() : _('Create New Internet Connection'),
+			title: n ? n.toUpperCase() : _('Set Up Internet'),
 			creating: !n,
-			note: !n ? _('Nothing changes until you apply. Applying with the wrong port can cut off the router; LuCI rolls the change back if you lose access.') : null,
+			setup: true,
+			applyLabel: !n ? _('Create Connection') : null,
+			note: !n ? _('If applying this connection cuts off access to the router, it rolls the changes back.') : null,
 			form: f,
 			back: () => this.list(),
 			save: (v) => this.save(n, v),
@@ -310,8 +350,8 @@ return view.extend({
 	save(n, v) {
 		const name = n || v.name;
 		const put = set.put;
-		const dev = v.vlan ? `${v.port}.${v.vlan}` : v.port;
-		const dnsl = v.dns.split(/[\s,]+/).filter(Boolean);
+		const dev = v.tagged ? `${v.port}.${v.vlan}` : v.port;
+		const dnsl = dnsServers(v.dns);
 		const z = this.wanZone();
 		const join = (x) => { if (z && L.toArray(z.network).indexOf(x) < 0) put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ x ])); };
 
@@ -325,11 +365,8 @@ return view.extend({
 
 		const want = {};
 
-		if (v.proto == 'static') {
-			const m = /^([\d.]+)\/(\d+)$/.exec(v.cidr);
-
-			Object.assign(want, { ipaddr: m[1], netmask: set.bits2mask(+m[2]), gateway: v.gateway });
-		}
+		if (v.proto == 'static')
+			Object.assign(want, { ipaddr: v.address, netmask: v.netmask, gateway: v.gateway });
 		else if (v.proto == 'pppoe') {
 			Object.assign(want, { username: v.user, password: v.pass, ipv6: v.v6 ? 'auto' : '0' });
 		}
