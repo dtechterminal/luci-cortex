@@ -230,10 +230,16 @@ return view.extend({
 
 		this.wcharts ??= {};
 
-		if (!host || !ifs.length)
-			return [];
+		/* the radios first, disabled ones included */
+		const list = (this.snap.radios || []).length ? [ cui.card([ E('div', { 'class': 'u-card-t' }, [ _('WiFi') ]) ].concat(cui.kv(this.snap.radios.map((r) => [
+			r.band, r.disabled ? E('span', { 'class': 'u-muted' }, [ _('Disabled') ]) :
+				`${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}`
+		])))) ] : [];
 
-		return ifs.map(([ r, w ]) => {
+		if (!host || !ifs.length)
+			return list;
+
+		return list.concat(ifs.map(([ r, w ]) => {
 			let node = this.wcharts[w.ifname];
 
 			if (node) {
@@ -252,7 +258,7 @@ return view.extend({
 			}
 
 			return cui.card([ node ], 'u-cx-wcard');
-		});
+		}));
 	},
 
 	settings() {

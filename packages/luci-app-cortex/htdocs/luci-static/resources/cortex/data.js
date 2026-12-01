@@ -6,7 +6,7 @@
 /*
  * Shared data layer for the Cortex views. Everything comes from rpc calls
  * LuCI already exposes: system, network.interface, network.device,
- * network.wireless, luci-rpc (devices, host hints, DHCP leases), luci
+ * luci-rpc (radios, devices, host hints, DHCP leases), luci
  * (built-in ports), iwinfo (radio state and association lists of active
  * interfaces) and rpcd's file object (bridge forwarding table, to tell
  * which port a wired client sits behind).
@@ -21,9 +21,16 @@ const callInfo = rpc.declare({ object: 'system', method: 'info' });
 const callIfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
 const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
 const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
-/* netifd's view of the radios (~10 ms); luci-rpc getWirelessDevices adds iwinfo for every radio,
-   which costs 100+ ms each even when the radio is off. iwinfo is asked only for running interfaces. */
-const callWireless = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
+/*
+ * The radios, as LuCI's own views get them: luci-rpc getWirelessDevices
+ * (netifd's status plus iwinfo per radio, ~150 ms here), which lists them
+ * while they are disabled too. netifd's network.wireless status is faster
+ * but rejects the ubus_rpc_session argument the HTTP gateway adds to every
+ * call ("Invalid argument"), so it is only the fallback. iwinfo per
+ * interface is asked only for running interfaces.
+ */
+const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
+const callWirelessNetifd = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
 const callIwinfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
@@ -309,7 +316,7 @@ return baseclass.extend({
 			this.info(),
 			quiet(callIfaces(), []),
 			quiet(callDevices(), {}),
-			quiet(callWireless(), {}),
+			quiet(callWireless(), {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})),
 			quiet(callHints(), {}),
 			quiet(callLeases(), {}),
 			quiet(callPorts(), []),
@@ -329,8 +336,8 @@ return baseclass.extend({
 					band: bandOf(r),
 					channel: r.config?.channel,
 					htmode: r.config?.htmode,
-					txpower: null,
-					hwmodes: null,
+					txpower: r.iwinfo?.txpower ?? null,
+					hwmodes: r.iwinfo?.hwmodes_text ?? null,
 					ifaces: []
 				};
 

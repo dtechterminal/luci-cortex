@@ -234,9 +234,10 @@ return view.extend({
 				E('span', { 'class': 'u-muted' }, [ p.up ? `${p.speed} Mbps` : _('Down') ]),
 				vs ? E('span', { 'class': 'u-muted', 'style': 'white-space:nowrap' }, [ vs.short ]) : ''
 			])))),
-			box(_('WiFi'), s.radios.length && s.radios.some((r) => !r.disabled) ?
+			/* every radio, disabled ones too (as UniFi lists them) */
+			box(_('WiFi'), s.radios.length ?
 				E('div', {}, cui.kv(s.radios.map((r) => [ r.band, r.disabled ? _('Disabled') : `${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}` ]))) :
-				E('div', { 'class': 'u-empty sm' }, [ cui.icon('wifi-off'), E('strong', {}, [ _('WiFi is off') ]),
+				E('div', { 'class': 'u-empty sm' }, [ cui.icon('wifi-off'), E('strong', {}, [ _('No WiFi radios') ]),
 					E('a', { 'href': L.url('admin/network/wireless') }, [ _('Settings › WiFi') ]) ]))
 		]);
 	},
