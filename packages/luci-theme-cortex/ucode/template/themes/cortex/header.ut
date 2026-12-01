@@ -1,0 +1,129 @@
+{#
+ Cortex theme for LuCI - page header.
+ Structure derived from luci-theme-bootstrap's header (Apache-2.0).
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+{%
+	import { getuid, getspnam } from 'luci.core';
+
+	const boardinfo = ubus.call('system', 'board') ?? {};
+	const hostname = boardinfo.hostname ?? '?';
+	const darkpref = (theme == 'cortex-dark' ? 'true' : (theme == 'cortex-light' ? 'false' : ''));
+
+	/* Reserve room for the section sub-navigation on the server, so the
+	   layout does not jump once the menu script has loaded. */
+	let has_sub = false;
+	if (!blank_page && length(ctx.path) >= 2) {
+		const cat = dispatcher.lookup(ctx.path[0], ctx.path[1])?.node;
+		for (let name, child in cat?.children)
+			if (child.title && !child.hidden && !cat.leaf) { has_sub = true; break; }
+	}
+
+	http.prepare_content('text/html; charset=UTF-8');
+-%}
+
+<!DOCTYPE html>
+<html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}">
+	<head>
+		<meta charset="utf-8">
+		<title>{{ striptags(`${hostname}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
+		<script>
+			(function() {
+				var root = document.documentElement, pref = null;
+				try { pref = localStorage.getItem('cortex.mode'); } catch (e) {}
+				var forced = root.getAttribute('data-theme-default');
+				var mq = window.matchMedia('(prefers-color-scheme: dark)');
+				function apply() {
+					var m = pref || (forced === 'true' ? 'dark' : forced === 'false' ? 'light' : 'auto');
+					root.setAttribute('data-cx-mode', m);
+					root.setAttribute('data-darkmode', m === 'dark' || (m === 'auto' && mq.matches) ? 'true' : 'false');
+				}
+				window.cortexSetMode = function(m) {
+					pref = (m === 'auto') ? null : m;
+					try { pref ? localStorage.setItem('cortex.mode', pref) : localStorage.removeItem('cortex.mode'); } catch (e) {}
+					apply();
+				};
+				mq.addEventListener('change', apply);
+				apply();
+			})();
+		</script>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="darkreader-lock">
+		<meta name="theme-color" content="#15171b">
+		<link rel="preload" href="{{ media }}/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+		<link rel="stylesheet" href="{{ media }}/cascade.css">
+		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
+		{% if (dispatched?.css): %}
+		<link rel="stylesheet" href="{{ resource }}/{{ dispatched.css }}">
+		{% endif %}
+		{% if (css): %}
+		<style title="text/css">{{ css }}</style>
+		{% endif %}
+		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
+		<script src="{{ resource }}/cbi.js"></script>
+	</head>
+
+	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : '' }}{{ has_sub ? ' cx-sub' : '' }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
+		{% if (!blank_page): %}
+		<nav id="cx-rail" aria-label="{{ _('Main menu') }}">
+			<a class="cx-brand" href="{{ dispatcher.build_url() }}" title="{{ striptags(hostname) }}">
+				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
+			</a>
+			<ul id="cx-railnav"></ul>
+			<div class="cx-rail-foot">
+				<button type="button" id="cx-mode" class="cx-rail-btn" aria-label="{{ _('Appearance') }}">
+					<svg class="cx-icon"><use href="{{ media }}/icons.svg#i-monitor"/></svg>
+				</button>
+				<ul id="cx-railfoot"></ul>
+			</div>
+		</nav>
+		<aside id="cx-subnav" aria-label="{{ _('Section menu') }}">
+			<div class="cx-subnav-head"></div>
+			<ul></ul>
+		</aside>
+		<div id="cx-scrim"></div>
+
+		<div id="cx-main">
+			<header id="cx-topbar">
+				<button type="button" id="cx-burger" aria-label="{{ _('Menu') }}">
+					<svg class="cx-icon"><use href="{{ media }}/icons.svg#i-menu"/></svg>
+				</button>
+				<div id="cx-crumbs"><span class="cx-crumb-host">{{ striptags(hostname) }}</span></div>
+				<div id="indicators"></div>
+				<div class="cx-device" title="{{ striptags(boardinfo.model ?? '') }}">
+					<span class="cx-dot"></span>
+					<span class="cx-device-name">{{ striptags(boardinfo.model ?? hostname) }}</span>
+				</div>
+			</header>
+
+			<div id="maincontent" class="container">
+				{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
+					<div class="alert-message warning cx-banner">
+						<h4>{{ _('No password set!') }}</h4>
+						<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
+						{% if (dispatcher.lookup("admin/system/admin")): %}
+						  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ _('Go to password configuration...') }}</a></div>
+						{% endif %}
+					</div>
+				{% endif %}
+
+				{% if (boardinfo.rootfs_type == "initramfs"): %}
+					<div class="alert-message warning">
+						<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
+						<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
+						{% if (dispatcher.lookup("admin/system/flash")): %}
+						  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/flash") }}">{{ _('Go to firmware upgrade...') }}</a></div>
+						{% endif %}
+					</div>
+				{% endif %}
+
+				<noscript>
+					<div class="alert-message warning">
+						<h4>{{ _('JavaScript required!') }}</h4>
+						<p>{{ _('You must enable JavaScript in your browser or LuCI will not work properly.') }}</p>
+					</div>
+				</noscript>
+
+				<div id="tabmenu" style="display:none"></div>
+		{% endif %}

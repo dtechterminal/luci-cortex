@@ -1,0 +1,37 @@
+{
+	"admin/dashboard": {
+		"title": "Dashboard",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "cortex/dashboard"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+
+	"admin/clients": {
+		"title": "Clients",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "cortex/clients"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+
+	"admin/topology": {
+		"title": "Topology",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "cortex/topology"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	}
+}

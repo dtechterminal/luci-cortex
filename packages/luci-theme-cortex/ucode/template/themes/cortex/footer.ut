@@ -1,0 +1,23 @@
+{#
+ Cortex theme for LuCI - page footer.
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+		{% if (!blank_page): %}
+			</div>
+			<footer class="cx-footer">
+				<span>
+					<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{{ version.luciname }} ({{ version.luciversion }})</a>
+					&middot;
+					<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">{{ version.distname }} {{ version.distversion }} ({{ version.distrevision }})</a>
+					{% if (lua_active): %}
+						&middot; {{ _('Lua compatibility mode active') }}
+					{% endif %}
+				</span>
+				<ul class="breadcrumb" id="modemenu" style="display:none"></ul>
+			</footer>
+		</div>
+		<script>L.require('menu-cortex')</script>
+		{% endif %}
+	</body>
+</html>

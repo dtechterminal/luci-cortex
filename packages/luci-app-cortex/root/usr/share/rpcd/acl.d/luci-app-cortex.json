@@ -1,0 +1,32 @@
+{
+	"luci-app-cortex": {
+		"description": "Grant access to the Cortex dashboard, client list and topology",
+		"read": {
+			"ubus": {
+				"system": [ "board", "info" ],
+				"network.interface": [ "dump" ],
+				"network.device": [ "status" ],
+				"luci-rpc": [ "getNetworkDevices", "getWirelessDevices", "getHostHints", "getDHCPLeases" ],
+				"luci": [ "getBuiltinEthernetPorts" ],
+				"iwinfo": [ "assoclist" ],
+				"file": [ "read", "list" ],
+				"uci": [ "get" ]
+			},
+			"file": {
+				"/sys/devices/system/cpu/online": [ "read" ],
+				"/sys/class/net/*/brforward": [ "read" ],
+				"/sys/class/net/*/brif": [ "list" ],
+				"/sys/class/net/*/brif/*/port_no": [ "read" ],
+				"/sys/devices/virtual/net/*/brforward": [ "read" ],
+				"/sys/devices/virtual/net/*/brif": [ "list" ],
+				"/sys/devices/*/brport/port_no": [ "read" ]
+			},
+			"uci": [ "network" ]
+		},
+		"write": {
+			"ubus": {
+				"hostapd.*": [ "del_client" ]
+			}
+		}
+	}
+}
