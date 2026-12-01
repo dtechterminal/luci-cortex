@@ -17,9 +17,9 @@
         "firmware": ["slot", "slotDetails", "slotActions"]
       }
     },
-    "frame": {"headerHeight": 50, "desktopRailWidth": 51, "desktopSettingsWidth": 221, "phoneRailHeight": 45},
+    "frame": {"headerHeight": 50, "desktopRailWidth": 51, "desktopSettingsWidth": 220, "phoneRailHeight": 45},
     "components": {
-      "sectionHeight": 32, "tableHeaderHeight": 36, "tableMinRowHeight": 36,
+      "sectionHeight": 32, "tableHeaderHeight": 32, "tableMinRowHeight": 32,
       "formControlHeight": 32, "desktopFormControlWidth": 345, "actionHeight": 32, "slotMinRowHeight": 32,
       "fontFamily": "Inter Cortex", "textSize": 13, "phoneControlTextSize": 16,
       "lineHeight": 20, "controlLineHeight": 18, "textWeight": "400", "tableHeaderWeight": "600"

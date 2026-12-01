@@ -51,7 +51,7 @@ const Table = baseclass.extend({
 		this.pageTable = this.opts.id;
 		this.filtered = false;
 		this.status = E('div', { 'class': 'u-note', 'role': 'status' });
-		this.content = E('div');
+		this.content = E('div', { 'class': 'u-tbl-viewport' });
 		this.node = E('div', { 'class': 'u-tbl-wrap' }, [ this.status, this.content ]);
 		this.range = E('span', { 'role': 'status' });
 		this.previous = this.pageButton(_('Previous'), -1);
@@ -60,6 +60,7 @@ const Table = baseclass.extend({
 			this.pageSize = Number(ev.target.value);
 			this.page = 0;
 			this.update(this.rows);
+			this.content.scrollTop = 0;
 		} }, [ 25, 50, 100 ].map((n) => E('option', { 'value': n }, [ String(n) ])));
 		this.foot = E('div', { 'class': 'u-tbl-foot', 'hidden': '' }, [
 			E('div', { 'class': 'u-tbl-pager' }, [ this.previous, this.range, this.next,
@@ -71,6 +72,7 @@ const Table = baseclass.extend({
 		return E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
 			this.page += step;
 			this.update(this.rows);
+			this.content.scrollTop = 0;
 		} }, [ label ]);
 	},
 
@@ -160,6 +162,7 @@ const Table = baseclass.extend({
 				store(`cortex.sort.${this.opts.id}`, this.sort);
 				this.page = 0;
 				this.update(this.rows);
+				this.content.scrollTop = 0;
 			} : null
 		}, c.title ? E('button', {
 			'type': 'button', 'class': 'u-tbl-sort', 'data-table-focus': `sort:${c.key}`
@@ -395,19 +398,21 @@ return baseclass.extend({
 	group(id, title, body) {
 		const shut = !!store(`cortex.grp.${id}`);
 		const node = E('section', { 'class': `u-fgrp${shut ? ' shut' : ''}` });
+		const content = E('div', { 'class': 'u-fgrp-body', 'inert': shut ? '' : null }, body);
 		const head = E('button', {
 			'type': 'button',
 			'class': 'u-fgrp-head',
 			'aria-expanded': String(!shut),
 			'click': () => {
 				const s = node.classList.toggle('shut');
+				content.inert = s;
 				head.setAttribute('aria-expanded', String(!s));
 				store(`cortex.grp.${id}`, s);
 			}
 		}, [ E('span', {}, [ title ]), data.icon('chevron-up') ]);
 
 		node.appendChild(head);
-		node.appendChild(E('div', { 'class': 'u-fgrp-body' }, body));
+		node.appendChild(E('div', { 'class': 'u-fgrp-collapse' }, [ content ]));
 
 		return node;
 	},

@@ -24,6 +24,7 @@ const callPorts = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts
 const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { 'changes': {} } });
 
 const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+let nextHelpId = 0;
 
 function ip2n(ip) {
 	return IP4.test(ip) ? ip.split('.').reduce((n, o) => n * 256 + +o, 0) : null;
@@ -44,13 +45,26 @@ const Form = baseclass.extend({
 		this.node = E('div', { 'class': 'u-form' });
 	},
 
-	/* f: { key, label, help, show(values), validate(v, values), get(), set(v), ctl } */
+	/* f: { key, label, help, helpPopover, show(values), validate(v, values), get(), set(v), ctl } */
 	add(f, label) {
 		const err = E('div', { 'class': 'u-ferr' });
-		const ctl = E('div', { 'class': 'u-fctl' }, [ f.ctl, f.help ? E('div', { 'class': 'u-fhelp' }, [ f.help ]) : '', err ]);
+		const hint = f.help && E('div', { 'class': 'u-fhelp' }, [ f.help ]);
+		const heading = E('div', { 'class': 'u-flabel' }, [ label || '' ]);
+		const popover = hint && f.helpPopover && typeof label == 'string' && label && 'showPopover' in HTMLElement.prototype;
+		if (popover) {
+			const id = `u-field-help-${++nextHelpId}`;
+			hint.id = id;
+			hint.setAttribute('popover', 'auto');
+			heading.appendChild(E('button', {
+				'type': 'button', 'class': 'u-help-trigger', 'popovertarget': id,
+				'aria-label': _('Help for %s').format(label)
+			}, [ data.icon('info') ]));
+			heading.appendChild(hint);
+		}
+		const ctl = E('div', { 'class': 'u-fctl' }, [ f.ctl, !popover && hint ? hint : '', err ]);
 
 		f.err = err;
-		f.row = E('div', { 'class': `u-frow${f.cls ? ` ${f.cls}` : ''}` }, [ E('div', { 'class': 'u-flabel' }, [ label || '' ]), ctl ]);
+		f.row = E('div', { 'class': `u-frow${f.cls ? ` ${f.cls}` : ''}` }, [ heading, ctl ]);
 		f.init = JSON.stringify(f.get ? f.get() : null);
 		this.rows.push(f);
 		this.node.appendChild(f.row);

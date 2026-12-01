@@ -25,7 +25,7 @@ def measurement(size, mode):
         'sharedSettings': {
             'header': {'box': {'height': 50}},
             'rail': {'box': {'width': 51, 'height': 45}},
-            'sidebar': {'box': {'width': 221}},
+            'sidebar': {'box': {'width': 220}},
             'dark': mode == 'dark',
             'sections': [sample(32, primary)],
             'editor': [{'height': 220}],
@@ -38,7 +38,7 @@ def measurement(size, mode):
         },
         'tables': [{
             'table': {'cls': 'u-stbl'},
-            'headers': [sample(36, primary, weight='600')],
+            'headers': [sample(32, primary, weight='600')],
             'rows': [{'row': sample(42, secondary), 'cells': [sample(42, secondary)]}],
         }],
     }

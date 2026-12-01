@@ -17,8 +17,13 @@
 .u-sbox.shut .u-sbox-b { display: none; }
 .u-stbl-wrap { overflow-x: auto; }
 .u-stbl { width: 100%; border-collapse: collapse; font-size: 13px; }
-.u-stbl th { height: 36px; padding: 0 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t1); font-weight: 600; text-align: left; white-space: nowrap; }
-.u-stbl td { height: 36px; padding: 4px 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t2); white-space: nowrap; }
+.u-stbl th { height: 32px; padding: 0 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t1); font-weight: 600; text-align: left; white-space: nowrap; }
+.u-stbl td { height: 32px; padding: 2px 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t2); white-space: nowrap; }
+@media (min-width: 769px) {
+	.u-set > .u-sbox:has(> .u-sbox-b > .u-stbl-wrap) { padding-inline: 0; }
+	.u-set > .u-sbox:has(> .u-sbox-b > .u-stbl-wrap) > .u-sbox-h,
+	.u-set > .u-sbox > .u-sbox-b:has(> .u-stbl-wrap) > .u-slinks { padding-inline: 16px; }
+}
 .u-stbl td strong { color: var(--u-t1); font-weight: 400; }
 .u-stbl tr.u-click { cursor: pointer; }
 .u-stbl tr.u-click:hover td, .u-stbl tr.u-click:focus td { background: var(--u-hover); outline: 0; }
@@ -48,6 +53,21 @@
 .u-fctl > input, .u-fctl > select, .u-pw > input { width: 100%; height: 32px; }
 .u-fstatic { padding-top: 6px; color: var(--u-t1); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .u-fhelp { margin-top: 4px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-flabel .u-help-trigger {
+	display: inline-grid; place-items: center; width: 24px; height: 24px;
+	margin: -2px 0 -2px 4px; padding: 0; border: 0; border-radius: 4px;
+	background: transparent; color: var(--u-blue); vertical-align: middle;
+}
+.u-help-trigger .cx-icon { width: 15px; height: 15px; }
+.u-flabel .u-help-trigger:hover { background: var(--u-blue-tint); }
+.u-fhelp[popover] {
+	max-width: min(22rem, calc(100vw - 24px)); padding: 10px 12px;
+	border: 1px solid var(--u-div); border-radius: 6px; background: var(--u-card);
+	box-shadow: var(--u-sh-low); color: var(--u-t1); font-size: 13px; line-height: 20px;
+}
+@supports (position-area: bottom) {
+	.u-fhelp[popover] { inset: auto; position-area: bottom span-right; position-try-fallbacks: flip-block, flip-inline; margin: 4px 0; }
+}
 .u-ferr { color: var(--u-red); font-size: 11px; line-height: 16px; }
 .u-ferr:empty { display: none; }
 .u-invalid input, .u-invalid select { box-shadow: inset 0 0 0 1px var(--u-red); }

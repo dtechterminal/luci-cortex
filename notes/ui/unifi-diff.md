@@ -343,6 +343,12 @@ The after run used fresh Cortex interaction captures and kept the archived refer
 | Dashboard Widgets, Topology Infrastructure, Insights Flows and column controls | These controls are absent from the current Cortex implementation. Their functional work remains open. |
 | Missing reference states | A matching reference export is still required wherever the evidence ledger marks the UniFi side missing. Refreshing a Cortex capture only closes the Cortex side of that gap. |
 
+### 2026-12-02 — Shared A findings
+
+Implemented G01–G04, G08–G09, G12, G14, and G15 in the Cortex components (0 P1, 5 P2, 4 P3). Desktop tables scroll inside their own viewport and keep sticky headers. Settings lists use independent gutters and 32 px ordinary rows. The mobile properties panel starts below the header and caps at 400 px. Per-field help uses keyboard-operable native popovers for opted-in descriptions. Hardware and connectivity warnings retain their existing inline presentation. Filter folding uses 150 ms and makes folded inputs inert. The fade and drawer motions use a Cortex ease-out curve and respect reduced motion.
+
+Reflashed-router checks passed on desktop and phone in both color modes. The fresh captures replaced the four viewport variants for Clients, Networks, Phone, and System baselines, plus Phone account and System firmware states. The comparison stayed at 16 pass, 338 fail, and 150 missing variants. Phone remained PASS (100), System remained FAIL (79) with four passing firmware variants, Clients remained FAIL (63), and Networks moved from FAIL (62) to FAIL (63). The other page verdicts and scores carried forward from the previous table. Original firmware files were backed up again after the flash, and all six deployed assets matched their source checksums. No router configuration changed.
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 
