@@ -1189,3 +1189,71 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-meter + .u-meter { margin-top: 8px; }
 .u-bar { height: 4px; border-radius: 2px; background: var(--u-tint-2); overflow: hidden; }
 .u-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--u-blue); }
+
+/* dashboard */
+.u-dash { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 12px; align-items: start; }
+.u-dcol, .u-dmain { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.u-console { padding: 12px; }
+.u-console .u-tile { width: 48px; height: 48px; }
+.u-console .u-tile .u-glyph { width: 32px; height: 32px; }
+.u-console-kv { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--u-div); }
+.u-console-kv .u-kv { min-height: 28px; }
+.u-console .u-kv > :first-child { color: var(--u-t2); }
+.u-console .u-kv > :last-child { color: var(--u-t3); }
+.u-console .u-meter { margin-top: 4px; }
+.u-dlink { padding: 0 4px; }
+
+.u-chain { display: flex; align-items: center; gap: 4px; margin-top: 4px; color: var(--u-t2); }
+.u-chain-i { display: inline-flex; align-items: center; gap: 3px; }
+.u-chain-i .cx-icon { width: 14px; height: 14px; color: var(--u-t3); }
+.u-chain-l { flex: 0 0 10px; height: 0; border-top: 1px solid var(--u-n06); }
+.u-chain-l.dot { border-top-style: dotted; }
+
+.u-widget { min-width: 0; padding: 12px 16px 16px; }
+.u-widget-h { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-bottom: 8px; color: var(--u-t1); font-size: 11px; font-weight: 600; }
+.u-widget-h a { font-weight: 400; }
+.u-dgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.u-dgrid .u-w-wide { grid-column: 1 / -1; }
+
+.u-chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
+.u-chart-title { display: flex; align-items: baseline; gap: 8px; margin-right: auto; }
+.u-chart-title strong { color: var(--u-t1); }
+.u-chart-legend { margin: 0; }
+.u-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.u-sw.down { background: var(--u-down); }
+.u-sw.up { background: var(--u-up); }
+.u-cap-sm > * { height: 24px; padding: 0 10px; font-size: 11px; }
+.u-chart-box { min-height: 220px; }
+.u-chart-box > .u-empty { min-height: 220px; padding: 24px; }
+
+.u-chart-wrap { position: relative; height: 220px; }
+.u-chart { position: absolute; top: 0; right: 0; bottom: 0; left: 56px; width: calc(100% - 56px); height: 100%; overflow: visible; }
+.u-grid { stroke: var(--u-div); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.u-area { stroke: none; opacity: .18; }
+.u-line { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.u-area.down { fill: var(--u-down); }
+.u-area.up { fill: var(--u-up); }
+.u-line.down { stroke: var(--u-down); }
+.u-line.up { stroke: var(--u-up); }
+.u-chart-y { position: absolute; top: 0; bottom: 0; left: 0; width: 52px; }
+.u-chart-y > span, .u-chart-x > span { position: absolute; color: var(--u-t3); font-size: 9px; line-height: 14px; white-space: nowrap; }
+.u-chart-y > span { right: 0; transform: translateY(-50%); }
+.u-chart-x { position: absolute; left: 56px; right: 0; bottom: 0; height: 14px; }
+.u-chart-x > span { transform: translateX(-50%); }
+
+.u-tiles { display: flex; flex-wrap: wrap; gap: 12px 8px; }
+.u-tile-i { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 56px; color: var(--u-t3); }
+.u-tile-g { display: grid; place-items: center; width: 40px; height: 40px; border: 2px solid var(--u-blue); border-radius: 8px; background: var(--u-card); }
+.u-tile-g .u-glyph { width: 24px; height: 24px; color: var(--u-t2); }
+.u-tile-l { max-width: 56px; overflow: hidden; font-size: 9px; line-height: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.u-tile-i:hover { color: var(--u-blue); }
+
+.u-pstrip { display: flex; flex-wrap: wrap; gap: 12px; }
+.u-pstrip-i { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 52px; color: var(--u-t1); font-size: 11px; line-height: 16px; }
+.u-pstrip-i .u-port { width: 32px; height: 32px; font-size: 11px; margin-bottom: 2px; }
+.u-empty.sm { padding: 16px; }
+.u-empty.sm .cx-icon { width: 28px; height: 28px; margin-bottom: 2px; }
+
+@media (max-width: 1000px) {
+	.u-dash { grid-template-columns: minmax(0, 1fr); }
+}

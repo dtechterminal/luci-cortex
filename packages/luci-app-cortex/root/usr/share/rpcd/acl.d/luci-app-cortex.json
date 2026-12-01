@@ -20,7 +20,8 @@
 				"/sys/devices/virtual/net/*/brforward": [ "read" ],
 				"/sys/devices/virtual/net/*/brif": [ "list" ],
 				"/sys/devices/*/brport/port_no": [ "read" ],
-				"/usr/sbin/nlbw -c json -g mac": [ "exec" ]
+				"/usr/sbin/nlbw -c json -g mac": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*": [ "exec" ]
 			},
 			"uci": [ "network" ]
 		},

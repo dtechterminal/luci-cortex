@@ -862,3 +862,22 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
   client's download) · totals · Errors (· Drops hidden). PoE, STP and anomaly columns are omitted (no
   such data). Filters: Status (In Use / Not Connected), Link Speed, Role. `#port=lan1` opens a port.
 - Menu titles now match the rail: "Client Devices"; new nodes `admin/devices`, `admin/ports`.
+
+### M5 – Dashboard
+- Layout as UniFi: a 280 px console column (this router with its device chain: gateway 1 — ports in
+  use ⋯ radios on ⋯ clients online; Gateway IP, LAN IP, uptime, release/model; Data Usage and live
+  Throughput; a System card with memory/storage bars and load) and a main column with the throughput
+  chart and widgets (Top Clients tiles, Ports strip, WiFi). One column below 1000 px.
+- **All three chart ranges (1h / 1D / 1W) come from collectd's rrd** (`rrdtool fetch` on
+  `/tmp/rrd/<host>/interface-<dev>/if_octets.rrd` at 30 s / 300 s / 2100 s resolution, matching the
+  RRAs luci-app-statistics creates), so the 1h view is filled on first load instead of only while the
+  page is open. ACL: `/usr/bin/rrdtool fetch /tmp/rrd/*` (read-only subcommand). The rrd stays in RAM
+  (plan default): fewer than 5 points shows "Needs More Data" with the reason.
+- The traffic source is `trafficDevice()` (today the LAN bridge, labelled "LAN · br-lan"); on the LAN
+  bridge the router's TX is what clients download, so the series are swapped there. When a WAN/PON
+  netdev exists the chart follows it without code changes.
+- Latency/packet-loss and "Connections" chips are omitted (nothing measures them); Top APs, TX
+  retries and the signal histogram are replaced by a WiFi widget that says "WiFi is off" with a link
+  while both radios are disabled.
+- "Data Usage" (UniFi: Monthly Data Usage) is the nlbwmon period total over all clients, with a
+  tooltip saying so.

@@ -4,323 +4,105 @@
 'require dom';
 'require rpc';
 'require cortex.data as data';
+'require cortex.ui as cui';
 
 /*
- * Cortex dashboard: device summary, internet/LAN, live throughput,
- * system health, clients, Wi-Fi, ports and the most recent clients.
- * Licensed to the public under the Apache License 2.0.
+ * Cortex dashboard: a console column (this router, device counts, key
+ * figures) and widgets (throughput history from collectd's rrd files, top
+ * clients by traffic, ports, Wi-Fi). Licensed to the public under the
+ * Apache License 2.0.
  */
 
-const callCpuOnline = rpc.declare({ object: 'file', method: 'read', params: [ 'path' ], expect: { 'data': '' } });
-const SAMPLES = 60;
-const TICK = 3;
+const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
 
-function card(title, icon, opts, body) {
-	opts = opts || {};
+/* range -> [ rrd start, resolution (s), axis label step (s), label format ] */
+const RANGES = {
+	'1h': [ '-1h', 30, 900, { hour: '2-digit', minute: '2-digit' } ],
+	'1d': [ '-1d', 300, 14400, { hour: 'numeric' } ],
+	'1w': [ '-1w', 2100, 86400, { weekday: 'short' } ]
+};
 
-	return E('section', { 'class': `cx-card ${opts.cls || ''}` }, [
-		E('header', { 'class': 'cx-card-head' }, [
-			data.icon(icon, 'cx-icon cx-card-icon'),
-			E('h3', {}, [ title ]),
-			opts.link ? E('a', { 'class': 'cx-card-link', 'href': opts.link }, [ opts.linkText || _('View'), data.icon('chevron-right', 'cx-icon') ]) : '',
-			opts.extra || ''
-		]),
-		E('div', { 'class': 'cx-card-body' }, body)
-	]);
+function box(title, body, extra, cls) {
+	return E('section', { 'class': `u-box u-widget ${cls || ''}` }, [
+		title ? E('header', { 'class': 'u-widget-h' }, [ E('span', {}, [ title ]), extra || '' ]) : ''
+	].concat(body));
 }
 
-function kv(rows) {
-	return E('dl', { 'class': 'cx-kv' }, rows.filter((r) => r && r[1] != null && r[1] !== '').map((r) => [
-		E('dt', {}, [ r[0] ]),
-		E('dd', {}, [ r[1] ])
-	]).flat());
+function chainItem(icon, n, label) {
+	return E('span', { 'class': 'u-chain-i', 'data-tip': label }, [ cui.icon(icon), String(n) ]);
 }
 
-function ring(pct, label, sub, tone) {
-	const r = 34, c = 2 * Math.PI * r;
-	const p = Math.max(0, Math.min(100, pct || 0));
-	const ns = 'http://www.w3.org/2000/svg';
-	const svg = document.createElementNS(ns, 'svg');
+/* "timestamp: rx tx" lines from rrdtool fetch -> [{ t, rx, tx }] (bytes/s) */
+function parseFetch(text) {
+	const out = [];
 
-	svg.setAttribute('viewBox', '0 0 80 80');
-	svg.setAttribute('class', 'cx-ring-svg');
-	svg.innerHTML = `<circle cx="40" cy="40" r="${r}" class="cx-ring-track"/>` +
-		`<circle cx="40" cy="40" r="${r}" class="cx-ring-val" stroke-dasharray="${(c * p / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 40 40)"/>`;
+	String(text || '').split('\n').forEach((l) => {
+		const m = l.match(/^(\d+):\s+(\S+)\s+(\S+)/);
 
-	return E('div', { 'class': `cx-ring ${tone || (p >= 90 ? 'bad' : p >= 70 ? 'warn' : '')}` }, [
-		E('div', { 'class': 'cx-ring-fig' }, [ svg, E('span', { 'class': 'cx-ring-pct' }, [ `${Math.round(p)}%` ]) ]),
-		E('div', { 'class': 'cx-ring-label' }, [ label ]),
-		E('div', { 'class': 'cx-ring-sub' }, [ sub || '' ])
-	]);
-}
+		if (m) {
+			const v = (x) => { const n = parseFloat(x); return isFinite(n) ? n : null; };
+			out.push({ t: +m[1], rx: v(m[2]), tx: v(m[3]) });
+		}
+	});
 
-function bar(pct, title, sub) {
-	const p = Math.max(0, Math.min(100, pct || 0));
-
-	return E('div', { 'class': 'cx-meter' }, [
-		E('div', { 'class': 'cx-meter-top' }, [ E('span', {}, [ title ]), E('span', { 'class': 'cx-muted' }, [ sub ]) ]),
-		E('div', { 'class': `cx-meter-bar ${p >= 90 ? 'bad' : p >= 70 ? 'warn' : ''}` }, [ E('i', { 'style': `width:${p.toFixed(1)}%` }) ])
-	]);
-}
-
-function pill(text, tone) {
-	return E('span', { 'class': `cx-pill ${tone || ''}` }, [ text ]);
+	return out;
 }
 
 return view.extend({
 	load() {
-		data.useStyles();
-
-		return Promise.all([
-			data.load(),
-			L.resolveDefault(callCpuOnline('/sys/devices/system/cpu/online'), '')
-		]);
+		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
 	},
 
-	render([ snap, cpus ]) {
-		const m = String(cpus || '').trim().match(/(\d+)\s*$/);
-
-		this.ncpu = m ? (+m[1] + 1) : 1;
-		this.samples = [];
-		this.last = null;
+	render(snap) {
 		this.snap = snap;
 		this.dev = data.trafficDevice(snap);
+		this.range = cui.store('cortex.dash.range') || '1h';
+		this.live = null;
 
-		this.grid = E('div', { 'class': 'cx-grid' });
-		this.chart = E('div', { 'class': 'cx-chart' });
-		this.rates = E('div', { 'class': 'cx-rates' });
+		this.console = E('div', { 'class': 'u-dcol' });
+		this.chartBody = E('div', { 'class': 'u-chart-box' });
+		this.widgets = E('div', { 'class': 'u-dgrid' });
 
-		const root = E('div', { 'class': 'cx-app cx-dash' }, [
-			E('h2', { 'class': 'cx-page-title' }, [ _('Dashboard') ]),
-			this.grid
+		const legend = E('div', { 'class': 'u-legend u-chart-legend' }, [
+			E('span', {}, [ E('i', { 'class': 'u-sw down' }), _('Download') ]),
+			E('span', {}, [ E('i', { 'class': 'u-sw up' }), _('Upload') ])
 		]);
 
-		this.draw(snap);
-		this.drawChart();
+		const root = E('div', { 'class': 'u-dash' }, [
+			this.console,
+			E('div', { 'class': 'u-dmain' }, [
+				box(null, [
+					E('div', { 'class': 'u-chart-bar' }, [
+						E('div', { 'class': 'u-chart-title' }, [
+							E('strong', {}, [ _('Throughput') ]),
+							E('span', { 'class': 'u-muted' }, [ this.dev ? `${this.dev.label} · ${this.dev.name}` : '-' ])
+						]),
+						legend,
+						cui.cap([ { id: '1h', label: '1h' }, { id: '1d', label: '1D' }, { id: '1w', label: '1W' } ], this.range, (r) => {
+							this.range = r;
+							cui.store('cortex.dash.range', r);
+							this.history();
+						}, 'u-cap-sm')
+					]),
+					this.chartBody
+				], null, 'u-chart-card'),
+				this.widgets
+			])
+		]);
 
-		/* Two quick samples so the chart has a line straight away. */
-		this.tick().then(() => window.setTimeout(() => this.tick(), 1200));
-		poll.add(() => this.tick(), TICK);
-		poll.add(() => data.load().then((s) => { this.snap = s; this.draw(s); }), 30);
+		this.draw();
+		this.history();
+		/* A second quick sample, so the live figure shows straight away. */
+		this.tick().then(() => window.setTimeout(() => this.tick(), 1500));
+
+		poll.add(() => this.tick(), 5);
+		poll.add(() => data.load().then((s) => { this.snap = s; this.draw(); }), 30);
+		poll.add(() => this.history(), 60);
 
 		return root;
 	},
 
-	draw(snap) {
-		dom.content(this.grid, [
-			this.heroCard(snap),
-			this.internetCard(snap),
-			this.trafficCard(snap),
-			this.systemCard(snap),
-			this.clientsCard(snap),
-			this.wifiCard(snap),
-			this.portsCard(snap),
-			this.recentCard(snap)
-		]);
-	},
-
-	heroCard(snap) {
-		const b = snap.board || {}, i = snap.info || {};
-		const load = ((i.load || [])[0] || 0) / 65536;
-		const mem = i.memory || {};
-		const memPct = mem.total ? 100 * (mem.total - (mem.available ?? mem.free)) / mem.total : 0;
-		const online = snap.clients.filter((c) => c.online).length;
-
-		return E('section', { 'class': 'cx-card cx-hero span-12' }, [
-			E('div', { 'class': 'cx-hero-dev' }, [
-				E('div', { 'class': 'cx-hero-icon' }, [ data.icon('router') ]),
-				E('div', {}, [
-					E('div', { 'class': 'cx-hero-name' }, [ b.hostname || '?', pill(_('Online'), 'ok') ]),
-					E('div', { 'class': 'cx-hero-sub' }, [
-						[ b.model, b.release ? `${b.release.distribution} ${b.release.version}` : null, b.kernel ? `Linux ${b.kernel}` : null ].filter(Boolean).join(' · ')
-					])
-				])
-			]),
-			E('div', { 'class': 'cx-hero-stats' }, [
-				this.stat(_('Uptime'), data.fmtDuration(i.uptime)),
-				this.stat(_('Clients'), String(online)),
-				this.stat(_('CPU load'), load.toFixed(2)),
-				this.stat(_('Memory'), `${Math.round(memPct)}%`)
-			])
-		]);
-	},
-
-	stat(label, value) {
-		return E('div', { 'class': 'cx-stat' }, [
-			E('div', { 'class': 'cx-stat-val' }, [ value ]),
-			E('div', { 'class': 'cx-stat-label' }, [ label ])
-		]);
-	},
-
-	internetCard(snap) {
-		const wan = snap.wans[0];
-		const lan = snap.lan;
-		const addr = (i) => ((i?.['ipv4-address'] || [])[0]);
-		const lanAddr = addr(lan);
-		let state, tone, rows = [], note = null;
-
-		if (wan) {
-			const a = addr(wan);
-			const dns = (wan['dns-server'] || []).join(', ');
-			const gw = ((wan.route || []).filter((r) => r.target == '0.0.0.0')[0] || {}).nexthop;
-
-			state = wan.up ? _('Connected') : _('Disconnected');
-			tone = wan.up ? 'ok' : 'bad';
-			rows = [
-				[ _('Interface'), `${wan.interface} (${wan.proto})` ],
-				[ _('Address'), a ? `${a.address}/${a.mask}` : '—' ],
-				[ _('Gateway'), gw ],
-				[ _('DNS'), dns ],
-				[ _('Uptime'), wan.up ? data.fmtDuration(wan.uptime) : null ]
-			];
-		}
-		else if (snap.uplink) {
-			state = _('Via LAN gateway');
-			tone = 'ok';
-			rows = [
-				[ _('Gateway'), snap.uplink.gateway ],
-				[ _('Interface'), `${snap.uplink.iface.interface} (${snap.uplink.iface.proto})` ],
-				[ _('DNS'), (snap.uplink.iface['dns-server'] || []).join(', ') ]
-			];
-		}
-		else {
-			state = _('No uplink');
-			tone = 'idle';
-			note = E('p', { 'class': 'cx-muted cx-note' }, [
-				_('No WAN interface is configured and there is no default route.'), ' ',
-				E('a', { 'href': L.url('admin/network/network') }, [ _('Interfaces') ])
-			]);
-		}
-
-		rows.push([ _('LAN'), lanAddr ? `${lanAddr.address}/${lanAddr.mask}` : '—' ]);
-
-		return card(_('Internet'), 'globe', { cls: 'span-4', link: L.url('admin/network/network'), linkText: _('Interfaces') }, [
-			E('div', { 'class': 'cx-status-line' }, [
-				E('span', { 'class': `cx-status-dot ${tone}` }),
-				E('span', { 'class': 'cx-status-text' }, [ state ])
-			]),
-			kv(rows),
-			note || ''
-		]);
-	},
-
-	trafficCard(snap) {
-		const label = this.dev ? `${this.dev.label} · ${this.dev.name}` : _('no interface');
-
-		return card(_('Throughput'), 'activity', { cls: 'span-8', extra: E('span', { 'class': 'cx-card-meta' }, [ label ]) }, [
-			this.rates,
-			this.chart
-		]);
-	},
-
-	systemCard(snap) {
-		const i = snap.info || {};
-		const mem = i.memory || {};
-		const load = (i.load || []).map((l) => (l / 65536).toFixed(2));
-		const cpuPct = 100 * ((i.load || [])[0] || 0) / 65536 / this.ncpu;
-		const memUsed = mem.total ? mem.total - (mem.available ?? mem.free) : 0;
-		const root = i.root || {}, tmp = i.tmp || {};
-
-		return card(_('System'), 'cpu', { cls: 'span-4', link: L.url('admin/status/overview'), linkText: _('Status') }, [
-			E('div', { 'class': 'cx-rings' }, [
-				ring(cpuPct, _('CPU'), `${_('Load')} ${load.join(' ')}`),
-				ring(mem.total ? 100 * memUsed / mem.total : 0, _('Memory'), `${data.fmtBytes(memUsed)} / ${data.fmtBytes(mem.total)}`)
-			]),
-			root.total ? bar(100 * (root.total - root.avail) / root.total, _('Storage'), `${data.fmtBytes((root.total - root.avail) * 1024)} / ${data.fmtBytes(root.total * 1024)}`) : '',
-			tmp.total ? bar(100 * tmp.used / tmp.total, _('Temporary'), `${data.fmtBytes(tmp.used * 1024)} / ${data.fmtBytes(tmp.total * 1024)}`) : ''
-		]);
-	},
-
-	clientsCard(snap) {
-		const all = snap.clients.filter((c) => c.online);
-		const wifi = all.filter((c) => c.wireless);
-		const wired = all.length - wifi.length;
-		const pct = (n) => all.length ? (100 * n / all.length) : 0;
-		const bands = {};
-
-		wifi.forEach((c) => { bands[c.wireless.iface.radio.band] = (bands[c.wireless.iface.radio.band] || 0) + 1; });
-
-		return card(_('Clients'), 'users', { cls: 'span-4', link: L.url('admin/clients'), linkText: _('All clients') }, [
-			E('div', { 'class': 'cx-bignum' }, [ String(all.length), E('span', {}, [ _('connected') ]) ]),
-			E('div', { 'class': 'cx-split' }, [
-				E('i', { 'class': 'a', 'style': `width:${pct(wired)}%` }),
-				E('i', { 'class': 'b', 'style': `width:${pct(wifi.length)}%` })
-			]),
-			E('ul', { 'class': 'cx-legend' }, [
-				E('li', {}, [ E('i', { 'class': 'a' }), data.icon('cable'), _('Wired'), E('b', {}, [ String(wired) ]) ]),
-				E('li', {}, [ E('i', { 'class': 'b' }), data.icon('wifi'), _('Wi-Fi'), E('b', {}, [ String(wifi.length) ]) ])
-			].concat(Object.keys(bands).sort().map((b) =>
-				E('li', { 'class': 'sub' }, [ b, E('b', {}, [ String(bands[b]) ]) ]))))
-		]);
-	},
-
-	wifiCard(snap) {
-		const body = snap.radios.length ? snap.radios.map((r) => {
-			const n = r.ifaces.reduce((s, w) => s + w.clients.length, 0);
-			const ssids = r.ifaces.map((w) => w.ssid).filter(Boolean);
-			const state = r.disabled ? pill(_('Disabled'), 'idle') : r.up ? pill(_('Active'), 'ok') : pill(_('Down'), 'bad');
-
-			return E('div', { 'class': `cx-radio ${r.disabled || !r.up ? 'off' : ''}` }, [
-				E('div', { 'class': 'cx-radio-icon' }, [ data.icon(r.disabled ? 'wifi-off' : 'wifi') ]),
-				E('div', { 'class': 'cx-radio-main' }, [
-					E('div', { 'class': 'cx-radio-title' }, [ r.band, state ]),
-					E('div', { 'class': 'cx-muted' }, [
-						[ r.channel ? `${_('Channel')} ${r.channel}` : null, r.htmode, r.txpower != null ? `${r.txpower} dBm` : null ].filter(Boolean).join(' · ') || r.name
-					]),
-					ssids.length ? E('div', { 'class': 'cx-chips' }, ssids.map((s) => E('span', { 'class': 'cx-chip' }, [ s ]))) : ''
-				]),
-				E('div', { 'class': 'cx-radio-count', 'title': _('Clients') }, [ String(n), data.icon('users') ])
-			]);
-		}) : [ E('p', { 'class': 'cx-muted' }, [ _('No wireless hardware detected.') ]) ];
-
-		return card(_('Wi-Fi'), 'wifi', { cls: 'span-4', link: L.url('admin/network/wireless'), linkText: _('Wireless') }, body);
-	},
-
-	portsCard(snap) {
-		const ports = snap.ports.slice().sort((a, b) => (a.role == 'wan') - (b.role == 'wan') || String(a.device).localeCompare(b.device, undefined, { numeric: true }));
-
-		return card(_('Ports'), 'ethernet-port', { cls: 'span-12', link: L.url('admin/network/network'), linkText: _('Interfaces') }, [
-			ports.length ? E('div', { 'class': 'cx-ports' }, ports.map((p) => E('div', {
-				'class': `cx-port ${p.up ? 'up' : 'down'} ${p.role == 'wan' ? 'wan' : ''}`,
-				'title': `${p.device}${p.duplex ? ` · ${p.duplex} duplex` : ''}`
-			}, [
-				E('div', { 'class': 'cx-jack' }, [ E('i'), E('span', {}, [ p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : `${p.speed || '?'}M`) : '' ]) ]),
-				E('div', { 'class': 'cx-port-label' }, [ p.label ]),
-				E('div', { 'class': 'cx-port-sub' }, [
-					p.up ? `↓ ${data.fmtBytes(p.stats.rx_bytes)}  ↑ ${data.fmtBytes(p.stats.tx_bytes)}` : _('No link')
-				]),
-				p.clients.length ? E('div', { 'class': 'cx-port-sub' }, [ N_(p.clients.length, '%d client', '%d clients').format(p.clients.length) ]) : ''
-			]))) : E('p', { 'class': 'cx-muted' }, [ _('No built-in Ethernet ports reported.') ])
-		]);
-	},
-
-	recentCard(snap) {
-		const list = snap.clients.filter((c) => c.online).slice(0, 8);
-
-		return card(_('Client devices'), 'monitor-smartphone', { cls: 'span-12', link: L.url('admin/clients'), linkText: _('All clients') }, [
-			list.length ? E('table', { 'class': 'cx-table' }, [
-				E('thead', {}, E('tr', {}, [
-					E('th', {}, [ _('Name') ]), E('th', { 'class': 'hide-xs' }, [ _('Connection') ]), E('th', { 'class': 'hide-xs' }, [ _('IP address') ]),
-					E('th', { 'class': 'hide-sm' }, [ _('MAC address') ]), E('th', { 'class': 'hide-sm' }, [ _('Signal') ])
-				])),
-				E('tbody', {}, list.map((c) => E('tr', {}, [
-					E('td', {}, [ E('span', { 'class': 'cx-client' }, [
-						E('span', { 'class': `cx-avatar ${c.wireless ? 'w' : ''}` }, [ data.icon(c.kind) ]),
-						E('span', { 'class': 'cx-client-name' }, [
-							E('span', {}, [ c.display ]),
-							c.gateway ? pill(_('Gateway'), 'info') : '',
-							E('span', { 'class': 'cx-client-sub' }, [ [ c.via, c.ip ].filter(Boolean).join(' · ') ])
-						])
-					]) ]),
-					E('td', { 'class': 'hide-xs' }, [ c.via ]),
-					E('td', { 'class': 'cx-mono hide-xs' }, [ c.ip || '—' ]),
-					E('td', { 'class': 'cx-mono hide-sm' }, [ c.mac ]),
-					E('td', { 'class': 'hide-sm' }, [ c.wireless ? data.signalBars(c.signal) : E('span', { 'class': 'cx-muted' }, [ '—' ]) ])
-				])))
-			]) : E('p', { 'class': 'cx-muted' }, [ _('No clients seen yet.') ])
-		]);
-	},
-
+	/* Live throughput from the traffic device's counters. */
 	tick() {
 		if (!this.dev)
 			return Promise.resolve();
@@ -332,53 +114,162 @@ return view.extend({
 			if (!s)
 				return;
 
-			if (this.last) {
+			if (this.last && now > this.last.t) {
 				const dt = (now - this.last.t) / 1000;
+				const rx = Math.max(0, (s.rx_bytes - this.last.rx) * 8 / dt);
+				const tx = Math.max(0, (s.tx_bytes - this.last.tx) * 8 / dt);
 
-				if (dt > 0) {
-					this.samples.push({
-						rx: Math.max(0, (s.rx_bytes - this.last.rx) * 8 / dt),
-						tx: Math.max(0, (s.tx_bytes - this.last.tx) * 8 / dt)
-					});
-
-					if (this.samples.length > SAMPLES)
-						this.samples.shift();
-				}
+				/* On the LAN bridge the router transmits what clients download. */
+				this.live = (this.dev.label == 'LAN') ? [ tx, rx ] : [ rx, tx ];
 			}
 
 			this.last = { t: now, rx: s.rx_bytes, tx: s.tx_bytes };
-			this.drawChart();
+
+			const el = document.getElementById('u-live');
+
+			if (el && this.live)
+				dom.content(el, this.rate2(this.live));
 		});
 	},
 
-	drawChart() {
-		const W = 600, H = 150;
-		const s = this.samples;
-		const peak = s.reduce((m, x) => Math.max(m, x.rx, x.tx), 0);
-		const top = Math.max(peak * 1.15, 8000);
-		const step = W / (SAMPLES - 1);
-		const x0 = W - (s.length - 1) * step;
-		const pts = (k) => s.map((v, i) => `${(x0 + i * step).toFixed(1)},${(H - (v[k] / top) * (H - 6)).toFixed(1)}`);
-		const area = (k) => s.length > 1 ? `M${x0.toFixed(1)},${H} L${pts(k).join(' L')} L${W},${H} Z` : '';
-		const line = (k) => s.length > 1 ? `M${pts(k).join(' L')}` : '';
-		const cur = s[s.length - 1] || { rx: 0, tx: 0 };
-		const grid = [ 0.25, 0.5, 0.75 ].map((f) => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(1)}" y2="${(H * f).toFixed(1)}" class="cx-chart-grid"/>`).join('');
-
-		dom.content(this.rates, [
-			E('div', { 'class': 'cx-rate rx' }, [ data.icon('arrow-down'), E('div', {}, [ E('b', {}, [ data.fmtRate(cur.rx) ]), E('span', {}, [ _('Download') ]) ]) ]),
-			E('div', { 'class': 'cx-rate tx' }, [ data.icon('arrow-up'), E('div', {}, [ E('b', {}, [ data.fmtRate(cur.tx) ]), E('span', {}, [ _('Upload') ]) ]) ]),
-			E('div', { 'class': 'cx-rate peak' }, [ E('div', {}, [ E('b', {}, [ data.fmtRate(peak) ]), E('span', {}, [ _('Peak (3 min)') ]) ]) ])
-		]);
-
-		this.chart.innerHTML =
-			`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="cx-chart-svg">${grid}` +
-			`<path d="${area('rx')}" class="cx-area rx"/><path d="${area('tx')}" class="cx-area tx"/>` +
-			`<path d="${line('rx')}" class="cx-line rx"/><path d="${line('tx')}" class="cx-line tx"/></svg>` +
-			`<div class="cx-chart-scale"><span>${data.fmtRate(top)}</span><span>${data.fmtRate(top / 2)}</span><span>0</span></div>` +
-			(s.length < 2 ? `<div class="cx-chart-wait">${_('Collecting samples…')}</div>` : '');
+	rate2(r) {
+		return [
+			E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(r[0]) ]), ' ',
+			E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(r[1]) ])
+		];
 	},
 
-	handleSaveApply: null,
+	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
+	history() {
+		const host = this.snap.board?.hostname;
+		const r = RANGES[this.range];
+
+		if (!this.dev || !host) {
+			dom.content(this.chartBody, cui.empty('chart-no-axes-column', _('No traffic source')));
+			return Promise.resolve();
+		}
+
+		const file = `/tmp/rrd/${host}/interface-${this.dev.name}/if_octets.rrd`;
+
+		return L.resolveDefault(callExec('/usr/bin/rrdtool', [ 'fetch', file, 'AVERAGE', '-s', r[0], '-r', String(r[1]) ]), null).then((res) => {
+			const rows = (res && res.code == 0) ? parseFetch(res.stdout) : [];
+			const lan = (this.dev.label == 'LAN');
+			const down = rows.map((p) => (lan ? p.tx : p.rx));
+			const up = rows.map((p) => (lan ? p.rx : p.tx));
+			const have = down.filter((v) => v != null).length;
+
+			if (have < 5) {
+				dom.content(this.chartBody, cui.empty('chart-no-axes-column', _('Needs More Data'),
+					res ? _('History is kept in RAM by the statistics service and starts again after each reboot.') :
+						_('The statistics service (collectd with rrdtool) is not available.')));
+				return;
+			}
+
+			const labels = [];
+			const fmt = new Intl.DateTimeFormat(undefined, r[3]);
+
+			rows.forEach((p, i) => {
+				if (p.t % r[2] < r[1] && i > 2 && i < rows.length - 2)
+					labels.push([ i, fmt.format(new Date(p.t * 1000)) ]);
+			});
+
+			dom.content(this.chartBody, cui.chart([
+				{ values: down.map((v) => v == null ? null : v * 8), cls: 'down' },
+				{ values: up.map((v) => v == null ? null : v * 8), cls: 'up' }
+			], { height: 220, labels: labels, fmt: (v) => data.fmtRate(v) }));
+		});
+	},
+
+	draw() {
+		const s = this.snap;
+		const b = s.board || {};
+		const info = s.info || {};
+		const online = s.clients.filter((c) => c.online);
+		const aps = s.radios.filter((r) => !r.disabled).length;
+		const gw = s.uplink?.gateway;
+		const lanIp = s.lan ? (s.lan['ipv4-address'] || [])[0]?.address : null;
+		const mem = info.memory || {};
+		const used = mem.total ? mem.total - (mem.available ?? mem.free) : 0;
+		const usage = s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0);
+		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
+
+		dom.content(this.console, [
+			E('section', { 'class': 'u-box u-console' }, [
+				E('div', { 'class': 'u-ident' }, [
+					E('span', { 'class': 'u-tile' }, [ cui.glyph('gateway') ]),
+					E('div', {}, [
+						E('strong', {}, [ b.hostname || '?' ]),
+						E('div', { 'class': 'u-chain' }, [
+							chainItem('router', 1, _('Gateway')),
+							E('i', { 'class': 'u-chain-l' }),
+							chainItem('ethernet-port', s.ports.filter((p) => p.up).length, _('Ports in use')),
+							E('i', { 'class': 'u-chain-l dot' }),
+							chainItem('wifi', aps, _('Radios on')),
+							E('i', { 'class': 'u-chain-l dot' }),
+							chainItem('monitor-smartphone', online.length, _('Clients online'))
+						])
+					])
+				]),
+				E('div', { 'class': 'u-console-kv' }, cui.kv([
+					[ _('Gateway IP'), gw || '-' ],
+					[ _('LAN IP'), lanIp ],
+					[ _('System Uptime'), data.fmtDuration(info.uptime) ],
+					[ E('small', {}, [ b.release ? `${b.release.distribution} ${b.release.version}` : '' ]), E('small', { 'class': 'u-muted' }, [ b.model || '' ]) ]
+				])),
+				E('div', { 'class': 'u-console-kv' }, cui.kv([
+					[ _('Data Usage'), haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
+					[ _('Throughput'), E('span', { 'id': 'u-live' }, this.live ? this.rate2(this.live) : [ '-' ]) ]
+				]))
+			]),
+			E('section', { 'class': 'u-box u-console' }, [
+				E('div', { 'class': 'u-widget-h' }, [ E('span', {}, [ _('System') ]) ]),
+				this.meter(_('Memory'), mem.total ? used / mem.total * 100 : 0, mem.total ? `${data.fmtBytes(used)} / ${data.fmtBytes(mem.total)}` : '-'),
+				this.meter(_('Storage'), info.root?.total ? info.root.used / info.root.total * 100 : 0, info.root?.total ? `${data.fmtBytes(info.root.used * 1024)} / ${data.fmtBytes(info.root.total * 1024)}` : '-'),
+				E('div', { 'class': 'u-console-kv' }, cui.kv([ [ _('Load Average'), (info.load || []).map((l) => (l / 65536).toFixed(2)).join(' · ') ] ]))
+			]),
+			E('a', { 'class': 'u-dlink', 'href': L.url('admin/status/overview') }, [ _('Status Overview') ])
+		]);
+
+		dom.content(this.widgets, [
+			box(_('Top Clients'), this.topClients(s), E('a', { 'href': L.url('admin/clients') }, [ _('All') ]), 'u-w-wide'),
+			box(_('Ports'), E('div', { 'class': 'u-pstrip' }, s.ports.map((p) => E('a', {
+				'class': 'u-pstrip-i',
+				'href': L.url('admin/ports') + `#port=${p.device}`
+			}, [
+				E('i', { 'class': `u-port ${!p.up ? 'down' : p.speed > 1000 ? 'mg' : p.speed == 1000 ? 'ge' : 'fe'}` }, [ String(p.label).replace(/\D+/g, '') || 'W' ]),
+				E('span', {}, [ p.label ]),
+				E('span', { 'class': 'u-muted' }, [ p.up ? `${p.speed} Mbps` : _('Down') ])
+			])))),
+			box(_('WiFi'), s.radios.length && s.radios.some((r) => !r.disabled) ?
+				E('div', {}, cui.kv(s.radios.map((r) => [ r.band, r.disabled ? _('Disabled') : `${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}` ]))) :
+				E('div', { 'class': 'u-empty sm' }, [ cui.icon('wifi-off'), E('strong', {}, [ _('WiFi is off') ]),
+					E('a', { 'href': L.url('admin/network/wireless') }, [ _('Settings › WiFi') ]) ]))
+		]);
+	},
+
+	meter(label, pct, text) {
+		return E('div', { 'class': 'u-meter' }, [
+			E('div', { 'class': 'u-kv' }, [ E('span', {}, [ label ]), E('span', {}, [ text ]) ]),
+			E('div', { 'class': 'u-bar' }, [ E('i', { 'style': `width:${Math.min(100, pct).toFixed(1)}%` }) ])
+		]);
+	},
+
+	topClients(s) {
+		const list = s.clients.filter((c) => c.online)
+			.map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ])
+			.sort((a, b) => b[1] - a[1]).slice(0, 12);
+
+		if (!list.length)
+			return cui.empty('monitor-smartphone', _('No Active Clients'));
+
+		return E('div', { 'class': 'u-tiles' }, list.map(([ c, n ]) => E('a', {
+			'class': 'u-tile-i',
+			'href': L.url('admin/clients') + `#client=${c.mac}`,
+			'data-tip': `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`
+		}, [ E('span', { 'class': 'u-tile-g' }, [ cui.glyph(c.kind) ]), E('span', { 'class': 'u-tile-l' }, [ c.display ]) ])));
+	},
+
 	handleSave: null,
+	handleSaveApply: null,
 	handleReset: null
 });
