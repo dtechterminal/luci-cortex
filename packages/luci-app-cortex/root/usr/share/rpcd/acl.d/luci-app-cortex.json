@@ -13,7 +13,8 @@
 				"file": [ "read", "list", "exec" ],
 				"uci": [ "get", "changes" ],
 				"cortex.clientid": [ "list" ],
-				"cortex.hw": [ "gpon", "gpon_serial", "fxs" ]
+				"cortex.hw": [ "gpon", "gpon_serial", "fxs" ],
+				"cortex.brand": [ "logo" ]
 			},
 			"file": {
 				"/sys/devices/system/cpu/online": [ "read" ],
@@ -38,6 +39,7 @@
 				"hostapd.*": [ "del_client" ],
 				"uci": [ "add", "set", "delete", "order", "rename" ],
 				"cortex.clientid": [ "refresh", "set_alias", "del_alias" ],
+				"cortex.brand": [ "logo_set", "logo_remove" ],
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ]
 			},

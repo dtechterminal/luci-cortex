@@ -111,3 +111,9 @@
 .u-reveal .cx-icon { width: 14px; height: 14px; }
 .u-sacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .u-sinfo.warn { background: rgba(var(--u-orange-rgb), .08); }
+/* Settings > System > Appearance: custom logo (cortex/brand.js) */
+.u-logo-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.u-logo-box { display: grid; place-items: center; width: 160px; height: 56px; border: 1px solid var(--u-div); border-radius: 4px; background: var(--u-n01); }
+.u-logo-prev { max-width: 136px; max-height: 28px; }
+.u-logo-side { display: flex; flex-direction: column; gap: 6px; }
+.u-logo-side .u-sacts { margin: 0; }

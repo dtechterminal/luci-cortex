@@ -27,6 +27,47 @@
 
 	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', cxsum % 0xffffffff)}`;
 
+	/* Header logo: an uploaded one (Settings > System > Appearance) wins,
+	   then the theme's shipped wordmark, then the built-in glyph tile. The
+	   URL carries the file's mtime so a new upload shows at once; the width
+	   follows the image's aspect ratio at the CSS height. */
+	const cxbrand = ((root) => {
+		for (let c in [ [ `${root}/cortex-custom/logo.svg`, 'svg' ], [ `${root}/cortex-custom/logo.png`, 'png' ], [ `${media}/brand-logo.svg`, 'svg' ] ]) {
+			const st = fs.stat(docroot + c[0]);
+
+			if (st?.type != 'file' || !st.size)
+				continue;
+
+			let ratio = 4;
+
+			if (c[1] == 'svg') {
+				const head = fs.readfile(docroot + c[0], 2048) ?? '';
+				const vb = match(head, /viewBox="[-0-9.]+[ ,]+[-0-9.]+[ ,]+([0-9.]+)[ ,]+([0-9.]+)"/);
+
+				if (vb && +vb[2] > 0) ratio = +vb[1] / +vb[2];
+			}
+			else {
+				const h = fs.readfile(docroot + c[0], 24) ?? '';
+				const be = (o) => ((ord(h, o) << 24) | (ord(h, o + 1) << 16) | (ord(h, o + 2) << 8) | ord(h, o + 3));
+
+				if (length(h) == 24 && be(20) > 0) ratio = be(16) / be(20);
+			}
+
+			ratio = ratio < 1 ? 1 : (ratio > 8 ? 8 : ratio);
+
+			return { url: `${c[0]}?v=${st.mtime}-${st.size}`, svg: c[1] == 'svg', r: sprintf('%.3f', ratio), custom: index(c[0], '/cortex-custom/') >= 0 };
+		}
+
+		return null;
+	})(replace(media, /\/[^\/]*$/, ''));
+	/* the login page (sysauth.ut) reads the logo through this object */
+	if (type(cx_out) == 'object') {
+		cx_out.brand = cxbrand;
+		cx_out.v = cxv;
+	}
+
+	const cxfav = fs.stat(`${docroot}${replace(media, /\/[^\/]*$/, '')}/cortex-custom/favicon.svg`);
+
 	/* Modules this page will L.require, found by following the 'require'
 	   lines from luci.js's own (ui, rpc, form), the menu script and the
 	   view. The module cache below fetches the missing ones in parallel
@@ -245,7 +286,11 @@
 		</script>
 		<link rel="preload" href="{{ media }}/fonts/InterVariable.woff2?v=4.001" as="font" type="font/woff2" crossorigin>
 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
+		{% if (cxfav?.type == 'file'): %}
+		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/cortex-custom/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
+		{% else %}
 		<link rel="icon" href="{{ media }}/logo.svg?v={{ cxv }}" sizes="any">
+		{% endif %}
 		{% if (dispatched?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ dispatched.css }}">
 		{% endif %}
@@ -259,9 +304,19 @@
 	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
 		{% if (!blank_page): %}
 		<header id="u-header">
+			{% if (cxbrand): %}
+			<a class="u-brand u-brand-logo" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
+				{% if (cxbrand.svg): %}
+				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" aria-hidden="true"></span>
+				{% else %}
+				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
+				{% endif %}
+			</a>
+			{% else %}
 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
 				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
 			</a>
+			{% endif %}
 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">{{ striptags(hostname) }}</span>
 			<div id="indicators"></div>
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">

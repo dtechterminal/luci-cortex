@@ -1,0 +1,126 @@
+// rpcd ucode plugin: object "cortex.brand", the custom logo shown by
+// luci-theme-cortex (header, login page).
+//
+//   logo        -> { file, type, size, mtime } | { file: null }
+//   logo_set    { type: "svg" | "png", data: base64 } -> { file } | { error }
+//   logo_remove -> { removed }
+//
+// The logo lives in /www/luci-static/cortex-custom/ (kept over sysupgrade by
+// /lib/upgrade/keep.d/luci-app-cortex). It is served from the web root, so
+// an SVG must not be able to run anything when opened directly: files with
+// scripts, event handlers, foreignObject, embedded documents, entities or
+// any reference that is not a local "#fragment" are refused, not cleaned.
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import { writefile, rename, unlink, mkdir, chmod, stat } from 'fs';
+
+const DIR = '/www/luci-static/cortex-custom';
+const MAX = 65536;
+
+function current() {
+	for (let t in [ 'svg', 'png' ]) {
+		const st = stat(`${DIR}/logo.${t}`);
+
+		if (st?.type == 'file')
+			return { file: `logo.${t}`, type: t, size: st.size, mtime: st.mtime };
+	}
+
+	return { file: null };
+}
+
+/* null when the SVG is acceptable, else the reason */
+function svgProblem(s) {
+	const l = lc(s);
+
+	if (!match(l, /<svg[ \t\r\n>]/))
+		return 'this is not an SVG image';
+
+	for (let bad in [ '<script', 'foreignobject', '<!entity', '<!doctype', '<?xml-stylesheet', '<iframe', '<embed', '<object',
+	                  '<audio', '<video', '<animate', '<set', '<handler', '<listener', 'javascript:', 'vbscript:', 'data:text', '@import' ])
+		if (index(l, bad) >= 0)
+			return `the SVG contains "${bad}"`;
+
+	/* event handlers: onload=, onclick= ... */
+	if (match(l, /[ \t\r\n"'\/]on[a-z]+[ \t\r\n]*=/))
+		return 'the SVG has an event handler attribute';
+
+	/* every href / xlink:href / src must be a local fragment */
+	for (let m in (match(l, /(href|src)[ \t\r\n]*=[ \t\r\n]*("[^"]*"|'[^']*'|[^ \t\r\n>]+)/g) ?? [])) {
+		const v = trim(replace(m[2], /^["']|["']$/g, ''));
+
+		if (substr(v, 0, 1) != '#')
+			return 'the SVG refers to an external resource';
+	}
+
+	/* CSS url(...) must be a local fragment as well */
+	for (let m in (match(l, /url[ \t\r\n]*\([ \t\r\n]*["']?([^"')]*)/g) ?? []))
+		if (substr(trim(m[1]), 0, 1) != '#')
+			return 'the SVG refers to an external resource';
+
+	return null;
+}
+
+const methods = {
+	logo: {
+		call: function() {
+			return current();
+		}
+	},
+
+	logo_set: {
+		args: { type: 'svg', data: '' },
+		call: function(req) {
+			const t = req.args?.type;
+			const raw = b64dec(req.args?.data ?? '');
+
+			if (t != 'svg' && t != 'png')
+				return { error: 'Use an SVG or PNG image.' };
+
+			if (raw == null || !length(raw))
+				return { error: 'The file is empty or could not be read.' };
+
+			if (length(raw) > MAX)
+				return { error: 'The file is larger than 64 KB.' };
+
+			if (t == 'png' && substr(raw, 0, 8) != '\x89PNG\r\n\x1a\n')
+				return { error: 'Not a PNG image.' };
+
+			if (t == 'svg') {
+				const why = svgProblem(raw);
+
+				if (why)
+					return { error: `Refused: ${why}.` };
+			}
+
+			mkdir(DIR, 0755);
+			chmod(DIR, 0755);	/* served by the web server */
+
+			const tmp = `${DIR}/.logo.${t}.new`;
+
+			if (!writefile(tmp, raw) || !chmod(tmp, 0644) || !rename(tmp, `${DIR}/logo.${t}`)) {
+				unlink(tmp);
+
+				return { error: 'Could not store the file.' };
+			}
+
+			unlink(`${DIR}/logo.${t == 'svg' ? 'png' : 'svg'}`);
+
+			return current();
+		}
+	},
+
+	logo_remove: {
+		call: function() {
+			let n = 0;
+
+			for (let t in [ 'svg', 'png' ])
+				if (unlink(`${DIR}/logo.${t}`))
+					n++;
+
+			return { removed: n };
+		}
+	}
+};
+
+return { 'cortex.brand': methods };

@@ -65,6 +65,7 @@
 	--u-up: #a354e3;
 
 	--u-header: var(--u-n02);
+	--u-logo-c: #005aff;
 	--u-panel: var(--u-n01);
 	--u-card: #fff;
 	--u-cap-on: #fff;
@@ -150,6 +151,7 @@
 }
 
 :root[data-darkmode="true"] {
+	--u-logo-c: #5c9bff;
 	--u-ink: 249, 250, 250;
 	--u-page: #131416;
 	--u-n01: #1c1e21;
@@ -323,6 +325,26 @@ form.inline { display: inline; margin-bottom: 0; }
 }
 
 .u-brand svg { width: 30px; height: 30px; }
+
+/* Wordmark logo (shipped brand-logo.svg or an upload): 17 px high, its
+   left edge on the rail icons' (13 px), tinted through a mask so dark mode
+   gets a lighter blue; a PNG upload is shown as is. */
+.u-brand.u-brand-logo {
+	display: flex;
+	align-items: center;
+	width: auto;
+	padding: 0 4px 0 13px;
+	background: none;
+	color: var(--u-t3);
+	text-decoration: none;
+}
+.u-logo { display: block; flex: none; width: auto; height: 17px; max-width: 136px; object-fit: contain; }
+span.u-logo, span.u-login-logo {
+	background: var(--u-logo-c);
+	-webkit-mask: var(--u-logo-src) center / contain no-repeat;
+	mask: var(--u-logo-src) center / contain no-repeat;
+}
+.u-brand-logo + .u-appname { margin-left: 6px; }
 
 .u-appname {
 	flex: 0 1 auto;
@@ -2396,6 +2418,11 @@ body.cx-blank {
 .u-login { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 32px 16px 15vh; }
 .u-login-head { text-align: center; }
 .u-login-mark { display: block; width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 10px; }
+.u-login-logo { display: block; width: auto; height: 28px; max-width: 240px; margin: 0 auto 20px; object-fit: contain; }
+span.u-login-logo { background: #f9fafa; }
+/* OpenWrt logo below the form: 22 px high (84 px wide, above the 70 px
+   minimum of OpenWrt's logo guidelines), clear space >= 1/4 of its height */
+.u-login-owrt { display: block; flex: none; box-sizing: content-box; width: auto; height: 22px; aspect-ratio: 1154.613 / 304.8; padding: 6px; --owrt-navy: #fff; }
 .u-login-head h1 { margin: 0; color: #dee0e3; font-size: 24px; line-height: 32px; font-weight: 400; }
 .u-login-head p { margin: 4px 0 0; color: #808893; font-size: 11px; line-height: 16px; }
 .u-login-form { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 340px; }
@@ -2421,6 +2448,7 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 	body.u-k-side { --u-side-w: 0px; }
 
 	.u-appname { margin: 0 12px; font-size: 15px; }
+	.u-logo { height: 15px; }
 	#indicators > span { padding: 0 8px; }
 
 	#u-rail {

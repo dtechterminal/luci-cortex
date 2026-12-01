@@ -8,6 +8,7 @@
 'require cortex.ui as cui';
 'require cortex.set as set';
 'require cortex.slot as slot';
+'require cortex.brand as brand';
 
 /*
  * Settings > System: device name, time zone and NTP (staged UCI changes),
@@ -98,6 +99,7 @@ return view.extend({
 		const af = new set.Form(() => window.cortexSetMode?.(af.values().mode));
 
 		af.radios('mode', _('Theme'), mode, [ [ 'light', _('Light') ], [ 'dark', _('Dark') ], [ 'auto', _('System') ] ], { help: _('Saved in this browser.') });
+		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. SVG or PNG, up to 64 KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.') });
 
 		const reboot = () => ui.showModal(_('Reboot the router?'), [
 			E('p', {}, [ _('The router restarts now. Every device loses its connection for about two minutes.') ]),

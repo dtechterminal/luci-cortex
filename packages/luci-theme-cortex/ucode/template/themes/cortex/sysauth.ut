@@ -4,14 +4,19 @@
  Licensed to the public under the Apache License 2.0.
 -#}
 
-{% include('header', { blank_page: true }) %}
+{% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
 
 <main class="u-login">
 	<div class="u-login-head">
+		{% if (cx.brand?.svg): %}
+		<span class="u-login-logo" style="aspect-ratio:{{ cx.brand.r }};--u-logo-src:url('{{ cx.brand.url }}')" role="img" aria-label="{{ _('Logo') }}"></span>
+		{% elif (cx.brand): %}
+		<img class="u-login-logo" src="{{ cx.brand.url }}" style="aspect-ratio:{{ cx.brand.r }}" alt="{{ _('Logo') }}">
+		{% else %}
 		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
-		<h1>{{ striptags(board.hostname ?? 'OpenWrt') }}</h1>
-		<p>{{ striptags(board.model ?? '') }}{{ board.model ? ' · ' : '' }}{{ version.distname }} {{ version.distversion }}</p>
+		{% endif %}
+		<h1>{{ striptags(board.hostname ?? '') }}</h1>
 	</div>
 
 	<form method="post" class="u-login-form">
@@ -57,6 +62,9 @@
 
 		<button type="submit" class="btn cbi-button-positive important u-login-btn">{{ _('Log in') }}</button>
 	</form>
+
+	{# the OpenWrt logo, "White & Blue" colourway; the only OpenWrt mention on this page #}
+	<svg class="u-login-owrt" viewBox="0 0 1154.613 304.8" role="img" aria-label="OpenWrt"><use href="{{ media }}/openwrt-logo.svg?v={{ cx.v }}#logo"/></svg>
 </main>
 
 {% include('footer', { blank_page: true }) %}
