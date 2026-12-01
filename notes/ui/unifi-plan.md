@@ -649,7 +649,7 @@ All of this lives in `cascade.css`. LuCI markup is not changed; one small except
   is blue.
 - The side panel is **collapsed by default** on phone. The "←|" handle becomes a "Filters (n)" button in
   a 40 px toolbar row above the table; opening it shows the panel as a left sheet over the content.
-- Tables show 2–3 columns (Name with a sub-line "Port 2 · 192.168.1.229", plus a right value). The
+- Tables show 2–3 columns (Name with a sub-line "Port 2 · 192.168.1.100", plus a right value). The
   properties panel is a full-screen sheet with a close × (as UniFi's 412 px rendering does).
 - Settings: the nav column becomes the first screen (a list); choosing an item opens the page with a
   "‹ Settings" back row.
@@ -832,7 +832,7 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
 - **Client table** (UniFi order): dot · Name · Vendor · Connection · Network · WiFi · Experience ·
   Technology · IP Address · Activity · Download · Upload; Channel, MAC Address, Data Usage and Uptime
   are available under Customize Columns (stored in localStorage, as are sort and folded groups).
-  Phone shows dot · Name (with a "Port 1 · 192.168.1.229" sub-line) · Activity.
+  Phone shows dot · Name (with a "Port 1 · 192.168.1.100" sub-line) · Activity.
 - **Filters** are generated from the data (Status, Connection, Networks, Ports, Vendors, Link Speeds);
   a group only appears when it has values. Signal/usage range sliders, Groups and VLANs are omitted (no
   data behind them on this box).
