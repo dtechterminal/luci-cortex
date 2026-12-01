@@ -33,6 +33,21 @@ function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
 
+const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
+const LL6_RE = /^fe80:/i;
+
+/* IPv6 order: global first, then ULA, link-local last. */
+function rank6(a) {
+	return LL6_RE.test(a) ? 2 : /^f[cd]/i.test(a) ? 1 : 0;
+}
+
+function addAddrs(list, addrs) {
+	(addrs || []).forEach((a) => {
+		if (a && list.indexOf(a) < 0)
+			list.push(a);
+	});
+}
+
 function bandOf(radio) {
 	const band = radio?.config?.band;
 	const freq = radio?.iwinfo?.frequency;
@@ -262,7 +277,9 @@ return baseclass.extend({
 		const touch = (mac) => {
 			mac = upper(mac);
 
-			if (!mac || own[mac] || mac == '00:00:00:00:00:00')
+			/* One device per MAC; entries without a usable MAC (incomplete
+			 * neighbours, blank leases) never create a device. */
+			if (!MAC_RE.test(mac) || own[mac] || mac == '00:00:00:00:00:00' || mac == 'FF:FF:FF:FF:FF:FF')
 				return null;
 
 			return (clients[mac] ??= { mac: mac, ipaddrs: [], ip6addrs: [], wireless: null, lease: null });
@@ -275,8 +292,8 @@ return baseclass.extend({
 			if (!c) return;
 
 			c.name = c.name || h.name;
-			c.ipaddrs = (h.ipaddrs || []).slice();
-			c.ip6addrs = (h.ip6addrs || []).slice();
+			addAddrs(c.ipaddrs, h.ipaddrs);
+			addAddrs(c.ip6addrs, h.ip6addrs);
 			c.seen = true;
 		});
 
@@ -292,6 +309,16 @@ return baseclass.extend({
 				c.ipaddrs.unshift(l.ipaddr);
 		});
 
+		(d.leases.dhcp6_leases || []).forEach((l) => {
+			const c = touch(l.macaddr);
+
+			if (!c) return;
+
+			c.lease6 = l;
+			c.name = c.name || l.hostname;
+			addAddrs(c.ip6addrs, l.ip6addrs || (l.ip6addr ? [ l.ip6addr ] : []));
+		});
+
 		d.wifaces.forEach((w) => {
 			w.clients.forEach((s) => {
 				const c = touch(s.mac);
@@ -304,11 +331,20 @@ return baseclass.extend({
 		});
 
 		const gw = uplink?.gateway;
+		const hidden = [];
 		const list = Object.keys(clients).map((mac) => {
 			const c = clients[mac];
 			const port = d.fdb[mac];
 
-			c.ip = c.ipaddrs[0] || c.ip6addrs.filter((a) => !/^fe80/i.test(a))[0] || c.ip6addrs[0] || '';
+			c.ip6addrs.sort((a, b) => rank6(a) - rank6(b));
+			c.ip = c.ipaddrs[0] || c.ip6addrs.filter((a) => !LL6_RE.test(a))[0] || c.ip6addrs[0] || '';
+
+			/* A MAC known only by an IPv6 link-local address, with no IPv4,
+			 * lease, hostname or Wi-Fi association, says nothing about which
+			 * device it is: often another interface or randomised MAC of a
+			 * host that is already listed. Keep it out of the device list. */
+			c.llonly = !c.ipaddrs.length && !c.lease && !c.lease6 && !c.name && !c.wireless &&
+				c.ip6addrs.every((a) => LL6_RE.test(a));
 			c.port = c.wireless ? null : port?.port;
 			c.gateway = !!(gw && c.ipaddrs.indexOf(gw) >= 0);
 			c.display = c.name || c.ipaddrs[0] || mac;
@@ -330,6 +366,11 @@ return baseclass.extend({
 			}
 
 			return c;
+		}).filter((c) => {
+			if (c.llonly)
+				hidden.push(c);
+
+			return !c.llonly;
 		}).sort((a, b) => (b.gateway - a.gateway) || (b.online - a.online) ||
 			String(a.display).localeCompare(String(b.display), undefined, { numeric: true }));
 
@@ -361,7 +402,8 @@ return baseclass.extend({
 			wans: wans,
 			lan: d.ifaces.filter((i) => i.interface == 'lan')[0] || null,
 			ports: ports,
-			clients: list
+			clients: list,
+			llonly: hidden
 		};
 	},
 

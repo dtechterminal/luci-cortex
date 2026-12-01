@@ -22,6 +22,15 @@ const COLS = [
 	{ key: 'uptime', title: _('Connected'), cls: 'hide-sm' }
 ];
 
+function addrList(addrs) {
+	if (!addrs.length)
+		return null;
+
+	return E('span', { 'class': 'cx-addrs' }, addrs.map((a) => E('span', {}, [
+		a, /^fe80:/i.test(a) ? E('span', { 'class': 'cx-muted' }, [ ` (${_('link-local')})` ]) : ''
+	])));
+}
+
 function ipKey(ip) {
 	const m = String(ip || '').match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
 
@@ -41,9 +50,11 @@ return view.extend({
 		this.query = '';
 		this.sort = { key: null, dir: 1 };
 		this.selected = null;
+		this.showLL = false;
 
 		this.count = E('span', { 'class': 'cx-count' });
 		this.body = E('div', { 'class': 'cx-card cx-table-card' });
+		this.note = E('p', { 'class': 'cx-note' });
 		this.drawer = E('aside', { 'class': 'cx-drawer', 'aria-hidden': 'true' });
 		this.scrim = E('div', { 'class': 'cx-drawer-scrim', 'click': () => this.close() });
 
@@ -85,14 +96,19 @@ return view.extend({
 				E('div', { 'class': 'cx-toolbar' }, [ seg, search ])
 			]),
 			this.body,
+			this.note,
 			this.scrim,
 			this.drawer
 		]);
 	},
 
+	all() {
+		return this.showLL ? this.snap.clients.concat(this.snap.llonly || []) : this.snap.clients;
+	},
+
 	rows() {
 		const q = this.query;
-		let list = this.snap.clients.filter((c) => {
+		let list = this.all().filter((c) => {
 			switch (this.filter) {
 			case 'wired': if (!c.online || c.wireless) return false; break;
 			case 'wifi': if (!c.wireless) return false; break;
@@ -125,6 +141,17 @@ return view.extend({
 
 		dom.content(this.count, [ String(online) ]);
 
+		const ll = (this.snap.llonly || []).length;
+
+		dom.content(this.note, ll ? [
+			this.showLL
+				? _('Showing %d neighbour(s) known only by an IPv6 link-local address.').format(ll)
+				: _('%d neighbour(s) known only by an IPv6 link-local address (no IPv4, lease or name) are not counted as devices.').format(ll),
+			' ',
+			E('button', { 'class': 'cx-link-btn', 'type': 'button', 'click': () => { this.showLL = !this.showLL; this.draw(); } },
+				[ this.showLL ? _('Hide') : _('Show') ])
+		] : []);
+
 		if (!list.length) {
 			dom.content(this.body, E('div', { 'class': 'cx-empty' }, [
 				data.icon('users', 'cx-icon cx-empty-icon'),
@@ -156,6 +183,7 @@ return view.extend({
 					E('span', { 'class': 'cx-client-name' }, [
 						E('span', {}, [ c.display ]),
 						c.gateway ? E('span', { 'class': 'cx-pill info' }, [ _('Gateway') ]) : '',
+						c.llonly ? E('span', { 'class': 'cx-pill idle' }, [ _('IPv6 link-local only') ]) : '',
 						E('span', { 'class': 'cx-client-sub' }, [ [ c.via, c.ip ].filter(Boolean).join(' · ') ])
 					])
 				]) ]),
@@ -176,7 +204,7 @@ return view.extend({
 	},
 
 	open(mac, refresh) {
-		const c = this.snap.clients.filter((x) => x.mac == mac)[0];
+		const c = this.all().filter((x) => x.mac == mac)[0];
 
 		if (!c) {
 			this.close();
@@ -189,8 +217,8 @@ return view.extend({
 		const rows = [
 			[ _('Status'), c.online ? E('span', { 'class': 'cx-pill ok' }, [ _('Online') ]) : E('span', { 'class': 'cx-pill idle' }, [ _('Offline') ]) ],
 			[ _('Hostname'), c.name ],
-			[ _('IPv4 address'), c.ipaddrs.join(', ') ],
-			[ _('IPv6 address'), c.ip6addrs.join(', ') ],
+			[ _('IPv4 address'), addrList(c.ipaddrs) ],
+			[ _('IPv6 address'), addrList(c.ip6addrs) ],
 			[ _('MAC address'), c.mac ],
 			[ _('Connection'), w ? _('Wireless') : _('Wired') ],
 			[ w ? _('Network') : _('Port'), w ? (w.iface.ssid || w.iface.ifname) : (c.port ? `${c.via} (${c.port})` : null) ],
