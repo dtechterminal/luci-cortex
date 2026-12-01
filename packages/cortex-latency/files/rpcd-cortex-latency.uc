@@ -23,7 +23,6 @@
 
 import { readfile, stat, writefile, mkdir } from 'fs';
 import { cursor } from 'uci';
-import { connect } from 'ubus';
 import * as lat from 'cortex.latency';
 
 const CONF = 'cortex-latency';
@@ -217,7 +216,8 @@ const methods = {
 				mark_pending(fresh);
 
 			background(`nice -n 10 ${BIN} icons --wait 1 --quiet 1`);
-			connect()?.call('rc', 'init', { name: 'cortex-latency', action: 'restart' });
+			/* not over ubus: rc is served by this rpcd, which is busy right here */
+			background('/etc/init.d/cortex-latency restart');
 
 			return { ok: true, targets: v.targets, fetching: fresh };
 		}

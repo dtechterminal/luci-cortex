@@ -468,7 +468,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-lat-more:focus-visible, .u-lat-edit:focus-visible, .u-lat-ebtn:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -2px; }
 .u-lat-det { grid-column: 1 / -1; padding: 0 0 12px 34px; }
 .u-lat-det[hidden] { display: none; }
-.u-lat-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 24px; margin: 0; }
+.u-lat-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 24px; margin: 0; }
 .u-lat-kv > div { display: flex; justify-content: space-between; gap: 8px; min-width: 0; font-size: 12px; line-height: 20px; }
 .u-lat-kv dt { flex: none; color: var(--u-t3); }
 .u-lat-kv dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--u-t1); text-align: right; }
@@ -521,3 +521,5 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	.u-lat-erow > .u-lat-eon { grid-column: 3; grid-row: 1; }
 	.u-lat-erow > .u-lat-eacts { grid-column: 3; grid-row: 2; margin-top: 16px; }
 }
+/* phones: the host name gets the room, the method stays in the details */
+@media (max-width: 420px) { .u-lat-tag { display: none; } }

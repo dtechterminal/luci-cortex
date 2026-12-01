@@ -120,9 +120,12 @@ function nulls(n) {
  * ------------------------------------------------------------------ */
 
 /*
- * st: per-target state across cycles { dns: {address, family, t}, skip }.
- * "auto" uses ICMP; when no echo comes back but the TCP handshake works,
- * the target drops ICMP for 30 cycles before trying it again.
+ * st: per-target state across cycles { dns: {address, family, t}, skip,
+ * echo, miss }.  "auto" uses ICMP.  When no echo comes back but the TCP
+ * handshake works, the target drops ICMP for 30 cycles before trying it
+ * again - at once for a host that has not answered ICMP yet, after three
+ * silent cycles in a row for one that has (a single silent cycle on a busy
+ * line is loss, not a host that filters ICMP).
  */
 function measure(t, st, set) {
 	const n = set.count;
@@ -146,13 +149,19 @@ function measure(t, st, set) {
 		p = lat.probe_icmp(a.address, a.family == 6, n, 1000, 100);
 		m = 'icmp';
 
-		if (want == 'auto' && (!p.rtts || !length(filter(p.rtts, (v) => v != null)))) {
+		if (p.rtts && length(filter(p.rtts, (v) => v != null))) {
+			st.echo = true;
+			st.miss = 0;
+		}
+		else if (want == 'auto' && (!st.echo || ++st.miss >= 3)) {
 			const q = lat.probe_tcp(a.address, opt.port ? +opt.port : lat.TCP_PORT, n, 1500, 100);
 
 			if (length(filter(q.rtts, (v) => v != null))) {
 				p = q;
 				m = 'tcp';
 				st.skip = 30;
+				st.echo = false;
+				st.miss = 0;
 			}
 		}
 	}
@@ -365,7 +374,7 @@ function daemon() {
 			if (!st || st.host != t.host) {
 				const old = lat.hist_read(hf, t.host, time() - 86400);
 
-				st = state[t.id] = { host: t.host, recs: slice(old, -lat.SPARK * 2), lines: length(old), skip: 0 };
+				st = state[t.id] = { host: t.host, recs: slice(old, -lat.SPARK * 2), lines: length(old), skip: 0, echo: false, miss: 0 };
 				lat.hist_write(hf, t.host, old);
 			}
 
