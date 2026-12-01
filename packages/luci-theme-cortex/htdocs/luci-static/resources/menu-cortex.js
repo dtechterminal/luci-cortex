@@ -57,7 +57,7 @@ function icon(name, cls) {
 
 	svg.setAttribute('class', cls || 'cx-icon');
 	svg.setAttribute('aria-hidden', 'true');
-	use.setAttribute('href', `${media()}/icons.svg#i-${name}`);
+	use.setAttribute('href', `${media()}/icons.svg?v=${L.env.resource_version}#i-${name}`);
 	svg.appendChild(use);
 
 	return svg;

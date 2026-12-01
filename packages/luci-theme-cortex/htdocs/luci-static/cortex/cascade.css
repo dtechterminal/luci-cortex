@@ -3,7 +3,7 @@
  * Licensed under the Apache License 2.0
  *
  * Original stylesheet. Layout, type scale and colour roles follow the
- * measurements in notes/ui/unifi-plan.md; no third-party stylesheet is
+ * measurements in the project design notes; no third-party stylesheet is
  * copied. The structural rules LuCI's widgets rely on (dropdown, dynamic
  * list, table-to-card collapse on phones, tab panes) follow
  * luci-theme-bootstrap, Copyright 2012 Nut & Bolt / 2011 Twitter, Inc,
@@ -15,7 +15,7 @@
 
 @font-face {
 	font-family: "Inter Cortex";
-	src: url("fonts/InterVariable.woff2") format("woff2");
+	src: url("fonts/InterVariable.woff2?v=4.001") format("woff2");
 	font-weight: 100 900;
 	font-style: normal;
 	font-display: swap;
@@ -201,6 +201,9 @@
 html {
 	-webkit-text-size-adjust: 100%;
 	text-size-adjust: 100%;
+	/* subpixel glyph positioning: with hinted whole-pixel advances Chrome
+	   pushes Inter's letters apart at small sizes on high-DPI screens */
+	text-rendering: geometricPrecision;
 	background: var(--u-page);
 }
 
@@ -890,6 +893,7 @@ div.cbi-value var.cbi-tooltip-container,
 
 input, button, select, textarea, option {
 	font: inherit;
+	text-rendering: inherit;
 	color: inherit;
 	margin: 0;
 	vertical-align: middle;
@@ -1786,17 +1790,25 @@ th[data-sort-direction="desc"]::after { content: "\a0\25be"; }
 .alert-message button, .alert-message .btn { margin: 4px 0 0; }
 .alert-message > div[style*="flex:10"] { min-width: 0; }
 
-/* the no-password and recovery banners: one line with a text link */
+/* the no-password and recovery banners: one compact line with a text link
+   (the explanation is dropped on phones) */
 .u-banner {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	column-gap: 8px;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	padding-top: 6px;
+	padding-bottom: 6px;
 }
 
-.u-banner h4 { font-weight: 600; }
-.u-banner p { flex: 1 1 260px; margin: 0; }
-.u-banner a { white-space: nowrap; }
+.u-banner::before { top: 8px; }
+.u-banner h4 { flex: none; white-space: nowrap; }
+.u-banner p { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--u-t2); }
+.u-banner a { flex: none; margin-left: auto; white-space: nowrap; }
+
+@media (max-width: 768px) {
+	.u-banner p { display: none; }
+}
 
 .cbi-title-ref { color: var(--u-blue); }
 .cbi-title-ref::after { content: " \2192"; }
@@ -2075,7 +2087,6 @@ body.modal-overlay-active #modal_overlay {
 
 .ifacebox .ifacebox-body { padding: 6px; }
 #cbi-network-interface .ifacebox-body { white-space: normal; }
-#cbi-network-interface .ifacebox img { width: 24px; height: 24px; }
 
 .ifacebadge {
 	display: inline-flex;
@@ -2103,6 +2114,22 @@ body.modal-overlay-active #modal_overlay {
 [data-darkmode="true"] .zonebadge img {
 	filter: invert(.85) hue-rotate(180deg);
 }
+
+/* LuCI's device pictograms (resources/icons/*.svg) are detailed drawings
+   that turn to mush at 16-24 px; show our own line glyphs instead. */
+img[src*="/icons/switch"], img[src*="/icons/port_"], img[src*="/icons/ethernet"] { content: url("ifc/port.svg"); }
+img[src*="/icons/bridge"] { content: url("ifc/bridge.svg"); }
+img[src*="/icons/wifi."] { content: url("ifc/wifi.svg"); }
+img[src*="/icons/wifi_disabled"] { content: url("ifc/wifi-off.svg"); }
+img[src*="/icons/tunnel"] { content: url("ifc/tunnel.svg"); }
+img[src*="/icons/wireguard"] { content: url("ifc/vpn.svg"); }
+img[src*="/icons/vlan"] { content: url("ifc/vlan.svg"); }
+img[src*="/icons/alias"] { content: url("ifc/alias.svg"); }
+img[src*="/icons/vrf"] { content: url("ifc/vrf.svg"); }
+img[src*="/icons/"][src*="_disabled"], img[src*="/icons/port_down"], img[src*="/icons/port_pse_down"] { opacity: .4; }
+[data-darkmode="true"] img[src*="/icons/"]:not([src*="/icons/signal"]):not([src*="/icons/loading"]) { filter: none; }
+.ifacebox-body img, .ifacebadge img, .cbi-dropdown img, .zonebadge img { width: 20px; height: 20px; }
+#cbi-network-interface .ifacebox img { width: 20px; height: 20px; }
 
 .ifacebadge-active {
 	border-color: var(--cx-primary);
@@ -2351,86 +2378,33 @@ body[data-page="admin-status-overview"] .cbi-title .label.notice:hover { opacity
 [data-page="admin-system-package-manager"] .controls .control-group:not(:has(> input)) { flex-wrap: wrap; gap: 6px; }
 
 /* ------------------------------------------------------------------ *
- * Login
+ * Login: navy-to-black gradient, centred mark, 340 px form
  * ------------------------------------------------------------------ */
 
 body.cx-blank {
 	display: flex;
 	flex-direction: column;
 	min-height: 100vh;
-	background:
-		radial-gradient(1200px 600px at 15% -10%, rgba(var(--cx-primary-rgb), .14), transparent 60%),
-		radial-gradient(900px 500px at 110% 110%, rgba(var(--cx-primary-rgb), .10), transparent 60%),
-		var(--cx-bg);
+	min-height: 100dvh;
+	background: linear-gradient(180deg, #0b1a33 0%, #0d121b 55%, #0b0c0e 100%);
+	color-scheme: dark;
 }
 
-.cx-login {
-	flex: 1;
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	padding: 32px 16px;
+.u-login { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 32px 16px 15vh; }
+.u-login-head { text-align: center; }
+.u-login-mark { display: block; width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 10px; }
+.u-login-head h1 { margin: 0; color: #dee0e3; font-size: 24px; line-height: 32px; font-weight: 400; }
+.u-login-head p { margin: 4px 0 0; color: #808893; font-size: 11px; line-height: 16px; }
+.u-login-form { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 340px; }
+.u-field { display: flex; flex-direction: column; gap: 4px; color: #b6bbc2; font-size: 11px; line-height: 16px; }
+body.cx-blank .u-field input {
+	width: 100%; height: 34px; padding: 0 10px; border: 1px solid #42474d; border-radius: 4px;
+	background: rgba(255, 255, 255, .04); color: #f9fafa; font-size: 13px;
 }
-
-.cx-login-card {
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-	width: 100%;
-	max-width: 380px;
-	padding: 32px 32px 28px;
-	background: var(--cx-surface);
-	border: 1px solid var(--cx-border);
-	border-radius: 14px;
-	box-shadow: var(--cx-shadow-pop);
-}
-
-.cx-login-mark svg {
-	width: 44px;
-	height: 44px;
-}
-
-.cx-login-card h1 {
-	margin: 4px 0 -10px;
-	font-size: 22px;
-	line-height: 30px;
-}
-
-.cx-login-sub {
-	margin: 0 0 6px;
-	color: var(--cx-text-3);
-}
-
-.cx-field {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	color: var(--cx-text-2);
-	font-weight: 500;
-}
-
-.cx-field input {
-	width: 100%;
-	height: 38px;
-	font-size: 14px;
-}
-
-.cx-login-btn {
-	height: 40px;
-	margin-top: 6px;
-	font-size: 14px;
-	font-weight: 600;
-}
-
-.cx-login .alert-message { margin: 0; }
-
-.cx-login-foot {
-	margin-top: 18px;
-	color: var(--cx-text-3);
-	font-size: 12px;
-}
-
+body.cx-blank .u-field input:focus { border-color: #006eff; outline: none; box-shadow: none; }
+body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: #fff; }
+.u-login-btn { width: 100%; height: 34px; margin-top: 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.u-login .alert-message { margin: 0; }
 
 /* ------------------------------------------------------------------ *
  * Phone (<= 768 px): icon strip under the header, side column as a
@@ -2545,8 +2519,14 @@ body.cx-blank {
 	/* a flag sits on its label's line */
 	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
 	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) > .cbi-value-title { padding: 6px 0; }
-	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) > .cbi-value-field { width: auto; text-align: right; }
-	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) .cbi-value-description { grid-column: 1 / -1; text-align: left; }
+	/* the field's box goes away so its description can take a full row */
+	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) > .cbi-value-field { display: contents; }
+	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) > .cbi-value-field > * { grid-column: 1 / -1; }
+	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) > .cbi-value-field > .cbi-checkbox { grid-column: 2; grid-row: 1; align-self: center; }
+	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) .cbi-value-description { text-align: left; }
+
+	/* a cell holding just a badge (Wireless overview radios) keeps its width */
+	.td:has(> .ifacebadge:only-child), .td:has(> .center > .ifacebadge:only-child) { flex: 0 0 auto; width: auto; overflow: visible; }
 
 	.modal { width: 94%; margin: 4vh auto; padding: 16px; }
 	.modal .cbi-value { display: block; }
@@ -2689,6 +2669,8 @@ body.cx-blank {
 	.td .ifacebox .ifacebox-body { display: flex; align-items: center; }
 
 	body[data-page="admin-network-wireless"] .td[data-name="_badge"] { max-width: 60px; align-self: center; }
+	/* the radio name repeats in the title next to it: icon only */
+	body[data-page="admin-network-wireless"] .td[data-name="_badge"] .ifacebadge { font-size: 0; gap: 0; padding: 6px; }
 	body[data-page="admin-network-wireless"] .td[data-name="_stat"] { flex-basis: 60%; }
 
 	body[data-page="admin-network-network"] .td.cbi-section-actions::before,

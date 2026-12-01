@@ -1,6 +1,6 @@
 {
 	"luci-app-cortex": {
-		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events) and their client actions",
+		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events), their client actions and client naming",
 		"read": {
 			"ubus": {
 				"system": [ "board", "info" ],
@@ -10,7 +10,8 @@
 				"luci": [ "getBuiltinEthernetPorts" ],
 				"iwinfo": [ "assoclist" ],
 				"file": [ "read", "list", "exec" ],
-				"uci": [ "get", "changes" ]
+				"uci": [ "get", "changes" ],
+				"cortex.clientid": [ "list" ]
 			},
 			"file": {
 				"/sys/devices/system/cpu/online": [ "read" ],
@@ -33,7 +34,8 @@
 		"write": {
 			"ubus": {
 				"hostapd.*": [ "del_client" ],
-				"uci": [ "add", "set", "delete", "order", "rename" ]
+				"uci": [ "add", "set", "delete", "order", "rename" ],
+				"cortex.clientid": [ "refresh", "set_alias", "del_alias" ]
 			},
 			"uci": [ "dhcp", "firewall" ]
 		}

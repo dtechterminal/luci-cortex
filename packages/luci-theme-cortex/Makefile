@@ -22,8 +22,9 @@ LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
 LUCI_DEPENDS:=+luci-base
 LUCI_PKGARCH:=all
 
-# The sheet uses custom properties heavily; csstidy has a history of
-# mangling modern CSS, and the file is small enough to ship as written.
+# csstidy mangles modern CSS (custom properties, :has(), color-mix), so it
+# is off; Build/Prepare instead strips comments (keeping the /*! notice)
+# and insignificant whitespace, nothing else.
 LUCI_MINIFY_CSS:=0
 
 PKG_LICENSE:=Apache-2.0 OFL-1.1 ISC
@@ -48,6 +49,7 @@ endef
 
 define Build/Prepare/luci-theme-cortex
 	$(CP) $(CURDIR)/LICENSE $(PKG_BUILD_DIR)/
+	$(FIND) $(PKG_BUILD_DIR)/htdocs -type f -name '*.css' | $(XARGS) perl -0777 -i -pe 's|/\*[^!].*?\*/||gs; s|^[ \t]+||gm; s|[ \t]+\n|\n|g; s|\n+|\n|g; s|([;{},])\n|\1|g; s|\n(?=[}])||g; s|\s*([{;,])\s*|\1|g; s|:\s+|:|g; s|\s*}\s*|}|g; s|;}|}|g'
 endef
 
 include $(TOPDIR)/feeds/luci/luci.mk

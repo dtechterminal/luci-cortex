@@ -39,6 +39,12 @@ const GROUPS = [
 	[ 'speed', _('Link Speeds'), (c) => c.wireless ? null : c.tech ]
 ];
 
+const CLASS_NAME = {
+	phone: _('Phone'), tablet: _('Tablet'), laptop: _('Laptop'), desktop: _('Desktop'), tv: _('TV'), streaming: _('Streaming'),
+	speaker: _('Speaker'), console: _('Game Console'), printer: _('Printer'), camera: _('Camera'), iot: _('Smart Home'),
+	watch: _('Watch'), server: _('Server'), network: _('Network Device')
+};
+
 return view.extend({
 	load() {
 		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
@@ -230,8 +236,10 @@ return view.extend({
 				[ _('IP Address'), addrs(c.ipaddrs) ],
 				[ _('IPv6 Address'), addrs(c.ip6addrs) ],
 				[ _('Network'), c.network ],
-				[ _('Hostname'), c.name ],
+				[ _('Hostname'), c.hostname || c.ident?.fqdn ],
 				[ _('Manufacturer'), c.vendor ],
+				[ _('Model'), c.model ],
+				[ _('Operating System'), c.os ],
 				[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : null ],
 				[ _('Signal'), w ? `${w.sta.signal} dBm${w.sta.noise ? ` (${_('noise')} ${w.sta.noise} dBm)` : ''}` : null ],
 				[ _('Channel'), w ? [ w.iface.radio.band, w.iface.radio.channel ].filter(Boolean).join(' · ') : null ],
@@ -279,8 +287,52 @@ return view.extend({
 			dom.content(box, E('span', { 'class': 'u-bad' }, [ e.message ])));
 
 		return [
+			cui.card(this.identity(c)),
 			cui.card([ box ]),
 			cui.card([ E('a', { 'class': 'btn u-wide', 'href': L.url('admin/network/dhcp') }, [ _('DHCP Settings') ]) ])
+		];
+	},
+
+	/* Name and icon (cortex-clientid alias), saved straight away. */
+	identity(c) {
+		if (!this.snap.identify)
+			return [ E('div', { 'class': 'u-card-t' }, [ _('Name & Icon') ]),
+				E('p', { 'class': 'u-muted' }, [ _('Install the cortex-clientid package to name devices and choose their icons.') ]) ];
+
+		const alias = c.ident?.name_source == 'alias';
+		const msg = this.idMsg || [ '', '' ];
+		const status = E('div', { 'class': `u-acts-msg ${msg[1]}` }, [ msg[0] ]);
+		let pick = alias ? (c.ident?.icon || c.ident?.class) : null;
+		const nameIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': alias ? c.name : '',
+			'placeholder': c.display, 'aria-label': _('Name') });
+		const grid = E('div', { 'class': 'u-icons', 'role': 'radiogroup', 'aria-label': _('Icon') }, data.classes.map((k) => E('button', {
+			'type': 'button', 'role': 'radio', 'data-k': k, 'data-tip': CLASS_NAME[k], 'aria-label': CLASS_NAME[k], 'aria-checked': String(pick ? k == pick : data.classGlyph(k) == c.kind),
+			'click': (ev) => {
+				pick = k;
+				grid.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b === ev.currentTarget)));
+			}
+		}, [ cui.glyph(data.classGlyph(k)) ])));
+
+		this.idMsg = null;
+
+		const done = (text) => () => {
+			this.idMsg = [ text, 'u-ok' ];
+
+			return data.load().then((s) => { this.snap = s; this.draw(); this.open(c.mac, true); });
+		};
+		const fail = (e) => { dom.content(status, e.message || String(e)); status.className = 'u-acts-msg u-bad'; };
+
+		return [
+			E('div', { 'class': 'u-card-t' }, [ _('Name & Icon') ]),
+			E('div', { 'class': 'u-acts-row' }, [ nameIn ]),
+			grid,
+			E('div', { 'class': 'u-acts-row u-mt8' }, [
+				E('button', { 'class': 'btn cbi-button-positive', 'click': () =>
+					data.setAlias(c.mac, nameIn.value, pick).then(done(_('Saved.')), fail) }, [ _('Save') ]),
+				alias ? E('button', { 'class': 'btn', 'click': () =>
+					data.setAlias(c.mac, '', null).then(done(_('Detected name and icon restored.')), fail) }, [ _('Use detected') ]) : ''
+			]),
+			status
 		];
 	},
 
@@ -321,7 +373,7 @@ return view.extend({
 			const sid = host ? host['.name'] : uci.add('dhcp', 'host');
 
 			if (!host) {
-				const name = String(c.name || '').replace(/[^A-Za-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+				const name = String(c.hostname || c.name || '').replace(/[^A-Za-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
 
 				if (name) uci.set('dhcp', sid, 'name', name);
 				uci.set('dhcp', sid, 'mac', c.mac);

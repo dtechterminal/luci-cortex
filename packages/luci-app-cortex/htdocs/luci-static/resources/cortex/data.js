@@ -26,6 +26,19 @@ const callUci = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ]
 const callRead = rpc.declare({ object: 'file', method: 'read', params: [ 'path', 'base64' ], expect: { 'data': '' } });
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
 
+/* Client identification (package cortex-clientid), when installed. */
+const callIdent = rpc.declare({ object: 'cortex.clientid', method: 'list', expect: { '': {} } });
+const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note' ] });
+const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
+const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
+
+/* Device class (or icon key) -> device glyph in the theme sprite. */
+const CLASS_GLYPH = {
+	phone: 'phone', tablet: 'tablet', laptop: 'laptop', desktop: 'desktop', tv: 'tv', streaming: 'streaming',
+	speaker: 'speaker', console: 'console', printer: 'printer', camera: 'camera', iot: 'iot', network: 'switch',
+	server: 'server', watch: 'watch', router: 'router', switch: 'switch', ap: 'ap', generic: 'generic'
+};
+
 /* nlbwmon samples, to turn its byte counters into rates. */
 const nlbwPrev = {};
 let nlbwCache = null;
@@ -260,8 +273,9 @@ return baseclass.extend({
 			quiet(callLeases(), {}),
 			quiet(callPorts(), []),
 			quiet(callUci('network'), {}),
-			this.loadNlbw()
-		]).then(([ board, info, ifaces, devices, wireless, hints, leases, ports, netcfg, nlbw ]) => {
+			this.loadNlbw(),
+			quiet(callIdent(), null)
+		]).then(([ board, info, ifaces, devices, wireless, hints, leases, ports, netcfg, nlbw, ident ]) => {
 			const radios = [];
 			const wifaces = [];
 
@@ -306,7 +320,7 @@ return baseclass.extend({
 			]).then(([ assocs, fdb ]) => {
 				assocs.forEach((list, i) => { wifaces[i].clients = list || []; });
 
-				return this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw });
+				return this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw, ident });
 			});
 		});
 	},
@@ -423,6 +437,10 @@ return baseclass.extend({
 
 			return s ? (s.name.length <= 4 ? s.name.toUpperCase() : s.name) : null;
 		};
+		const idents = {};
+
+		Object.keys(d.ident?.clients || {}).forEach((m) => idents[upper(m)] = d.ident.clients[m]);
+
 		const list = Object.keys(clients).map((mac) => {
 			const c = clients[mac];
 			const port = d.fdb[mac];
@@ -438,8 +456,18 @@ return baseclass.extend({
 				c.ip6addrs.every((a) => LL6_RE.test(a));
 			c.port = c.wireless ? null : port?.port;
 			c.gateway = !!(gw && c.ipaddrs.indexOf(gw) >= 0);
+
+			/* Name: alias > identified name > lease hostname > IP. The
+			   backend's name already prefers the alias. */
+			const id = idents[mac];
+
+			c.hostname = c.name;
+			c.ident = id || null;
+			c.name = id?.name || c.name;
 			c.display = c.name || c.ipaddrs[0] || mac;
-			c.kind = c.gateway ? 'router' : guessKind(c.name, !!c.wireless);
+			c.kind = c.gateway ? 'router' : CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || guessKind(c.name, !!c.wireless);
+			c.os = id?.os || null;
+			c.model = id?.model || null;
 			c.online = !!(c.wireless || c.seen || (c.lease && (c.lease.expires == null || c.lease.expires > 0)));
 
 			if (c.wireless) {
@@ -459,7 +487,7 @@ return baseclass.extend({
 			const pdev = c.port ? d.devices[c.port]?.link : null;
 			const nl = d.nlbw ? d.nlbw[mac] : null;
 
-			c.vendor = this.vendorHint(mac);
+			c.vendor = (id?.vendor_source == 'private' ? _('Private') : id?.vendor) || this.vendorHint(mac);
 			c.network = nets(c.ip);
 			c.tech = c.wireless ? c.wireless.iface.radio.band : speedName(pdev?.speed);
 			c.experience = this.experience(c, pdev);
@@ -496,11 +524,14 @@ return baseclass.extend({
 				return;
 
 			const o = seen[mac];
+			const id = idents[mac];
+			const name = id?.name || o.name;
 
 			list.push({
 				mac: mac, ipaddrs: o.ip && o.ip.indexOf(':') < 0 ? [ o.ip ] : [], ip6addrs: [], ip: o.ip || '',
-				name: o.name, display: o.name || o.ip || mac, kind: o.kind || 'generic',
-				online: false, stale: true, via: '', vendor: this.vendorHint(mac)
+				name: name, display: name || o.ip || mac, kind: CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || o.kind || 'generic',
+				ident: id || null, os: id?.os || null, model: id?.model || null,
+				online: false, stale: true, via: '', vendor: (id?.vendor_source == 'private' ? _('Private') : id?.vendor) || this.vendorHint(mac)
 			});
 		});
 
@@ -536,9 +567,27 @@ return baseclass.extend({
 			lan: d.ifaces.filter((i) => i.interface == 'lan')[0] || null,
 			ports: ports,
 			clients: list,
-			llonly: hidden
+			llonly: hidden,
+			identify: d.ident != null
 		};
 	},
+
+	/* Glyph names a client can be given, in picker order. */
+	classes: [ 'phone', 'tablet', 'laptop', 'desktop', 'tv', 'streaming', 'speaker', 'console', 'printer', 'camera', 'iot', 'watch', 'server', 'network' ],
+	classGlyph: (cls) => CLASS_GLYPH[cls] || 'generic',
+
+	/* Rename or re-icon a client (cortex-clientid); empty name and class drop the alias. */
+	setAlias(mac, name, cls) {
+		const n = String(name || '').trim();
+
+		if (!n && !cls)
+			return callIdentDel(mac);
+
+		/* undefined keys are left out of the request */
+		return callIdentSet(mac, n || undefined, cls || undefined, cls || undefined);
+	},
+
+	refreshIdent: (mac) => quiet(callIdentRefresh(mac), null),
 
 	portLabel(dev, role) {
 		const m = String(dev || '').match(/^(lan|wan|eth|port)(\d+)$/i);
@@ -596,7 +645,7 @@ return baseclass.extend({
 
 		svg.setAttribute('class', cls || 'cx-icon');
 		svg.setAttribute('aria-hidden', 'true');
-		use.setAttribute('href', `${base}/icons.svg#${/^[id]-/.test(name) ? name : `i-${name}`}`);
+		use.setAttribute('href', `${base}/icons.svg?v=${L.env.resource_version}#${/^[id]-/.test(name) ? name : `i-${name}`}`);
 		svg.appendChild(use);
 
 		return svg;
@@ -610,11 +659,15 @@ return baseclass.extend({
 		if (have)
 			return have.cxReady || Promise.resolve();
 
-		const link = E('link', { 'rel': 'stylesheet', 'href': L.resource('cortex/app.css'), 'data-cortex-app': '' });
+		const link = E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/app.css')}?v=${L.env.resource_version}`, 'data-cortex-app': '' });
 
 		link.cxReady = new Promise((resolve) => {
 			link.onload = link.onerror = () => resolve();
 		});
+
+		/* Another theme is active: use the light fallback tokens. */
+		if (!getComputedStyle(document.documentElement).getPropertyValue('--u-blue'))
+			document.body.classList.add('u-fallback');
 		document.head.appendChild(link);
 
 		return link.cxReady;

@@ -7,6 +7,26 @@
 {%
 	import { getuid, getspnam } from 'luci.core';
 
+	/* Cache key for every Cortex asset: changes whenever any theme or app
+	   file is replaced (package upgrade or hand copy). The browser would
+	   otherwise keep old CSS/JS next to new templates. */
+	const fs = require('fs');
+	const docroot = http.getenv('DOCUMENT_ROOT') || '/www';
+	let cxsum = 0;
+
+	for (let f in [ `${media}/cascade.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
+		const st = fs.stat(docroot + f);
+		if (st) cxsum += st.mtime + st.size;
+	}
+
+	for (let d in [ `${resource}/cortex`, `${resource}/view/cortex` ])
+		for (let n in (fs.lsdir(docroot + d) ?? [])) {
+			const st = fs.stat(`${docroot}${d}/${n}`);
+			if (st) cxsum += st.mtime + st.size;
+		}
+
+	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', cxsum % 0xffffffff)}`;
+
 	const boardinfo = ubus.call('system', 'board') ?? {};
 	const hostname = boardinfo.hostname ?? '?';
 	const darkpref = (theme == 'cortex-dark' ? 'true' : (theme == 'cortex-light' ? 'false' : ''));
@@ -62,9 +82,14 @@
 				apply();
 			})();
 		</script>
-		<link rel="preload" href="{{ media }}/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-		<link rel="stylesheet" href="{{ media }}/cascade.css">
-		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
+		{#- luci.js takes base URL and module version (the ?v= used by every
+		    L.require) from the first luci.js script tag in the document; this
+		    inert copy adds the Cortex stamp so views and modules are refetched
+		    after an update. The real luci.js tag follows from luci-base. -#}
+		<script type="text/plain" src="{{ resource }}/luci.js?v={{ cxv }}"></script>
+		<link rel="preload" href="{{ media }}/fonts/InterVariable.woff2?v=4.001" as="font" type="font/woff2" crossorigin>
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
+		<link rel="icon" href="{{ media }}/logo.svg?v={{ cxv }}" sizes="any">
 		{% if (dispatched?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ dispatched.css }}">
 		{% endif %}
@@ -72,19 +97,19 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js"></script>
+		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time ?? 0 }}"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
 		{% if (!blank_page): %}
 		<header id="u-header">
 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
-				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#glyph"/></svg>
+				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
 			</a>
 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">{{ striptags(hostname) }}</span>
 			<div id="indicators"></div>
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
-				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg#i-circle-user-round"/></svg>
+				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>
 			</button>
 			<div id="u-usermenu" role="menu" hidden>
 				<div class="u-um-head">
@@ -99,11 +124,11 @@
 				</div>
 				{% if (dispatcher.lookup('admin/system/reboot')): %}
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/system/reboot') }}">
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg#i-power"/></svg>{{ _('Reboot') }}
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-power"/></svg>{{ _('Reboot') }}
 				</a>
 				{% endif %}
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/logout') }}">
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg#i-log-out"/></svg>{{ _('Log out') }}
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-log-out"/></svg>{{ _('Log out') }}
 				</a>
 				<div class="u-um-ver">{{ version.distname }} {{ version.distversion }} &middot; {{ version.luciname }}</div>
 			</div>
@@ -117,7 +142,7 @@
 		{% if (kind == 'set'): %}
 		<aside id="u-side" class="u-snav" aria-label="{{ _('Settings') }}">
 			<label class="u-search">
-				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg#i-search"/></svg>
+				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-search"/></svg>
 				<input type="search" id="u-snav-q" placeholder="{{ _('Search Settings') }}" aria-label="{{ _('Search Settings') }}">
 			</label>
 			<ul class="u-snav-list" id="u-snav-list"></ul>
@@ -139,7 +164,7 @@
 					<h4>{{ _('No password set!') }}</h4>
 					<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
 					{% if (dispatcher.lookup("admin/system/admin")): %}
-					<a href="{{ url("admin/system/admin") }}">{{ _('Go to password configuration...') }}</a>
+					<a href="{{ url("admin/system/admin") }}">{{ _('Set password') }} ›</a>
 					{% endif %}
 				</div>
 				{% endif %}
@@ -149,7 +174,7 @@
 					<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
 					<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
 					{% if (dispatcher.lookup("admin/system/flash")): %}
-					<a href="{{ url("admin/system/flash") }}">{{ _('Go to firmware upgrade...') }}</a>
+					<a href="{{ url("admin/system/flash") }}">{{ _('Firmware upgrade') }} ›</a>
 					{% endif %}
 				</div>
 				{% endif %}

@@ -7,31 +7,31 @@
 {% include('header', { blank_page: true }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
 
-<main class="cx-login">
-	<form method="post" class="cx-login-card">
-		<div class="cx-login-mark">
-			<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
-		</div>
-		<h1>{{ striptags(board.hostname ?? '') }}</h1>
-		<p class="cx-login-sub">{{ striptags(board.model ?? '') }}</p>
+<main class="u-login">
+	<div class="u-login-head">
+		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
+		<h1>{{ striptags(board.hostname ?? 'OpenWrt') }}</h1>
+		<p>{{ striptags(board.model ?? '') }}{{ board.model ? ' · ' : '' }}{{ version.distname }} {{ version.distversion }}</p>
+	</div>
 
+	<form method="post" class="u-login-form">
 		{% if (auth_message): %}
 		<div class="alert-message{% if (auth_plugin): %} warning{% endif %}">{{ auth_message }}</div>
 		{% elif (fuser): %}
 		<div class="alert-message error">{{ _('Invalid username and/or password! Please try again.') }}</div>
 		{% endif %}
 
-		<label class="cx-field">
+		<label class="u-field">
 			<span>{{ _('Username') }}</span>
 			<input name="luci_username" id="luci_username" type="text" autocomplete="username" value="{{ entityencode(duser, true) }}">
 		</label>
-		<label class="cx-field">
+		<label class="u-field">
 			<span>{{ _('Password') }}</span>
 			<input name="luci_password" id="luci_password" type="password" autocomplete="current-password" autofocus>
 		</label>
 
 		{% for (let field in (auth_fields ?? [])): %}
-		<label class="cx-field">
+		<label class="u-field">
 			<span>{{ _(field.label ?? field.name) }}</span>
 			<input
 				name="{{ field.name }}"
@@ -47,7 +47,7 @@
 		</label>
 		{% endfor %}
 		{% if (auth_html): %}
-		<div class="cx-field">{{ auth_html }}</div>
+		<div class="u-field">{{ auth_html }}</div>
 		{% endif %}
 		{% for (let asset in (auth_assets ?? [])): %}
 			{% if (asset.type == 'script'): %}
@@ -55,9 +55,8 @@
 			{% endif %}
 		{% endfor %}
 
-		<button type="submit" class="btn cbi-button-positive important cx-login-btn">{{ _('Log in') }}</button>
+		<button type="submit" class="btn cbi-button-positive important u-login-btn">{{ _('Log in') }}</button>
 	</form>
-	<p class="cx-login-foot">{{ version.distname }} {{ version.distversion }}</p>
 </main>
 
 {% include('footer', { blank_page: true }) %}

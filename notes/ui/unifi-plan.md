@@ -928,3 +928,77 @@ Decisions taken while building, with the owner unavailable. Each is easy to reve
     everything reverted through LuCI's revert and the session logged out. The box's dhcp and firewall
     config were checked afterwards: unchanged.
 - Theme: Logs is a side page when on the Events tab; side-page capsule tabs got a 16 px gutter.
+
+### M8 – Login, budget, verification
+- **Login** (`sysauth.ut`): full-bleed navy→black gradient in both modes, centred logo tile, hostname
+  in 24 px light grey, "model · OpenWrt version" in 11 px grey, a 340 px form with labels above
+  bordered 34 px inputs and a full-width blue uppercase "LOG IN" button. Auth plugin fields, messages
+  and assets are rendered as before. No "Remember me" (LuCI has no such option). There is no reference
+  capture of the vendor's login page; the layout follows §1.11.
+- **Old view CSS removed**: the pre-Cortex dashboard/topology/drawer rules (`.cx-*`, about 23 KB) are
+  gone from `app.css`. When another LuCI theme is active, `useStyles()` adds `body.u-fallback`, which
+  sets light tokens so the views keep their colours (the theme primitives are not duplicated).
+- **CSS minification**: csstidy stays off (it mangles custom properties and `:has()`); instead both
+  Makefiles strip comments (keeping the `/*!` licence header) and insignificant whitespace with a perl
+  one-liner in `Build/Prepare`. Nothing else is rewritten. JS and ucode use LuCI's standard jsmin and
+  utmin.
+- **Payload (built packages, bytes on the box)**: see the table in the final report; every file is
+  inside its budget.
+- **Verification**: the built (minified) payload was copied to the box and every menu page crawled in
+  dark/1440 and light/412 (no console errors); Save & Apply was exercised on System → Hostname
+  (changed to `g2425g-su-test-tmp`, applied, confirmed with `uci get` and `/proc/sys/kernel/hostname`,
+  set back to `g2425g-su-test` and applied again); the login page was checked with a wrong user (error
+  shown) and with root (lands on the dashboard).
+- No "UniFi"/"Ubiquiti" text is left in any shipped file (the two source comments that named the plan
+  file were reworded).
+
+### M8b – Phone breakage report (owner, Android Chrome dark)
+- **Cause: cache mixing.** Theme and app assets had fixed URLs (LuCI only appends `?v=<luci version>`,
+  which does not change when our files do), so the phone combined cached old CSS/JS with new templates.
+  **Fix**: `header.ut` computes a stamp at render time, `cxv = <pkgs_update_time>-<hex of the sum of
+  mtime+size>` over cascade.css, icons.svg, logo.svg, menu-cortex.js and every file in
+  `resources/cortex/` and `resources/view/cortex/`. Every theme URL carries `?v=<cxv>`, and an inert
+  `<script type="text/plain" src=".../luci.js?v=<cxv>">` placed before LuCI's own luci.js tag makes
+  `L.env.resource_version` equal the stamp (luci.js reads its version from the first `luci.js` script
+  tag), so every `L.require` view/module URL and our app.css/icons URLs change too. The stamp changes
+  on package install (apk db mtime) and on a hot copy (file mtimes), so no build step is needed. The
+  font keeps a fixed `?v=4.001` (it never changes). Verified with a persistent Chrome profile: deploy
+  3b678bd, browse, deploy new, plain reload → every Cortex URL is the new one, the new UI renders.
+- **Atomic deploys**: files are staged in `/tmp/cortex-stage` on the box and swapped in with one
+  `cp -a … && rm -rf /tmp/luci-*` command, once per milestone.
+- **Letters split apart** ("Po rt 1"): Chrome positions glyphs on whole device pixels at fractional
+  scale factors (2.625) with hinting on; the full Inter shows the same, so it is not the subset.
+  `text-rendering: geometricPrecision` on `html` fixes it.
+- **Interface pictograms**: LuCI's detailed port/bridge/wifi drawings turn to mush at 20 px; the theme
+  swaps them via CSS `content: url()` for our own line glyphs in `cortex/ifc/*.svg` (Lucide-derived,
+  ISC). Disabled/down states are dimmed.
+- **No-password banner**: one 32 px line ("No password set!" + "Set password ›"); the explanation is
+  hidden at ≤ 768 px.
+- **Sweep** (every menu page, 412×915 @2.625 is_mobile dark and light, 1440×900 dark): no horizontal
+  scroll, no element outside the viewport, no console errors except adblock-fast's own probe for its
+  Chrome extension (upstream code). Fixed on the way: checkbox rows with a long description squeezed
+  the label to one letter per line (SQM "Enable debug logging", uhttpd); the field box now uses
+  `display: contents` so the description takes its own row. Wireless overview radio badges are
+  icon-only on phones.
+
+### Client identification (cortex-clientid integration)
+- `data.js` calls `cortex.clientid list` (ubus) with every snapshot; when the object is missing or
+  denied the call resolves to null and everything works as before (`snap.identify == false`).
+- Name precedence: alias > identified name (the backend already puts the alias first) > DHCP lease /
+  host hint hostname > IP. The lease hostname stays available as `c.hostname` (Hostname row; also the
+  name used for a new DHCP reservation). The link-local-only rule still uses lease/hint data only, so
+  the backend naming a device does not change which MACs are listed.
+- Vendor: backend vendor, "Private" when `vendor_source == private`, else the local randomised-MAC hint.
+- Icons: `icon` key, else `class`, mapped to our own device glyphs (sprite `d-*`, drawn for this theme:
+  desktop, streaming, speaker, console, printer, camera, iot, watch added). `network` uses the switch
+  glyph; `unknown` falls back to the name heuristic. Table, panel, dashboard top clients and topology
+  all use `c.kind`, so they pick this up.
+- Panel Overview shows Model and Operating System. Panel Settings has a "Name & Icon" card (name input,
+  14-icon picker, Save, "Use detected" when an alias exists) that calls `set_alias` / `del_alias`
+  directly (it is the backend's own store, not UCI, so it applies at once). Without the backend the card
+  says to install cortex-clientid.
+- ACL: `luci-app-cortex` also grants `cortex.clientid` list (read) and refresh/set_alias/del_alias
+  (write), so it works whether or not the backend's own ACL group is present.
+- Tested against a mocked ubus object in the browser (the backend is not on the box yet): names, icons,
+  vendor, OS rows, and a UI rename + reset of the synthetic MAC 02:00:5E:10:00:99 (calls captured:
+  `set_alias {mac, name, icon, class}`, then `del_alias {mac}`); nothing was written on the box.
