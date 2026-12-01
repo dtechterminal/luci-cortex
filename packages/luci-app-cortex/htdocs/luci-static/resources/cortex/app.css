@@ -432,9 +432,6 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .btn.u-danger { color: var(--u-red); }
 
 /* insights */
-.u-ins-sum { display: flex; flex-wrap: wrap; gap: 8px 40px; padding: 4px 0 16px; }
-.u-ins-sum > div { display: flex; flex-direction: column; }
-.u-ins-sum strong { font-size: 19px; line-height: 28px; font-weight: 400; color: var(--u-t1); }
 .u-share { display: inline-flex; align-items: center; gap: 8px; min-width: 110px; }
 .u-share .u-bar { flex: 0 0 60px; }
 .u-fgrp-sel { padding: 8px 0; border-bottom: 1px solid var(--u-div); }
@@ -727,3 +724,34 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-twin-ports { display: flex; gap: 4px; padding: 6px; border-radius: 4px; background: var(--u-blue-tint); }
 .u-twin-ports > a { text-decoration: none; }
 .u-tl[hidden] { display: none; }
+
+/* Insights (IN01-IN03): Flows | Activity. Activity has the Stats box
+   (toggle + Internet Activity metric), the range capsule and Anchor by;
+   chart and table share one bordered 8 px card. Flows shows the plain
+   left-aligned no-flows state (no pictogram, G07). */
+.u-ins-page { display: flex; flex-direction: column; }
+.u-ins.u-card { margin: 4px 0 16px; padding: 16px; border: 1px solid var(--u-div); }
+.u-ins[hidden], .u-ins-flows[hidden] { display: none; }
+.u-ins-chart { margin-bottom: 16px; }
+.u-ins-chart:empty { display: none; }
+.u-ins-src { margin: 0 0 8px; font-size: 11px; }
+.u-ins-stats { margin-bottom: 8px; padding: 4px 8px 8px; border: 1px solid var(--u-div); border-radius: 8px; }
+.u-ins-stats > .u-tgl-row { padding-inline: 0; }
+.u-ins-metric { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 12px; border-radius: 4px; background: var(--u-tint); color: var(--u-t1); }
+.u-ins-metric-v { margin-left: auto; color: var(--u-t3); font-size: 11px; }
+.u-ins-sw { width: 8px; height: 8px; border-radius: 2px; background: linear-gradient(var(--u-down) 50%, var(--u-up) 50%); }
+.u-ins-ranges { margin-bottom: 8px; padding: 4px; border: 1px solid var(--u-div); border-radius: 8px; }
+.u-ins-ranges > .u-cap { display: flex; background: none; }
+.u-ins-ranges > .u-cap > * { flex: 1; }
+.u-ins-pnote { margin: 4px 0 0; font-size: 11px; line-height: 16px; }
+.u-ins-side > .u-search { margin-bottom: 8px; }
+.u-ins-flows { margin: 4px 0 16px; padding: 16px; border: 1px solid var(--u-div); border-radius: 8px; }
+.u-ins-fempty { display: flex; flex-direction: column; gap: 4px; max-width: 560px; color: var(--u-t2); font-size: 13px; line-height: 20px; }
+.u-ins-fempty strong { color: var(--u-t1); font-weight: 600; }
+.u-cap-off { pointer-events: none; opacity: .5; }
+.u-ins-side .u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
+@media (max-width: 768px) {
+	/* G11: the content card keeps its desktop width and scrolls sideways */
+	.u-ins-page { overflow-x: auto; }
+	.u-ins.u-card, .u-ins-flows { min-width: 640px; }
+}
