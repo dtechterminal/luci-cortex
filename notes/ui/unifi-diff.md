@@ -374,6 +374,34 @@ Implemented ZN01–ZN03/ZN05, FP01/FP02/FP04, SC01/SC04, PH01–PH03, and SY01/S
 
 Live browser checks passed across all four viewport and color combinations. They opened the firewall and SIP editors, exercised pair filtering and Backups navigation, and verified that the reboot confirmation focuses Cancel and Escape returns focus to Reboot. No rule order, SIP, provisioning, password, reboot, restore, or firmware action was submitted. All nine deployed files matched their source checksums. Zones moved from FAIL (67) to FAIL (69), Firewall Policies from FAIL (68) to FAIL (69), Firewall & Security from FAIL (68) to FAIL (75), and System from FAIL (79) to FAIL (80). Phone remained PASS (100) across 12 shared-only variants, and all four firmware-slot variants passed the System extension checks. Total counts remained 16 passing, 342 measured failures, and 146 missing.
 
+### 2026-12-02 — Sign-in and A findings handoff
+
+Implemented LI02–LI03 (2 P2). The local sign-in uses its own caption and input rules, transparent square fields, measured caption spacing, and a 34 px Sign In control. It uses the existing Cortex/OFL Inter font and local account fields. The login-specific stylesheet overrides the application-wide 16 px phone field rule only at sign-in. All four anonymous browser checks passed. The LuCI authentication challenge returned its expected document-level HTTP 403 and all page assets loaded with zero script errors. Both login files matched their source checksums. No credentials were entered or submitted.
+
+The six A milestones address 53 findings (7 P1, 41 P2, 5 P3). Before is the archived post-G07/G13 baseline. After uses the latest capture for each A milestone state and carries the other states and reference samples forward. This is the A batch, captured against the shell present on the router during these runs. It does not include the separate B deployment. All 11 host VLAN cases, all 5 verifier tests, changed JavaScript syntax checks and both Cortex package builds passed.
+
+| Page | Before | After |
+|---|---|---|
+| Clients | FAIL (63) | FAIL (63) |
+| Dashboard | FAIL (58) | FAIL (58) |
+| Devices | FAIL (63) | FAIL (63) |
+| Insights | FAIL (63) | FAIL (62) |
+| Internet | FAIL (68) | FAIL (68) |
+| Login | FAIL (40) | FAIL (62) |
+| Logs | FAIL (64) | FAIL (63) |
+| Networks | FAIL (62) | FAIL (62) |
+| Overview | FAIL (70) | FAIL (75) |
+| Phone | PASS (100) | PASS (100) |
+| Firewall Policies | FAIL (68) | FAIL (69) |
+| Ports | FAIL (56) | FAIL (58) |
+| Firewall & Security | FAIL (68) | FAIL (75) |
+| System | FAIL (79) | FAIL (80) |
+| Topology | FAIL (76) | FAIL (72) |
+| WiFi | FAIL (60) | FAIL (61) |
+| Zones | FAIL (67) | FAIL (69) |
+
+`verify.py` still reports 16 passing, 342 failing, and 146 missing variants. Remaining measured differences include Dashboard widget controls, inventory and Topology filter labels, the Insights Flows view, the Settings control inventory, and Login's missing Remember Me control. The local authentication model has no separate Remember Me capability. The other entries in the substitute table describe hardware and data limits. Remaining measurable layouts and missing captures are open acceptance work. Re-run the full comparison against the combined classic shell and page changes once they are deployed, including the editor and phone states. The live A UI passed its functional checks and was left in place with originals under `/tmp/uibackup`. Temporary sessions were destroyed and no router config changed.
+
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
 

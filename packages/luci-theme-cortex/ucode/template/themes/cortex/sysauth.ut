@@ -7,6 +7,7 @@
 {% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
 
+<link rel="stylesheet" href="{{ media }}/login.css?v={{ cx.v }}">
 <main class="u-login">
 	<div class="u-login-head">
 		{% if (cx.brand?.svg): %}
@@ -60,7 +61,7 @@
 			{% endif %}
 		{% endfor %}
 
-		<button type="submit" class="btn cbi-button-positive important u-login-btn">{{ _('Log in') }}</button>
+		<button type="submit" class="btn cbi-button-positive important u-login-btn">{{ _('Sign In') }}</button>
 	</form>
 
 	{# the OpenWrt logo, "White & Blue" colourway; the only OpenWrt mention on this page #}
