@@ -863,3 +863,9 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	.u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: minmax(0, 1fr); }
 	.u-wf-glob .u-fradios, .u-nw-glob .u-fradios { flex-wrap: wrap; }
 }
+
+/* Firewall & Security (SC02): empty line under the kept table header */
+.u-sc-none { padding: 12px 8px 0; text-align: left; }
+/* drawer forms (ZN04/FP03/SC03): unlabelled section rows use the full width */
+.u-pnl .u-dform .u-fhead:empty { margin: 8px 0 0; border-top: 1px solid var(--u-div); padding-top: 8px; }
+.u-pnl .u-dform .u-flabel:empty { display: none; }

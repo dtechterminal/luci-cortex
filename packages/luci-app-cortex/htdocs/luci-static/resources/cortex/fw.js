@@ -5,6 +5,7 @@
 'require ui';
 'require cortex.data as data';
 'require cortex.set as set';
+'require cortex.ui as cui';
 
 /*
  * Policy Engine for the Cortex settings pages: UniFi-style zones, the zone
@@ -476,6 +477,16 @@ return baseclass.extend({
 
 	/* ---- editors ---- */
 
+	/* ZN04/FP03: the editors open in the 10.6 right-hand drawer over the
+	   page. o is set.editor's options; back() redraws the page after a save
+	   or removal, and closing the drawer leaves the page as it was. */
+	host(title, o, back) {
+		return cui.drawer(title, (close) => set.editor(Object.assign({}, o, {
+			back: () => { close(); back(); },
+			saved: () => { close(); back(); }
+		})));
+	},
+
 	/* fw4 zone; z: section or null; back() */
 	editZone(root, m, z, back) {
 		const f = new set.Form();
@@ -500,27 +511,29 @@ return baseclass.extend({
 			return [ s['.name'], `${s['.name'].toUpperCase()}${other && other.name != name ? ` (${_('in %s').format(m.label(other.name))})` : ''}` ];
 		}), { help: _('A network belongs to one zone; picking it here moves it out of its current zone.') });
 
-		f.head(_('Default Policies'));
-		f.radios('input', _('To Gateway'), (z?.input || 'ACCEPT').toUpperCase(), VERDICTS, { help: _('New connections from this zone to the router itself (input).') });
-		f.radios('output', _('From Gateway'), (z?.output || 'ACCEPT').toUpperCase(), VERDICTS, { help: _('New connections from the router into this zone (output).') });
-		f.radios('forward', _('Within Zone'), (z?.forward || (z ? 'ACCEPT' : 'REJECT')).toUpperCase(), VERDICTS, { help: _('Traffic between networks of this zone (forward). Traffic to other zones is set in the zone matrix.') });
-
 		if (!z && m.zone('wan'))
 			f.check('inet', _('Internet Access'), true, _('Allow new connections to %s').format(m.label('wan')), { help: _('Adds a forwarding to the External zone. All other zones stay blocked until you allow them.') });
 
-		f.head(_('NAT'));
-		f.check('masq', _('Masquerading'), z ? z.masq == '1' : false, _('Rewrite the source address of traffic leaving through this zone (IPv4 NAT)'));
-		f.check('mtu_fix', _('MSS Clamping'), z ? z.mtu_fix == '1' : false, _('Clamp TCP MSS to the path MTU on traffic leaving through this zone'));
+		/* the 10.6 panel shows name and networks only; fw4's per-zone default
+		   policies and NAT stay editable under Advanced */
+		f.fold();
+		f.head(_('Default Policies'), { adv: true });
+		f.radios('input', _('To Gateway'), (z?.input || 'ACCEPT').toUpperCase(), VERDICTS, { adv: true, help: _('New connections from this zone to the router itself (input).') });
+		f.radios('output', _('From Gateway'), (z?.output || 'ACCEPT').toUpperCase(), VERDICTS, { adv: true, help: _('New connections from the router into this zone (output).') });
+		f.radios('forward', _('Within Zone'), (z?.forward || (z ? 'ACCEPT' : 'REJECT')).toUpperCase(), VERDICTS, { adv: true, help: _('Traffic between networks of this zone (forward). Traffic to other zones is set in the zone matrix.') });
+
+		f.head(_('NAT'), { adv: true });
+		f.check('masq', _('Masquerading'), z ? z.masq == '1' : false, _('Rewrite the source address of traffic leaving through this zone (IPv4 NAT)'), { adv: true });
+		f.check('mtu_fix', _('MSS Clamping'), z ? z.mtu_fix == '1' : false, _('Clamp TCP MSS to the path MTU on traffic leaving through this zone'), { adv: true });
 
 		const n = name ? refs(name).length : 0;
 
-		dom.content(root, set.editor({
+		return this.host(z ? m.label(name) : _('Create Zone'), {
 			title: z ? m.label(name) : _('Create Zone'),
 			creating: !z,
-			note: !z ? _('New zones are blocked from all other zones except the ones you allow. Networks can only be placed in a single zone.') : null,
+			applyLabel: !z ? _('Create') : null,
+			note: !z ? _('Create zones for additional segmentation. Networks can only be placed in a single zone and new zones are blocked from all other zones except the ones you allow.') : null,
 			form: f,
-			back: back,
-			saved: back,
 			save: (v) => {
 				const zn = fixed ? name : v.name;
 				const lose = ui && (zn == ui || v.network.some((x) => uiNets.indexOf(x) >= 0)) && v.input != 'ACCEPT';
@@ -567,7 +580,7 @@ return baseclass.extend({
 			} : null,
 			removeLabel: _('Remove Zone'),
 			removeText: n ? _('Remove zone %s and the %d forwardings, rules and port forwards that use it?').format(m.label(name), n) : _('Remove zone %s?').format(m.label(name))
-		}));
+		}, back);
 	},
 
 	/* fw4 rule; r: section or null; pre: { src, dest } for a new one */
@@ -584,35 +597,41 @@ return baseclass.extend({
 			: list(r.weekdays).length ? 'weekly' : (r.start_time || r.stop_time) ? 'daily' : 'always';
 		const tcpudp = (v) => ports(v.proto == 'custom' ? v.proto_custom : v.proto);
 
+		/* FP03: the 10.6 policy panel order: Name, Source Zone, Action,
+		   Destination Zone, then IP version, protocol and the conditions.
+		   Choices fw4 cannot match (devices, networks, apps, domains,
+		   regions, port lists) are shown disabled. */
+		const NA = true;
+
 		f.input('name', _('Name'), r?.name || '', { validate: (v) => v ? null : _('Enter a name.') });
 		f.check('enabled', _('Enabled'), r ? on(r) : true);
 
-		f.head(_('Source'));
-		f.select('src', _('Source Zone'), src0, zones);
-		f.radios('src_kind', _('Source'), sk, [ [ 'any', _('Any') ], [ 'ip', _('IP Address') ], [ 'mac', _('MAC Address') ] ].concat(sk == 'both' ? [ [ 'both', _('IP and MAC') ] ] : []));
+		f.head(_('Source Zone'));
+		f.select('src', '', src0, zones);
+		f.radios('src_kind', '', sk, [ [ 'any', _('Any') ], [ 'device', _('Device'), NA ], [ 'network', _('Network'), NA ], [ 'ip', _('IP') ], [ 'mac', _('MAC') ] ].concat(sk == 'both' ? [ [ 'both', _('IP and MAC') ] ] : []));
 		f.input('src_ip', '', list(r?.src_ip).join(' '), { show: (v) => v.src_kind == 'ip' || v.src_kind == 'both', placeholder: '192.168.1.20 192.168.1.0/24',
 			validate: (v) => v ? vAddrs(v) : _('Enter one or more addresses.') });
 		f.input('src_mac', '', list(r?.src_mac).join(' '), { show: (v) => v.src_kind == 'mac' || v.src_kind == 'both', placeholder: '02:00:00:00:00:01',
 			validate: (v) => v && list(v).every((x) => /^!?([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(x)) ? null : _('MAC addresses like 02:00:00:00:00:01.') });
-		f.radios('src_pk', _('Port'), list(r?.src_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ] ], { show: tcpudp });
+		f.radios('src_pk', _('Port'), list(r?.src_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ], [ 'list', _('List'), NA ] ], { show: tcpudp });
 		f.input('src_port', '', list(r?.src_port).join(' '), { show: (v) => tcpudp(v) && v.src_pk == 'specific', placeholder: '1024-65535', validate: (v) => v ? vPorts(v) : _('Enter a port.') });
 
 		f.head(_('Action'));
 
 		if (known)
-			f.radios('target', _('Action'), tgt, [ [ 'DROP', _('Block') ], [ 'ACCEPT', _('Allow') ], [ 'REJECT', _('Reject') ] ],
+			f.radios('target', '', tgt, [ [ 'DROP', _('Block') ], [ 'ACCEPT', _('Allow') ], [ 'REJECT', _('Reject') ] ],
 				{ help: _('Block drops the packets silently; Reject answers with an error so the sender knows at once.') });
 		else
 			f.text(_('Action'), `${ACTION[tgt] || tgt} (${_('kept as is')})`);
 
-		f.head(_('Destination'));
-		f.select('dest', _('Destination Zone'), dest0, zones, { validate: (v, all) => v == GW && all.src == GW ? _('Source and destination cannot both be the gateway.') : null });
-		f.radios('dest_kind', _('Destination'), list(r?.dest_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'ip', _('IP Address') ] ]);
+		f.head(_('Destination Zone'));
+		f.select('dest', '', dest0, zones, { validate: (v, all) => v == GW && all.src == GW ? _('Source and destination cannot both be the gateway.') : null });
+		f.radios('dest_kind', '', list(r?.dest_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'app', _('App'), NA ], [ 'ip', _('IP') ], [ 'domain', _('Domain'), NA ], [ 'region', _('Region'), NA ] ]);
 		f.input('dest_ip', '', list(r?.dest_ip).join(' '), { show: (v) => v.dest_kind == 'ip', placeholder: '192.168.1.20', validate: (v) => v ? vAddrs(v) : _('Enter one or more addresses.') });
-		f.radios('dest_pk', _('Port'), list(r?.dest_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ] ], { show: tcpudp });
+		f.radios('dest_pk', _('Port'), list(r?.dest_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ], [ 'list', _('List'), NA ] ], { show: tcpudp });
 		f.input('dest_port', '', list(r?.dest_port).join(' '), { show: (v) => tcpudp(v) && v.dest_pk == 'specific', placeholder: '443 8000-8080', validate: (v) => v ? vPorts(v) : _('Enter a port.') });
 
-		f.head(_('Match'));
+		f.head('');
 		f.radios('family', _('IP Version'), r?.family || 'any', [ [ 'any', _('Both') ], [ 'ipv4', 'IPv4' ], [ 'ipv6', 'IPv6' ] ], {
 			validate: (v, all) => {
 				const fams = (k, on) => on ? list(all[k]).map(family) : [];
@@ -641,13 +660,12 @@ return baseclass.extend({
 			validate: (v, all) => vTime(v) || (all.sched == 'daily' && !v && !all.start_time ? _('Enter a start or end time.') : null), help: _('Router time (System › Time Zone).') });
 		f.check('log', _('Syslog Logging'), r?.log == '1', _('Log matching packets'));
 
-		dom.content(root, set.editor({
+		return this.host(r ? (r.name || _('Firewall Policy')) : _('Create Policy'), {
 			title: r ? (r.name || _('Firewall Policy')) : _('Create Policy'),
 			creating: !r,
+			applyLabel: !r ? _('Add Policy') : null,
 			note: !r ? _('New policies are added after the existing ones; fw4 checks them in order. Use Reorder to move one up.') : null,
 			form: f,
-			back: back,
-			saved: back,
 			save: (v) => {
 				const target = known ? v.target : tgt;
 				const risk = m.risky(v.src, v.dest, target, v.enabled);
@@ -688,6 +706,6 @@ return baseclass.extend({
 			},
 			remove: r ? () => uci.remove('firewall', r['.name']) : null,
 			removeLabel: _('Remove Policy')
-		}));
+		}, back);
 	}
 });
