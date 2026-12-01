@@ -654,6 +654,24 @@ return baseclass.extend({
 			input, E('div', { 'class': 'u-ticks-l' }, labels.map((l) => E('span', {}, [ l ]))) ]);
 	},
 
+	/*
+	 * 10.6 editors open as the 400 px right-hand drawer ("Create New
+	 * Network" with its own Create button), not as a page. drawer(title,
+	 * build) shows build(close) -> the editor node (set.editor with flat
+	 * set, so its Save / Apply Changes bar stays dirty-driven) in the
+	 * shared properties panel, one card per form section.
+	 */
+	drawer(title, build) {
+		const panel = this.formDrawer ??= new Panel({});
+
+		const close = () => panel.close();
+		const body = build(close);
+
+		panel.open(title, [ { id: 'form', icon: 'settings', label: title, render: () => E('div', { 'class': 'u-card u-psec u-psec-form u-dform' }, [ body ]) } ], 'form');
+
+		return panel;
+	},
+
 	/* The reference's "no data" line inside a card: blue info dot + text. */
 	note(text) {
 		return E('div', { 'class': 'u-pnote' }, [ data.icon('info'), E('span', {}, [ text ]) ]);

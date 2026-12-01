@@ -803,3 +803,10 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-cgrid-m > div { display: flex; flex-direction: column; gap: 4px; }
 .u-cgrid-m strong { color: var(--u-t1); font-weight: 600; }
 .u-dcol > .u-dlink { align-self: flex-start; padding: 0 12px; }
+
+/* Editor drawers (cui.drawer): the form card fills the drawer and its
+   action bar sits at the drawer foot, as in the 10.6 create panels */
+.u-pnl .u-dform { padding-bottom: 0; }
+.u-pnl .u-dform .u-ebar { position: sticky; bottom: -16px; margin: 16px -16px 0; padding: 12px 16px 16px; border-top: 1px solid var(--u-div); background: var(--u-card); }
+.u-pnl .u-dform .u-ehead { display: none; }
+.u-pnl .u-dform .u-fold { justify-self: start; }
