@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Capture both existing Orca tabs; all output stays outside the checkout.
+
+Run with --help. Router mutations are blocked by the loopback relay. Never press Save/Apply.
+"""
+import argparse
+from contextlib import ExitStack
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import time
+import urllib.parse
+
+from orca_browser import Page, command
+from support import ROOT, SCRATCH, router_session, readonly_proxy, router_batch
+
+PAGES = {
+    'dashboard': ('admin/dashboard', 'dashboard'),
+    'clients': ('admin/clients', 'clients/main'),
+    'devices': ('admin/devices', 'devices'),
+    'ports': ('admin/ports', 'ports'),
+    'topology': ('admin/topology', 'topology'),
+    'insights': ('admin/insights', 'insights/activity'),
+    'logs': ('admin/status/logs/events', 'syslog/main'),
+    'overview': ('admin/settings/overview', 'settings/settings_overview'),
+    'internet': ('admin/settings/internet', 'settings/internet'),
+    'networks': ('admin/settings/networks', 'settings/networks'),
+    'wifi': ('admin/settings/wifi', 'settings/wifi'),
+    'zones': ('admin/settings/policy/zones', 'settings/zones'),
+    'policies': ('admin/settings/policy/policies', 'settings/zones'),
+    'security': ('admin/settings/security', 'settings/policy-table'),
+    'phone': ('admin/settings/phone', None),
+    'system': ('admin/settings/system', 'settings/management/general'),
+    'login': ('', None),
+}
+MEASURE = Path(__file__).with_name('measure.js').read_text()
+
+def click_text(pg, text, nth=0, role=None):
+    snap = pg.snapshot()
+    refs = [(k,v) for k,v in snap.get('refs',{}).items()
+            if v.get('name') == text and (not role or v.get('role') == role)]
+    if len(refs) <= nth:
+        if hasattr(pg,'page'):
+            loc=pg.page.get_by_text(text,exact=True)
+            visible=[e for e in loc.element_handles() if e.is_visible()]
+            if len(visible)>nth:visible[nth].click(timeout=3500);return
+        raise LookupError('Control absent: ' + text)
+    pg.call('click', '--element', '@'+refs[nth][0])
+
+def css_action(pg, selector, action='click', index=0):
+    # Safe inspection actions only; no selector for save/apply/enable is used by the manifest.
+    if action=='click':
+        target=pg.evaluate("(()=>{const e=[...document.querySelectorAll(%s)].filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width&&r.height&&s.visibility!=='hidden'})[%d];return e?{tag:e.tagName,text:e.innerText||'',label:e.getAttribute('aria-label')||'',role:e.getAttribute('role')}:null})()" % (json.dumps(selector),index))
+        if not target:raise LookupError('Selector absent: '+selector)
+        snap=pg.snapshot(); refs=snap.get('refs',{})
+        normalize=lambda text:re.sub(r'\s+','',text or '')
+        role=target.get('role') or {'TR':'row','TH':'columnheader','BUTTON':'button'}.get(target['tag'])
+        matches=[k for k,v in refs.items() if (not role or v.get('role')==role) and
+                 normalize(v.get('name')) in {normalize(target['text']),normalize(target['label'])} and v.get('name')]
+        if not matches and target['tag']=='TR':matches=[k for k,v in refs.items() if v.get('role')=='row' and v.get('name')]
+        if matches:
+            pg.call('click','--element','@'+matches[0]);return
+    expr = "(()=>{const es=[...document.querySelectorAll(%s)].filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width&&r.height&&s.visibility!=='hidden'});const e=es[%d];if(!e)return false;" % (json.dumps(selector),index)
+    if action == 'click': expr += "if(e.click)e.click();else e.dispatchEvent(new MouseEvent('click',{bubbles:true}));return true})()"
+    elif action == 'focus': expr += 'e.focus();return true})()'
+    elif action == 'scroll': expr += 'e.scrollTop=e.scrollHeight;return true})()'
+    else:
+        expr += 'const r=e.getBoundingClientRect();return {x:r.x+r.width*.55,y:r.y+r.height*.5}})()'
+        box=pg.evaluate(expr)
+        if not box: raise LookupError('Selector absent: '+selector)
+        pg.call('mouse','move','--x',box['x'],'--y',box['y'])
+        return
+    if not pg.evaluate(expr): raise LookupError('Selector absent: '+selector)
+
+def route_base(url):
+    u=urllib.parse.urlsplit(url)
+    if '/network/' in u.path:
+        path=u.path.split('/network/')[0]+'/network/'+u.path.split('/network/')[1].split('/')[0]+'/'
+    elif '/manage/' in u.path:
+        path='/manage/'+u.path.split('/manage/')[1].split('/')[0]+'/'
+    else: raise RuntimeError('UniFi tab is not on a Network application route')
+    return u.scheme+'://'+u.netloc+path
+
+def stable(pg, side):
+    for _ in range(35):
+        state=pg.evaluate("({text:document.body.innerText,ready:document.readyState})")
+        text=state.get('text','') if state else ''
+        if any(error in text for error in ('SessionError','Session expired','No related RPC reply')):
+            raise RuntimeError('Capture transport/session error; not valid page evidence')
+        if len(text)>80 and 'Loading view…' not in text and 'Loading view...' not in text and 'Page Not Found' not in text:
+            time.sleep(.7)
+            return
+        time.sleep(.3)
+    raise RuntimeError('Page did not become ready')
+
+def capture(pg, out, page, state, side, size, mode, manifest, full=False, status='captured', note=''):
+    name=f'{page}--{state}--{size}--{mode}'
+    path=out/side/(name+'.png');path.parent.mkdir(parents=True,exist_ok=True)
+    data=pg.evaluate('('+MEASURE+')()')
+    if not isinstance(data,dict): raise RuntimeError('Measurement returned no object')
+    if len(data.get('bodyText','').strip())<30:
+        status='failed';note='Blank/transient document; this image is not valid state evidence'
+    if any(error in data.get('bodyText','') for error in ('SessionError','Session expired','No related RPC reply')):
+        status='failed';note='Capture transport/session error; not valid page/state evidence'
+    if state=='chart-hover' and status=='captured':
+        tip=pg.evaluate("(()=>{const es=[...document.querySelectorAll('[role=tooltip],.u-cx-tip')];return es.some(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&(e.innerText||'').trim().length>0})})()")
+        if not tip:status='unavailable';note='Chart was hovered but no visible chart tooltip appeared; not tooltip-state evidence. '+note
+    pg.screenshot(path,full)
+    (out/side/(name+'.json')).write_text(json.dumps(data,indent=1))
+    snap=pg.snapshot()
+    (out/side/(name+'.ax.json')).write_text(json.dumps(snap,indent=1))
+    from PIL import Image
+    with Image.open(path) as im: pixels=list(im.size)
+    item=dict(page=page,state=state,side=side,size=size,mode=mode,status=status,note=note,
+              screenshot=str(path),measurement=str(out/side/(name+'.json')),pixels=pixels,
+              viewport=data.get('viewport'),engine=getattr(pg,'engine','Orca Browser'))
+    manifest[name+'--'+side]=item
+    (out/'manifest.json').write_text(json.dumps(manifest,indent=1))
+    print(side,page,state,size,mode,status,flush=True)
+
+def deep_states(pg, side, page, size, shot, reset):
+    """Finite interaction inventory. Absence is recorded, never silently counted as a capture."""
+    def attempt(state, fn, full=False):
+        try:
+            fn();time.sleep(.35);shot(state,full=full)
+        except Exception as e:
+            shot(state,status='unavailable',note=str(e).split('\n')[0][:180],full=full)
+    is_c=side=='cortex'
+    rows='.u-tbl tbody tr' if is_c else 'tbody tr'
+    settings=page in ('overview','internet','networks','wifi','zones','policies','security','phone','system')
+    if page=='login':
+        attempt('focus',lambda:css_action(pg,'input[type=text],input:not([type])','focus'))
+        return
+    if page in ('clients','devices','ports','insights','logs'):
+        attempt('row-hover',lambda:css_action(pg,rows,'hover'))
+        def sort_header():
+            if not pg.evaluate("(()=>{const es=[...document.querySelectorAll('thead th')];const e=es.find(e=>e.innerText.trim()==='Name')||es.find(e=>e.innerText.trim());if(!e)return false;(e.querySelector('button')||e).click();return true})()"):
+                raise LookupError('Sortable header absent')
+        attempt('sort',sort_header)
+        if page in ('clients','devices','ports'):
+            attempt('panel-overview',lambda:css_action(pg,rows))
+            for tab in ('Insights','Settings') if page!='ports' else ('Settings',):
+                def tabclick(tab=tab):
+                    if is_c: css_action(pg,f'.u-pnl [role=tab][aria-label="{tab}"]')
+                    else:
+                        css_action(pg,'section[class*=inner__] button[class*=tab__]',index=1 if tab=='Insights' else 2)
+                attempt('panel-'+tab.lower(),tabclick)
+            attempt('panel-bottom',lambda:css_action(pg,'.u-pnl-body' if is_c else 'section[class*=inner__] [class*=scroll], section[class*=inner__]','scroll'))
+            attempt('panel-escape',lambda:pg.key('Escape'))
+            reset()
+        if size=='phone' and is_c:
+            attempt('filters-open',lambda:click_text(pg,'Filters',role='button'))
+        attempt('columns',lambda:click_text(pg,'Customize Columns',role='button'))
+        pg.key('Escape')
+        reset()
+        attempt('search-focus',lambda:pg.key('/'))
+        if size=='phone' and is_c:
+            try:click_text(pg,'Filters',role='button')
+            except LookupError:pass
+        attempt('empty-search',lambda:pg.search('cortex_diff_no_results_zzzz'))
+        reset()
+        attempt('filters-collapsed',lambda:css_action(pg,'.u-fold-btn' if is_c else 'button[class*=toggleDividerButton]'))
+        return
+    if page=='dashboard':
+        attempt('chart-hover',lambda:css_action(pg,'.u-chart-wrap' if is_c else 'svg[class^=chart__], [class*=recharts-wrapper], [class*=ChartContainer], canvas','hover'))
+        attempt('chart-focus',lambda:css_action(pg,'.u-chart-wrap[tabindex],.u-chart[tabindex]' if is_c else '[class*=recharts-wrapper], [role=application]','focus'))
+        for text in ('1h','1D','1W','1M'):
+            attempt('range-'+text.lower(),lambda text=text:click_text(pg,text,role='button'))
+        attempt('wifi',lambda:click_text(pg,'WiFi',role='button'))
+        attempt('widgets',lambda:click_text(pg,'Dashboard Widgets',role='button'))
+        pg.key('Escape');reset()
+        attempt('latency-editor',lambda:click_text(pg,'Edit latency targets',role='button'))
+        pg.key('Escape')
+        return
+    if page=='topology':
+        attempt('node-hover',lambda:css_action(pg,'.u-tnode' if is_c else 'svg image,[class*=node]','hover'))
+        attempt('branch-fold',lambda:css_action(pg,'.u-junc' if is_c else '[class*=collapse],svg circle'))
+        attempt('zoom',lambda:css_action(pg,'.u-zoom button:nth-child(2)' if is_c else '[aria-label="Zoom In"],[aria-label="Zoom in"]'))
+        attempt('infrastructure',lambda:click_text(pg,'Infrastructure',role='button'))
+        if size=='phone' and is_c:attempt('filters-open',lambda:click_text(pg,'Filters',role='button'))
+        return
+    if settings:
+        if size=='phone':
+            attempt('navigation',lambda:click_text(pg,'Settings',role='button'))
+            reset()
+        if page=='overview':
+            attempt('collapsed',lambda:css_action(pg,'.u-sbox-fold' if is_c else '[aria-label="Collapse"]'))
+        elif page in ('wifi','networks','internet'):
+            attempt('row-hover',lambda:css_action(pg,'.u-stbl tbody tr' if is_c else 'tbody tr','hover'))
+            attempt('edit',lambda:css_action(pg,'.u-stbl tbody tr.u-click' if is_c else 'tbody tr'))
+            attempt('edit-full',lambda:None,full=True)
+            reset()
+            attempt('new',lambda:click_text(pg,'Create New',role='button'))
+            attempt('new-advanced',lambda:click_text(pg,'Advanced',role='button') if is_c else click_text(pg,'Manual'))
+            attempt('new-full',lambda:None,full=True)
+            attempt('input-focus',lambda:css_action(pg,'.u-editor input[type=text]' if is_c else 'input[type=text]','focus'))
+            # No submit, even for invalid input: reference may write immediately.
+            reset()
+            if page=='wifi' and is_c:
+                attempt('radio-editor',lambda:css_action(pg,'.u-stbl tbody tr.u-click','click',1))
+        elif page in ('zones','policies'):
+            if page=='zones':
+                attempt('matrix-pair',lambda:css_action(pg,'.u-zc.allow') if is_c else click_text(pg,'Allow All'))
+                reset()
+                attempt('zone-new',lambda:click_text(pg,'Create Zone',role='button'))
+                attempt('zone-new-full',lambda:None,full=True)
+                reset()
+                attempt('zone-edit',lambda:css_action(pg,'.u-stbl tbody tr.u-click' if is_c else 'tbody tr'))
+                reset()
+            attempt('policy-new',lambda:click_text(pg,'Create Policy',role='button'))
+            attempt('policy-new-full',lambda:None,full=True)
+            reset()
+            attempt('reorder',lambda:click_text(pg,'Reorder',role='button'))
+        elif page=='security':
+            attempt('forward-new',lambda:click_text(pg,'Create New' if is_c else 'Create New Policy',role='button'))
+            attempt('forward-advanced',lambda:click_text(pg,'Advanced',role='button'))
+            reset()
+            if is_c:
+                attempt('rule-new',lambda:click_text(pg,'Create New',nth=1,role='button'))
+                attempt('rule-advanced',lambda:click_text(pg,'Advanced',role='button'))
+        elif page=='system':
+            for tab in ('Password','Maintenance','Firmware') if is_c else ('Backups',):
+                attempt(tab.lower(),lambda tab=tab:click_text(pg,tab,role='button'))
+            if is_c:
+                reset();click_text(pg,'Maintenance',role='button')
+                attempt('reboot-confirm',lambda:click_text(pg,'Reboot',role='button'))
+                pg.key('Escape')
+        elif page=='phone' and is_c:
+            attempt('account-new',lambda:click_text(pg,'Add Account',role='button'))
+            attempt('account-full',lambda:None,full=True)
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--out',type=Path,default=SCRATCH/'codex-diff')
+    ap.add_argument('--pages',default=','.join(PAGES))
+    ap.add_argument('--modes',default='light,dark');ap.add_argument('--sizes',default='desktop,phone')
+    ap.add_argument('--sides',default='cortex,unifi')
+    ap.add_argument('--deep',action='store_true')
+    ap.add_argument('--skip-existing',action='store_true')
+    ap.add_argument('--cortex-page');ap.add_argument('--unifi-page')
+    a=ap.parse_args();out=a.out.resolve()
+    if out.is_relative_to(ROOT):ap.error('Capture output must be outside the public checkout')
+    out.mkdir(parents=True,exist_ok=True);manifest=json.loads((out/'manifest.json').read_text()) if (out/'manifest.json').exists() else {}
+    tabs=command('tab','list')['tabs']
+    ctab=next((t for t in tabs if t['browserPageId']==a.cortex_page),None) if a.cortex_page else next((t for t in tabs if '192.168.1.254' in t['url'] or '/cgi-bin/luci/' in t['url']),None)
+    utab=next((t for t in tabs if t['browserPageId']==a.unifi_page),None) if a.unifi_page else next((t for t in tabs if 'unifi.ui.com' in t['url'] or '/manage/default/' in t['url']),None)
+    if ('cortex' in a.sides and not ctab) or not utab:ap.error('Open the Nokia and authenticated UniFi Network tabs in Orca first')
+    ub=route_base(utab['url']);pages=a.pages.split(',')
+    for size in a.sizes.split(','):
+        for mode in a.modes.split(','):
+            for side in a.sides.split(','):
+                pg=Page(ctab['browserPageId'] if side=='cortex' else utab['browserPageId'])
+                with ExitStack() as stack:
+                    if side=='cortex':
+                        stack.enter_context(router_batch())
+                        sid=stack.enter_context(router_session())
+                        base,audit=stack.enter_context(readonly_proxy('cortex',sid))
+                    else:base=ub;audit={}
+                    try:
+                        for page in pages:
+                            if a.skip_existing and not a.deep and manifest.get(f'{page}--base--{size}--{mode}--{side}',{}).get('status')=='captured':
+                                continue
+                            route=PAGES[page][0 if side=='cortex' else 1]
+                            if route is None:
+                                # No fictitious matching UniFi Phone page or signed-in login screenshot.
+                                key=f'{page}--base--{size}--{mode}--{side}'
+                                manifest[key]=dict(page=page,state='base',size=size,mode=mode,side=side,status='no-equivalent',note='No same-application reference route')
+                                continue
+                            url=base+('/cgi-bin/luci/' if side=='cortex' else '')+route
+                            def reset():
+                                pg.go(url,size,mode);stable(pg,side)
+                            try:
+                                reset()
+                                if side=='cortex' and page!='login':
+                                    pg.evaluate("localStorage.setItem('cortex.mode','auto');localStorage.removeItem('cortex.fold'); document.body.classList.remove('u-fold'); if(window.cortexSetMode) cortexSetMode('auto')")
+                                shot=lambda state,**kw:capture(pg,out,page,state,side,size,mode,manifest,**kw)
+                                shot('base')
+                                if a.deep:deep_states(pg,side,page,size,shot,reset)
+                            except Exception as e:
+                                state='crawl-error' if manifest.get(f'{page}--base--{size}--{mode}--{side}',{}).get('screenshot') else 'base'
+                                key=f'{page}--{state}--{size}--{mode}--{side}'
+                                manifest[key]=dict(page=page,state=state,size=size,mode=mode,side=side,status='failed',note=str(e).split('\n')[0][:200])
+                                (out/'manifest.json').write_text(json.dumps(manifest,indent=1))
+                                print(side,page,'FAILED',type(e).__name__,flush=True)
+                    finally:
+                        (out/f'audit-{side}-{size}-{mode}.json').write_text(json.dumps(audit,indent=1))
+    (out/'manifest.json').write_text(json.dumps(manifest,indent=1))
+    from verify import verify
+    return verify(out)
+
+if __name__=='__main__':raise SystemExit(main())
