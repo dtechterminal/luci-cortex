@@ -13,7 +13,7 @@
 				"file": [ "read", "list", "exec" ],
 				"uci": [ "get", "changes" ],
 				"cortex.clientid": [ "list", "history" ],
-				"cortex.hw": [ "gpon", "gpon_serial", "fxs" ],
+				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
 				"cortex.brand": [ "logo" ]
 			},
 			"file": {

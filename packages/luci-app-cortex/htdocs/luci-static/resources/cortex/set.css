@@ -53,6 +53,7 @@
 .u-invalid input, .u-invalid select { box-shadow: inset 0 0 0 1px var(--u-red); }
 .u-fcheck { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--u-t1); font-size: 13px; cursor: pointer; }
 .u-fcheck > input { flex: none; margin: 0; }
+.u-fcheck.u-fdis { color: var(--u-t3); cursor: default; }
 .u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .u-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .u-chips button { min-width: 40px; height: 32px; padding: 0 10px; border: 1px solid var(--u-n04); border-radius: 4px; background: none; color: var(--u-t2); font-size: 13px; cursor: pointer; }

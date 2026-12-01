@@ -4,15 +4,17 @@
 'require cortex.data as data';
 
 /*
- * Fibre (GPON) and phone (FXS) status for the Cortex pages, from the
- * read-only rpcd object cortex.hw (root/usr/share/rpcd/ucode/cortex-hw.uc),
- * plus the bring-up checklists. Nothing here changes the router. Licensed
- * to the public under the Apache License 2.0.
+ * Fibre (GPON), phone (FXS) and flow offloading status for the Cortex
+ * pages, from the read-only rpcd object cortex.hw
+ * (root/usr/share/rpcd/ucode/cortex-hw.uc), plus the bring-up checklists.
+ * Nothing here changes the router. Licensed to the public under the Apache
+ * License 2.0.
  */
 
 const callGpon = rpc.declare({ object: 'cortex.hw', method: 'gpon', expect: { '': {} } });
 const callSerial = rpc.declare({ object: 'cortex.hw', method: 'gpon_serial', expect: { 'serial': '' } });
 const callFxs = rpc.declare({ object: 'cortex.hw', method: 'fxs', expect: { '': {} } });
+const callOffload = rpc.declare({ object: 'cortex.hw', method: 'offload', expect: { '': {} } });
 /* receive-only GPON monitor (package g2425g-gpon); absent on other builds */
 const callGponStatus = rpc.declare({ object: 'cortex.gpon', method: 'status', expect: { '': {} } });
 
@@ -39,6 +41,7 @@ return baseclass.extend({
 	gpon: () => quiet(callGpon()),
 	gponSerial: () => Promise.resolve(callSerial()).then((s) => s || null).catch(() => null),
 	fxs: () => quiet(callFxs()),
+	offload: () => quiet(callOffload()),
 	gponStatus: () => quiet(callGponStatus()),
 
 	/* cortex.gpon status -> display strings; missing or zero readings are "—" */

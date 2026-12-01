@@ -1,5 +1,5 @@
 // rpcd ucode plugin: object "cortex.hw", read-only status for the Cortex
-// settings pages (Internet › Fibre, Phone).
+// settings pages (Internet › Fibre and Flow Offloading, Phone).
 //
 //   gpon        -> { ri: { partition, readable, checksum, vendor_id, model,
 //                          part_number, hardware, ics, variant, serial_masked },
@@ -18,10 +18,19 @@
 //            result (passed | failed | insmod-failed), unix time, DXS ROM
 //            and running firmware versions ("HW 0x.. FW 0x..") and the
 //            last bridge log line. null when nothing was loaded since boot.
+//   offload     -> { software, hardware, hardware_driver,
+//                    flows: { total, software, hardware } }
+//     software: the kernel has the nftables flowtable (kmod-nft-offload);
+//     hardware: the frame engine's PPE is up (econet_eth loaded with
+//               en75_ppe=1), so a flowtable with "flags offload" can bind
+//               flows in hardware; hardware_driver: the driver has a PPE at
+//               all (the en75_ppe parameter exists);
+//     flows:    conntrack entries now, and how many are [OFFLOAD] (software
+//               flowtable) or [HW_OFFLOAD] (PPE).
 //
 // Everything here only reads files: /proc/mtd, the first 256 bytes of the
 // "ri" flash partition, /proc/device-tree, /proc/modules, /lib/firmware,
-// /sys/bus/*/drivers, /var/run and UCI. Nothing touches GPIOs, I2C, registers or /dev/mem. The ri record also
+// /sys/bus/*/drivers, /sys/module, /proc/net/nf_conntrack, /var/run and UCI. Nothing touches GPIOs, I2C, registers or /dev/mem. The ri record also
 // holds the PLOAM password and other per-unit secrets; only the fields named
 // below leave this file, and the optics calibration ("bosa") is never read.
 // Field layout: gpon/tools/ri_parse.py and notes/research/gpon.md §4.
@@ -52,6 +61,8 @@ const FXS_BIND = {
 	dxs: [ '/sys/bus/platform/drivers/en75xx-dxs-fxs', 'dxs-fxs' ]
 };
 const FXS_STATE = '/var/run/g2425g-fxs.state';
+const PPE_PARAM = '/sys/module/econet_eth/parameters/en75_ppe';
+const CT_MAX_LINES = 65536;	/* nf_conntrack_max on a 256 MB box is 16384 */
 
 function mtd_dev(name) {
 	for (let l in split(readfile('/proc/mtd') ?? '', '\n')) {
@@ -218,6 +229,34 @@ const methods = {
 
 			out.asterisk_running = !!(match(pid, /^[0-9]+$/) && access(`/proc/${pid}/cmdline`));
 			out.devices = sort(filter(lsdir('/dev') ?? [], (n) => match(n, /^en75xx-fxs/)));
+
+			return out;
+		}
+	},
+
+	offload: {
+		call: function() {
+			const ppe = trim(readfile(PPE_PARAM) ?? '');
+			const out = {
+				software: !!(access('/sys/module/nf_flow_table') || access('/sys/module/nft_flow_offload')),
+				hardware: ppe == 'Y' || ppe == '1',
+				hardware_driver: ppe != '',
+				flows: { total: +trim(readfile('/proc/sys/net/netfilter/nf_conntrack_count') ?? '0') || 0, software: 0, hardware: 0 }
+			};
+			const ct = open('/proc/net/nf_conntrack', 'r');
+
+			if (ct) {
+				let n = 0, l;
+
+				while (n++ < CT_MAX_LINES && length(l = ct.read('line'))) {
+					if (index(l, '[HW_OFFLOAD]') >= 0)
+						out.flows.hardware++;
+					else if (index(l, '[OFFLOAD]') >= 0)
+						out.flows.software++;
+				}
+
+				ct.close();
+			}
 
 			return out;
 		}

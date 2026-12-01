@@ -14,7 +14,8 @@
  * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of
  * this router, optionally VLAN-tagged, in the "wan" firewall zone, and the
  * fibre (GPON) port: its status, the ONT identity from flash and the
- * bring-up progress (read-only), and the speed test schedule and history
+ * bring-up progress (read-only), flow offloading (fw4 flow_offloading and
+ * flow_offloading_hw) and the speed test schedule and history
  * (cortex/speedtest.js). Edits are staged as UCI changes. Licensed to the
  * public under the Apache License 2.0.
  */
@@ -25,13 +26,15 @@ const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DH
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20) ]);
+			speedtest.schedule(), speedtest.history(20), hw.offload() ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst, sched, hist ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off ]) {
 		const fibre = location.hash == '#fibre';
 		const speed = location.hash == '#speedtest';
+		const accel = location.hash == '#offload';
 
+		this.off = off;
 		this.sched = sched;
 		this.hist = hist || [];
 		this.gpon = gpon;
@@ -43,8 +46,8 @@ return view.extend({
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null); else this.list();
 
-		if (fibre || speed)
-			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : 'u-speedtest')?.scrollIntoView());
+		if (fibre || speed || accel)
+			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : speed ? 'u-speedtest' : 'u-offload')?.scrollIntoView());
 
 		return this.root;
 	},
@@ -86,12 +89,85 @@ return view.extend({
 				_('No Internet connection is configured on this router.'), ' ',
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
 			])), [ [ _('Create New'), () => this.edit(null) ] ]),
+			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
 			this.fibre(),
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
 				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
 			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
 		]);
+	},
+
+	/*
+	 * Flow offloading (firewall defaults): off, software (an nftables
+	 * flowtable: after its first packets a connection skips the firewall
+	 * rules and the routing lookup) or hardware (the same flowtable with
+	 * "flags offload": the frame engine's PPE forwards the flow). Hardware
+	 * needs the PPE (econet_eth en75_ppe=1, cortex.hw offload); when it is
+	 * off, fw4 falls back to the software flowtable by itself. Off is
+	 * written as '0', so the image default (uci-defaults) never turns it
+	 * back on.
+	 */
+	offload() {
+		const st = this.off;
+		const d = uci.sections('firewall', 'defaults')[0];
+		const cur = d?.flow_offloading == '1' ? (d.flow_offloading_hw == '1' ? 'hardware' : 'software') : 'off';
+		const swOk = st?.software !== false;
+		const hwOk = !!st?.hardware;
+		const f = new set.Form();
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
+		const warn = (t) => E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ t ]) ]);
+		const hwWhy = !st ? _('Hardware offloading is unavailable: the router did not report its packet engine status.') :
+			!st.hardware_driver ? _('Hardware offloading is unavailable: the Ethernet driver in this firmware has no packet engine (PPE) support.') :
+			_('Hardware offloading needs the packet engine (PPE) of the Ethernet driver, which is off in this firmware. Use Software until it is turned on.');
+
+		f.radios('mode', _('Mode'), cur, [
+			[ 'off', _('Off') ],
+			[ 'software', _('Software'), !swOk && cur != 'software' ],
+			[ 'hardware', _('Hardware'), !hwOk && cur != 'hardware' ]
+		], { help: hwOk ? _('Hardware: the packet engine forwards Ethernet flows by itself. Flows it cannot carry, such as Wi-Fi, stay on the software path.') : hwWhy });
+
+		if (st)
+			f.text(_('Offloaded Now'), st.flows.hardware ?
+				_('%d of %d connections (%d in hardware)').format(st.flows.software + st.flows.hardware, st.flows.total, st.flows.hardware) :
+				_('%d of %d connections').format(st.flows.software, st.flows.total));
+
+		btn.addEventListener('click', () => {
+			const v = f.values();
+			let sid = d?.['.name'];
+
+			msg.className = 'u-ebar-msg';
+
+			if (v.mode == cur) {
+				dom.content(msg, _('Nothing changed.'));
+				return;
+			}
+
+			if (!sid)
+				sid = uci.add('firewall', 'defaults');
+
+			set.put('firewall', sid, 'flow_offloading', v.mode == 'off' ? '0' : '1');
+			set.put('firewall', sid, 'flow_offloading_hw', v.mode == 'hardware' ? '1' : null);
+
+			btn.disabled = true;
+			uci.save().then(() => ui.changes.init()).then(() => {
+				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
+				msg.className = 'u-ebar-msg u-ok';
+			}, (e) => {
+				dom.content(msg, e.message);
+				msg.className = 'u-ebar-msg u-bad';
+			}).finally(() => { btn.disabled = false; });
+		});
+		f.refresh();
+
+		return [
+			set.info(_('Once a connection has been checked by the firewall, its packets take a short path that skips the firewall rules and the routing lookup. This applies to routed traffic (to the Internet and between networks), not to devices talking within one network. It lowers the processor load per forwarded packet and raises how many packets the router can forward.')),
+			cur == 'hardware' && st && !hwOk ? warn(_('Hardware offloading is selected, but the packet engine is off, so the firewall offloads in software.')) : '',
+			cur != 'off' && !swOk ? warn(_('This firmware has no flowtable support (kmod-nft-offload), so nothing is offloaded.')) : '',
+			f.node,
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
+		];
 	},
 
 	/* Fibre (GPON): no driver yet; identity and progress, read-only */

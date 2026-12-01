@@ -97,11 +97,13 @@ const Form = baseclass.extend({
 			get: () => boxes.filter((b) => b[1].checked).map((b) => b[0]) }, o), label);
 	},
 
+	/* choices: [[v, text, disabled]] */
 	radios(key, label, val, choices, o) {
 		const name = `r${Math.random().toString(36).slice(2, 8)}`;
-		const rs = choices.map(([ v, t ]) => [ v, E('input', { 'type': 'radio', 'name': name, 'value': v, 'checked': String(v) == String(val) ? '' : null, 'change': () => this.changed() }), t ]);
+		const rs = choices.map(([ v, t, dis ]) => [ v, E('input', { 'type': 'radio', 'name': name, 'value': v, 'checked': String(v) == String(val) ? '' : null,
+			'disabled': dis ? '' : null, 'change': () => this.changed() }), t ]);
 
-		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios' }, rs.map(([ , r, t ]) => E('label', { 'class': 'u-fcheck' }, [ r, E('span', {}, [ t ]) ]))),
+		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios' }, rs.map(([ , r, t ]) => E('label', { 'class': `u-fcheck${r.disabled ? ' u-fdis' : ''}` }, [ r, E('span', {}, [ t ]) ]))),
 			get: () => (rs.filter((r) => r[1].checked)[0] || [ '' ])[0] }, o), label);
 	},
 
