@@ -16,7 +16,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-update
 PKG_VERSION:=1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -47,7 +47,8 @@ endef
 
 define Package/cortex-update/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config $(1)/lib/upgrade/keep.d \
-		$(1)/usr/share/ucode/cortex $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d
+		$(1)/usr/share/ucode/cortex $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d \
+		$(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/cortex-update.uc $(1)/usr/sbin/cortex-update
 	$(INSTALL_BIN) ./files/cortex-update.init $(1)/etc/init.d/cortex-update
 	$(INSTALL_CONF) ./files/cortex-update.config $(1)/etc/config/cortex-update
@@ -55,6 +56,7 @@ define Package/cortex-update/install
 	$(INSTALL_DATA) ./files/rpcd-cortex-update.uc $(1)/usr/share/rpcd/ucode/cortex-update.uc
 	$(INSTALL_DATA) ./files/acl-cortex-update.json $(1)/usr/share/rpcd/acl.d/cortex-update.json
 	$(INSTALL_DATA) ./files/cortex-update.keep $(1)/lib/upgrade/keep.d/cortex-update
+	$(INSTALL_BIN) ./files/uci-defaults/50-cortex-update-repo $(1)/etc/uci-defaults/50-cortex-update-repo
 endef
 
 define Package/cortex-update/postinst

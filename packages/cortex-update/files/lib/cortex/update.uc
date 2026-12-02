@@ -15,7 +15,7 @@ import * as fs from 'fs';
 export const BOARD = 'nokia,g-2425g';
 export const ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin';
 export const SUMS = 'SHA256SUMS';
-export const REPO = 'dtechterminal/g2425g-openwrt-port';
+export const REPO = 'dtechterminal/g2425g-openwrt';
 export const TAG = '# cortex-update';
 
 /* ---------------------------------------------------------------------

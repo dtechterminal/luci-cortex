@@ -33,7 +33,7 @@ screenshot-verifiable build plan.
   - side-by-side reference vs current: `$SCRATCH/compare/*.png`
   - repro scripts: `$SCRATCH/uiscripts/` (`u.py` harness, `full.py` per-route capture+measure,
     `inter.py` panels/tooltips, `measure.js`, `vars.py`, `unifi-run.sh`)
-  - `$SCRATCH` = `/tmp/claude-1000/-home-ankur-g2425g-openwrt-port/158c0daf-2220-44a1-af43-427318b5f5ea/scratchpad`
+  - `$SCRATCH` = `$SCRATCH`
     (tmpfs; it disappears on reboot. Re-running `uiscripts/unifi-run.sh` + `u.py full.py` recreates it in
     about 10 minutes.)
 

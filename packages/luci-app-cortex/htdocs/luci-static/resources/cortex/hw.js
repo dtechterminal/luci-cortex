@@ -21,7 +21,7 @@ const callGponStatus = rpc.declare({ object: 'cortex.gpon', method: 'status', ex
 const SYNC = { locked: _('Locked'), searching: _('Searching'), 'no-signal': _('No signal'), 'not-running': _('Monitor not running') };
 const dash = '—';
 
-const NOTES = 'https://github.com/dtechterminal/g2425g-openwrt-port/blob/main/notes/research/';
+const NOTES = 'https://github.com/dtechterminal/g2425g-openwrt/blob/main/notes/research/';
 
 /* state -> [ icon, chip text ] */
 const STATE = {

@@ -559,7 +559,7 @@ def update_status():
     return {'installed': {'release': RELEASE_INSTALLED, 'flavour': 'release', 'revision': 'r38665+32'},
             'latest': {'tag': RELEASE_LATEST, 'name': f'OpenWrt for the Nokia G-2425G {RELEASE_LATEST}',
                        'published': '2026-12-02T06:00:00Z',
-                       'html_url': f'https://github.com/dtechterminal/g2425g-openwrt-port/releases/tag/{RELEASE_LATEST}',
+                       'html_url': f'https://github.com/dtechterminal/g2425g-openwrt/releases/tag/{RELEASE_LATEST}',
                        'size': 10905600, 'body': CHANGELOG},
             'compare': 'upgrade', 'available': True, 'dismissed': None, 'last_check': NOW - 1800, 'last_attempt': NOW - 1800,
             'error': None, 'checking': False, 'progress': None,
@@ -751,7 +751,7 @@ COLLECT_JS = """() => {
 }"""
 
 
-PUBLIC_REPO = 'dtechterminal/g2425g-openwrt-port'
+PUBLIC_REPO = 'dtechterminal/g2425g-openwrt'
 IP4 = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 IP_OK = {'127.0.0.1', '0.0.0.0', '255.255.255.0', '255.255.255.255', '255.0.0.0'}
 # 8+ digits with optional + and separators, checked on visible text only

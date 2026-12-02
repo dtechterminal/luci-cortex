@@ -203,7 +203,7 @@ function cmd_check(o) {
 		return { ok: true, running: true };
 
 	const hdr = `${RUN}/check.hdr`, body = `${RUN}/check.body`;
-	let c = `${curl_base()} --max-time 15 --connect-timeout 10 -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28'`;
+	let c = `${curl_base()} -L --max-redirs 3 --max-time 15 --connect-timeout 10 -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28'`;
 
 	if (st.etag && st.release && st.repo == s.repo)
 		c += ` -H ${shq('If-None-Match: ' + st.etag)}`;

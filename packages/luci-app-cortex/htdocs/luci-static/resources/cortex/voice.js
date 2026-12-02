@@ -62,7 +62,7 @@ const REGIONS = { at: 'Austria', au: 'Australia', be: 'Belgium', bg: 'Bulgaria',
 const MODES = [ [ 'off', _('Off') ], [ 'voice-only', _('Voice only') ], [ 'full', _('Full') ] ];
 const KEEP = _('Set; leave empty to keep');
 
-const FWDOC = 'https://github.com/dtechterminal/g2425g-openwrt-port#phone-port-fxs';
+const FWDOC = 'https://github.com/dtechterminal/g2425g-openwrt#phone-port-fxs';
 
 const same = (a, b) => JSON.stringify(a ?? '') == JSON.stringify(b ?? '');
 const num = (v) => v === '' || v == null ? undefined : +v;
