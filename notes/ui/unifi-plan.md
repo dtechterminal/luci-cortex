@@ -50,6 +50,8 @@ screenshot-verifiable build plan.
    That is still useful, because our router has the same limits today (radios off, no WAN).
 4. Font: the app renders in **Inter** (`--font-family: Inter, Lato, Arial, sans-serif`). We already bundle
    Inter (OFL), so the type matches exactly without touching Ubiquiti's own font files.
+   **Changed 2026-12-03 (owner):** Cortex now uses Google Sans (OFL), served as "Cortex Sans".
+   This is a deliberate departure from UniFi's Inter; metrics differ slightly.
 
 ---
 
@@ -325,7 +327,7 @@ The full neutral ramps are also in the dump.
 
 | Token | Value |
 |---|---|
-| Family | Inter (we ship InterVariable, OFL; it has `zero`, `tnum`, `cv11`, `ss01`, `case`; opsz + wght axes) |
+| Family | Google Sans as "Cortex Sans" since 2026-12-03 (was InterVariable; OFL; keeps `zero`, `tnum`, `case`; wght 400–700 axis) |
 | Body | 13 px / 20 px, w400 |
 | Caption | 11 px / 16 px (w400, w600 for filter group titles) |
 | Micro | 9 px / 14 px (chart axes, tile labels) |
@@ -662,7 +664,7 @@ All of this lives in `cascade.css`. LuCI markup is not changed; one small except
 |---|---|---|
 | `cascade.css` | 68.6 KB | ≤ 60 KB (target 45–50) |
 | `icons.svg` (theme) + app copy | 19.7 + 19.7 KB | ≤ 16 KB, single copy |
-| Inter variable woff2 | 77.6 KB | keep (has `zero`/`tnum`); cached after first load |
+| Google Sans woff2 (was Inter, 77.6 KB) | see theme LICENSE | has `zero`/`tnum`; cached after first load |
 | `menu-cortex.js` | 6.7 KB | ≤ 12 KB |
 | `cortex/ui.js` (new) | – | ≤ 18 KB |
 | `cortex/data.js` | 14.3 KB | ≤ 20 KB |

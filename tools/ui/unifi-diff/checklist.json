@@ -21,7 +21,7 @@
     "components": {
       "sectionHeight": 32, "tableHeaderHeight": 32, "tableMinRowHeight": 32,
       "formControlHeight": 32, "desktopFormControlWidth": 345, "actionHeight": 32, "slotMinRowHeight": 32,
-      "fontFamily": "Inter Cortex", "textSize": 13, "phoneControlTextSize": 16,
+      "fontFamily": "Cortex Sans", "textSize": 13, "phoneControlTextSize": 16,
       "lineHeight": 20, "controlLineHeight": 18, "textWeight": "400", "tableHeaderWeight": "600"
     },
     "tokens": {

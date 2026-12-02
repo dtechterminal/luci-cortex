@@ -11,7 +11,7 @@ from verify import CHECKLIST, capture_checks, compare_extension, verify
 def sample(height, colour, *, font=13, line=20, weight='400', width=345):
     return {
         'box': {'height': height, 'width': width},
-        'style': {'fontFamily': '"Inter Cortex", Inter, sans-serif', 'fontSize': f'{font}px',
+        'style': {'fontFamily': '"Cortex Sans", "Google Sans", sans-serif', 'fontSize': f'{font}px',
                   'lineHeight': f'{line}px', 'fontWeight': weight, 'color': colour},
     }
 

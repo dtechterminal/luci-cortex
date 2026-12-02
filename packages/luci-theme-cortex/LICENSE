@@ -9,11 +9,16 @@ Parts of the structural CSS and the template skeleton follow
 luci-theme-bootstrap (Copyright 2012 Nut & Bolt, 2011 Twitter, Inc,
 2008-2022 Jo-Philipp Wich), also Apache-2.0.
 
-htdocs/luci-static/cortex/fonts/InterVariable.woff2
----------------------------------------------------
-Inter, Copyright (c) 2016 The Inter Project Authors
-(https://github.com/rsms/inter). Subset to Latin. Licensed under the SIL Open
-Font License, Version 1.1; the full text is in fonts/OFL.txt next to the font.
+htdocs/luci-static/cortex/fonts/GoogleSans-Latin.woff2
+-------------------------------------------------------
+Google Sans, Copyright 2025 The Google Sans Project Authors
+(https://github.com/googlefonts/googlesans), version 14.000 from
+github.com/google/fonts (ofl/googlesans). Subset to Latin, GRAD and opsz
+pinned to their defaults, weight axis (400-700) kept, hinting removed.
+Licensed under the SIL Open Font License, Version 1.1; the full text is in
+fonts/OFL.txt next to the font. "Google" and "Google Sans" are trademarks of
+Google LLC; this project is not affiliated with or endorsed by Google. The
+stylesheet names the font family "Cortex Sans".
 
 htdocs/luci-static/cortex/icons.svg
 -----------------------------------

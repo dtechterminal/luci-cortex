@@ -5,7 +5,7 @@
 # The stylesheet, templates and menu script are original work for this theme;
 # the structural rules for LuCI's widgets follow luci-theme-bootstrap
 # (Apache-2.0). Bundled third-party assets:
-#   - Inter (variable, Latin subset), SIL Open Font License 1.1
+#   - Google Sans (variable weight, Latin subset), SIL Open Font License 1.1
 #   - Lucide icons (SVG sprite subset), ISC License
 #
 
@@ -14,11 +14,11 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-theme-cortex
 LUCI_NAME:=luci-theme-cortex
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 LUCI_TITLE:=Cortex theme
 LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
-	sub-navigation, light/dark/auto modes and a bundled Inter font.
+	sub-navigation, light/dark/auto modes and a bundled Google Sans font.
 LUCI_DEPENDS:=+luci-base
 LUCI_PKGARCH:=all
 

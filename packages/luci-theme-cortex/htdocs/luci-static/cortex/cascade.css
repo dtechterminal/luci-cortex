@@ -9,14 +9,15 @@
  * luci-theme-bootstrap, Copyright 2012 Nut & Bolt / 2011 Twitter, Inc,
  * Apache-2.0.
  *
- * Font: Inter (rsms/inter), SIL Open Font License 1.1, see fonts/OFL.txt.
+ * Font: Google Sans (googlefonts/googlesans), SIL Open Font License 1.1,
+ * see fonts/OFL.txt; served as "Cortex Sans".
  * Icons: Lucide, ISC License, see icons.svg.
  */
 
 @font-face {
-	font-family: "Inter Cortex";
-	src: url("fonts/InterVariable.woff2?v=4.001") format("woff2");
-	font-weight: 100 900;
+	font-family: "Cortex Sans";
+	src: url("fonts/GoogleSans-Latin.woff2?v=14.000") format("woff2");
+	font-weight: 400 700;
 	font-style: normal;
 	font-display: swap;
 }
@@ -26,7 +27,7 @@
  * ------------------------------------------------------------------ */
 
 :root {
-	--u-font: "Inter Cortex", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	--u-font: "Cortex Sans", "Google Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 	--u-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 	--u-ease: cubic-bezier(.4, 0, .2, 1);
 	--u-ease-out: cubic-bezier(.2, .65, .35, 1);
@@ -218,7 +219,7 @@ html {
 	-webkit-text-size-adjust: 100%;
 	text-size-adjust: 100%;
 	/* subpixel glyph positioning: with hinted whole-pixel advances Chrome
-	   pushes Inter's letters apart at small sizes on high-DPI screens */
+	   pushes the font's letters apart at small sizes on high-DPI screens */
 	text-rendering: geometricPrecision;
 	background: var(--u-page);
 }
