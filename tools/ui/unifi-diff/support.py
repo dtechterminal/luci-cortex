@@ -23,7 +23,8 @@ READ_METHODS = {'get', 'getSessionID', 'access', 'changes', 'configs', 'state', 
                 'status', 'list', 'read', 'stat', 'getFeatures', 'getHostHints', 'getDHCPLeases',
                 'getNetworkDevices', 'getWirelessDevices', 'getBuiltinEthernetPorts', 'getTimezones',
                 'getLEDs', 'freqlist', 'txpowerlist', 'assoclist', 'gpon', 'fxs', 'offload',
-                'history', 'icons', 'get_schedule', 'logo', 'getProtoHandlers', 'devices', 'getSwconfigFeatures'}
+                'history', 'icons', 'get_schedule', 'logo', 'getProtoHandlers', 'devices', 'getSwconfigFeatures',
+                'get_settings'}
 
 def readonly_rpc(call):
     p = call.get('params', [])

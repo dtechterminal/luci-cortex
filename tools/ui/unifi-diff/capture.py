@@ -142,11 +142,14 @@ def deep_states(pg, side, page, size, shot, reset):
             shot(state,status='unavailable',note=str(e).split('\n')[0][:180],full=full)
 
     def open_filters():
-        css_action(pg, '.u-phonebar button')
+        # G11: phones keep the filter column inline (10.6 web), like desktop
+        if pg.evaluate("document.body.classList.contains('u-fold')"):
+            css_action(pg, '.u-fold-btn')
 
     side_open = "document.body.classList.contains('u-side-open')"
     panel_open = visible('.u-pnl[aria-hidden=false]')
-    editor = visible('.u-set .u-editor')
+    # editors open in the right-hand drawer (G10), as 10.6 does
+    editor = visible('.u-pnl .u-editor, .u-set .u-editor')
     editor_advanced = visible('.u-editor .u-fold[aria-expanded=true]')
     rows='.u-tbl tbody tr' if is_c else 'tbody tr'
     settings=page in ('overview','internet','networks','wifi','zones','policies','security','phone','system')
@@ -186,9 +189,7 @@ def deep_states(pg, side, page, size, shot, reset):
                 pg.key('Escape')
             attempt('panel-escape',close_panel,require=f'!({panel_open})')
             reset()
-        if size=='phone' and is_c:
-            attempt('filters-open',open_filters,require=side_open)
-        elif is_c and pg.evaluate("document.body.classList.contains('u-fold')"):
+        if is_c and pg.evaluate("document.body.classList.contains('u-fold')"):
             css_action(pg,'.u-fold-btn')
         attempt('columns',lambda:click_text(pg,'Customize Columns',role='button'),require=visible('.modal .u-colpick'))
         pg.key('Escape')
@@ -196,13 +197,10 @@ def deep_states(pg, side, page, size, shot, reset):
         def reveal_search():
             if not is_c:
                 return
-            if size=='phone':
-                open_filters()
-            elif pg.evaluate("document.body.classList.contains('u-fold')"):
-                css_action(pg,'.u-fold-btn')
+            open_filters()
         def focus_search():
             reveal_search()
-            if is_c and size == 'phone':
+            if is_c:
                 selector = '.u-sidep input[type=search]'
                 for _ in range(10):
                     if pg.evaluate(visible(selector)):
@@ -215,20 +213,14 @@ def deep_states(pg, side, page, size, shot, reset):
         def empty_search():
             reveal_search()
             pg.search('cortex_diff_no_results_zzzz')
-            if is_c and size == 'phone':
-                css_action(pg, '#u-scrim')
         search_has_query = "document.querySelector('.u-sidep input[type=search]')?.value === 'cortex_diff_no_results_zzzz'"
         no_results = visible('.u-tbl-wrap [data-empty-kind=no-matches], .u-tbl-wrap .u-empty, .u-tbl-wrap .u-note:not([data-empty-kind])')
         attempt('empty-search',empty_search,require=no_results + ' && ' + search_has_query)
         reset()
         def collapse_filters():
-            if is_c and size == 'phone':
-                open_filters()
-                pg.key('Escape')
-            else:
-                if is_c and pg.evaluate("document.body.classList.contains('u-fold')"):
-                    css_action(pg,'.u-fold-btn')
-                css_action(pg,'.u-fold-btn' if is_c else 'button[class*=toggleDividerButton]')
+            if is_c and pg.evaluate("document.body.classList.contains('u-fold')"):
+                css_action(pg,'.u-fold-btn')
+            css_action(pg,'.u-fold-btn' if is_c else 'button[class*=toggleDividerButton]')
         attempt('filters-collapsed',collapse_filters,
                 require=f'!({side_open})' if size == 'phone' else "document.body.classList.contains('u-fold')")
         return
@@ -250,11 +242,10 @@ def deep_states(pg, side, page, size, shot, reset):
         attempt('branch-fold',lambda:css_action(pg,'.u-junc' if is_c else '[class*=collapse],svg circle'))
         attempt('zoom',lambda:css_action(pg,'.u-zoom button:nth-child(2)' if is_c else '[aria-label="Zoom In"],[aria-label="Zoom in"]'))
         attempt('infrastructure',lambda:click_text(pg,'Infrastructure',role='button'))
-        if size=='phone' and is_c:attempt('filters-open',open_filters,require=side_open)
         return
     if settings:
         if size=='phone':
-            attempt('navigation',lambda:css_action(pg,'.u-setbar-btn') if is_c else click_text(pg,'Settings',role='button'),require=side_open)
+            attempt('navigation',lambda:css_action(pg,'.u-setbar') if is_c else click_text(pg,'Settings',role='button'),require=side_open)
             reset()
         if page=='overview':
             attempt('collapsed',lambda:css_action(pg,'.u-sbox-fold' if is_c else '[aria-label="Collapse"]'))
