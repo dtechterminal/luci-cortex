@@ -108,7 +108,7 @@ return view.extend({
 		if (/device=/.test(location.hash))
 			window.setTimeout(() => this.open(), 0);
 
-		data.poll(() => data.load().catch((e) => {
+		data.poll(() => data.load(true).catch((e) => {
 			/* DV06: unreachable -> the row greys out until the next answer */
 			this.stale = true;
 			this.draw();

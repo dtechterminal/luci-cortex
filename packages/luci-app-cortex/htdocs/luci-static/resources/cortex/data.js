@@ -74,6 +74,19 @@ const CLASS_GLYPH = {
 const nlbwPrev = {};
 let nlbwCache = null;
 
+const snapshotCache = new Map();
+
+function snapshotField(name, read, polling, fallback) {
+	const cached = snapshotCache.get(name);
+	if (polling && cached && Date.now() - cached.time < 60000)
+		return Promise.resolve(cached.value);
+
+	return read().then((value) => {
+		snapshotCache.set(name, { time: Date.now(), value });
+		return value;
+	}).catch(() => fallback);
+}
+
 /* Per-session memory (bridge names and member port numbers), so the bridge
    lookups need no extra round trips after the first page. */
 function memo(key, val) {
@@ -274,10 +287,10 @@ return baseclass.extend({
 	 * refreshes every 30 s, so rates are coarse). Resolves to null when
 	 * nlbwmon is missing or the ACL does not allow it.
 	 */
-	loadNlbw() {
+	loadNlbw(polling) {
 		const now = Date.now();
 
-		if (nlbwCache && now - nlbwCache.t < 10000)
+		if (nlbwCache && now - nlbwCache.t < (polling ? 25000 : 10000))
 			return Promise.resolve(nlbwCache.data);
 
 		return quiet(callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ]), null).then((res) => {
@@ -318,29 +331,9 @@ return baseclass.extend({
 		});
 	},
 
-	/*
-	 * One snapshot of everything the views draw. Each call degrades to an
-	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
-	 */
-	load() {
-		/* the bridge tables go out with the first batch, for the bridges seen last time */
-		const guess = memo('bridges') || [ 'br-lan' ];
-		const fdbGuess = quiet(this.loadFdb(guess), {});
-
-		return Promise.all([
-			this.board(),
-			this.info(),
-			quiet(callIfaces(), []),
-			quiet(callDevices(), {}),
-			quiet(callWireless(), {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})),
-			quiet(callHints(), {}),
-			quiet(callLeases(), {}),
-			quiet(callPorts(), []),
-			quiet(callUci('network'), {}),
-			this.loadNlbw(),
-			quiet(callIdent(), null),
-			this.deviceIcons()
-		]).then(([ board, info, ifaces, devices, wireless, hints, leases, ports, netcfg, nlbw, ident ]) => {
+	/* Radio and association data, also used by Settings without client details. */
+	wireless() {
+		return quiet(callWireless(), {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})).then((wireless) => {
 			const radios = [];
 			const wifaces = [];
 
@@ -377,17 +370,10 @@ return baseclass.extend({
 				radios.push(radio);
 			});
 
-			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
-
-			const same = bridges.slice().sort().join() == guess.slice().sort().join();
-
-			if (!same) memo('bridges', bridges);
-
 			return Promise.all([
 				Promise.all(wifaces.map((w) => w.up ? quiet(callAssoc(w.ifname), []) : [])),
-				Promise.all(wifaces.map((w) => w.up ? quiet(callIwinfo(w.ifname), {}) : {})),
-				same ? fdbGuess : quiet(this.loadFdb(bridges), {})
-			]).then(([ assocs, iw, fdb ]) => {
+				Promise.all(wifaces.map((w) => w.up ? quiet(callIwinfo(w.ifname), {}) : {}))
+			]).then(([ assocs, iw ]) => {
 				assocs.forEach((list, i) => { wifaces[i].clients = list || []; });
 				iw.forEach((x, i) => {
 					const w = wifaces[i];
@@ -400,8 +386,42 @@ return baseclass.extend({
 					if (x.frequency > 4900 && !w.radio.band.indexOf('2.4')) w.radio.band = x.frequency > 5900 ? '6 GHz' : '5 GHz';
 				});
 
-				return this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw, ident });
+				return { radios, wifaces };
 			});
+		});
+	},
+
+	/*
+	 * One snapshot of everything the views draw. Each call degrades to an
+	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
+	 */
+	load(polling = false) {
+		/* the bridge tables go out with the first batch, for the bridges seen last time */
+		const guess = memo('bridges') || [ 'br-lan' ];
+		const fdbGuess = quiet(this.loadFdb(guess), {});
+
+		return Promise.all([
+			snapshotField('board', callBoard, polling, {}),
+			this.info(),
+			quiet(callIfaces(), []),
+			quiet(callDevices(), {}),
+			this.wireless(),
+			quiet(callHints(), {}),
+			quiet(callLeases(), {}),
+			snapshotField('ports', callPorts, polling, []),
+			quiet(callUci('network'), {}),
+			this.loadNlbw(polling),
+			quiet(callIdent(), null),
+			this.deviceIcons()
+		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbw, ident ]) => {
+			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
+
+			const same = bridges.slice().sort().join() == guess.slice().sort().join();
+
+			if (!same) memo('bridges', bridges);
+
+			return (same ? fdbGuess : quiet(this.loadFdb(bridges), {})).then((fdb) =>
+				this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw, ident }));
 		});
 	},
 

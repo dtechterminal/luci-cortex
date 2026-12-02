@@ -138,7 +138,7 @@ return view.extend({
 		this.tick().then(() => window.setTimeout(() => this.tick(), 1500));
 
 		poll.add(() => this.tick(), 5);
-		poll.add(() => data.load().then((s) => {
+		data.poll(() => data.load(true).then((s) => {
 			this.snap = s;
 			if (this.updateSources())
 				this.history();

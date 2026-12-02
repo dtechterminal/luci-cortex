@@ -175,7 +175,7 @@ return view.extend({
 		window.addEventListener('hashchange', syncPanel);
 		window.setTimeout(syncPanel, 0);
 
-		data.poll(() => data.load().then((s) => {
+		data.poll(() => data.load(true).then((s) => {
 			this.snap = s;
 			this.draw();
 
