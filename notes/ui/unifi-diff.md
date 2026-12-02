@@ -224,6 +224,12 @@ The global findings above are dependencies for every applicable item below. The 
 | PoE/adoption/UniFi updates/console services | No PoE hardware, UniFi adoption service, firmware-service API, Teleport/CyberSecure/HA controller | Unsupported controls and empty service sections; supported local firmware/system actions remain clearly distinct |
 | Phone and firmware slots | Nokia FXS/SIP/TR-069 and stock/OpenWrt trial slots are platform-specific functions outside Network | Advanced extension pages using the shared settings/modal tokens and preserving the existing safeguards |
 | Login/accounts/app shell | Local LuCI root authentication differs from cloud UI accounts and Site Manager | Matching local-form geometry with honest account/session wording and legal branding; select one explicit shell/version target |
+| Login "Remember me" (LI01) | A LuCI session lasts until sign-out or its timeout; there is no separate persistent-login capability | The row is left out; the wordmark, version line, inputs and their spacing keep the measured positions, so the button sits one row higher |
+| Channel exclusion, meshing, speed limits (WF02) | OpenWrt has no per-channel exclusion list, wireless mesh controller, per-WiFi rate limiter or vendor companion app | The Channel Plan shows each radio's real channel/width availability from the regulatory flags; the other rows show the reference controls disabled, each with its reason |
+| RADIUS, 802.1X, rogue DHCP, mDNS proxy, network lists (NW02) | None of these services is installed | The reference rows are disabled with their reasons; STP, IGMP snooping, jumbo frames and the security posture are read from the real bridge and zone settings |
+| DHCP relay, static IPv6 interface (NW03) | The network editor cannot configure dhcrelay or a static IPv6 prefix | The choices are shown disabled in the reference order |
+| Device/network/app/domain/region matches, port lists (FP03, SC03) | fw4 rules and DNAT redirects match zones, addresses, MACs and ports only | The choices are shown disabled in the reference editor order |
+| Auto Backup (SY03) | OpenWrt keeps no scheduled configuration backups | Restore and Download work through LuCI's backup endpoints; Auto Backup is shown off and disabled |
 
 ## Acceptance checklist
 
@@ -419,6 +425,60 @@ Reworked the two create flows using the supported behavior in IT03 and WF03. Int
 WiFi starts with name, local network, bands, and security. WPA2/WPA3 Personal is the default and password-free modes hide the password field. Advanced contains broadcast, isolation, protected management frames, and DTIM controls. The form reports when the selected radios are off. Updating an existing network preserves untouched per-radio options. Both flows offer a primary create action and a secondary Save for Later action that stages settings.
 
 Read-only live checks and source checksums passed in desktop and phone layouts, light and dark. Synthetic fixtures covered configuration staging, rollback-enabled apply, the WAN port guard and IPv6 companion-name collision, and preservation of existing WiFi options. No router settings were submitted. The broader verifier remains FAIL for Internet (68→68) and WiFi (61→61). The archived 10.6 reference Internet creation states are unavailable. The four updated UI files were left deployed with originals backed up under `/tmp/uibackup`.
+
+### 2026-12-02 — Claude: composition items
+
+All 41 composition findings are implemented, deployed and committed. IT03 and WF03 (create flows) were done by Codex (0e1d8d4, "Internet and WiFi creation" above); this work keeps those flows and only replaces the Internet list (IT01/IT02).
+
+| Group | Findings | Commit |
+|---|---|---|
+| Frame and phone web layout | G16, G11 | bc7bd66 |
+| Detail drawers, Clients, Devices | G10, CL01, CL02, CL04, CL05, DV02, DV04, DV05, DV06 | f697be7 |
+| Ports (events timeline, filters, drawer) | PT01, PT03, PT05 | b6a874b |
+| Topology (sidebar, Infrastructure view) | TO01, TO05 | 61ee568 |
+| Insights (Flows / Activity) | IN01, IN02, IN03 | 42e298e |
+| Logs framing | LG01, LG05 | 3352f6e |
+| Dashboard (console, widget slots, widget drawer) | D02, D03, D04, D06 | 0e8696a |
+| Settings Overview (inventory, VPN Server drawer) | OV01, OV04 | d0e93f8 |
+| Internet page structure | IT01, IT02 (IT03 by Codex) | 7e2f274 |
+| Networks (page-wide settings, editor drawer) | NW02, NW03, NW05 | ba66be5 |
+| WiFi page-wide AP settings | WF02 (WF03 by Codex) | 047b6b6 |
+| Zone, policy and port-forward drawers | ZN04, FP03, SC02, SC03 | 2466fcf |
+| System Backups | SY03 | 6107aad |
+| Login composition | LI01 | 2b93a1f |
+
+G11 was implemented literally as measured: phones keep the filter column beside the list, so there is no Filters bar. Every safeguard is unchanged: LuCI apply/rollback, VLAN anti-lockout, firewall anti-lockout confirmations, firmware-slot protections and the voice guard. The new substitute-table rows record the parts with no router equivalent: Remember me; channel exclusion and meshing; RADIUS/802.1X; DHCP relay; app/domain/region matches; Auto Backup. Earlier rows already cover PoE, anomaly, Time Machine and flows.
+
+**Verify, per page (score).** "Before" is the baseline over Codex's pre-change comparison set. "After" pairs a fresh Cortex Chromium capture of the deployed UI (all four variants, `--sides cortex --deep`) with the same 10.6 reference/login/supplement UniFi captures; the comparison set was kept separate so the shared evidence was not altered.
+
+| Page | Before | After |
+|---|---|---|
+| Clients | 61 | 70 |
+| Dashboard | 58 | 62 |
+| Devices | 66 | 69 |
+| Insights | 68 | 65 |
+| Internet | 69 | 72 |
+| Login | 40 | 62 |
+| Logs | 66 | 69 |
+| Networks | 62 | 74 |
+| Overview | 70 | 78 |
+| Phone | 8 | 100 (PASS) |
+| Policies | 68 | 70 |
+| Ports | 61 | 63 |
+| Security | 68 | 67 |
+| System | 68 | 79 |
+| Topology | 76 | 71 |
+| WiFi | 60 | 63 |
+| Zones | 67 | 72 |
+| Total states | FAIL 306, MISSING 198 | PASS 16, FAIL 276, MISSING 212 |
+
+No page passes overall: the measured token, typography and table-density differences (Codex's area) and the hardware/data substitutes remain. The Insights, Security and Topology drops, and the higher MISSING count, come mostly from the capture recipes in `tools/ui/unifi-diff/capture.py`, which still target the previous composition. About 106 Cortex states that were captured before are now recorded as unavailable:
+- phone `filters-open` and `search-focus` click `.u-phonebar button`, which no longer exists by design (G11);
+- phone settings `navigation` clicks `.u-setbar-btn`; the button is now `.u-setbar`;
+- editor states (`networks--new/edit`, `zones--zone-*`, `*--policy-new*`, `security--forward-new/rule-*`, `wifi--radio-editor`) look for `.u-set .u-editor`. These editors now open in the right-hand drawer (`.u-pnl .u-dform .u-editor`), so the `editor` and `editor_advanced` checks need that selector;
+- `internet--row-hover`, `ports--row-hover` and `.u-set > .u-sbox:first-child .u-stbl` target table positions that moved when the 10.6 sections were added.
+
+Updating those recipes and recapturing will turn those states back into scored comparisons. No router configuration was saved or applied while capturing: editors were opened and cancelled, temporary rpcd sessions were destroyed, and the original UI files remain in `/tmp/uibackup/claude-composition/`.
 
 <!-- GENERATED-EVIDENCE-START -->
 ## Generated evidence and coverage ledger
