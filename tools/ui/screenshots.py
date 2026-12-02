@@ -8,10 +8,12 @@ below (CLIENTS, WIFI, UCI and fixture()). Only a short list of read-only calls w
 personal in them goes to the router (PASS). Their answers are scanned
 for real identifiers as well. Everything else is refused before it
 leaves the browser: writes, apply, unknown ubus calls, unknown
-cgi-exec commands, and every host but the router. Ubiquiti's device
-pictures (static.ui.com, static.ubnt.com) are among those blocked
-hosts, so the theme's own glyphs are drawn instead (device icons are
-also off in the fixture). The theme writes the browser's own address
+cgi-exec commands, and every host but the router, except image GETs to
+static.ui.com / static.ubnt.com: as in the live UI, the browser loads
+the device pictures from ui.com. The demo clients carry real ids from
+Ubiquiti's public device catalog (DEVICES, found with the router's
+read-only search_devices); a few keep the theme's glyphs. Each shot
+waits until every image has loaded. The theme writes the browser's own address
 into <meta name="cx-remote">; the page gets the demo "Work Laptop"
 address there instead.
 
@@ -114,6 +116,28 @@ CLIENTS = [
     ('00:00:5E:00:53:33', 'Thermostat', 'iot', 'Honeywell', None, '2g/iot', '192.168.1.33', 0.01, 0.01, -62, 9 * DAY),
     ('02:00:5E:10:00:40', 'Guest Phone', 'phone', None, 'Android', '5g/guest', '192.168.1.141', 1.4, 0.2, -68, 1800),
 ]
+# Device pictures: ids from Ubiquiti's public device catalog, looked up with the
+# router's read-only cortex.clientid search_devices. Clients missing here (Main
+# Router, Home Server, Guest Phone) keep the theme's glyphs.
+DEVICES = {
+    'Desktop PC': (2663, 'Windows PC', 'Microsoft Corp.'),
+    'NAS': (5241, 'Synology DS 224+', 'Synology Inc.'),
+    'Game Console': (4454, 'Sony PlayStation 5', 'Sony Corporation'),
+    'Lounge TV': (3263, 'Samsung The Frame TV', 'Samsung Group'),
+    'Work Laptop': (5014, 'Lenovo ThinkPad T14', 'Lenovo Group Ltd.'),
+    'Pixel Phone': (5677, 'Google Pixel 10 Pro', 'Google Inc.'),
+    'iPhone': (4438, 'Apple iPhone 12', 'Apple, Inc.'),
+    'Galaxy Tab': (61, 'Samsung Galaxy Tab A 8.0', 'Samsung Group'),
+    'MacBook Air': (2139, 'Apple MacBook Air - 2017', 'Apple, Inc.'),
+    'Office Printer': (3281, 'HP Color LaserJet Pro M254DW', 'Hewlett-Packard'),
+    'Smart Watch': (4762, 'Garmin Fenix 7', 'GARMIN'),
+    'Kitchen Speaker': (3419, 'Google Nest Mini (2nd Gen)', 'Google Inc.'),
+    'Front Door Camera': (5612, 'Reolink E1', 'Reolink'),
+    'Smart Plug': (6145, 'TP-Link Kasa KP 100 Smart Plug', 'TP-Link'),
+    'Thermostat': (3229, 'HoneyWell Lyric Thermostat', 'HoneyWell'),
+}
+IMAGE_HOSTS = {'static.ui.com', 'static.ubnt.com'}
+
 # listed as seen earlier in this browser session, now offline
 OFFLINE = [('00:00:5E:00:53:55', 'Spare Laptop', '192.168.1.55', 'laptop')]
 
@@ -255,7 +279,8 @@ UCI = {
 
 # read-only calls with nothing personal in them, answered by the router
 PASS = {('luci', 'getFeatures'), ('luci', 'getTimezones'), ('iwinfo', 'freqlist'), ('iwinfo', 'txpowerlist'),
-        ('iwinfo', 'countrylist'), ('cortex.latency', 'icons'), ('session', 'access')}
+        ('iwinfo', 'countrylist'), ('cortex.latency', 'icons'), ('session', 'access'),
+        ('cortex.clientid', 'search_devices')}
 PASS_UCI = {'luci', 'uhttpd', 'rpcd', 'ucitrack'}
 PASS_FILES = {'/usr/share/nlbwmon/protocols'}
 
@@ -388,6 +413,10 @@ def clientid_list():
                     'confidence': 80, 'services': [], 'evidence': ['dhcp', 'mdns', 'oui'] if not private else ['dhcp', 'mdns'],
                     'dev_id': None, 'dev_name': None, 'dev_vendor_id': None, 'dev_vendor': None, 'dev_match': None,
                     'ipaddr': ip, 'first_seen': NOW - 30 * DAY + i * 3000, 'last_seen': NOW - 20, 'alias': None, 'note': None}
+    for mac, e in out.items():
+        d = DEVICES.get(e['name'])
+        if d:
+            e.update({'dev_id': d[0], 'dev_name': d[1], 'dev_vendor': d[2], 'dev_match': 'family'})
     out['00:00:5E:00:53:13']['model'] = 'Game console'
     out['00:00:5E:00:53:20']['services'] = ['_googlecast._tcp', '_airplay._tcp']
     out['00:00:5E:00:53:30']['services'] = ['_googlecast._tcp']
@@ -686,9 +715,8 @@ def fixture(obj, method, args):
         ('iwinfo', 'info'): lambda: iwinfo_info(args.get('device')),
         ('iwinfo', 'assoclist'): lambda: assoclist(args.get('device')),
         ('cortex.clientid', 'list'): clientid_list,
-        ('cortex.clientid', 'get_settings'): lambda: {'device_icons': False},
+        ('cortex.clientid', 'get_settings'): lambda: {'device_icons': True},
         ('cortex.clientid', 'history'): lambda: client_history(args),
-        ('cortex.clientid', 'search_devices'): lambda: {'available': False, 'devices': []},
         ('cortex.clientid', 'refresh'): lambda: {'ok': True},
         ('g2425g.slot', 'status'): lambda: {'available': True, 'state': 'committed',
                                             'record': {'commit': 1, 'next_active': 1, 'image0_is_valid': 1, 'image1_is_valid': 1,
@@ -814,7 +842,7 @@ def capture(a):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     shots = [s for s in (a.shots.split(',') if a.shots else SHOTS)]
-    log = {'denied': [], 'passed': 0, 'blocked_hosts': set(), 'checks': {}}
+    log = {'denied': [], 'passed': 0, 'blocked_hosts': set(), 'checks': {}, 'images': 0, 'broken': {}}
     seen = {mac: {'name': name, 'ip': ip, 'kind': kind} for mac, name, ip, kind in OFFLINE}
     print(f'privacy patterns: {priv.count}', flush=True)
 
@@ -872,6 +900,9 @@ def capture(a):
     def other_route(route):
         req = route.request
         u = urllib.parse.urlsplit(req.url)
+        if u.hostname in IMAGE_HOSTS and req.method == 'GET' and req.resource_type == 'image':
+            log['images'] += 1
+            return route.continue_()
         if u.hostname != HOST:
             log['blocked_hosts'].add(u.hostname)
             return route.abort()
@@ -886,6 +917,18 @@ def capture(a):
         except Exception:
             pass
         pg.wait_for_timeout(ms)
+
+    def images_ready(pg, name):
+        try:
+            pg.wait_for_function('[...document.images].every((i) => i.complete)', timeout=30000)
+        except Exception:
+            pass
+        pg.wait_for_timeout(600)
+        broken = pg.evaluate("[...document.images].filter((i) => i.isConnected && i.offsetParent && "
+                             "(!i.complete || !i.naturalWidth)).map((i) => i.src.split('/').pop())")
+        if broken:
+            log['broken'][name] = broken
+            print(f'   {name}: {len(broken)} image(s) not loaded', flush=True)
 
     def check(pg, name):
         pg.evaluate("ip => document.querySelectorAll('meta[name=\"cx-remote\"]').forEach((m) => m.setAttribute('content', ip))", BROWSER_IP)
@@ -936,7 +979,10 @@ def capture(a):
                             pg.wait_for_timeout(13000)  # second nlbwmon reading -> per-client rates
                         if name == 'icon-picker':
                             pg.locator('.u-icon-edit').first.click()
-                            pg.wait_for_timeout(2500)
+                            pg.wait_for_function("(() => { const g = document.querySelector('.u-icon-picker .u-icon-grid');"
+                                                 " return g && g.children.length && !g.closest('[inert]'); })()", timeout=20000)
+                            pg.locator('.u-icon-picker input[type=search]').fill('macbook')
+                            pg.wait_for_timeout(3000)
                         if name == 'update-popup':
                             try:
                                 pg.wait_for_selector('.u-upd-modal', timeout=15000)
@@ -947,6 +993,7 @@ def capture(a):
                             pg.wait_for_timeout(800)
                         if name == 'login':
                             pg.mouse.move(0, 0)
+                        images_ready(pg, f'{name}-{size}-{mode}')
                         check(pg, f'{name}-{size}-{mode}')
                         f = out / f"{name}{'-phone' if size == 'phone' else ''}-{mode}.png"
                         pg.screenshot(path=str(f))
@@ -962,6 +1009,7 @@ def capture(a):
     print('denied:', log['denied'])
     print('blocked hosts:', log['blocked_hosts'])
     print('passed to router:', log['passed'], 'checks:', len(log['checks']), 'all clean')
+    print('ui.com images loaded:', log['images'], 'not loaded:', {k: len(v) for k, v in log['broken'].items()})
 
 
 # README set (the rest of SHOTS stay in the capture for review)
