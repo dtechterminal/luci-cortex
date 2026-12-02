@@ -460,10 +460,36 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	/* TO05: the canvas fills the frame below the 95 px header + strip */
 	.u-topo { height: calc(100vh - 95px); height: calc(100dvh - 95px); }
 }
-.u-icons{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:8px 0}
-.u-icons button{display:grid;place-items:center;height:36px;padding:0;border:1px solid transparent;border-radius:6px;background:var(--u-n02);color:var(--u-t2)}
-.u-icons [aria-checked=true]{border-color:var(--u-blue);color:var(--u-blue)}
-.u-icons svg{width:24px;height:24px}
+.u-icon-edit {
+	position: relative; display: grid; place-items: center; width: 64px; height: 64px;
+	padding: 0; border: 0; border-radius: 8px; background: transparent;
+}
+.u-icon-edit:hover, .u-icon-edit:focus-visible { background: var(--u-n02); }
+.u-icon-edit-badge {
+	position: absolute; right: 0; bottom: 0; display: grid; place-items: center;
+	width: 21px; height: 21px; border: 1px solid var(--u-div); border-radius: 50%;
+	background: var(--u-card); color: var(--u-t2);
+}
+.u-icon-edit-badge .cx-icon { width: 12px; height: 12px; }
+.modal.u-icon-picker { width: min(640px, calc(100vw - 24px)); max-width: none; }
+.u-icon-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.u-icon-filters input { flex: 1 1 200px; min-width: 0; }
+.u-icon-filters select { flex: 0 1 auto; }
+.u-icon-grid {
+	display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px;
+	max-height: min(46vh, 360px); overflow: auto; padding: 2px 4px;
+}
+.u-icon-grid button {
+	display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px;
+	height: auto; min-height: 100px; min-width: 0; padding: 8px 6px;
+	border: 1px solid var(--u-div); border-radius: 8px; background: var(--u-card); color: var(--u-t1);
+	font: inherit; line-height: 1.25; overflow-wrap: anywhere; white-space: normal;
+}
+.u-icon-grid button:hover { background: var(--u-n02); }
+.u-icon-grid [aria-pressed=true] { border-color: var(--u-blue); background: var(--u-blue-tint); }
+.u-icon-grid .u-glyph { width: 48px; height: 48px; }
+.u-icon-grid small { color: var(--u-t3); }
+.u-icon-picker .u-icon-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
 
 /* Firmware slot (cortex/slot.js): trial-boot banner and the System card */
 .u-slot-banner { flex-wrap: wrap; }

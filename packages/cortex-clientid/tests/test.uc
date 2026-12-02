@@ -12,6 +12,7 @@ import * as oui from 'cortex.clientid.oui';
 import * as cls from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
+import * as choice from 'cortex.clientid.override';
 import { be16, ip4bytes, normmac, is_private_mac, clean } from 'cortex.clientid.wire';
 
 let failed = 0, passed = 0, group = '';
@@ -371,7 +372,8 @@ function id(rec) {
 	eq(r.fqdn, 'Test-AppleTV.local', 'fqdn from mDNS');
 
 	r = id({ oui: { vendor: null, source: 'private' }, dhcp: { hostname: 'Test-iPhone', prl: [ 1, 121, 3, 6, 15, 108, 114, 119, 252 ] } });
-	eq([ r.class, r.os, r.icon, r.name_source, r.vendor_source ], [ 'phone', 'iOS', 'iphone', 'dhcp', 'private' ], 'iPhone by hostname + fingerprint');
+	eq([ r.class, r.os, r.icon, r.name_source, r.vendor_source, r.vendor, r.private_mac ],
+		[ 'phone', 'iOS', 'iphone', 'dhcp', 'fingerprint', 'Apple', true ], 'iPhone by hostname + fingerprint');
 
 	r = id({ mdns: { services: { '_companion-link._tcp': { instance: 'Test iPad', txt: { rpmd: 'iPad13,4' } } } } });
 	eq([ r.class, r.os, r.icon, r.name ], [ 'tablet', 'iPadOS', 'ipad', 'Test iPad' ], 'iPad by companion-link rpMd');
@@ -577,10 +579,12 @@ section('fingerprint');
 			'11': dev('Widget Hub', '13', '7', '2'), '12': dev('Acme LaserPrint M553', '11', '24', '11'),
 			'13': dev('Home Assistant', '14', '7', '56'), '14': dev('Gizmo Mini (2nd Gen)', '15', '18', '37'),
 			'15': dev('Gizmo Mini (1st Gen)', '15', '18', '37'), '16': dev('Fruit Watch', '10', '11', '36'),
-			'17': dev('Bad\ttab', '10', '9', '6'), 'x': dev('not an id', '10', '9', '6')
+			'17': dev('Bad\ttab', '10', '9', '6'), 'x': dev('not an id', '10', '9', '6'),
+			'18': dev('Apple MacBook', '16', '13', '1'), '19': dev('Apple iPad', '16', '10', '30'),
+			'20': dev('OnePlus Android Phone', '17', '9', '6'), '21': dev('Generic Watch', '1', '11', '36')
 		},
 		vendor_ids: { '1': 'Others', '10': 'Fruit, Inc.', '11': 'Acme Corporation', '12': 'Microsoft Corp.', '13': 'Widget Networks',
-		              '14': 'Home Assistant', '15': 'Gizmo Inc.' },
+		              '14': 'Home Assistant', '15': 'Gizmo Inc.', '16': 'Apple Test Corp.', '17': 'OnePlus Test Corp.' },
 		family_ids: { '7': 'Network & Peripheral', '9': 'Smartphone', '10': 'Tablet', '11': 'Smart Watch', '13': 'Desktop/Laptop',
 		              '14': 'SmartTV', '18': 'Smart Speaker', '24': 'Printer' },
 		dev_type_ids: { '1': 'Desktop/Laptop', '2': 'Router', '6': 'Smartphone', '11': 'Printer', '30': 'Tablet', '31': 'SmartTV',
@@ -588,7 +592,7 @@ section('fingerprint');
 	};
 
 	fs.writefile(tmp + '/list.json', sprintf('%J', list));
-	eq(fp.build(tmp + '/list.json', tmp + '/fp.idx'), 17, 'index built, bad ids skipped');
+	eq(fp.build(tmp + '/list.json', tmp + '/fp.idx'), 21, 'index built, bad ids skipped');
 	ok(index(fs.readfile(tmp + '/fp.idx'), 'Bad tab') > 0, 'control characters flattened');
 	fs.writefile(tmp + '/bad.json', '{"dev_ids": []}');
 	eq(fp.build(tmp + '/bad.json', tmp + '/bad.idx'), null, 'not a device list');
@@ -601,7 +605,7 @@ section('fingerprint');
 		return r ? [ r.dev_id, r.dev_match, r.dev_name ] : null;
 	};
 
-	ok(db && length(db.devs) == 17, 'index loads');
+	ok(db && length(db.devs) == 21, 'index loads');
 	eq(fp.tokens('Galaxy S8+ (2nd Generation)'), [ 'galaxy', 's8', 'plus', '2nd', 'gen' ], 'tokens');
 	eq(fp.vendor_id(db, 'Acme'), '11', 'vendor by first word');
 	eq(fp.vendor_id(db, 'Fruit'), '10', 'vendor with corporate suffix');
@@ -612,8 +616,8 @@ section('fingerprint');
 	eq(m({ model: 'Phone 14 Pro Max', vendor: 'Fruit', class: 'phone' }), [ 3, 'model', 'Fruit Phone 14 Pro Max' ], 'model without the brand');
 	eq(m({ model: 'Book Pro 16" (M1 Pro)', class: 'laptop' }), [ 5, 'model', 'Fruit Book Pro 16" M1 Pro' ], 'punctuation ignored');
 	eq(m({ model: 'Vision Theatre Quad', class: 'speaker' }), [ 8, 'model', 'Acme Vision Theater Quad Speakers' ], 'theatre/theater, filler words');
-	eq(m({ model: 'Gizmo Mini', class: 'speaker' })?.[0], 15, 'the higher id of equal fits');
-	eq(m({ model: 'LaserPrint M553dn', class: 'printer' }), [ 12, 'model', 'Acme LaserPrint M553' ], 'model suffix letters');
+	eq(m({ model: 'Gizmo Mini', class: 'speaker' }), [ 15, 'family', 'Gizmo Mini' ], 'unversioned product name uses a family image');
+	eq(m({ model: 'LaserPrint M553dn', class: 'printer' }), [ 12, 'family', 'LaserPrint M553dn' ], 'different model suffix uses a family image');
 	eq(m({ model: 'Fruit Phone 15', class: 'phone' }), [ 1, 'family', 'Fruit Phone 15' ], 'unknown number: family image, own name');
 	eq(m({ model: 'Vision 4K X90', vendor: 'Hon Hai', class: 'tv' }), [ 7, 'family', 'Vision 4K X90' ], 'TV family by class');
 	eq(m({ model: 'Vision 4K X90', class: 'phone' }), null, 'family must agree with the class');
@@ -629,8 +633,44 @@ section('fingerprint');
 	eq(fp.query({ vendor: 'Acme', brand: null, class: 'tv', os: null, icon: 'tv', model: 'X', services: [ '_ssh._tcp', '_home-assistant._tcp' ], name: 'n' }),
 		{ vendor: 'Acme', brand: null, class: 'tv', os: null, icon: 'tv', model: 'X', services: [ '_home-assistant._tcp' ] }, 'query keeps only what matching uses');
 
+	const private_mac = '02' + substr(MAC1, 2);
+	const private_id = (rec) => cls.identify({ mac: private_mac, ...rec });
+	const macbook = private_id({ dhcp: { prl: [ 1, 121, 3, 6, 15, 108, 114, 119, 252, 95, 44, 46 ] } });
+	eq([ macbook.vendor, macbook.os, macbook.model ], [ 'Apple', 'macOS', null ], 'DHCP identifies the Apple platform');
+	eq(m(fp.query(macbook)), [ 18, 'generic', 'Apple MacBook' ], 'private macOS laptop gets a generic picture');
+	const tablet = private_id({ mdns: { services: { '_companion-link._tcp': { instance: 'Test-iPad', txt: {} } } } });
+	eq(m(fp.query(tablet)), [ 19, 'generic', 'Apple iPad' ], 'mDNS name gives a private tablet a picture');
+	const phone = private_id({ dhcp: { vendor_class: 'android-dhcp-99 OnePlus', fqdn: 'test-phone.example.test',
+		prl: [ 1, 3, 6, 15, 26, 28, 51, 58, 59, 43 ] } });
+	eq([ phone.vendor, phone.os ], [ 'OnePlus', 'Android' ], 'vendor class and PRL identify a private Android phone');
+	eq(m(fp.query(phone)), [ 20, 'generic', 'OnePlus Android Phone' ], 'private Android phone gets the brand picture');
+	const watch = private_id({ rdns: { fqdn: 'test-pixel-watch.example.test' } });
+	eq(m(fp.query(watch)), [ 21, 'generic', 'Google Watch' ], 'Wear OS watch gets an illustration without a model');
+	const unknown = private_id({ dhcp: { client_id: 'ff01020304' } });
+	eq([ unknown.class, unknown.vendor_source, m(fp.query(unknown)) ], [ 'unknown', 'private', null ], 'opaque client ID does not identify a private device');
+
+	const picker = fp.load(tmp + '/fp.idx', true);
+	const results = (q, category, limit) => fp.search(picker, q, category, limit);
+	eq(map(results('Acme Laser', 'printer').devices, (d) => d.dev_id), [ 12 ], 'search matches name and category prefixes');
+	eq(map(results('Widget Networks', null).devices, (d) => d.dev_id), [ 11 ], 'search matches the vendor without the name');
+	eq(results('Acme', 'computer').devices, [], 'category constrains results');
+	eq([ length(results('Fruit', 'handheld', 2).devices), results('Fruit', 'handheld', 2).more ], [ 2, true ], 'catalog search limits results');
+	eq(results('nonexistent').devices, [], 'no hits for unknown query');
+	eq(fp.lookup_device(picker, 999), null, 'cannot override with a missing ID');
+	const selected = fp.lookup_device(picker, 12);
+	const override = choice.read_override({ dev_id: '' + selected.dev_id, name: selected.name, vendor: selected.vendor, glyph: selected.icon });
+	const automatic = { ...macbook, ...fp.match(db, fp.query(macbook)) };
+	const picked = choice.apply_override(automatic, override);
+	eq([ picked.dev_id, picked.dev_match, picked.icon, picked.vendor ], [ 12, 'override', 'printer', 'Apple' ], 'chosen image wins and preserves manufacturer evidence');
+	const glyph = choice.apply_override(automatic, choice.read_override({ glyph: 'camera' }));
+	eq([ glyph.dev_id, glyph.dev_vendor_id, glyph.icon ], [ null, null, 'camera' ], 'chosen glyph suppresses automatic pictures');
+	eq(choice.apply_override(automatic, choice.read_override(null)), automatic, 'reset keeps the automatic match');
+
 	// batch run as the daemon's child does it
 	fs.rename(tmp + '/fp.idx', tmp + '/' + fp.INDEX);
+	ok(fp.build_picker(tmp), 'picker index built by the worker');
+	eq(fp.search(fp.load_picker(tmp + '/' + fp.PICKER_INDEX), 'Acme Laser', 'printer'), results('Acme Laser', 'printer'),
+		'persisted picker index searches after reload');
 	fs.writefile(tmp + '/fp-query.json', sprintf('%J', { a: { model: 'Fruit Phone 14', class: 'phone' }, b: { class: 'unknown' } }));
 	ok(fp.run(tmp), 'batch run');
 

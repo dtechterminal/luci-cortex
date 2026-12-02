@@ -5,6 +5,11 @@
 //   set_alias { mac, name?, icon?, class?, note? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
 //   schema                             -> { classes, icons }
+//   search_devices { q?, category?, limit? } -> { available, devices, more }
+//   get_override { mac }               -> { override }
+//   set_override { mac, dev_id?, glyph? } -> { ok, override }
+//       An omitted dev_id and glyph reset the icon. rpcd requires typed
+//       arguments, so callers encode a null selection by omitting dev_id.
 //   get_settings                       -> { device_icons }
 //   set_settings { device_icons: bool } -> { device_icons }
 //             "Device icons from ui.com" (uci cortex.ui.device_icons,
@@ -25,14 +30,34 @@
 // images from static.ui.com (see cortex.clientid.fingerprint).
 'use strict';
 
-import { readfile, writefile, access } from 'fs';
+import { readfile, writefile, access, stat } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { CLASSES, ICONS, valid_icon, valid_class, icon_for, icon_class } from 'cortex.clientid.classify';
 import { normmac, clean, is_private_mac } from 'cortex.clientid.wire';
+import * as fp from 'cortex.clientid.fingerprint';
+import { read_override, apply_override } from 'cortex.clientid.override';
 
 const DATA = '/tmp/cortex-clientid/clients.json';
 const CONFIG = '/etc/config/cortex';
+const CATALOG = '/tmp/cortex-clientid/' + fp.PICKER_INDEX;
+let catalog_index = null, catalog_stamp = null;
+
+function catalog() {
+	const st = stat(CATALOG);
+	const stamp = st ? join(':', [ st.inode, st.mtime, st.size ]) : null;
+
+	if (stamp != catalog_stamp) {
+		catalog_index = stamp ? fp.load_picker(CATALOG) : null;
+		catalog_stamp = stamp;
+	}
+
+	return catalog_index;
+}
+
+function override_section(mac) {
+	return 'icon_' + replace(lc(mac), /:/g, '');
+}
 
 function load_aliases(c) {
 	const out = {};
@@ -62,7 +87,7 @@ function ensure_config() {
 function blank(mac) {
 	return {
 		name: null, name_source: null, fqdn: null, vendor: null,
-		vendor_source: is_private_mac(mac) ? 'private' : null, class: 'unknown', os: null,
+		vendor_source: is_private_mac(mac) ? 'private' : null, private_mac: is_private_mac(mac), class: 'unknown', os: null,
 		model: null, icon: 'generic', confidence: 0, services: [], evidence: [],
 		ipaddr: null, first_seen: null, last_seen: null
 	};
@@ -100,7 +125,9 @@ function apply_alias(e, a) {
 function device_icons(c) {
 	c.load('cortex');
 
-	return c.get('cortex', 'ui', 'device_icons') != '0';
+	const v = c.get('cortex', 'ui', 'device_icons');
+
+	return v == null || v == '1' || v == 'true' || v == 'on';
 }
 
 function daemon_call(method, args) {
@@ -133,10 +160,18 @@ const methods = {
 				clients[uc(mac)] = e;
 			}
 
-			const aliases = load_aliases(cursor());
+			const c = cursor();
+			const aliases = load_aliases(c);
 
 			for (let mac, a in aliases)
 				clients[mac] = apply_alias(clients[mac] ?? blank(mac), a);
+
+			c.foreach('cortex', 'client_icon', (s) => {
+				const mac = normmac(s.mac), override = read_override(s);
+
+				if (mac && override)
+					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
+			});
 
 			return { clients: clients, updated: d?.updated, running: !!d };
 		}
@@ -256,6 +291,81 @@ const methods = {
 	schema: {
 		call: function() {
 			return { classes: CLASSES, icons: ICONS };
+		}
+	},
+
+	search_devices: {
+		args: { q: '', category: '', limit: 0 },
+		call: function(req) {
+			const a = req.args ?? {};
+
+			if (a.category && !fp.valid_category(a.category))
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			const db = device_icons(cursor()) ? catalog() : null;
+
+			return { available: !!db, ...fp.search(db, a.q, a.category, a.limit) };
+		}
+	},
+
+	get_override: {
+		args: { mac: '' },
+		call: function(req) {
+			const mac = normmac(req.args?.mac);
+
+			if (!mac)
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			const s = cursor().get_all('cortex', override_section(mac));
+
+			return { override: read_override(s) };
+		}
+	},
+
+	set_override: {
+		args: { mac: '', dev_id: 0, glyph: '' },
+		call: function(req) {
+			const { mac: addr, dev_id, glyph } = req.args ?? {};
+			const mac = normmac(addr);
+
+			if (!mac || (glyph != null && (!valid_class(glyph) || !valid_icon(glyph))) ||
+			    (dev_id != null && (glyph != null || dev_id < 1 || dev_id > 9999999)))
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			const c = cursor(), sid = override_section(mac);
+			const item = dev_id != null && device_icons(c) ? fp.lookup_device(catalog(), dev_id) : null;
+
+			if (dev_id != null && !item)
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			const old = c.get_all('cortex', sid);
+			const override = item || glyph ? {
+				dev_id: item ? '' + item.dev_id : null, name: item?.name, vendor: item?.vendor,
+				glyph: item?.icon ?? glyph
+			} : null;
+
+			if (!override && !old)
+				return { ok: true, override: null };
+
+			ensure_config();
+			c.load('cortex');
+
+			if (old && !c.delete('cortex', sid))
+				return req.error(UBUS_STATUS_UNKNOWN_ERROR);
+
+			if (override) {
+				if (!c.set('cortex', sid, 'client_icon') || !c.set('cortex', sid, 'mac', mac))
+					return req.error(UBUS_STATUS_UNKNOWN_ERROR);
+
+				for (let key, value in override)
+					if (value && !c.set('cortex', sid, key, value))
+						return req.error(UBUS_STATUS_UNKNOWN_ERROR);
+			}
+
+			if (!c.commit('cortex'))
+				return req.error(UBUS_STATUS_UNKNOWN_ERROR);
+
+			return { ok: true, override: read_override(override) };
 		}
 	},
 

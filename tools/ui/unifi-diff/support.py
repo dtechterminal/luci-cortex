@@ -47,6 +47,8 @@ def readonly_rpc(call):
         return method in {'get', 'changes', 'configs', 'state'}
     if obj == 'file' and method == 'read':
         return not any(x in args.get('path', '') for x in ('shadow', 'passwd', 'dropbear', '.ssh'))
+    if obj == 'cortex.clientid' and method in {'get_override', 'search_devices'}:
+        return True
     return method in READ_METHODS
 
 @contextlib.contextmanager

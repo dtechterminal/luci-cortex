@@ -56,6 +56,9 @@ if (ARGV[0] == 'fp-fetch')
 if (ARGV[0] == 'fp-match')
 	exit(fp.run(RUNDIR) ? 0 : 1);
 
+if (ARGV[0] == 'fp-index')
+	exit(fp.build_picker(RUNDIR) ? 0 : 1);
+
 /* ------------------------------------------------------------ config */
 
 const cfg = {
@@ -419,9 +422,10 @@ function on_dhcp(smac, p, dport) {
 
 	const prev = rec.dhcp;
 
-	// keep a name the client sent earlier if this message has none
-	if (prev?.hostname && !d.hostname)
-		d.hostname = prev.hostname;
+	// DISCOVER, REQUEST and INFORM may carry different subsets of options.
+	for (let k in [ 'hostname', 'fqdn', 'vendor_class', 'prl', 'user_class', 'client_id' ])
+		if (prev?.[k] != null && d[k] == null)
+			d[k] = prev[k];
 
 	if (!same(prev && { ...prev, t: null }, { ...d, t: null })) {
 		rec.dhcp = { ...d, t: time() };
@@ -853,6 +857,7 @@ let fp_answers = {};          // query signature -> match result or false
 let fp_wanted = {};           // signatures without an answer yet
 let fp_asked = {};            // signatures the matcher is working on
 let fp_busy = false, fp_ok = false, fp_last_try = -FP_RETRY;
+let fp_last_index = -FP_RETRY;
 
 function fp_enabled() {
 	const v = cursor().get('cortex', 'ui', 'device_icons');
@@ -922,6 +927,15 @@ function fp_step() {
 		mark_out(true);    // public_view() collects the queries
 	}
 
+	if (st && now - fp_last_index >= FP_RETRY && (fs.stat(RUNDIR + '/' + fp.PICKER_INDEX)?.mtime ?? 0) < st.mtime) {
+		fp_last_index = now;
+		fp_child('fp-index', (code) => {
+			dbg('icon catalog', code == 0 ? 'indexed' : 'index failed');
+			uloop.timer(1000, fp_step);
+		});
+		return;
+	}
+
 	if (!fp_ok || !length(fp_wanted))
 		return;
 
@@ -938,7 +952,13 @@ function fp_step() {
 		}
 
 		for (let sig in keys(qs))
-			fp_answers[sig] = a?.[sig] ?? false;
+			if (a && sig in a)
+				fp_answers[sig] = a[sig];
+
+		const cached = keys(fp_answers);
+
+		for (let i = 0; i < length(cached) - 2048; i++)
+			delete fp_answers[cached[i]];
 
 		fp_asked = {};
 
@@ -1034,7 +1054,7 @@ function counts() {
 
 		if (v.name_source) s.names[v.name_source] = (s.names[v.name_source] ?? 0) + 1;
 		if (v.vendor_source == 'oui' && v.vendor) s.vendor_oui++;
-		if (v.vendor_source == 'private') s.vendor_private++;
+		if (v.private_mac) s.vendor_private++;
 		if (r.ip) s.with_ip++;
 
 		s.classes[v.class] = (s.classes[v.class] ?? 0) + 1;

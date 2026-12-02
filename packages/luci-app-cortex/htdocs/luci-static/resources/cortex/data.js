@@ -48,6 +48,8 @@ const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias
 const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
 const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_settings', expect: { '': {} } });
 const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} } });
+const callIdentSearch = rpc.declare({ object: 'cortex.clientid', method: 'search_devices', params: [ 'q', 'category', 'limit' ], reject: true });
+const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_override', params: [ 'mac', 'dev_id', 'glyph' ], reject: true });
 
 /*
  * Device images, as the UniFi Network app shows them: cortex-clientid
@@ -568,7 +570,7 @@ return baseclass.extend({
 			const pdev = c.port ? d.devices[c.port]?.link : null;
 			const nl = d.nlbw ? d.nlbw[mac] : null;
 
-			c.vendor = (id?.vendor_source == 'private' ? _('Private') : id?.vendor) || this.vendorHint(mac);
+			c.vendor = this.vendorOf(id, mac);
 			c.network = nets(c.ip);
 			c.tech = c.wireless ? c.wireless.iface.radio.band : speedName(pdev?.speed);
 			c.experience = this.experience(c, pdev);
@@ -612,7 +614,7 @@ return baseclass.extend({
 				mac: mac, ipaddrs: o.ip && o.ip.indexOf(':') < 0 ? [ o.ip ] : [], ip6addrs: [], ip: o.ip || '',
 				name: name, display: name || o.ip || mac, kind: CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || o.kind || 'generic',
 				ident: id || null, os: id?.os || null, model: id?.model || null, dev: this.devOf(id),
-				online: false, stale: true, via: '', vendor: (id?.vendor_source == 'private' ? _('Private') : id?.vendor) || this.vendorHint(mac)
+				online: false, stale: true, via: '', vendor: this.vendorOf(id, mac)
 			});
 		});
 
@@ -659,20 +661,21 @@ return baseclass.extend({
 	classes: [ 'phone', 'tablet', 'laptop', 'desktop', 'tv', 'streaming', 'speaker', 'console', 'printer', 'camera', 'iot', 'watch', 'server', 'network' ],
 	classGlyph: (cls) => CLASS_GLYPH[cls] || 'generic',
 
-	/* Rename or re-icon a client (cortex-clientid); empty name and class drop
-	   the alias. A note (string, '' clears it) is kept by the backend across
-	   updates that leave it out (undefined). */
-	setAlias(mac, name, cls, note) {
+	/* A note (string, '' clears it) is kept across updates that omit it. */
+	setAlias(mac, name, alias, note) {
 		const n = String(name || '').trim();
 
-		if (!n && !cls && !note)
+		if (!n && !alias?.icon && !alias?.class && !note)
 			return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '');
 
 		/* undefined keys are left out of the request */
-		return callIdentSet(mac, n || undefined, cls || undefined, cls || undefined, note);
+		return callIdentSet(mac, n || undefined, alias?.icon || undefined, alias?.class || undefined, note);
 	},
 
 	refreshIdent: (mac) => quiet(callIdentRefresh(mac), null),
+	searchDevices: (q, category, limit) => callIdentSearch(q, category, limit),
+	setIconOverride: (mac, selection) =>
+		callIdentOverride(mac, selection?.dev_id ?? undefined, selection?.dev_id ? undefined : selection?.glyph),
 
 	/* "Device icons from ui.com": on unless turned off; asked once per
 	   session (cortex-clientid missing: off) */
@@ -744,9 +747,12 @@ return baseclass.extend({
 		return null;
 	},
 
-	/* No OUI database on the box: only randomised (locally administered)
-	   MACs can be named. */
-	vendorHint(mac) {
+	vendorOf(id, mac) {
+		const vendor = id?.vendor || (id?.dev_match == 'model' ? id.dev_vendor : null);
+
+		if (vendor)
+			return vendor;
+
 		return (parseInt(String(mac).slice(1, 2), 16) & 2) ? _('Private') : null;
 	},
 

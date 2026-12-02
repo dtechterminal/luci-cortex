@@ -51,6 +51,43 @@ const CLASS_NAME = {
 	watch: _('Watch'), server: _('Server'), network: _('Network Device')
 };
 
+const ICON_CATEGORIES = [
+	[ 'handheld', _('Phones & Tablets'), [ 'phone', 'tablet' ] ],
+	[ 'computer', _('Computers'), [ 'laptop', 'desktop', 'server' ] ],
+	[ 'watch', _('Watches'), [ 'watch' ] ],
+	[ 'media', _('TV & Audio'), [ 'tv', 'streaming', 'speaker' ] ],
+	[ 'console', _('Game Consoles'), [ 'console' ] ],
+	[ 'printer', _('Printers'), [ 'printer' ] ],
+	[ 'camera', _('Cameras'), [ 'camera' ] ],
+	[ 'network', _('Network Devices'), [ 'network' ] ],
+	[ 'iot', _('Smart Home'), [ 'iot' ] ]
+];
+
+function canLoadDeviceImages(devices) {
+	const urls = devices.slice(0, 2).map((d) => data.devImage({ id: d.dev_id }, 48)?.src).filter(Boolean);
+
+	if (!urls.length || !navigator.onLine)
+		return Promise.resolve(false);
+
+	return new Promise((resolve) => {
+		const timer = setTimeout(() => resolve(false), 2500);
+		let left = urls.length;
+
+		const done = (ok) => {
+			clearTimeout(timer);
+			resolve(ok);
+		};
+
+		urls.forEach((url) => {
+			const image = new Image();
+			image.referrerPolicy = 'no-referrer';
+			image.onload = () => done(true);
+			image.onerror = () => { if (--left == 0) done(false); };
+			image.src = url;
+		});
+	});
+}
+
 const callHistory = rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
 
 return view.extend({
@@ -288,11 +325,17 @@ return view.extend({
 		const addrs = (list) => list && list.length ? E('span', { 'class': 'u-addrs' }, list.map((a) => E('span', {}, [ a ]))) : null;
 		const via = c.via ? E('a', { 'href': w ? L.url('admin/settings/wifi') : L.url('admin/ports') }, [ c.via ]) : null;
 		const usage = c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null;
+		const picture = cui.client(c, 64, 'cx-icon u-glyph u-dimg-l');
+		const canEdit = this.snap.identify && !c.gateway && c.mac != '00:00:00:00:00:00';
 
 		return [
 			cui.section(null, [
 				cui.ident({
-					glyph: cui.client(c, 64, 'cx-icon u-glyph u-dimg-l'), off: !c.online,
+					glyph: canEdit ? E('button', {
+						'type': 'button', 'class': 'u-icon-edit', 'aria-label': _('Change Icon'),
+						'data-tip': _('Change Icon'), 'click': (ev) => this.iconPicker(c, ev.currentTarget)
+					}, [ picture, E('span', { 'class': 'u-icon-edit-badge' }, [ data.icon('pencil') ]) ]) : picture,
+					off: !c.online,
 					sub: c.mac, title: c.display,
 					link: via ? [ c.online ? _('Connected to') : _('Last Connected to'), ' ', via, c.tech ? E('span', { 'class': 'u-ok' }, [ ' ', c.tech ]) : '' ] : null,
 					when: c.uptime ? _('Connected for %s').format(data.fmtDuration(c.uptime)) : (c.online ? null : _('Offline')),
@@ -319,6 +362,122 @@ return view.extend({
 				[ _('DHCP Lease'), c.lease ? (c.lease.expires > 0 ? `${_('expires in')} ${data.fmtDuration(c.lease.expires)}` : _('static / unlimited')) : null ]
 			]), { id: 'client.details', open: false })
 		];
+	},
+
+	iconPicker(c, trigger) {
+		const current = c.ident?.override;
+		let selection = current, remote = false, saving = false, timer, request = 0;
+		const search = E('input', { type: 'search', class: 'cbi-input-text', maxlength: 96,
+			'placeholder': _('Search by name or vendor'), 'aria-label': _('Search by name or vendor') });
+		const category = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Category') }, [
+			E('option', { value: '' }, [ _('All Categories') ]),
+			...ICON_CATEGORIES.map(([ id, title ]) => E('option', { value: id }, [ title ]))
+		]);
+		const grid = E('div', { 'class': 'u-icon-grid', 'role': 'group', 'aria-label': _('Icons') });
+		const status = E('div', { 'class': 'u-acts-msg', 'role': 'status' }, [ _('Loading icons…') ]);
+		const same = (a, b) => a?.dev_id == b?.dev_id && (a?.dev_id || a?.glyph == b?.glyph);
+		const active = () => grid.isConnected && document.body.classList.contains('modal-overlay-active');
+		const close = () => {
+			clearTimeout(timer);
+			request++;
+			ui.hideModal();
+			(trigger.isConnected ? trigger : this.panel.node.querySelector('.u-icon-edit'))?.focus();
+		};
+
+		const write = async (value) => {
+			saving = true;
+			form.inert = true;
+			cancel.disabled = reset.disabled = save.disabled = true;
+
+			try {
+				const r = await data.setIconOverride(c.mac, value);
+
+				if (!r?.ok)
+					throw new Error(_('Could not save the icon.'));
+			}
+			catch (e) {
+				saving = false;
+				form.inert = false;
+				cancel.disabled = false;
+				reset.disabled = !current;
+				save.disabled = same(selection, current);
+				dom.content(status, e.message || _('Could not save the icon.'));
+				return;
+			}
+
+			close();
+			const snap = await data.load();
+			this.snap = snap;
+			this.draw();
+			this.open(c.mac, true);
+			this.panel.node?.querySelector('.u-icon-edit')?.focus();
+		};
+
+		const cancel = E('button', { type: 'button', class: 'btn', click: close }, [ _('Cancel') ]);
+		const reset = E('button', { type: 'button', class: 'btn', disabled: current ? null : '', click: () => write(null) },
+			[ _('Reset to automatic') ]);
+		const save = E('button', { type: 'button', class: 'btn cbi-button-positive', disabled: '', click: () => write(selection) }, [ _('Save') ]);
+		const form = E('div', {}, [ E('div', { 'class': 'u-icon-filters' }, [ search, category ]), grid ]);
+
+		const render = (r) => {
+			dom.content(status, r.more ? _('Refine your search to see more devices.') :
+				r.devices.length ? '' : _('No matching devices.'));
+			dom.content(grid, r.devices.map((d) => {
+				const kind = data.classGlyph(d.icon || d.glyph);
+				const b = E('button', {
+					'type': 'button', 'aria-pressed': String(!!same(d, selection)),
+					'click': () => {
+						selection = d;
+						grid.querySelectorAll('button').forEach((other) => other.setAttribute('aria-pressed', String(b === other)));
+						save.disabled = saving || !!same(selection, current);
+					}
+				}, [
+					cui.client({ kind, dev: d.dev_id ? { id: d.dev_id } : null }, 48),
+					E('span', {}, [ d.name ]),
+					d.vendor ? E('small', {}, [ d.vendor ]) : ''
+				]);
+				return b;
+			}));
+		};
+
+		const glyphs = () => {
+			const kinds = category.value ? ICON_CATEGORIES.find(([ id ]) => id == category.value)[2] : data.classes;
+			const q = search.value.trim().toLowerCase();
+
+			return { devices: kinds.filter((glyph) => CLASS_NAME[glyph].toLowerCase().includes(q))
+				.map((glyph) => ({ glyph, name: CLASS_NAME[glyph] })) };
+		};
+
+		const query = async () => {
+			const version = ++request;
+			const r = remote ? await L.resolveDefault(data.searchDevices(search.value, category.value, 24), null) : null;
+
+			if (version !== request || !active() || saving)
+				return;
+
+			remote = !!r?.available;
+			render(remote ? r : glyphs());
+		};
+
+		search.addEventListener('input', () => {
+			clearTimeout(timer);
+			request++;
+			timer = setTimeout(query, 200);
+		});
+		category.addEventListener('change', () => { clearTimeout(timer); query(); });
+		ui.showModal(_('Change Icon'), [ form, status, E('div', { 'class': 'right u-icon-actions' }, [ cancel, reset, save ]) ],
+			'u-icon-picker');
+		form.inert = true;
+
+		L.resolveDefault(data.searchDevices('', '', 24), null).then(async (r) => {
+			remote = !!r?.available && await canLoadDeviceImages(r.devices);
+
+			if (active()) {
+				form.inert = false;
+				render(remote ? r : glyphs());
+				search.focus();
+			}
+		});
 	},
 
 	/* per-client traffic history (cortex.clientid, 1 h / 24 h in RAM), kept per client */
@@ -414,7 +573,7 @@ return view.extend({
 		return [ cui.section(null, this.identity(c)), box ];
 	},
 
-	/* Name (Alias), icon and note (cortex-clientid), saved straight away;
+	/* Name (Alias) and note (cortex-clientid), saved straight away;
 	   Groups are not a router feature and show the reference's empty state. */
 	identity(c) {
 		const groups = [ E('label', { 'class': 'u-flabel' }, [ _('Groups') ]),
@@ -427,18 +586,10 @@ return view.extend({
 		const alias = c.ident?.name_source == 'alias';
 		const msg = this.idMsg || [ '', '' ];
 		const status = E('div', { 'class': `u-acts-msg ${msg[1]}` }, [ msg[0] ]);
-		let pick = alias ? (c.ident?.icon || c.ident?.class) : null;
+		const legacy = c.ident?.alias;
 		const nameIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': alias ? c.name : '',
 			'placeholder': c.display, 'aria-label': _('Name (Alias)') });
 		const noteIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 256, 'value': c.ident?.note || '', 'aria-label': _('Note') });
-		const grid = E('div', { 'class': 'u-icons', 'role': 'radiogroup', 'aria-label': _('Icon') }, data.classes.map((k) => E('button', {
-			'type': 'button', 'role': 'radio', 'data-k': k, 'data-tip': CLASS_NAME[k], 'aria-label': CLASS_NAME[k], 'aria-checked': String(pick ? k == pick : data.classGlyph(k) == c.kind),
-			'click': (ev) => {
-				pick = k;
-				grid.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b === ev.currentTarget)));
-			}
-		}, [ cui.glyph(data.classGlyph(k)) ])));
-
 		this.idMsg = null;
 
 		const done = (text) => () => {
@@ -451,15 +602,14 @@ return view.extend({
 		return [
 			E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
 			nameIn,
-			grid,
 			...groups,
 			E('label', { 'class': 'u-flabel' }, [ _('Note') ]),
 			noteIn,
 			E('div', { 'class': 'u-acts-row u-mt8' }, [
 				E('button', { 'class': 'btn cbi-button-positive', 'click': () =>
-					data.setAlias(c.mac, nameIn.value, pick, noteIn.value.trim()).then(done(_('Saved.')), fail) }, [ _('Save') ]),
+					data.setAlias(c.mac, nameIn.value, legacy, noteIn.value.trim()).then(done(_('Saved.')), fail) }, [ _('Save') ]),
 				alias ? E('button', { 'class': 'btn', 'click': () =>
-					data.setAlias(c.mac, '', null, noteIn.value.trim() || undefined).then(done(_('Detected name and icon restored.')), fail) }, [ _('Use detected') ]) : ''
+					data.setAlias(c.mac, '', legacy, noteIn.value.trim()).then(done(_('Detected name restored.')), fail) }, [ _('Use detected') ]) : ''
 			]),
 			status
 		];

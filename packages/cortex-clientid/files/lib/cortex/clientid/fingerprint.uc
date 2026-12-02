@@ -15,13 +15,12 @@
 // Icons: https://static.ui.com/fingerprint/0/<dev_id>_<n>x<n>.png and
 // .../0/vendors/<vendor_id>_<n>x<n>.png, n = 25, 51, 101, 129 or 257.
 //
-// The app itself does not match clients: the gateway reports dev_id. This
-// module reproduces the result from what cortex-clientid knows: the model
-// (Apple model= / Cast md= / printer ty= TXT records, model-like host
-// names), the brand and OUI vendor, and the device class.
+// The catalog contains product data and image IDs. Cortex matches it to
+// the class, OS, brand and model inferred from locally collected evidence.
 'use strict';
 
 import * as fs from 'fs';
+import { brand_name, icon_for } from 'cortex.clientid.classify';
 
 export const URL = 'https://static.ui.com/fingerprint/0/devicelist.json';
 export const MAX_BYTES = 16 * 1024 * 1024;
@@ -109,6 +108,11 @@ const GROUP = {
 	network: 'network', iot: 'iot'
 };
 
+const PICKER_ICON = {
+	handheld: 'phone', computer: 'desktop', watch: 'watch', media: 'tv',
+	console: 'console', printer: 'printer', camera: 'camera', network: 'network', iot: 'iot'
+};
+
 /* ------------------------------------------------------------ build */
 
 function clean(s, n) {
@@ -184,8 +188,50 @@ export function build(src, dst) {
 
 /* ------------------------------------------------------------ load */
 
-// The index in memory, for match(): only ever in the matcher process.
-export function load(path) {
+function index_picker(db) {
+	db.byid = {};
+	db.bygroup = {};
+	const vendor_words = {};
+	const order = {};
+
+	for (let c in db.devs)
+		order[sprintf('%s\t%07d', lc(c.name), c.id)] = c;
+
+	db.devs = map(sort(keys(order)), (k) => order[k]);
+
+	for (let vid, vendor in db.vendors)
+		vendor_words[vid] = vendor_tokens(vendor);
+
+	for (let i, c in db.devs) {
+		db.byid[c.id] = i;
+		push(db.bygroup[c.grp] ??= [], i);
+		c.icon = PICKER_ICON[c.grp];
+
+		if (c.grp == 'handheld' && (index(c.t, 'tablet') >= 0 || index(c.t, 'ipad') >= 0 || index(c.t, 'tab') >= 0))
+			c.icon = 'tablet';
+		if (c.grp == 'computer' && (index(c.t, 'laptop') >= 0 || index(c.t, 'macbook') >= 0 || index(c.t, 'notebook') >= 0))
+			c.icon = 'laptop';
+
+		c.t = [ ...c.t, ...(vendor_words[c.vid] ?? []) ];
+
+		const seen = {};
+
+		for (let w in c.t) {
+			for (let n = 1; n <= min(3, length(w)); n++) {
+				const prefix = substr(w, 0, n);
+
+				if (!seen[prefix]) {
+					seen[prefix] = true;
+					push(db.post[prefix] ??= [], i);
+				}
+			}
+		}
+	}
+}
+
+
+// The matcher and picker build their respective indexes in a child.
+export function load(path, picker) {
 	const f = fs.open(path, 'r');
 
 	if (!f)
@@ -196,7 +242,7 @@ export function load(path) {
 		return null;
 	}
 
-	const db = { devs: [], vendors: {}, vkey: {}, vfirst: {}, post: {}, byname: {} };
+	const db = { devs: [], vendors: {}, post: {}, ...(picker ? {} : { vkey: {}, vfirst: {}, byname: {} }) };
 
 	for (let line = f.read('line'); length(line); line = f.read('line')) {
 		const p = split(rtrim(line, '\n'), '\t');
@@ -204,7 +250,7 @@ export function load(path) {
 		if (p[0] == 'V' && length(p) == 3) {
 			db.vendors[p[1]] = p[2];
 
-			const vt = vendor_tokens(p[2]);
+			const vt = picker ? [] : vendor_tokens(p[2]);
 
 			if (length(vt)) {
 				db.vkey[join(' ', vt)] ??= p[1];
@@ -219,6 +265,10 @@ export function load(path) {
 			const i = length(db.devs);
 
 			push(db.devs, { id: +p[1], vid: p[2], grp: p[3], name: p[4], t: t });
+
+			if (picker)
+				continue;
+
 			db.byname[join(' ', t)] ??= i;
 
 			const seen = {};
@@ -235,7 +285,66 @@ export function load(path) {
 
 	f.close();
 
+	if (picker && length(db.devs))
+		index_picker(db);
+
 	return length(db.devs) ? db : null;
+};
+
+
+function catalog_device(db, c) {
+	return {
+		dev_id: c.id, name: c.name, vendor: c.vid != '1' ? db.vendors[c.vid] ?? null : null,
+		category: c.grp, icon: c.icon
+	};
+}
+
+export function lookup_device(db, id) {
+	const i = db?.byid[id];
+
+	return i != null ? catalog_device(db, db.devs[i]) : null;
+};
+
+export function valid_category(category) {
+	return PICKER_ICON[category] != null;
+};
+
+export function search(db, q, category, limit) {
+	const out = { devices: [], more: false };
+
+	if (!db)
+		return out;
+
+	const words = tokens(substr(q ?? '', 0, 96));
+	let pool = category ? db.bygroup[category] ?? [] : null;
+
+	for (let w in words) {
+		const hits = db.post[substr(w, 0, 3)] ?? [];
+
+		if (!pool || length(hits) < length(pool))
+			pool = hits;
+	}
+
+	limit = min(48, max(1, limit ?? 24));
+
+	for (let i = 0; i < length(pool ?? db.devs); i++) {
+		const c = db.devs[pool ? pool[i] : i];
+
+		if (category && c.grp != category)
+			continue;
+
+		if (length(filter(words, (w) => !length(filter(c.t, (t) => substr(t, 0, length(w)) == w)))))
+			continue;
+
+		if (length(out.devices) == limit) {
+			out.more = true;
+			break;
+		}
+
+		push(out.devices, catalog_device(db, c));
+	}
+
+	return out;
 };
 
 /* ------------------------------------------------------------ vendors */
@@ -288,27 +397,19 @@ export function vendor_id(db, name) {
 	return null;
 };
 
-// cortex-clientid brand keys -> company name
-const BRANDS = {
-	apple: 'Apple', google: 'Google', samsung: 'Samsung', amazon: 'Amazon', sony: 'Sony', microsoft: 'Microsoft',
-	nintendo: 'Nintendo', valve: 'Valve', raspberrypi: 'Raspberry Pi', ubiquiti: 'Ubiquiti', sonos: 'Sonos',
-	roku: 'Roku', tesla: 'Tesla'
-};
-
 /* ------------------------------------------------------------ match */
 
 // Generic products by icon key (and brand or OS): our own wording, looked
 // up by exact name, so nothing happens when the list has no such entry.
 const GENERIC = {
 	iphone: [ 'apple iphone' ], ipad: [ 'apple ipad' ], 'apple-watch': [ 'apple watch' ], homepod: [ 'apple homepod' ],
-	'apple-tv': [ 'apple tv', 'apple tv hd' ], imac: [ 'apple imac' ], 'mac-mini': [ 'apple mac mini' ],
-	macbook: [ 'apple macbook', 'apple macbook pro', 'apple macintosh' ],
+	'apple-tv': [ 'apple tv' ], imac: [ 'apple imac' ], 'mac-mini': [ 'apple mac mini' ],
+	macbook: [ 'apple macbook', 'apple macbook air 2017', 'apple macintosh' ],
 	'windows-pc': [ 'windows pc' ], 'linux-pc': [ 'linux pc' ], chromebook: [ 'google chromebook' ],
 	chromecast: [ 'google chromecast' ], 'google-nest': [ 'google home' ], echo: [ 'amazon echo' ],
 	'fire-tv': [ 'amazon fire tv' ], roku: [ 'roku device' ], playstation: [ 'sony playstation' ], xbox: [ 'xbox' ],
 	'nintendo-switch': [ 'nintendo switch' ], 'steam-deck': [ 'valves steam deck', 'valve steam deck' ],
 	'raspberry-pi': [ 'raspberry pi' ], printer: [ 'generic printer' ],
-	'android-phone': { google: [ 'google pixel' ], samsung: [ 'samsung android phone', 'samsung smartphone' ], '': [ 'android phone', 'android device' ] },
 	'android-tablet': { samsung: [ 'samsung android tab' ], '': [ 'android tablet', 'android device' ] },
 	laptop: { Windows: [ 'windows laptop' ], Linux: [ 'linux laptop' ], '': [ 'generic laptop' ] }
 };
@@ -425,11 +526,24 @@ function candidates(db, q) {
 	return map(keys(out), (k) => db.devs[+k]);
 }
 
-function best(db, list, q, brand_vid, grp, fam) {
+// Exact matches can ignore a vendor prefix and product descriptors such as
+// "phone", but must agree on the model and all generation/variant tokens.
+function same_model(db, c, q) {
+	const vt = vendor_tokens(db.vendors[c.vid] ?? '');
+	const words = (t) => filter(t, (w) => index(vt, w) < 0 && (!SOFT[w] || has_digit(w) || w == 'edition'));
+	const a = words(q), b = words(c.t);
+
+	return length(a) && join(' ', a) == join(' ', b);
+}
+
+function best(db, list, q, brand_vid, grp, fam, exact) {
 	let top = null, ts = -99;
 
 	for (let c in list) {
 		if (fam && c.grp != grp)
+			continue;
+
+		if (exact && !same_model(db, c, q))
 			continue;
 
 		let s = fit(db, c, q, brand_vid, fam);
@@ -470,7 +584,8 @@ export function match(db, q) {
 	if (!db || !q || q.class == 'unknown' && !q.model && !q.brand && !q.vendor)
 		return null;
 
-	const brand_vid = q.brand && BRANDS[q.brand] ? vendor_id(db, BRANDS[q.brand]) : null;
+	const brand = brand_name(q.brand);
+	const brand_vid = brand ? vendor_id(db, brand) : null;
 	const grp = GROUP[q.class];
 
 	/* the model; a brand guess (a Cast service says "google" on any TV)
@@ -483,17 +598,17 @@ export function match(db, q) {
 			if (!length(mt))
 				break;
 
-			const r = best(db, candidates(db, mt), mt, bv, grp, false);
+			const list = candidates(db, mt);
+			const r = best(db, list, mt, bv, grp, false, true);
 
 			if (r && r.s >= 0.55)
 				return result(db, r.c, 'model');
 
-			/* the product line without the numbers: "BRAVIA 4K XY9" ->
-			   a generic BRAVIA TV of the same kind */
 			if (length(alpha) && grp) {
-				const f = best(db, candidates(db, alpha), alpha, bv, grp, true);
+				const close = best(db, filter(list, (c) => c.grp == grp), mt, bv, grp, false);
+				const f = close?.s >= 0.55 ? close : best(db, candidates(db, alpha), alpha, bv, grp, true);
 
-				if (f && f.s >= 0.9)
+				if (f && (f == close || f.s >= 0.9))
 					return result(db, f.c, 'family', q.model);
 			}
 		}
@@ -507,7 +622,33 @@ export function match(db, q) {
 			return result(db, c, 'generic');
 	}
 
-	let g = GENERIC[q.icon];
+	const refined = icon_for(q.class, q.os, q.brand, q.model);
+	const icon = GENERIC[q.icon] && q.icon != q.class ? q.icon : refined;
+	const maker = brand ?? (MODULE_MAKERS[q.vendor] ? null : q.vendor);
+
+	if (refined == 'android-phone') {
+		const generic = maker ? key(maker) : null;
+		const c = by_name(db, [
+			...(q.brand == 'google' ? [ 'google pixel' ] : []),
+			...(generic ? [ generic + ' android phone', generic + ' smartphone', generic + ' android device', generic + ' phone' ] : []),
+			'android phone', 'android device'
+		]);
+
+		if (c)
+			return result(db, c, 'generic', c.vid == '1' && maker ? maker + ' Android Phone' : null);
+	}
+
+	if (q.class == 'watch' && icon != 'apple-watch') {
+		const choices = q.brand == 'samsung' ? [ 'samsung galaxy watch', 'samsung galaxy watch 4' ] : [];
+		const c = by_name(db, [ ...choices, 'generic watch', 'google pixel watch' ]);
+		const name = q.os == 'Wear OS' ? 'Wear OS Watch' : 'Smart Watch';
+
+		if (c)
+			return { ...result(db, c, 'generic', maker ? maker + ' Watch' : name),
+				dev_vendor_id: brand_vid ? +brand_vid : null, dev_vendor: maker };
+	}
+
+	let g = GENERIC[icon] ?? GENERIC[q.icon];
 
 	if (type(g) == 'object')
 		g = g[q.brand ?? ''] ?? g[q.os ?? ''] ?? g[''];
@@ -516,11 +657,11 @@ export function match(db, q) {
 		const c = by_name(db, g);
 
 		if (c)
-			return result(db, c, 'generic');
+			return result(db, c, 'generic', icon == 'macbook' ? 'Apple MacBook' : null);
 	}
 
 	if (q.class == 'tv' || q.class == 'nas' || q.icon == 'nas') {
-		const w = q.brand ? BRANDS[q.brand] : q.vendor;
+		const w = maker;
 		const c = w ? by_name(db, [ key(w + ' smarttv'), key(w + ' bravia smarttv'), key(w + ' nas') ]) : null;
 
 		if (c)
@@ -550,6 +691,24 @@ export function match(db, q) {
 /* ------------------------------------------------------------ batch */
 
 export const INDEX = 'fp.idx';
+export const PICKER_INDEX = 'fp-picker.json';
+
+export function build_picker(dir) {
+	const db = load(dir + '/' + INDEX, true);
+	const out = dir + '/' + PICKER_INDEX;
+
+	return db && fs.writefile(out + '.new', sprintf('%J', db)) != null &&
+		fs.rename(out + '.new', out);
+};
+
+export function load_picker(path) {
+	try {
+		return json(fs.readfile(path) ?? 'null');
+	}
+	catch (e) {
+		return null;
+	}
+};
 
 // Download the list from Ubiquiti and index it (TLS verified by
 // uclient-fetch against the system CA store). Returns the number of
@@ -558,6 +717,9 @@ export function fetch(dir) {
 	const part = dir + '/fp-list.json.part';
 
 	fs.unlink(part);
+
+	if (n)
+		build_picker(dir);
 
 	const rc = system([ '/bin/uclient-fetch', '-q', '-T', '30', '-O', part, URL ], 180000);
 	const n = (rc == 0) ? build(part, dir + '/' + INDEX) : null;

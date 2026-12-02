@@ -7,6 +7,20 @@
 // this by the rpcd plugin and always win.
 'use strict';
 
+import { is_private_mac } from 'cortex.clientid.wire';
+
+const BRANDS = {
+	apple: 'Apple', google: 'Google', samsung: 'Samsung', amazon: 'Amazon', sony: 'Sony', microsoft: 'Microsoft',
+	nintendo: 'Nintendo', valve: 'Valve', raspberrypi: 'Raspberry Pi', ubiquiti: 'Ubiquiti', sonos: 'Sonos',
+	roku: 'Roku', tesla: 'Tesla', oneplus: 'OnePlus', xiaomi: 'Xiaomi', oppo: 'OPPO', vivo: 'vivo',
+	realme: 'realme', motorola: 'Motorola', huawei: 'Huawei', honor: 'Honor', nothing: 'Nothing',
+	tecno: 'Tecno', itel: 'itel', infinix: 'Infinix'
+};
+
+export function brand_name(brand) {
+	return BRANDS[brand] ?? null;
+};
+
 export const CLASSES = [
 	'phone', 'tablet', 'laptop', 'desktop', 'tv', 'streaming', 'speaker', 'console', 'printer',
 	'camera', 'iot', 'network', 'server', 'watch', 'unknown'
@@ -261,6 +275,15 @@ const HOST_RULES = [
 	[ [ '=ap', 'access-point', 'accesspoint', 'extender', 'repeater' ], 'network', null, 'ap', 55, null ],
 	[ [ 'switch' ], 'network', null, 'switch', 45, null ]
 ];
+
+// Product names and OEM strings that can identify the maker on a private MAC.
+const ANDROID_BRANDS = {
+	samsung: [ '=samsung', '=galaxy', '^sm-' ], google: [ '=pixel' ],
+	oneplus: [ '=oneplus' ], xiaomi: [ '=xiaomi', '=redmi', '=poco' ],
+	oppo: [ '=oppo' ], vivo: [ '=vivo' ], realme: [ '=realme' ],
+	motorola: [ '=motorola', '=moto' ], huawei: [ '=huawei' ], honor: [ '=honor' ],
+	nothing: [ 'nothing-phone' ], tecno: [ '=tecno' ], itel: [ '=itel' ], infinix: [ '=infinix' ]
+};
 
 // Windows default names and HP's printer names, which need a shape check.
 function host_special(l) {
@@ -579,7 +602,18 @@ function apply_host(v, name, src) {
 	for (let r in HOST_RULES) {
 		if (kw(l, t, r[0])) {
 			vote4(v, r[1], r[2], r[3], r[5], r[4], null, src);
-			return;
+			break;
+		}
+	}
+}
+
+function android_brand(v, name, weight, src) {
+	const l = lcs(name), t = tokens(l);
+
+	for (let b, words in ANDROID_BRANDS) {
+		if (kw(l, t, words)) {
+			vote(v, 'brand', b, weight, src);
+			break;
 		}
 	}
 }
@@ -616,6 +650,7 @@ export function identify(rec) {
 	const v = { class: {}, os: {}, icon: {}, model: {}, brand: {}, oscls: {} };
 	const ev = {};
 	const vendor = rec.oui?.vendor;
+	const private_mac = rec.oui?.source == 'private' || is_private_mac(rec.mac);
 	const dhcp = rec.dhcp ?? {};
 	const md = rec.mdns ?? {};
 	const svc = md.services ?? {};
@@ -675,13 +710,12 @@ export function identify(rec) {
 
 		ev.oui = true;
 	}
-	else if (rec.oui?.source == 'private') {
-		// randomised MACs are almost always phones, tablets or laptops
-		vote(v, 'class', 'phone', 15, 'private');
-	}
 
 	/* ---- hostnames from every source */
-	for (let n in [ [ dhcp_name, 'dhcp' ], [ md.host, 'mdns' ], [ rdns_name, 'rdns' ], [ nb_name, 'netbios' ] ]) {
+	const names = [ [ ok(dhcp.hostname), 'dhcp' ], [ ok(first_label(dhcp.fqdn)), 'dhcp' ],
+		[ mdns_name, 'mdns' ], [ rdns_name, 'rdns' ], [ nb_name, 'netbios' ] ];
+
+	for (let n in names) {
 		apply_host(v, n[0], n[1]);
 
 		const hm = host_model(n[0]);
@@ -725,6 +759,12 @@ export function identify(rec) {
 			vote(v, 'os', r[1], r[3], 'dhcp');
 			ev.dhcp = true;
 		}
+	}
+
+	for (let u in dhcp.user_class ?? []) {
+		// Windows' default DHCP user class for network boot.
+		if (lc(u ?? '') == 'default routing and remote access class')
+			vote(v, 'os', 'Windows', 30, 'dhcp');
 	}
 
 	/* ---- mDNS services and TXT records */
@@ -822,8 +862,19 @@ export function identify(rec) {
 
 	const o = best(v, 'os');
 	let os = o ? o[0] : null;
+	if (os == 'Android' || os == 'Wear OS' || os == 'Android TV') {
+		android_brand(v, dhcp.vendor_class, 75, 'dhcp');
+
+		for (let n in names)
+			android_brand(v, n[0], 55, n[1]);
+	}
+
 	const b = best(v, 'brand');
-	const brand = b ? b[0] : null;
+	let brand = b ? b[0] : null;
+
+	// An Apple-specific OS can be identified by DHCP even with no OUI or name.
+	if (!brand && index([ 'macOS', 'iOS', 'iPadOS', 'watchOS', 'tvOS', 'audioOS', 'visionOS' ], os) >= 0)
+		brand = 'apple';
 	const mo = best(v, 'model');
 	const model = mo ? mo[0] : null;
 
@@ -855,8 +906,9 @@ export function identify(rec) {
 		name: name,
 		name_source: name_source,
 		fqdn: rec.rdns?.fqdn ?? dhcp.fqdn ?? (md.host ? md.host + '.local' : null),
-		vendor: vendor ?? null,
-		vendor_source: rec.oui?.source ?? null,
+		vendor: (private_mac ? brand_name(brand) : vendor) ?? null,
+		vendor_source: private_mac ? (brand ? 'fingerprint' : 'private') : (rec.oui?.source ?? null),
+		private_mac: private_mac,
 		brand: brand,
 		class: cls,
 		os: os ?? null,
