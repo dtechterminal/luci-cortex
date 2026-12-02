@@ -718,13 +718,13 @@ export function fetch(dir) {
 
 	fs.unlink(part);
 
-	if (n)
-		build_picker(dir);
-
 	const rc = system([ '/bin/uclient-fetch', '-q', '-T', '30', '-O', part, URL ], 180000);
 	const n = (rc == 0) ? build(part, dir + '/' + INDEX) : null;
 
 	fs.unlink(part);
+
+	if (n)
+		build_picker(dir);
 
 	return n;
 };
