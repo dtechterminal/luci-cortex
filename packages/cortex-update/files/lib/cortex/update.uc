@@ -1,0 +1,337 @@
+// cortex.update: the pure parts of the firmware updater (no I/O but the
+// small file readers), shared by the CLI, the rpcd object and the tests.
+//
+//   versions     v-tags (v2026.12.2) compared numerically per part; dev-*
+//                and anything else is "unknown" and never auto-installed
+//   releases     GitHub's /releases/latest JSON -> what the UI shows
+//   SHA256SUMS   the hash of one asset
+//   schedule     uci cortex-update -> the crontab line, spread by MAC
+//   gates        free space, and whether a scheduled run may install
+// Licensed under the GNU General Public License v2.0 only.
+'use strict';
+
+import * as fs from 'fs';
+
+export const BOARD = 'nokia,g-2425g';
+export const ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin';
+export const SUMS = 'SHA256SUMS';
+export const REPO = 'dtechterminal/g2425g-openwrt-port';
+export const TAG = '# cortex-update';
+
+/* ---------------------------------------------------------------------
+ * versions
+ * ------------------------------------------------------------------ */
+
+/* "v2026.12.2" -> [ 2026, 12, 2 ]; null for anything else */
+export function parse_version(v) {
+	const m = match(v ?? '', /^v([0-9]{1,9}(\.[0-9]{1,9}){0,5})$/);
+
+	return m ? map(split(m[1], '.'), (p) => int(p)) : null;
+}
+
+/* -1, 0 or 1; null when either side is not a v-tag */
+export function compare(a, b) {
+	const x = parse_version(a), y = parse_version(b);
+
+	if (!x || !y) return null;
+
+	for (let i = 0; i < max(length(x), length(y)); i++) {
+		const p = x[i] ?? 0, q = y[i] ?? 0;
+
+		if (p != q) return p < q ? -1 : 1;
+	}
+
+	return 0;
+}
+
+/*
+ * installed vs latest:
+ *   upgrade  installed is an older v-tag: a real update
+ *   current  the same release
+ *   newer    the box runs something newer than the latest release
+ *   unknown  installed is a dev build or not stamped: the release is shown,
+ *            but it is never an automatic upgrade
+ *   none     no release known yet
+ */
+export function classify(installed, latest) {
+	if (!latest) return 'none';
+
+	const c = compare(installed, latest);
+
+	if (c == null) return 'unknown';
+
+	return c < 0 ? 'upgrade' : c == 0 ? 'current' : 'newer';
+}
+
+/* /etc/g2425g-release: RELEASE=... FLAVOUR=... (shell syntax, maybe quoted) */
+export function parse_release_file(text) {
+	const out = { release: null, flavour: null };
+
+	for (let l in split(text ?? '', '\n')) {
+		const m = match(l, /^(RELEASE|FLAVOUR)=['"]?([A-Za-z0-9._+-]*)['"]?\s*$/);
+
+		if (m) out[lc(m[1])] = m[2] != '' ? m[2] : null;
+	}
+
+	if (!(out.flavour in [ 'release', 'dev' ])) out.flavour = null;
+
+	return out;
+}
+
+/*
+ * What runs here: { release, flavour }. The flavour follows
+ * /lib/g2425g/flavour.sh: an SSH key in the read-only image means dev. A
+ * stamp that says dev also counts; when the two disagree, dev wins, as
+ * dev is the one an update must not overwrite unasked.
+ */
+export function installed(release_file, rom_key) {
+	const r = parse_release_file(fs.readfile(release_file ?? '/etc/g2425g-release'));
+	const key = fs.stat(rom_key ?? (fs.access('/rom/etc') ? '/rom/etc/dropbear/authorized_keys' : '/etc/dropbear/authorized_keys'));
+
+	if (key?.size > 0 || r.flavour == 'dev')
+		r.flavour = 'dev';
+	else
+		r.flavour ??= 'release';
+
+	return r;
+}
+
+/* ---------------------------------------------------------------------
+ * GitHub release
+ * ------------------------------------------------------------------ */
+
+function https_or(u, allow_http) {
+	u = '' + (u ?? '');
+
+	if (match(u, /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[^ \t\r\n'"\\<>]*$/)) return u;
+	if (allow_http && match(u, /^http:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[^ \t\r\n'"\\<>]*$/)) return u;
+
+	return null;
+}
+
+function clip(s, n) {
+	s = type(s) == 'string' ? s : '';
+
+	return length(s) > n ? substr(s, 0, n) : s;
+}
+
+/*
+ * /releases/latest JSON -> { tag, name, published, body, html_url,
+ * asset: { name, url, size }, sums_url } or { error }. allow_http is for
+ * the host tests' fake server only.
+ */
+export function parse_release(text, allow_http) {
+	let r;
+
+	try { r = json(text ?? ''); } catch (e) { r = null; }
+
+	if (type(r) != 'object')
+		return { error: 'GitHub sent no release data' };
+	if (r.draft || r.prerelease)
+		return { error: 'the latest release is a draft or pre-release' };
+	if (!parse_version(r.tag_name))
+		return { error: `the latest release has no v-tag (${clip(r.tag_name, 40)})` };
+
+	const out = {
+		tag: r.tag_name,
+		name: clip(r.name, 200) || r.tag_name,
+		published: clip(r.published_at, 40),
+		body: clip(r.body, 65536),
+		html_url: https_or(r.html_url, false),
+		asset: null,
+		sums_url: null
+	};
+
+	for (let a in (type(r.assets) == 'array' ? r.assets : [])) {
+		if (type(a) != 'object') continue;
+
+		if (a.name == ASSET && +a.size > 0)
+			out.asset = { name: a.name, url: https_or(a.browser_download_url, allow_http), size: +a.size };
+		else if (a.name == SUMS)
+			out.sums_url = https_or(a.browser_download_url, allow_http);
+	}
+
+	if (!out.asset?.url)
+		return { error: `release ${out.tag} has no ${ASSET}` };
+	if (!out.sums_url)
+		return { error: `release ${out.tag} has no ${SUMS}` };
+
+	return out;
+}
+
+/* SHA256SUMS text -> the hex hash of `name`, or null */
+export function parse_sums(text, name) {
+	for (let l in split(text ?? '', '\n')) {
+		const m = match(l, /^([0-9a-fA-F]{64}) [ *](.+)$/);
+
+		if (m && trim(m[2]) == name) return lc(m[1]);
+	}
+
+	return null;
+}
+
+/* HTTP response headers (curl -D) -> { status, etag, remaining, reset } */
+export function parse_headers(text) {
+	const out = { status: null, etag: null, remaining: null, reset: null };
+
+	for (let l in split(text ?? '', '\n')) {
+		l = trim(l);
+
+		let m = match(l, /^HTTP\/[0-9.]+ ([0-9]{3})/);
+
+		if (m) { out.status = +m[1]; continue; }	/* the last response wins */
+
+		m = match(l, /^([A-Za-z-]+):[ \t]*(.*)$/);
+
+		if (!m) continue;
+
+		const k = lc(m[1]);
+
+		if (k == 'etag') out.etag = clip(m[2], 200);
+		else if (k == 'x-ratelimit-remaining') out.remaining = +m[2];
+		else if (k == 'x-ratelimit-reset') out.reset = +m[2];
+	}
+
+	return out;
+}
+
+/* ---------------------------------------------------------------------
+ * settings and schedule
+ * ------------------------------------------------------------------ */
+
+export function parse_time(t) {
+	const m = match(t ?? '', /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
+
+	return m ? [ +m[1], +m[2] ] : null;
+}
+
+const on = (v, dflt) => v == null ? dflt : (v === true || v == '1' || v == 'on' || v == 'true');
+
+/* uci values -> { enabled, auto_install, time, repo, dismissed } or { error, message } */
+export function check_settings(s) {
+	const out = {
+		enabled: on(s?.enabled, true),
+		auto_install: on(s?.auto_install, false),
+		time: s?.time ?? '03:00',
+		repo: s?.repo ?? REPO,
+		dismissed: s?.dismissed ?? null
+	};
+
+	if (!parse_time(out.time))
+		return { error: 'time', message: 'time must be HH:MM' };
+	if (!match(out.repo, /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/))
+		return { error: 'repo', message: 'repo must be owner/name' };
+
+	return out;
+}
+
+/* stable 0..n-1 from a per-router seed (MAC), so routers spread out */
+export function spread(seed, n) {
+	let h = 5381;
+
+	for (let i = 0; i < length(seed ?? ''); i++)
+		h = ((h * 33) ^ ord(seed, i)) & 0x7fffffff;
+
+	return h % n;
+}
+
+/* the daily crontab entry, or null when checks are off: { line, minute, hour } */
+export function cron_entry(s, seed, cmd) {
+	s = check_settings(s);
+
+	if (s.error || !s.enabled) return null;
+
+	cmd ??= '/usr/sbin/cortex-update auto >/dev/null 2>&1';
+
+	let [ h, m ] = parse_time(s.time);
+
+	/* a different spread than the speed test's, so the two do not line up */
+	m += spread('update-' + (seed ?? ''), 15);
+
+	if (m >= 60) {
+		m -= 60;
+		h = (h + 1) % 24;
+	}
+
+	return { line: `${m} ${h} * * * ${cmd} ${TAG}`, minute: m, hour: h };
+}
+
+/* crontab text with our line replaced (or removed when line is null) */
+export function crontab_merge(text, line) {
+	const keep = filter(split(text ?? '', '\n'), (l) => l != '' && index(l, TAG) < 0);
+
+	if (line) push(keep, line);
+
+	return length(keep) ? join('\n', keep) + '\n' : '';
+}
+
+/* ---------------------------------------------------------------------
+ * locks (directories with a pid file, under the run directory)
+ * ------------------------------------------------------------------ */
+
+export function alive(pid) {
+	const cmd = pid > 0 ? fs.readfile(`/proc/${pid}/cmdline`) : null;
+
+	return cmd != null && index(cmd, 'cortex-update') >= 0;
+}
+
+/* a run of `name` (check, download, install) holds its lock */
+export function busy(run, name) {
+	const d = `${run}/${name}.lock`;
+	const st = fs.stat(d);
+
+	if (!st) return false;
+
+	const pid = +(fs.readfile(`${d}/pid`) ?? 0);
+
+	return alive(pid) || (!pid && time() - st.mtime < 15);
+}
+
+/* ---------------------------------------------------------------------
+ * gates
+ * ------------------------------------------------------------------ */
+
+/* MemAvailable from /proc/meminfo text, in bytes */
+export function mem_available(text) {
+	const m = match(text ?? '', /MemAvailable:[ \t]+([0-9]+) kB/);
+
+	return m ? +m[1] * 1024 : null;
+}
+
+/* room for a download of `size` bytes: both RAM and /tmp need twice that */
+export function space_check(size, mem, tmp) {
+	const need = 2 * size;
+	const mb = (b) => sprintf('%.1f MB', b / 1048576);
+
+	if (!(size > 0))
+		return { ok: false, error: 'the image size is unknown' };
+	if (mem != null && mem < need)
+		return { ok: false, error: `not enough free memory: ${mb(mem)} available, ${mb(need)} needed` };
+	if (tmp != null && tmp < need)
+		return { ok: false, error: `not enough space in /tmp: ${mb(tmp)} free, ${mb(need)} needed` };
+
+	return { ok: true };
+}
+
+/*
+ * May a scheduled run install `latest` by itself? Only when the owner
+ * turned it on, the box runs a release build, and what it runs is a real
+ * v-tag older than the latest. Returns { ok, reason }.
+ */
+export function auto_gate(settings, inst, latest_tag) {
+	if (!settings?.auto_install)
+		return { ok: false, reason: 'automatic installation is off' };
+	if (inst?.flavour != 'release')
+		return { ok: false, reason: `this is a ${inst?.flavour ?? 'unknown'} build: updates are installed by hand only` };
+	if (!latest_tag)
+		return { ok: false, reason: 'no release known' };
+	if (!parse_version(inst?.release))
+		return { ok: false, reason: `the installed version (${inst?.release ?? 'unknown'}) is not a release tag` };
+
+	const c = compare(inst.release, latest_tag);
+
+	if (c >= 0)
+		return { ok: false, reason: c == 0 ? 'already up to date' : 'the installed release is newer' };
+
+	return { ok: true, reason: `${inst.release} -> ${latest_tag}` };
+}

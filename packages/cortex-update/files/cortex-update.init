@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# Keeps the crontab entry for the daily update check in step with
+# uci cortex-update.settings, and checks once shortly after boot.
+# No daemon: checks run from cron or on demand.
+
+START=96
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/cortex-update cron >/dev/null
+	# a first check a few minutes after boot (cached; one GitHub request)
+	( sleep 300; /usr/sbin/cortex-update check --max-age 3600 >/dev/null 2>&1 ) &
+}
+
+reload_service() {
+	/usr/sbin/cortex-update cron >/dev/null
+}
+
+service_triggers() {
+	procd_add_reload_trigger "cortex-update"
+}
