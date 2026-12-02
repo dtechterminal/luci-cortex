@@ -49,7 +49,7 @@ function portMap(snap) {
 
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
+		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
 	},
 
 	render(snap) {
@@ -108,7 +108,7 @@ return view.extend({
 		if (/device=/.test(location.hash))
 			window.setTimeout(() => this.open(), 0);
 
-		data.poll(() => data.load(true).catch((e) => {
+		data.poll(() => data.load(true, { bandwidth: false }).catch((e) => {
 			/* DV06: unreachable -> the row greys out until the next answer */
 			this.stale = true;
 			this.draw();

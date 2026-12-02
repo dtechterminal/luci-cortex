@@ -395,7 +395,8 @@ return baseclass.extend({
 	 * One snapshot of everything the views draw. Each call degrades to an
 	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
 	 */
-	load(polling = false) {
+	load(polling = false, { bandwidth = true } = {}) {
+		// Devices reads interface counters and does not display per-client rates.
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
 		const fdbGuess = quiet(this.loadFdb(guess), {});
@@ -410,7 +411,7 @@ return baseclass.extend({
 			quiet(callLeases(), {}),
 			snapshotField('ports', callPorts, polling, []),
 			quiet(callUci('network'), {}),
-			this.loadNlbw(polling),
+			bandwidth ? this.loadNlbw(polling) : null,
 			quiet(callIdent(), null),
 			this.deviceIcons()
 		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbw, ident ]) => {
