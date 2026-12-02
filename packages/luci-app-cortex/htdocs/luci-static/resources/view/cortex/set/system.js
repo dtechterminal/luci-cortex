@@ -8,13 +8,15 @@
 'require cortex.ui as cui';
 'require cortex.set as set';
 'require cortex.slot as slot';
+'require cortex.update as upd';
 'require cortex.brand as brand';
 
 /*
  * Settings > System: device name, time zone and NTP (staged UCI changes),
  * the administrator password, appearance, LEDs, backup / firmware links,
- * reboot and, on dual-slot boards, the firmware slot (Keep OpenWrt /
- * Return to stock). Licensed to the public under the Apache License 2.0.
+ * reboot, firmware updates from the GitHub releases (cortex.update) and,
+ * on dual-slot boards, the firmware slot (Keep OpenWrt / Return to stock).
+ * Licensed to the public under the Apache License 2.0.
  */
 
 const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
@@ -23,16 +25,17 @@ const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { r
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons() ]);
+		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status() ]);
 	},
 
-	render([ , , zones, st, devIcons ]) {
-		const fromHash = () => ({ '#password': 'password', '#firmware': this.slot ? 'firmware' : null,
+	render([ , , zones, st, devIcons, us ]) {
+		const fromHash = () => ({ '#password': 'password', '#firmware': this.slot || this.upd ? 'firmware' : null,
 			'#maintenance': 'maintenance', '#backups': 'backups', '#branding': 'branding' })[location.hash];
 
 		this.zones = zones || {};
 		this.devIcons = devIcons;
 		this.slot = st;
+		this.upd = us;
 		this.root = E('div', { 'class': 'u-set' });
 		this.tab = fromHash() || (slot.isTrial(st) ? 'firmware' : 'general');
 		this.draw();
@@ -144,7 +147,10 @@ return view.extend({
 		const tabs = {
 			general: [ general, E('div', { 'class': 'u-fhead' }, [ _('Appearance') ]), af.node ],
 			branding: [ bf.node ],
-			firmware: [ set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) ],
+			firmware: [
+				this.upd ? set.box(_('Updates'), 'download', upd.card(this.upd, (s) => { if (s) this.upd = s; this.draw(); })) : '',
+				this.slot ? set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) : ''
+			],
 			backups: this.backups(),
 			password: [
 				nopw ? set.info(_('No administrator password is set. Anyone on your network can sign in and change this router.')) : '',
@@ -167,7 +173,7 @@ return view.extend({
 		const advanced = [
 			{ id: 'password', label: nopw ? `${_('Password')} ⚠` : _('Password') },
 			{ id: 'maintenance', label: _('Maintenance') },
-			this.slot ? { id: 'firmware', label: slot.isTrial(this.slot) ? `${_('Firmware')} ⚠` : _('Firmware') } : null,
+			this.slot || this.upd ? { id: 'firmware', label: slot.isTrial(this.slot) ? `${_('Firmware')} ⚠` : _('Firmware') } : null,
 			{ id: 'branding', label: _('Branding') }
 		].filter(Boolean);
 		const body = E('div', { 'class': 'u-stab' });

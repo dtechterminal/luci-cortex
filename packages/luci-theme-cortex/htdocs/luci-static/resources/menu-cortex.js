@@ -88,7 +88,9 @@ function byId(id) {
 return baseclass.extend({
 	__init__() {
 		this.bindChrome();
-		ui.menu.load().then((tree) => this.render(tree));
+		ui.menu.load().then((tree) => this.render(tree))
+			/* firmware update popup (luci-app-cortex + cortex-update), after the frame */
+			.then(() => L.require('cortex.update')).then((u) => u.popup()).catch(() => {});
 	},
 
 	bindChrome() {

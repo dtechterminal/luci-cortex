@@ -93,6 +93,13 @@ export function installed(release_file, rom_key) {
 	else
 		r.flavour ??= 'release';
 
+	/* builds from before the stamp: show the OpenWrt revision instead */
+	if (!r.release) {
+		const m = match(fs.readfile('/etc/openwrt_release') ?? '', /DISTRIB_REVISION='([^']+)'/);
+
+		if (m) r.revision = m[1];
+	}
+
 	return r;
 }
 

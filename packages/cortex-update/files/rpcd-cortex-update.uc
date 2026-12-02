@@ -23,7 +23,7 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, popen } from 'fs';
+import { readfile, popen, access } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as up from 'cortex.update';
@@ -81,6 +81,11 @@ function progress() {
 		p.phase = 'failed';
 		p.error ??= 'the update process stopped unexpectedly';
 	}
+
+	/* "ready" only while the verified image is still there (/tmp is
+	   cleared by a reboot or by hand) */
+	if (p.phase == 'ready' && !(p.file && access(p.file)))
+		return null;
 
 	return p;
 }

@@ -72,6 +72,10 @@ let tags = [];
 t.forEach((n) => walk(n, (e) => tags.push(e.tag)));
 ok(tags.every((x) => /^(h5|h6|p|ul|ol|li|pre|code|strong|a)$/.test(x)), `only safe tags: ${tags}`);
 
+/* backslash escapes from ci/build.sh's changelog come back as the characters */
+t = html('- cortex: \\<b\\> in a subject');
+ok(text(t[0]) == 'cortex: <b> in a subject', `unescape: ${text(t[0])}`);
+
 /* links: https only */
 t = html('[ok](https://github.com/o/r/pull/1) [js](javascript:alert(1)) [http](http://example.com/) [data](data:text/html,x) [q](https://x.com/"onmouseover=alert(1))');
 const links = [];
