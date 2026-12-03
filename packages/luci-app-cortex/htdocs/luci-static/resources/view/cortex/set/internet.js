@@ -28,7 +28,7 @@ const dnsServers = (value) => value.split(/[\s,]+/).filter(Boolean);
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status() ]);
 	},
 
@@ -169,8 +169,10 @@ return view.extend({
 	 * "flags offload": the frame engine's PPE forwards the flow). Hardware
 	 * needs the PPE (econet_eth en75_ppe=1, cortex.hw offload); when it is
 	 * off, fw4 falls back to the software flowtable by itself. Off is
-	 * written as '0', so the image default (uci-defaults) never turns it
-	 * back on.
+	 * written as '0', and any choice here also sets the marker
+	 * system.g2425g_ppe_default, so the image default (uci-defaults
+	 * 96-g2425g-ppe, which waits for a boot with the PPE loaded) never
+	 * overrides it.
 	 */
 	offload() {
 		const st = this.off;
@@ -184,7 +186,7 @@ return view.extend({
 		const warn = (t) => E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ t ]) ]);
 		const hwWhy = !st ? _('Hardware offloading is unavailable: the router did not report its packet engine status.') :
 			!st.hardware_driver ? _('Hardware offloading is unavailable: the Ethernet driver in this firmware has no packet engine (PPE) support.') :
-			_('Hardware offloading needs the packet engine (PPE) of the Ethernet driver, which is off in this firmware. Use Software until it is turned on.');
+			_('Hardware offloading needs the packet engine (PPE) of the Ethernet driver, which is switched off on this boot, possibly by an automatic recovery (see /etc/econet-ppe-recovery.log). To turn it back on, write "on" to /etc/econet-ppe and reboot. Until then, Software offloading works.');
 
 		f.radios('mode', _('Mode'), cur, [
 			[ 'off', _('Off') ],
@@ -213,6 +215,11 @@ return view.extend({
 
 			set.put('firewall', sid, 'flow_offloading', v.mode == 'off' ? '0' : '1');
 			set.put('firewall', sid, 'flow_offloading_hw', v.mode == 'hardware' ? '1' : null);
+
+			/* an explicit choice: 96-g2425g-ppe must not override it later */
+			const sys = uci.sections('system', 'system')[0]?.['.name'];
+			if (sys)
+				set.put('system', sys, 'g2425g_ppe_default', '1');
 
 			btn.disabled = true;
 			uci.save().then(() => ui.changes.init()).then(() => {
