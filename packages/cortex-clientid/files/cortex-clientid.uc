@@ -41,6 +41,11 @@ import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
 
+// The init script's reload sends SIGHUP, also to an instance procd has
+// only just started; by default that would kill it. Ignore it until the
+// real handler is installed (uloop.signal below, before the slow start-up).
+signal('SIGHUP', 'ignore');
+
 const RUNDIR = '/tmp/cortex-clientid';
 const OUT = RUNDIR + '/clients.json';
 const PERSIST_DIR = '/etc/cortex-clientid';
@@ -63,7 +68,7 @@ if (ARGV[0] == 'fp-index')
 
 /* ------------------------------------------------------------ config */
 
-const cfg = {
+const CFG_DEFAULTS = {
 	network: 'lan',
 	device: null,
 	max_clients: 512,
@@ -73,13 +78,24 @@ const cfg = {
 	dhcp: true,
 	sweep_interval: 1800,     // NetBIOS sweep of the subnet (0 = off)
 	persist_interval: 600,    // minimum seconds between flash writes
-	fingerprint: false,       // device images from ui.com: fp_enabled()
 	debug: false
 };
 
-{
-	const c = cursor();
-	const s = c.get_all('cortex', 'clientid');
+const cfg = {
+	...CFG_DEFAULTS,
+	fingerprint: false        // device images from ui.com: fp_enabled()
+};
+
+// Read cortex.clientid into cfg, at start and again on SIGHUP (the init
+// script's reload); options that are gone fall back to their defaults.
+// Every option is read where it is used, so a new value applies from its
+// next use; mdns and the network/device are applied by check_net() binding
+// the sockets again.
+function load_cfg() {
+	const s = cursor().get_all('cortex', 'clientid');
+
+	for (let k, v in CFG_DEFAULTS)
+		cfg[k] = v;
 
 	for (let k in [ 'network', 'device' ])
 		if (s?.[k])
@@ -99,6 +115,8 @@ const cfg = {
 	if (cfg.sweep_interval > 0)
 		cfg.sweep_interval = max(cfg.sweep_interval, 600);
 }
+
+load_cfg();
 
 const RDNS_RETRY = 600;      // per MAC, at most every 10 minutes
 const RDNS_REFRESH = 1800;   // re-check known names every 30 minutes
@@ -1290,8 +1308,9 @@ function close_sockets() {
 // Backstop for the procd interface trigger: when the LAN device (netifd
 // recreating the bridge), its address or the resolver changed, bind the
 // sockets again. Every 10 minutes, every minute while there is no address,
-// and at once on SIGHUP (the init script's reload).
-function check_net(force) {
+// and at once on SIGHUP (the init script's reload). rebind: bind anew
+// even when the LAN is the same (the mdns option changed).
+function check_net(force, rebind) {
 	const now = mono();
 
 	if (!force && net.ip && now - net_checked < 600)
@@ -1300,10 +1319,10 @@ function check_net(force) {
 	net_checked = now;
 	read_net();
 
-	if (!net.ip || net_key() == sock_bound)
+	if (!net.ip || (!rebind && net_key() == sock_bound))
 		return;
 
-	log('LAN changed to', net.dev, net.ip, '- binding the sockets again');
+	log(rebind ? 'settings changed' : 'LAN changed', 'on', net.dev, net.ip, '- binding the sockets again');
 	close_sockets();
 	open_sockets();
 	sock_bound = net_key();
@@ -1344,6 +1363,17 @@ function start_oui() {
 
 fs.mkdir(RUNDIR, 0o755);
 uloop.init();
+
+// SIGHUP (reload): take it over before the slow start-up work. uloop
+// delivers it once uloop.run() is running, so a reload during start-up
+// still re-reads the config.
+uloop.signal('HUP', () => {
+	const mdns_was = cfg.mdns;
+
+	load_cfg();
+	check_net(true, cfg.mdns != mdns_was);
+});
+
 publish();
 read_net();
 
@@ -1388,12 +1418,4 @@ const stop = () => {
 
 uloop.signal('TERM', stop);
 uloop.signal('INT', stop);
-uloop.signal('HUP', () => {
-	const s = cursor().get_all('cortex', 'clientid');
-
-	cfg.network = s?.network || 'lan';
-	cfg.device = s?.device || null;
-	check_net(true);
-});
-
 uloop.run();
