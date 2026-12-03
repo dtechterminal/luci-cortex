@@ -29,12 +29,64 @@ function current() {
 	return { file: null };
 }
 
-/* null when the SVG is acceptable, else the reason */
-function svgProblem(s) {
-	const l = lc(s);
+/*
+ * The text an XML parser sees: comments dropped, CDATA sections unwrapped.
+ * A comment or CDATA marker can split "@import" or "url(" inside <style>
+ * so that the substring checks miss it. Null for files with too many.
+ */
+function visible(l) {
+	let out = '', rest = l;
 
-	if (!match(l, /<svg[ \t\r\n>]/))
-		return 'this is not an SVG image';
+	for (let n = 0; n < 512; n++) {
+		const c = index(rest, '<!--'), d = index(rest, '<![cdata[');
+
+		if (c < 0 && d < 0)
+			return out + rest;
+
+		if (d < 0 || (c >= 0 && c < d)) {
+			out += substr(rest, 0, c);
+			rest = substr(rest, c + 4);
+
+			const e = index(rest, '-->');
+
+			if (e < 0)
+				return out + rest;	/* unterminated: keep it checked */
+
+			rest = substr(rest, e + 3);
+		}
+		else {
+			out += substr(rest, 0, d);
+			rest = substr(rest, d + 9);
+
+			const e = index(rest, ']]>');
+
+			if (e < 0)
+				return out + rest;
+
+			out += substr(rest, 0, e);
+			rest = substr(rest, e + 3);
+		}
+	}
+
+	return null;
+}
+
+/* the checks on one form of the (lower-cased) file */
+function markupProblem(l) {
+	/* <s:script xmlns:s="http://www.w3.org/2000/svg"> is a script too; a
+	   prefix can be bound to any namespace, so none are allowed on
+	   elements (prefixed attributes such as xlink:href are checked below) */
+	if (match(l, /<\/?[a-z_][a-z0-9_.-]*:/))
+		return 'the SVG uses prefixed (namespaced) elements; save it as a plain SVG';
+
+	/* &#x6a;avascript: and the like */
+	if (index(l, '&#') >= 0)
+		return 'the SVG uses character references';
+
+	/* processing instructions other than the XML declaration */
+	for (let m in (match(l, /<\?[a-z0-9_.:-]*/g) ?? []))
+		if (m[0] != '<?xml')
+			return 'the SVG has a processing instruction';
 
 	for (let bad in [ '<script', 'foreignobject', '<!entity', '<!doctype', '<?xml-stylesheet', '<iframe', '<embed', '<object',
 	                  '<audio', '<video', '<animate', '<set', '<handler', '<listener', 'javascript:', 'vbscript:', 'data:text', '@import' ])
@@ -57,6 +109,28 @@ function svgProblem(s) {
 	for (let m in (match(l, /url[ \t\r\n]*\([ \t\r\n]*["']?([^"')]*)/g) ?? []))
 		if (substr(trim(m[1]), 0, 1) != '#')
 			return 'the SVG refers to an external resource';
+
+	return null;
+}
+
+/* null when the SVG is acceptable, else the reason */
+function svgProblem(s) {
+	const raw = lc(s);
+	const shown = visible(raw);
+
+	if (shown == null)
+		return 'the SVG has too many comments or CDATA sections';
+
+	if (!match(raw, /<svg[ \t\r\n>]/))
+		return 'this is not an SVG image';
+
+	/* the raw file and what a parser sees both have to pass */
+	for (let l in [ raw, shown ]) {
+		const why = markupProblem(l);
+
+		if (why)
+			return why;
+	}
 
 	return null;
 }
