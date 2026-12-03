@@ -28,7 +28,7 @@ const ACC = { id: 1, enabled: 1, registrar: 1, registrar_port: 1, proxy: 1, prox
 const callStatus = rpc.declare({ object: 'cortex.voice', method: 'status', expect: { '': {} } });
 const callMode = rpc.declare({ object: 'cortex.voice', method: 'set_mode', params: { mode: 1, allow_firmware_download: 1, voice_only_mgmt: 1 }, expect: { '': {} } });
 const callAcs = rpc.declare({ object: 'cortex.voice', method: 'set_acs', params: { url: 1, username: 1, password: 1, periodic_enable: 1, periodic_interval: 1,
-	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1 }, expect: { '': {} } });
+	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1, mode: 1 }, expect: { '': {} } });
 const callAccount = rpc.declare({ object: 'cortex.voice', method: 'set_account', params: ACC, expect: { '': {} } });
 const callDelAccount = rpc.declare({ object: 'cortex.voice', method: 'del_account', params: { id: 1 }, expect: { '': {} } });
 const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1 }, expect: { '': {} } });
@@ -376,10 +376,15 @@ return baseclass.extend({
 		f.input('username', _('ACS User'), '', { show: on, placeholder: c.acs?.username_set ? KEEP : _('Not set') });
 		f.input('password', _('ACS Password'), '', { show: on, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set') });
 		f.check('periodic_enable', _('Periodic Inform'), c.acs?.periodic_enable !== false, _('Contact the ACS regularly'), { show: on });
-		/* the data model's bounds for the current mode (cortex.voice status) */
-		const pmin = c.acs?.periodic_min ?? 60, pmax = c.acs?.periodic_max ?? 604800;
-		f.input('periodic_interval', _('Inform Interval'), String(c.acs?.periodic_interval || 3600), { show: (v) => on(v) && v.periodic_enable, help: _('Seconds, %d-%d.').format(pmin, pmax),
-			validate: (v) => /^\d+$/.test(v) && +v >= pmin && +v <= pmax ? null : _('%d-%d seconds.').format(pmin, pmax) });
+		/* the data model's bounds (cortex.voice status) for the mode picked
+		 * above; an unchanged stored value is not sent, so not checked */
+		const ival = String(c.acs?.periodic_interval || 3600);
+		const pmax = c.acs?.periodic_max ?? 604800;
+		const pfull = (c.mode == 'full' ? c.acs?.periodic_min : null) ?? 30, pvoice = (c.mode == 'full' ? null : c.acs?.periodic_min) ?? 300;
+		const pmin = (vals) => (vals?.mode ?? c.mode) == 'full' ? pfull : pvoice;
+		f.input('periodic_interval', _('Inform Interval'), ival, { show: (v) => on(v) && v.periodic_enable,
+			help: _('Seconds: %d-%d in Full, %d-%d in Voice only.').format(pfull, pmax, pvoice, pmax),
+			validate: (v, vals) => same(v, ival) || (/^\d+$/.test(v) && +v >= pmin(vals) && +v <= pmax) ? null : _('%d-%d seconds in this mode.').format(pmin(vals), pmax) });
 
 		f.head(_('Connection Request'), { show: on });
 		f.input('cr_port', _('Port'), String(c.connreq?.port || 7547), { show: on, validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 65535 ? null : _('A port number, 1-65535.') });
@@ -414,7 +419,7 @@ return baseclass.extend({
 			const mode = v.mode != init.mode;
 
 			return Promise.resolve(mode ? callMode({ mode: v.mode, allow_firmware_download: false }).then(check(f, keys)) : null)
-				.then(() => n ? callAcs(acs).then(check(f, keys)) : null)
+				.then(() => n ? callAcs({ ...acs, mode: v.mode }).then(check(f, keys)) : null)
 				.then(() => n + (mode ? 1 : 0));
 		});
 	}
