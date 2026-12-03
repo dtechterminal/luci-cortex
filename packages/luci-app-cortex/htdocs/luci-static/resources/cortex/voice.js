@@ -376,8 +376,10 @@ return baseclass.extend({
 		f.input('username', _('ACS User'), '', { show: on, placeholder: c.acs?.username_set ? KEEP : _('Not set') });
 		f.input('password', _('ACS Password'), '', { show: on, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set') });
 		f.check('periodic_enable', _('Periodic Inform'), c.acs?.periodic_enable !== false, _('Contact the ACS regularly'), { show: on });
-		f.input('periodic_interval', _('Inform Interval'), String(c.acs?.periodic_interval || 3600), { show: (v) => on(v) && v.periodic_enable, help: _('Seconds, 60-604800.'),
-			validate: (v) => /^\d+$/.test(v) && +v >= 60 && +v <= 604800 ? null : _('60-604800 seconds.') });
+		/* the data model's bounds for the current mode (cortex.voice status) */
+		const pmin = c.acs?.periodic_min ?? 60, pmax = c.acs?.periodic_max ?? 604800;
+		f.input('periodic_interval', _('Inform Interval'), String(c.acs?.periodic_interval || 3600), { show: (v) => on(v) && v.periodic_enable, help: _('Seconds, %d-%d.').format(pmin, pmax),
+			validate: (v) => /^\d+$/.test(v) && +v >= pmin && +v <= pmax ? null : _('%d-%d seconds.').format(pmin, pmax) });
 
 		f.head(_('Connection Request'), { show: on });
 		f.input('cr_port', _('Port'), String(c.connreq?.port || 7547), { show: on, validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 65535 ? null : _('A port number, 1-65535.') });
