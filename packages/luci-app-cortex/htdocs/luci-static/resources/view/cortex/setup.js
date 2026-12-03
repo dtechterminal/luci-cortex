@@ -104,20 +104,6 @@ function strength(pw) {
 	return Math.min(s, 4);
 }
 
-/* the country of the browser's language ("en-IN" -> "IN"), or null */
-function browserCountry() {
-	const langs = typeof navigator == 'object' ? (navigator.languages || [ navigator.language ]) : [];
-
-	for (const l of langs) {
-		const m = /^[a-z]{2,3}-([a-z]{2})$/i.exec(l || '');
-
-		if (m)
-			return m[1].toUpperCase();
-	}
-
-	return null;
-}
-
 function browserZone() {
 	try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; }
 }
@@ -161,9 +147,12 @@ return view.extend({
 			voice.status(),
 			set.pending()
 		]).then((r) => {
-			const radio = uci.sections('wireless', 'wifi-device')[0]?.['.name'];
+			/* any radio will do, but one may be down (a wedged chip lists nothing): try each */
+			const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
+			const next = (i) => i >= radios.length ? Promise.resolve([]) :
+				set.quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
 
-			return set.quiet(radio ? callCountries(radio) : [], []).then((countries) => r.concat([ countries ]));
+			return next(0).then((countries) => r.concat([ countries ]));
 		});
 	},
 
@@ -353,7 +342,6 @@ return view.extend({
 
 		const zoneList = Object.keys(this.zones).sort();
 		const bz = browserZone();
-		const bc = browserCountry();
 		const clist = this.countries.map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]);
 
 		if (c.zonename && zoneList.indexOf(c.zonename) < 0)
@@ -365,7 +353,9 @@ return view.extend({
 			intro: _('This guide walks you through every part of your router in a few minutes. Each step explains what a setting does and why you might change it. The suggested choice is already filled in: if you are not sure, keep it. Nothing changes until you apply everything on the last step, and you can change any of it later under Settings. First, where is the router?'),
 			defaults: () => ({
 				lang: c.lang,
-				country: c.country || (bc && (!clist.length || clist.some(([ k ]) => k == bc)) ? bc : ''),
+				/* never guessed: the country sets the legal radio rules, and the browser's
+				 * language says little about where the router is (en-GB in India) */
+				country: c.country,
 				zonename: c.zonename == 'UTC' && bz && this.zones[bz] ? bz : c.zonename
 			}),
 			build: (f, d) => {

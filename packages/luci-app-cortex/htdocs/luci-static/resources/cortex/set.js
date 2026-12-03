@@ -48,7 +48,7 @@ const Form = baseclass.extend({
 	/* f: { key, label, help, helpPopover, show(values), validate(v, values), get(), set(v), ctl } */
 	add(f, label) {
 		const err = E('div', { 'class': 'u-ferr' });
-		const hint = f.help && E('div', { 'class': 'u-fhelp' }, [ f.help ]);
+		const hint = f.help && E('div', { 'class': 'u-fhelp' }, Array.isArray(f.help) ? f.help : [ f.help ]);
 		const heading = E('div', { 'class': 'u-flabel' }, [ label || '' ]);
 		const popover = hint && f.helpPopover && typeof label == 'string' && label && 'showPopover' in HTMLElement.prototype;
 		if (popover) {

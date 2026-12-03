@@ -254,9 +254,9 @@ button.u-zc:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -2
 .u-wiz-steps { margin: 0; padding: 0; list-style: none; }
 .u-wiz-steps li { position: relative; }
 .u-wiz-steps li + li::before { content: ""; position: absolute; top: -6px; left: 14px; width: 1px; height: 12px; background: var(--u-div); }
-.u-wiz-steps button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px 8px 4px 2px; border: 0; border-radius: 6px; background: none; color: var(--u-t3); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.u-wiz-steps button { display: flex; align-items: center; gap: 10px; justify-content: flex-start; width: 100%; height: auto; min-height: 36px; padding: 4px 8px 4px 2px; border: 0; border-radius: 6px; background: none; color: var(--u-t3); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .u-wiz-steps button:not([disabled]):hover { background: var(--u-hover); color: var(--u-t1); }
-.u-wiz-steps button[disabled] { cursor: default; }
+.u-wiz-steps button[disabled] { cursor: default; opacity: 1; }
 .u-wiz-steps small { margin-left: auto; color: var(--u-t3); font-size: 11px; }
 .u-wiz-dot { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border: 1px solid var(--u-n04); border-radius: 50%; background: var(--u-page); font-size: 11px; }
 .u-wiz-dot .cx-icon { width: 14px; height: 14px; }
