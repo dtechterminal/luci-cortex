@@ -38,6 +38,7 @@ export const DEFAULTS = {
 	window_end: '05:00',
 	remember_channel: false,
 	dfs: false,
+	overlap_2g: false,	/* 2.4 GHz: also the channels between 1, 6 and 11 */
 	min_gain: 0.20,		/* propose only if best < (1 - min_gain) * current */
 	stay_bonus: 0.15,	/* the current channel's cost counts 15% lower */
 	busy_bytes: 1000000,	/* a station moving more per minute is busy */
@@ -53,12 +54,16 @@ export const CHECK_2 = 300;
 export const AUTO_GAP = 86400;		/* one automatic move per radio per day */
 export const RETRY = 600;		/* deferred nightly run: try again in 10 min */
 export const PLAN_TTL = 7200;		/* a proposal can be applied for 2 h */
+export const NIGHT_PLAN_TTL = 86400;	/* a nightly one that waits for the user: 24 h */
 export const FLASH_GAP = 600;		/* at most one flash write per 10 min */
 export const RADAR_BAN = 1800;		/* radar on a channel: 30 min ban */
 export const RADAR_DECAY = 7 * 86400;
 export const CONFIRM_SAMPLES = 3;
 export const CONFIRM_SCANS = 2;
-export const SAMPLE_RING = 1440;	/* 24 h of one-minute samples */
+export const SAMPLE_RING = 120;		/* 2 h of one-minute samples (status shows 60) */
+export const REQ_MAX_AGE = 120;		/* an older queued request is dropped, not run */
+export const ROLLBACK_RETRY = 30;	/* a switch-back waiting for a call: retry every 30 s */
+export const ROLLBACK_SOFT_MAX = 1800;	/* busy devices delay a switch-back at most 30 min */
 export const HISTORY_CAP = 500;
 export const HISTORY_AGE = 7 * 86400;
 export const PERSIST_CAP = 200;
@@ -303,54 +308,92 @@ export function dfs_state(phy, width, opt_in) {
 
 /*
  * Is 160 MHz possible on this radio? Informational only (Channel AI never
- * changes the width). Needs a 160 MHz block the regdb allows, radar
- * detection for 160 (every 160 MHz block in 5 GHz has DFS sub-channels)
- * and box tests recorded in the build.
+ * changes the width).
+ * -> { available, reason, reasons: [ every reason that holds ], blocks }
+ * reasons, in this order:
+ *  - band: not 5 GHz;
+ *  - regdb: no 160 MHz block that the regdb allows inside the band edge;
+ *  - no_radar_detection: every allowed block touches DFS channels and the
+ *    phy reports no radar detection at 160 MHz;
+ *  - not_verified: no box test of 160 MHz on this radio is recorded in the
+ *    build (VERIFIED_160).
+ * reason is the first of them. blocks ("36-64", ...) are the blocks the
+ * radio could use, filled only when available.
  */
 export function width160_state(phy) {
 	if (phy?.band != '5g')
-		return { available: false, reason: 'band' };
+		return { available: false, reason: 'band', reasons: [ 'band' ], blocks: [] };
 
 	const fl = {};
+	const rw160 = 160 in (phy?.radar_widths ?? []);
+	const edge = BAND_EDGE[phy?.country] ?? 99999;
+	const reasons = [], blocks = [];
+	let legal = 0;
 
 	for (let f in phy?.freqs ?? [])
 		fl[f.freq] = f;
 
-	let block = false;
-
 	for (let s in BLOCKS_5G['160']) {
 		const b = block_for('5g', s, 160);
-		let okb = true;
+		let okb = true, radar = false;
 
-		for (let f in b.freqs)
+		for (let f in b.freqs) {
 			if (!fl[f] || fl[f].disabled || fl[f].no_160mhz) okb = false;
+			if (fl[f]?.radar) radar = true;
+		}
 
-		if (okb && !(b.high > (BAND_EDGE[phy?.country] ?? 99999))) block = true;
+		if (!okb || b.high > edge) continue;
+
+		legal++;
+
+		if (!radar || rw160)
+			push(blocks, `${b.chans[0]}-${b.chans[length(b.chans) - 1]}`);
 	}
 
-	if (!block)
-		return { available: false, reason: 'regdb' };
-	if (!(160 in (phy?.radar_widths ?? [])))
-		return { available: false, reason: 'no_radar_detection' };
-	if (!VERIFIED_160)
-		return { available: false, reason: 'not_verified' };
+	if (!legal)
+		push(reasons, 'regdb');
+	else if (!length(blocks))
+		push(reasons, 'no_radar_detection');
 
-	return { available: true, reason: null };
+	if (!VERIFIED_160)
+		push(reasons, 'not_verified');
+
+	return {
+		available: !length(reasons), reason: reasons[0] ?? null, reasons: reasons,
+		blocks: length(reasons) ? [] : blocks
+	};
 }
 
 const DEFAULT_2G = [ 1, 6, 11 ];
 
 /*
+ * Does the 2.4 GHz 1/6/11 rule apply? Yes, unless the user allowed
+ * overlapping channels (overlap_2g) or left none of 1, 6 and 11 on in the
+ * channel plan (then the plan itself is the user's choice). Leaving
+ * channels out only narrows the choice: a plan of 1-11 still means 1, 6
+ * and 11.
+ */
+export function band_default_2g(plan, overlap) {
+	if (overlap) return false;
+	if (!length(plan ?? [])) return true;
+
+	for (let c in DEFAULT_2G)
+		if (c in plan) return true;
+
+	return false;
+}
+
+/*
  * The channels of a radio for the UI and the candidate blocks for the
  * planner. ctx: { band, width, freqs: [{ freq, disabled, no_ir, radar,
  * no_ht40_minus, no_ht40_plus, no_80mhz, no_160mhz }], radar_widths,
- * dfs_region, country, plan: [ints], dfs: opt-in, banned: { chan: until },
- * now }.
+ * dfs_region, country, plan: [ints], dfs: opt-in, overlap_2g,
+ * banned: { chan: until }, now }.
  * -> { channels: [{ channel, freq, dfs, in_plan, usable, reason }],
- *      blocks: [ block ], dfs: dfs_state }
+ *      blocks: [ block ], dfs: dfs_state, band_default: bool }
  * reason: width (no block for this width or a flag forbids it), dfs,
- * no_ir, plan, country_edge, band_default (2.4 GHz outside 1/6/11 without
- * a plan), radar_ban.
+ * no_ir, plan, country_edge, band_default (2.4 GHz outside 1/6/11 while
+ * band_default_2g() holds), radar_ban.
  */
 export function candidates(ctx) {
 	const band = ctx.band, w = +ctx.width;
@@ -359,6 +402,7 @@ export function candidates(ctx) {
 	const ds = dfs_state(ctx, w, ctx.dfs);
 	const edge = BAND_EDGE[ctx.country] ?? 99999;
 	const channels = [], blocks = [];
+	const bd = band == '2g' && band_default_2g(plan, ctx.overlap_2g);
 
 	for (let f in ctx.freqs ?? [])
 		if (band_of(f.freq) == band && !f.disabled)
@@ -408,7 +452,7 @@ export function candidates(ctx) {
 					if (!(c in plan))
 						reason = 'plan';
 
-			if (!reason && band == '2g' && !length(plan) && !(ch in DEFAULT_2G))
+			if (!reason && bd && !(ch in DEFAULT_2G))
 				reason = 'band_default';
 
 			if (!reason && ctx.banned)
@@ -427,7 +471,7 @@ export function candidates(ctx) {
 			push(blocks, b);
 	}
 
-	return { channels: channels, blocks: blocks, dfs: ds };
+	return { channels: channels, blocks: blocks, dfs: ds, band_default: bd };
 }
 
 /* ---------------------------------------------------------------------
@@ -882,6 +926,7 @@ export function check_settings(s) {
 		window_end: s?.window_end ?? DEFAULTS.window_end,
 		remember_channel: yes(s?.remember_channel, DEFAULTS.remember_channel),
 		dfs: yes(s?.dfs, DEFAULTS.dfs),
+		overlap_2g: yes(s?.overlap_2g, DEFAULTS.overlap_2g),
 		min_gain: num(s?.min_gain, DEFAULTS.min_gain),
 		stay_bonus: num(s?.stay_bonus, DEFAULTS.stay_bonus),
 		busy_bytes: num(s?.busy_bytes, DEFAULTS.busy_bytes),

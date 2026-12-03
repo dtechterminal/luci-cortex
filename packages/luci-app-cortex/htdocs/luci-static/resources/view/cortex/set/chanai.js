@@ -22,14 +22,17 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const { ago, when, pct, dbm, score, sentence } = chanai.fmt;
+const { ago, when, full, pct, dbm, score, sentence } = chanai.fmt;
 const BUSY = { scanning: 1, confirming: 1, applying: 1, checking: 1, rollback: 1 };
 const STAGE = {
 	switch: _('switching'),
 	check1: _('first check, 1 minute after the switch'),
 	check2: _('last check, 5 minutes after the switch'),
+	rollback_pending: _('a check failed; switching back waits until it is safe'),
 	rollback: _('switching back')
 };
+/* states of a stopped or switched-off Channel AI (set by rpcd) */
+const STALE = { off: 1, stopped: 1 };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const ch = (c) => c?.channel != null ? _('Ch %d').format(c.channel) : '-';
@@ -162,11 +165,16 @@ return view.extend({
 		const row = (label, node) => node == null || node === '' ? '' : E('div', { 'class': 'u-frow' }, [
 			E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ E('div', { 'class': 'u-fstatic' }, [].concat(node)) ]) ]);
 		const state = r?.state || 'disabled';
+		const stale = !!STALE[state];
 		const now = Date.now() / 1000;
 		let what;
 
 		if (!r || !r.up)
 			what = _('Channel AI starts on this radio when the radio is turned on.');
+		else if (state == 'off')
+			what = _('Channel AI is off, so this radio keeps its channel.');
+		else if (state == 'stopped')
+			what = _('Channel AI is not running, so nothing below is live.');
 		else if (state == 'excluded')
 			what = _('This radio is left out. Include it under Settings below.');
 		else if (state == 'deferred')
@@ -179,17 +187,18 @@ return view.extend({
 		else if (state == 'proposed')
 			what = _('See the proposed change below.');
 		else if (r.job)
-			what = _('From %s to %s: %s.').format(ch(r.job.from), ch(r.job.to), STAGE[r.job.stage] || r.job.stage);
+			what = _('From %s to %s: %s.').format(ch(r.job.from), ch(r.job.to), STAGE[r.job.stage] || r.job.stage) +
+				(r.job.stage == 'rollback_pending' && r.reason ? ' ' + _('Waiting because %s.').format(chanai.reason(r.reason)) : '');
 
 		if (this.pending && this.pending.radio == this.sel)
 			what = _('Request sent. Waiting for Channel AI…');
 
-		const cur = r?.up && r.channel != null ? [
+		const cur = r?.up && !stale && r.channel != null ? [
 			E('strong', {}, [ _('Ch %d').format(r.channel) ]), ` · ${_('%d MHz').format(r.width)}`,
 			r.score != null ? ` · ${_('score %s').format(score(r.score))}` : '',
 			r.last_scan ? ` · ${_('last checked %s').format(when(r.last_scan))}` : ''
 		] : null;
-		const air = r?.up && r.last_sample ? [
+		const air = r?.up && !stale && r.last_sample ? [
 			_('%s outside airtime').format(pct(r.ext_busy)), ' · ', _('noise %s').format(dbm(r.noise)), ' · ',
 			r.stations == 1 ? _('1 device') : _('%d devices').format(r.stations || 0),
 			E('span', { 'class': 'u-muted' }, [ ` (${ago(r.last_sample)})` ])
@@ -210,9 +219,10 @@ return view.extend({
 		return set.box(_('Channel AI'), 'radio-tower', [
 			note,
 			E('div', { 'class': 'u-form' }, [
-				row(_('Status'), [ set.status(r?.up && state != 'excluded', chanai.STATE[state] || state), what ? E('div', { 'class': 'u-fhelp' }, [ what ]) : '' ]),
-				row(_('Current'), cur || _('Radio off')),
-				row(_('Channel Now'), air),
+				row(_('Status'), [ set.status(r?.up && state != 'excluded' && !stale, chanai.STATE[state] || state), what ? E('div', { 'class': 'u-fhelp' }, [ what ]) : '' ]),
+				row(_('Current'), cur || (r?.up ? '-' : _('Radio off'))),
+				row(_('Airtime'), air),
+				r?.scan?.supported === false ? row(_('Scanning'), _('Not possible on this radio: its driver cannot scan other channels while the radio broadcasts. Channel AI keeps watching this channel but cannot compare it with others.')) : '',
 				row(_('Last Scan'), last),
 				row(_('Schedule'), night),
 				r?.last_move ? row(_('Last Move'), [ when(r.last_move), r.next_auto_move > now ?
@@ -236,8 +246,12 @@ return view.extend({
 		if (!st.running) return _('Channel AI is not running yet.');
 		if (!r?.up) return _('Turn this radio on first.');
 		if (!r.enabled_ai) return _('This radio is left out of Channel AI.');
+		if (STALE[r.state]) return _('Channel AI is not running yet.');
 		if (BUSY[r.state] || r.job || (this.pending && this.pending.radio == r.name)) return _('Channel AI is busy with this radio. Wait for it to finish.');
-		if (st.call?.active) return _('A phone call is in progress. Try again after the call.');
+		if (r.scan?.supported === false) return chanai.error('scan_unsupported');
+		/* the daemon checks the line only before a scan or a switch: an old
+		   reading must not keep the button disabled */
+		if (st.call?.active && (st.updated || 0) - (st.call.t || 0) < 120) return _('A phone call is in progress. Try again after the call.');
 
 		return null;
 	},
@@ -248,8 +262,8 @@ return view.extend({
 		const again = chanai.FORCEABLE[n.error] && (n.cmd == 'optimize' || (n.cmd == 'apply' && r?.plan?.id == n.plan_id));
 
 		return E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
-			n.cmd == 'apply' ? _('The channel was not changed. %s').format(chanai.error(n.error, n.message)) :
-				n.cmd == 'dismiss' ? chanai.error(n.error, n.message) : _('The scan did not run. %s').format(chanai.error(n.error, n.message)),
+			n.cmd == 'apply' ? _('The channel was not changed. %s').format(chanai.error(n.error, n.message, this.st)) :
+				n.cmd == 'dismiss' ? chanai.error(n.error, n.message, this.st) : _('The scan did not run. %s').format(chanai.error(n.error, n.message, this.st)),
 			again ? E('span', {}, [ ' ', E('button', { 'type': 'button', 'class': 'u-link', 'click': () => n.cmd == 'apply' ?
 				this.confirmApply(r, true) : this.confirmOptimize(r, true) }, [ n.cmd == 'apply' ? _('Switch anyway') : _('Scan anyway') ]) ]) : ''
 		]) ]);
@@ -317,7 +331,7 @@ return view.extend({
 		const meta = [
 			chanai.TRIGGER[p.trigger] || p.trigger, when(p.created),
 			p.confirmed_by == 'scans' ? _('confirmed by two scans') : p.confirmed_by == 'samples' ? _('confirmed over three minutes') : null,
-			p.expires ? _('valid until %s').format(when(p.expires)) : null
+			p.expires ? _('valid until %s (router time)').format(when(p.expires)) : null
 		].filter(Boolean).join(' · ');
 
 		return set.box(_('Proposed Change'), 'circle-check', [
@@ -388,7 +402,8 @@ return view.extend({
 				radios.map((r) => [ r.name, chanai.BAND[r.band] || r.name ]), { show: (v) => v.enabled });
 		f.check('nightly', _('Nightly Optimization'), !!c.nightly, _('Scan for a better channel each night'), { show: (v) => v.enabled });
 		f.radios('nightly_apply', _('Nightly Result'), c.nightly_apply ? '1' : '0',
-			[ [ '1', _('Switch automatically') ], [ '0', _('Suggest it here; I apply it') ] ], { show: (v) => v.enabled && v.nightly });
+			[ [ '1', _('Switch automatically') ], [ '0', _('Only suggest; I apply it') ] ], { show: (v) => v.enabled && v.nightly,
+				help: _('A nightly suggestion waits on this page for 24 hours. Apply still checks that the radio has not changed channel since.') });
 		f.input('window_start', _('Window Starts'), c.window_start || '03:00', { type: 'time', show: (v) => v.enabled && v.nightly,
 			validate: (v) => HHMM.test(v) ? null : _('Enter a time (HH:MM).') });
 		f.input('window_end', _('Window Ends'), c.window_end || '05:00', { type: 'time', show: (v) => v.enabled && v.nightly,
@@ -397,14 +412,16 @@ return view.extend({
 			validate: (v, all) => !HHMM.test(v) ? _('Enter a time (HH:MM).') : v == all.window_start ? _('The window must not be empty.') : null });
 		f.check('remember_channel', _('Remember Channel'), !!c.remember_channel, _('Save a new channel to the WiFi settings'), { show: (v) => v.enabled,
 			help: _('Off: a move lasts until WiFi restarts. On: a radio with a fixed channel keeps the new one (a radio on Auto stays on Auto). Written to flash at most once every 10 minutes.') });
-		f.text(_('Skip While Busy'), lock(_('Always on: Channel AI waits while a phone call is active or devices are busy.')));
+		f.check('overlap_2g', _('Overlapping 2.4 GHz Channels'), !!c.overlap_2g, _('Also use 2.4 GHz channels between 1, 6 and 11'), { show: (v) => v.enabled,
+			help: _('Off: on 2.4 GHz Channel AI uses only 1, 6 and 11 (those left on in the channel plan), which do not overlap. Leaving channels out never widens this.') });
+		f.text(_('Skip While Busy'), lock(_('Always on: Channel AI waits while a phone call is active or devices are busy, also before switching back.')));
 		f.text(_('DFS Channels'), lock(c.dfs_locked ? _('Off: not offered on this firmware.') : _('Off')));
 		f.fold();
 		f.input('min_gain', _('Minimum Improvement (%)'), p100(c.min_gain), { adv: true, validate: intIn(5, 90),
 			help: _('A move is proposed only when the new channel scores at least this much better.') });
 		f.input('stay_bonus', _('Stay Bonus (%)'), p100(c.stay_bonus), { adv: true, validate: intIn(0, 50),
 			help: _('The current channel counts this much better, so the radio does not flip between similar channels.') });
-		f.input('max_stations', _('Most Devices for Nightly Runs'), String(c.max_stations ?? 16), { adv: true, validate: intIn(0, 512),
+		f.input('max_stations', _('Skip Nightly Run Above (Devices)'), String(c.max_stations ?? 16), { adv: true, validate: intIn(0, 512),
 			help: _('Nightly runs wait while more devices than this are connected.') });
 		f.input('min_sta_ratio', _('Devices That Must Stay (%)'), p100(c.min_sta_ratio), { adv: true, validate: intIn(0, 100),
 			help: _('After a move, at least this share of devices must still be connected, or the radio switches back.') });
@@ -424,7 +441,7 @@ return view.extend({
 			const o = {};
 			const changed = (k) => JSON.stringify(v[k]) != JSON.stringify(init[k]);
 
-			[ 'enabled', 'nightly', 'remember_channel' ].forEach((k) => { if (changed(k)) o[k] = !!v[k]; });
+			[ 'enabled', 'nightly', 'remember_channel', 'overlap_2g' ].forEach((k) => { if (changed(k)) o[k] = !!v[k]; });
 			if (changed('nightly_apply')) o.nightly_apply = v.nightly_apply == '1';
 			[ 'window_start', 'window_end' ].forEach((k) => { if (changed(k)) o[k] = v[k]; });
 			[ 'min_gain', 'stay_bonus', 'min_sta_ratio' ].forEach((k) => { if (changed(k)) o[k] = String(+v[k] / 100); });
@@ -486,7 +503,7 @@ return view.extend({
 				this.loadHistory();
 			}, 'u-cap-sm u-ai-range'),
 			set.table([
-				[ _('Time'), (e) => E('span', { 'title': new Date(e.t * 1000).toLocaleString() }, [ when(e.t) ]) ],
+				[ _('Time'), (e) => E('span', { 'title': full(e.t) }, [ when(e.t) ]) ],
 				[ _('Band'), (e) => band(e.radio) ],
 				[ _('Channel'), (e) => change(e) ],
 				[ _('Started By'), (e) => chanai.TRIGGER[e.trigger] || sentence(e.trigger) ],

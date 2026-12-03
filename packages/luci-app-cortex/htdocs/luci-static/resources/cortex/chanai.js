@@ -13,8 +13,13 @@
  * Nothing here is board-specific: DFS and 160 MHz come from the daemon's
  * phy readout (radar_detect_widths from the nl80211 interface
  * combinations, the regdb DFS region and flags) and iwinfo's htmodes.
- * While a radio is off the daemon has no phy readout for it, and the
- * limits show as "checked when the radio is on".
+ * The wiphy needs no interface, so the daemon reads it for a radio that
+ * is off too. Only when nothing could be read (Channel AI missing, or the
+ * phy not found) are the limits unknown, and DFS is then treated as not
+ * usable.
+ *
+ * Times are shown in router time (status.tz_offset), like the nightly
+ * window, whatever the browser's time zone.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -22,7 +27,7 @@ const callStatus = rpc.declare({ object: 'cortex.chanai', method: 'status', para
 const callHistory = rpc.declare({ object: 'cortex.chanai', method: 'history', params: [ 'range', 'radio', 'limit' ], expect: { '': {} } });
 const callGetSettings = rpc.declare({ object: 'cortex.chanai', method: 'get_settings', expect: { '': {} } });
 const callSetSettings = rpc.declare({ object: 'cortex.chanai', method: 'set_settings', expect: { '': {} }, params: {
-	enabled: true, nightly: true, nightly_apply: true, window_start: true, window_end: true, remember_channel: true, radios: true,
+	enabled: true, nightly: true, nightly_apply: true, window_start: true, window_end: true, remember_channel: true, overlap_2g: true, radios: true,
 	min_gain: true, stay_bonus: true, busy_bytes: true, call_bytes: true, max_stations: true, min_sta_ratio: true
 } });
 const callOptimize = rpc.declare({ object: 'cortex.chanai', method: 'optimize', params: [ 'radio', 'force' ], expect: { '': {} } });
@@ -37,6 +42,8 @@ const BAND_EDGE = { IN: 5875 };
 
 const STATE = {
 	disabled: _('Radio off'),
+	off: _('Channel AI off'),
+	stopped: _('Not running'),
 	excluded: _('Not managed'),
 	idle: _('Watching'),
 	deferred: _('Waiting'),
@@ -54,7 +61,8 @@ const REASON = {
 	clients_busy: _('devices on this radio are busy'),
 	possible_call: _('a device looks like it is on a WiFi call'),
 	many_clients: _('many devices are connected'),
-	daily_limit: _('it already moved this radio in the last 24 hours')
+	daily_limit: _('it already moved this radio in the last 24 hours'),
+	scan_unsupported: _('this radio cannot scan other channels while it broadcasts')
 };
 
 const ERROR = {
@@ -65,13 +73,14 @@ const ERROR = {
 	radio_excluded: _('This radio is left out of Channel AI.'),
 	busy: _('Channel AI is already working on this radio. Try again when it has finished.'),
 	call_active: _('A phone call is in progress. Try again after the call.'),
-	clients_busy: _('Devices on this radio are busy right now (one moved more than 1 MB in the last minute).'),
+	clients_busy: _('Devices on this radio are busy right now (one moved more than %s in the last minute).'),
 	possible_call: _('A device on this radio looks like it is on a WiFi call.'),
 	no_plan: _('This proposal is no longer available.'),
-	plan_expired: _('This proposal is more than 2 hours old. Run Optimize Now again.'),
+	plan_expired: _('This proposal has expired. Run Optimize Now again.'),
 	stale_plan: _('The radio has changed channel since this proposal. Run Optimize Now again.'),
 	csa_failed: _('The radio refused the channel switch. Nothing changed.'),
 	scan_failed: _('The scan failed. Nothing changed.'),
+	scan_unsupported: _('This radio\'s driver cannot scan other channels while the radio broadcasts, so Channel AI cannot compare channels on it. Nothing changed.'),
 	width_unsupported: _('This radio runs 80+80 MHz, which Channel AI does not handle.'),
 	radio_not_ready: _('The radio is not ready yet. Try again in a minute.'),
 	dfs_target: _('The target is a DFS channel, which this radio cannot use. Nothing changed.'),
@@ -87,7 +96,7 @@ const TRIGGER = { nightly: _('Nightly'), manual: _('Optimize Now'), radar: _('Ra
 const RESULT = {
 	scan: { no_change: _('No better channel'), proposed: _('Change proposed'), deferred: _('Waited'), skipped: _('Skipped'),
 		failed: _('Scan failed'), dismissed: _('Kept current channel') },
-	move: { ok: _('Moved'), rolled_back: _('Switched back'), failed: _('Move failed'), skipped: _('Move skipped') },
+	move: { ok: _('Moved'), rolled_back: _('Switched back'), failed: _('Move failed'), skipped: _('Move skipped'), deferred: _('Switch-back waiting') },
 	radar: { detected: _('Radar detected'), ok: _('Moved for radar') },
 	external: { ok: _('Channel changed') }
 };
@@ -99,7 +108,7 @@ const CHAN_REASON = {
 	no_ir: _('Transmitting is not allowed here'),
 	plan: _('Left out in your channel plan'),
 	country_edge: _('The block would run past the band edge'),
-	band_default: _('Channel AI uses 1, 6 and 11 unless you set a channel plan'),
+	band_default: _('On 2.4 GHz Channel AI uses only 1, 6 and 11, which do not overlap, unless you allow overlapping channels'),
 	radar_ban: _('Radar was seen here in the last 30 minutes')
 };
 
@@ -126,15 +135,41 @@ function ago(t) {
 	return rtf.format(-Math.round(s / 86400), 'day');
 }
 
-/* "03:12" today, "Dec 2, 03:12" otherwise */
+/* the router's offset from UTC in seconds (status.tz_offset), or null:
+   then the browser's own time zone is used */
+let tzOff = null;
+
+/* a Date whose UTC fields are router time, and the formatter options */
+function routerDate(t) {
+	return tzOff == null ? [ new Date(t * 1000), {} ] : [ new Date((t + tzOff) * 1000), { timeZone: 'UTC' } ];
+}
+
+/* "03:12" today, "Dec 2, 03:12" otherwise, in router time */
 function when(t) {
 	if (!t) return null;
 
-	const d = new Date(t * 1000);
-	const today = new Date().toDateString() == d.toDateString();
+	const [ d, o ] = routerDate(t);
+	const [ n ] = routerDate(Date.now() / 1000);
+	const day = (x) => tzOff == null ? x.toDateString() : x.toISOString().slice(0, 10);
 
-	return new Intl.DateTimeFormat(undefined, today ? { hour: '2-digit', minute: '2-digit' } :
-		{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d);
+	return new Intl.DateTimeFormat(undefined, Object.assign(day(n) == day(d) ? { hour: '2-digit', minute: '2-digit' } :
+		{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }, o)).format(d);
+}
+
+/* full date and time in router time, for tooltips */
+function full(t) {
+	if (!t) return '';
+
+	const [ d, o ] = routerDate(t);
+
+	return new Intl.DateTimeFormat(undefined, Object.assign({ dateStyle: 'medium', timeStyle: 'medium' }, o)).format(d);
+}
+
+/* "1 MB", "500 KB" */
+function bytes(n) {
+	n = +n || 0;
+
+	return n >= 1000000 ? `${+(n / 1000000).toFixed(1)} MB` : `${Math.round(n / 1000)} KB`;
 }
 
 const pct = (v) => v == null ? '-' : `${Math.round(v * 100)}%`;
@@ -157,11 +192,16 @@ return baseclass.extend({
 	TRIGGER: TRIGGER,
 	CHAN_REASON: CHAN_REASON,
 	FORCEABLE: FORCEABLE,
-	fmt: { ago, when, pct, dbm, score, sentence },
+	fmt: { ago, when, full, pct, dbm, score, sentence, bytes },
 
-	/* status, or null when Channel AI is not installed or not allowed */
+	/* status, or null when Channel AI is not installed or not allowed; it
+	   also sets the router time zone used by fmt.when() */
 	status(radio) {
-		return Promise.resolve(callStatus(radio)).then((r) => obj(r) && Array.isArray(r.radios) ? r : null).catch(() => null);
+		return Promise.resolve(callStatus(radio)).then((r) => {
+			if (!obj(r) || !Array.isArray(r.radios)) return null;
+			if (typeof r.tz_offset == 'number') tzOff = r.tz_offset;
+			return r;
+		}).catch(() => null);
 	},
 
 	history(range, radio, limit) {
@@ -192,7 +232,11 @@ return baseclass.extend({
 		}, 'u-stabs');
 	},
 
-	error(code, fallback) {
+	/* st: status or settings, for the thresholds the text quotes */
+	error(code, fallback, st) {
+		if (code == 'clients_busy')
+			return ERROR.clients_busy.format(bytes(st?.busy_bytes ?? 1000000));
+
 		return ERROR[code] || fallback || sentence(code) || ERROR.unavailable;
 	},
 
@@ -253,7 +297,7 @@ return baseclass.extend({
 		if (!d)
 			dfs = { known: false, available: false, text: installed === false ?
 				_('%s: not used. Without Channel AI this page cannot read the radio\'s radar detection.').format(label) :
-				_('%s: not used. Radar detection is checked when this radio is on.').format(label) };
+				_('%s: not used. Channel AI could not read this radio\'s radar detection.').format(label) };
 		else if (d.available)
 			dfs = { known: true, available: true, text: _('%s: available. This radio detects radar at %s MHz.').format(label, (r.radar_widths || []).join(', ')) };
 		else
@@ -269,16 +313,25 @@ return baseclass.extend({
 		else if (!w)
 			w160 = { known: false, available: false, listed: listed, text: installed === false ?
 				_('160 MHz: not offered. Without Channel AI this page cannot check that the radio can use it.') :
-				_('160 MHz: not offered. It is checked when this radio is on.') };
+				_('160 MHz: not offered. Channel AI could not read this radio\'s limits.') };
 		else if (w.available)
-			w160 = { known: true, available: listed, listed: listed, text: _('160 MHz: available on 36-64 and 100-128, with radar detection.') };
-		else
-			w160 = { known: true, available: false, listed: listed, text: {
-				band: _('160 MHz: not supported on this band.'),
-				regdb: _('160 MHz: not offered. The regulatory database allows no 160 MHz block for country %s.').format(country),
-				no_radar_detection: _('160 MHz: not offered. Every 160 MHz block here includes DFS channels, and this radio has no radar detection.'),
-				not_verified: _('160 MHz: not offered. The driver lists it, but this radio has not passed a 160 MHz test on this firmware.')
-			}[w.reason] || _('160 MHz: not offered.') };
+			w160 = { known: true, available: listed, listed: listed, text: (w.blocks || []).length ?
+				_('160 MHz: available on %s.').format(w.blocks.join(', ')) : _('160 MHz: available.') };
+		else {
+			/* every reason that holds: e.g. no radar detection AND no
+			   passed 160 MHz test, so a DFS fix alone would not bring it */
+			const why = {
+				band: _('it is not supported on this band'),
+				regdb: _('the regulatory database allows no 160 MHz block for country %s').format(country),
+				no_radar_detection: _('every 160 MHz block here includes DFS channels, and this radio has no radar detection'),
+				not_verified: listed ? _('the driver lists it, but this radio has not passed a 160 MHz test on this firmware') :
+					_('this radio has not passed a 160 MHz test on this firmware')
+			};
+			const parts = (w.reasons || [ w.reason ]).map((k) => why[k]).filter(Boolean);
+
+			w160 = { known: true, available: false, listed: listed, text: parts.length ?
+				_('160 MHz: not offered: %s.').format(parts.join(_('; and '))) : _('160 MHz: not offered.') };
+		}
 
 		return { dfs, w160 };
 	}

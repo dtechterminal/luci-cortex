@@ -8,11 +8,13 @@
 //
 // env: now(), localtime(t), seed(), config() -> { settings, radios },
 //   radios() -> [{ name, up, band, ifnames, phy, uci_channel, htmode, plan }],
-//   phy(r) -> { band, freqs, radar_widths, dfs_region, country },
+//   phy(r) -> { band, name, freqs, radar_widths, dfs_region, country,
+//               ap_scan } (also for a radio that is off),
 //   iface_state(r) -> { status, freq, width, center_freq1, beacon_int,
 //                       stations: { key: { rx, tx } } } | null,
 //   survey(r) -> [{ freq, in_use, time, busy, tx, rx, bss_rx, noise }],
-//   scan(r, freqs) -> { ok, error, bss: [ parse_bss() ] },
+//   scan(r, freqs) -> { ok, error, unsupported, bss: [ parse_bss() ] },
+//   tz_offset() -> seconds east of UTC (optional),
 //   calls() -> parse_calls(), csa(r, args) -> { ok, error },
 //   remember(r, channel) -> { ok, skipped, error },
 //   persist_history(events) -> bool, events() -> [{ type, ifname, freq, t }],
@@ -56,15 +58,22 @@ export function create(env, saved) {
 			name: name, state: 'idle', reason: null, samples: [], last_survey: null,
 			last_sta: null, last_sta_t: 0, steady: {}, plan: null, job: null,
 			last_run: null, last_request: null, phy: null, phy_t: 0, next_sample: 0,
-			cur: null, info: null, scan: null, banned: {}, radar_t: 0
+			cur: null, info: null, scan: null, banned: {}, radar_t: 0,
+			scan_refused: null
 		};
 
 		return S.radios[name];
 	}
 
-	function event(e) {
+	/* every event goes to flash with the next persist() (which waits for
+	 * the run to end and for FLASH_GAP); ram_only events never cause a
+	 * flash write by themselves */
+	function event(e, ram_only) {
 		push(S.history, e);
 		hist_changed = true;
+
+		if (!ram_only)
+			S.dirty = true;
 
 		const cut = env.now() - ai.HISTORY_AGE;
 
@@ -112,8 +121,28 @@ export function create(env, saved) {
 			band: block.band, width: block.width, freqs: p.freqs ?? [],
 			radar_widths: p.radar_widths ?? [], dfs_region: p.dfs_region ?? 0,
 			country: p.country, plan: info.plan ?? [], dfs: S.cfg.dfs,
-			banned: r.banned, now: env.now()
+			overlap_2g: S.cfg.overlap_2g, banned: r.banned, now: env.now()
 		};
+	}
+
+	/*
+	 * Can this radio scan off-channel while it beacons? mac80211 refuses
+	 * (EOPNOTSUPP) unless the phy has NL80211_FEATURE_AP_SCAN: on MT7663
+	 * (mt7615) without firmware offload, mac80211 leaves it out because
+	 * the driver drops hw_scan only after registering. -> { supported:
+	 * true | false | null (unknown), reason: null | "no_ap_scan" (the phy
+	 * says so) | "refused" (a scan was refused as unsupported), detail }
+	 */
+	function scan_cap(r, info) {
+		if (r.scan_refused)
+			return { supported: false, reason: 'refused', detail: r.scan_refused.error, t: r.scan_refused.t };
+
+		const p = r.phy ?? (info ? phy_of(r, info) : null);
+
+		if (p?.ap_scan === false)
+			return { supported: false, reason: 'no_ap_scan', detail: null };
+
+		return { supported: p?.ap_scan === true ? true : null, reason: null, detail: null };
 	}
 
 	/* --------------------------------------------------------------
@@ -244,7 +273,7 @@ export function create(env, saved) {
 		const after = env.survey(info) ?? [];
 
 		if (!res?.ok)
-			return { ok: false, error: res?.error ?? 'scan failed' };
+			return { ok: false, error: res?.error ?? 'scan failed', unsupported: !!res?.unsupported };
 
 		return {
 			ok: true, t: env.now(), freqs: freqs,
@@ -295,7 +324,6 @@ export function create(env, saved) {
 		};
 
 		event(e);
-		S.dirty = true;
 
 		return e;
 	}
@@ -321,6 +349,17 @@ export function create(env, saved) {
 		if (r.cur.status && r.cur.status != 'ENABLED')
 			return { ok: false, error: 'radio_not_ready' };
 
+		/* a radio that cannot scan while it beacons: do not try (no call
+		 * check, no failed run in the history, no flash write) */
+		phy_of(r, info, !r.job);
+
+		if (scan_cap(r, info).supported === false) {
+			r.job = null;
+			r.state = r.plan ? 'proposed' : 'idle';
+
+			return { ok: false, error: 'scan_unsupported' };
+		}
+
 		const why = blocked(r, nightly, force);
 
 		if (why) {
@@ -337,14 +376,26 @@ export function create(env, saved) {
 			return { ok: false, error: why, deferred: true };
 		}
 
-		phy_of(r, info, !r.job);
-
 		const cands = ai.candidates(cand_ctx(r, info, block));
 
 		r.state = 'scanning';
 		r.reason = null;
 
 		const sc = do_scan(r, info, block, cands);
+
+		if (!sc.ok && sc.unsupported) {
+			/* remembered until the daemon restarts: logged once, in RAM */
+			r.scan_refused = { t: now, error: sc.error };
+			r.job = null;
+			r.state = r.plan ? 'proposed' : 'idle';
+			log(`${r.name}: off-channel scans are not supported while the radio beacons (${sc.error}); not trying again`);
+			event({
+				t: now, radio: r.name, band: block.band, type: 'scan', trigger: trigger, result: 'failed',
+				reason: 'scan_unsupported', from: brief(block)
+			}, true);
+
+			return { ok: false, error: 'scan_unsupported' };
+		}
 
 		if (!sc.ok) {
 			r.plan = null;
@@ -405,8 +456,12 @@ export function create(env, saved) {
 			return { ok: true, result: 'no_change' };
 		}
 
+		/* a nightly proposal waits for a user who is asleep at 03:00: it
+		 * lasts 24 h (apply still refuses it once the radio has left
+		 * plan.from); a manual one 2 h */
 		r.plan = {
-			id: `${r.name}-${now}`, radio: r.name, trigger: trigger, created: now, expires: now + ai.PLAN_TTL,
+			id: `${r.name}-${now}`, radio: r.name, trigger: trigger, created: now,
+			expires: now + (nightly ? ai.NIGHT_PLAN_TTL : ai.PLAN_TTL),
 			from: block, to: pl.proposed, current: pl.pub_current, proposed: pl.pub_proposed,
 			gain: ai.round2(pl.gain), reason: pl.reason, forced: pl.forced, confirmed_by: how
 		};
@@ -484,7 +539,6 @@ export function create(env, saved) {
 		if (!res?.ok) {
 			event({ t: now, radio: r.name, band: pl.from.band, type: 'move', trigger: trigger,
 				from: brief(pl.from), to: brief(pl.to), result: 'failed', reason: res?.error ?? 'channel switch refused' });
-			S.dirty = true;
 
 			return { ok: false, error: 'csa_failed', detail: res?.error };
 		}
@@ -518,21 +572,51 @@ export function create(env, saved) {
 
 		event({ t: now, radio: r.name, band: j.from.band, type: 'move', trigger: j.trigger,
 			from: brief(j.from), to: brief(j.to), result: result, reason: reason ?? j.reason });
-		S.dirty = true;
 	}
 
+	/*
+	 * A post-check failed: switch back by CSA. The switch-back is a channel
+	 * switch like any other, so it waits (stage rollback_pending, retried
+	 * every ROLLBACK_RETRY s) while a phone call is active, for as long as
+	 * the call lasts, and while devices are busy or look like they are on
+	 * a WiFi call, for at most ROLLBACK_SOFT_MAX s.
+	 */
 	function rollback(r, info, why) {
 		const j = r.job, now = env.now();
+		const first = j.stage != 'rollback_pending';
 
-		log(`${r.name}: post-check failed (${why}), switching back to ${j.from.primary}`);
-		move_done(r, 'rolled_back', why);
+		if (first) {
+			j.why = why;
+			j.pending_since = now;
+		}
+
+		const block = blocked(r, false, false);
+
+		if (block && (block == 'call_active' || now - j.pending_since < ai.ROLLBACK_SOFT_MAX)) {
+			if (first || j.wait_reason != block) {
+				log(`${r.name}: post-check failed (${j.why}); switching back to ${j.from.primary} waits (${block})`);
+				event({ t: now, radio: r.name, band: j.from.band, type: 'move', trigger: 'rollback',
+					from: brief(j.to), to: brief(j.from), result: 'deferred', reason: block });
+			}
+
+			j.wait_reason = block;
+			j.stage = 'rollback_pending';
+			j.next = now + ai.ROLLBACK_RETRY;
+			r.state = 'rollback';
+			r.reason = block;
+
+			return;
+		}
+
+		log(`${r.name}: post-check failed (${j.why}), switching back to ${j.from.primary}`);
+		move_done(r, 'rolled_back', j.why);
 
 		const res = env.csa(info, ai.csa_args(info.phy, j.from));
 
 		j.stage = 'rollback';
-		j.why = why;
 		j.next = now + wait_s(r);
 		r.state = 'rollback';
+		r.reason = null;
 
 		if (!res?.ok) {
 			event({ t: now, radio: r.name, band: j.from.band, type: 'move', trigger: 'rollback',
@@ -598,6 +682,12 @@ export function create(env, saved) {
 			return;
 		}
 
+		if (j.stage == 'rollback_pending') {
+			rollback(r, info, j.why);
+
+			return;
+		}
+
 		if (j.stage == 'check1' || j.stage == 'check2') {
 			const bad = verify(r, info);
 
@@ -631,7 +721,6 @@ export function create(env, saved) {
 
 			event({ t: now, radio: r.name, band: j.from.band, type: 'move', trigger: 'rollback',
 				from: brief(j.to), to: brief(j.from), result: okb ? 'ok' : 'failed', reason: j.why });
-			S.dirty = true;
 			r.job = null;
 			r.state = 'idle';
 		}
@@ -700,7 +789,6 @@ export function create(env, saved) {
 			for (let name, why in N.pending) {
 				event({ t: now, radio: name, band: S.radios[name]?.cur ? ai.band_of(S.radios[name].cur.freq) : null,
 					type: 'scan', trigger: 'nightly', result: 'skipped', reason: why });
-				S.dirty = true;
 
 				if (S.radios[name]?.state == 'deferred') S.radios[name].state = 'idle';
 			}
@@ -760,10 +848,21 @@ export function create(env, saved) {
 	 * flash: remembered channel and history, one write per 10 min
 	 * ----------------------------------------------------------- */
 
+	/* a run (confirming scan, move, post-checks, switch-back) is going on */
+	function run_active() {
+		for (let name, r in S.radios)
+			if (r.job) return true;
+
+		return false;
+	}
+
+	/* one write when a run has ended, never two within FLASH_GAP: the
+	 * history of a whole run (scan, move, checks, rollback) goes out in
+	 * one write; "Remember channel" is the only other write */
 	function persist(infos) {
 		const now = env.now();
 
-		if (now - S.last_flash < ai.FLASH_GAP) return;
+		if (now - S.last_flash < ai.FLASH_GAP || run_active()) return;
 
 		for (let name, ch in S.pending_remember) {
 			delete S.pending_remember[name];
@@ -795,15 +894,26 @@ export function create(env, saved) {
 
 	function radio_status(name, info) {
 		const r = R(name);
-		const b = info?.up ? cur_block(r, info) : null;
-		const p = info?.up ? phy_of(r, info) : r.phy;
-		let chans = null, dfs = null;
+		/* a radio that is off still has its phy: the wiphy (frequencies,
+		 * regdb flags, interface combinations with radar_detect_widths)
+		 * needs no interface, so DFS, 160 MHz and the channel list are
+		 * reported for it too, at the configured width */
+		const p = info ? phy_of(r, info) : r.phy;
+		let b = info?.up ? cur_block(r, info) : null;
+		let chans = null, dfs = null, bd = null;
+
+		if (!b && info && !info.up && p) {
+			const band = info.band ?? p.band;
+
+			b = { band: band, width: ai.htmode_width(info.htmode) ?? (band == '2g' ? 20 : 80) };
+		}
 
 		if (b && p) {
 			const c = ai.candidates(cand_ctx(r, info, b));
 
 			chans = c.channels;
 			dfs = c.dfs;
+			bd = c.band_default;
 		}
 
 		const sc = info?.up ? cur_score(r, info) : null;
@@ -815,9 +925,14 @@ export function create(env, saved) {
 			name: name, band: info?.band ?? (p?.band), up: !!info?.up, enabled_ai: !!info?.enabled_ai,
 			state: !info?.up ? 'disabled' : (!info.enabled_ai ? 'excluded' : (pl && r.state == 'idle' ? 'proposed' : r.state)),
 			reason: r.reason, ifname: info?.ifnames?.[0], phy: info?.phy,
-			channel: r.cur?.channel, freq: r.cur?.freq, width: r.cur?.width, center_freq1: r.cur?.center_freq1,
+			channel: r.cur?.channel, freq: r.cur?.freq, center_freq1: r.cur?.center_freq1,
+			/* a radio that is off: its configured width */
+			width: r.cur?.width ?? (info?.up ? null : b?.width),
 			htmode: info?.htmode, uci_channel: info?.uci_channel, country: p?.country,
+			phy_name: p?.name,
 			dfs: dfs ?? (p ? ai.dfs_state(p, r.cur?.width ?? 80, S.cfg.dfs) : null),
+			band_default: bd,
+			scan: info?.up ? scan_cap(r, info) : null,
 			dfs_region: p ? ai.DFS_REGIONS[+(p.dfs_region ?? 0)] ?? 'unset' : null,
 			radar_widths: p?.radar_widths,
 			width160: p ? ai.width160_state(p) : null,
@@ -850,6 +965,9 @@ export function create(env, saved) {
 		return {
 			updated: env.now(), enabled: S.cfg.enabled, nightly: S.cfg.nightly,
 			nightly_apply: S.cfg.nightly_apply, remember_channel: S.cfg.remember_channel,
+			overlap_2g: S.cfg.overlap_2g, busy_bytes: S.cfg.busy_bytes, max_stations: S.cfg.max_stations,
+			/* seconds east of UTC: the UI shows times in router time, like the window */
+			tz_offset: env.tz_offset?.() ?? null,
 			window: { start: S.cfg.window_start, end: S.cfg.window_end,
 				slot: sprintf('%02d:%02d', int(w.slot / 60), w.slot % 60) },
 			call: S.calls ? { active: S.calls.active, known: S.calls.known, t: S.calls.t } : null,

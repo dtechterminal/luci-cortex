@@ -21,7 +21,7 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, writefile, mkdir, rename, access, popen } from 'fs';
+import { readfile, writefile, mkdir, rename } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as ai from 'cortex.chanai';
@@ -89,16 +89,16 @@ function valid_radio(name) {
 	return type(name) == 'string' && match(name, /^[A-Za-z0-9_]+$/) && cursor().get('wireless', name) == 'wifi-device';
 }
 
-function calls_active() {
-	if (!access('/usr/sbin/asterisk', 'x'))
-		return false;
+/*
+ * A phone call the daemon saw in the last two minutes. rpcd forks nothing
+ * (a slow asterisk would stall every call rpcd serves): the daemon checks
+ * the line itself right before any scan or switch, and a refusal reaches
+ * the UI as radio.last_request.error = "call_active".
+ */
+function call_seen(st) {
+	const c = st?.call;
 
-	const p = popen(`/usr/sbin/asterisk -rx 'core show channels count' 2>&1`);
-	const out = p ? p.read('all') : '';
-
-	p?.close();
-
-	return ai.parse_calls(out ?? '').active;
+	return !!(c?.active && (st.updated ?? 0) - (c.t ?? 0) < 120);
 }
 
 function queue(cmd, a) {
@@ -147,6 +147,13 @@ function precheck(a, need_plan) {
 	return null;
 }
 
+/* seconds east of UTC, so the UI can show times in router time */
+function tz_offset() {
+	const t = time();
+
+	return timegm(localtime(t)) - t;
+}
+
 /* stage uci calls in the caller's session, one after another */
 function stage(req, calls, reply) {
 	const sid = req.args?.ubus_rpc_session;
@@ -178,6 +185,9 @@ function wireless_radios() {
 
 const NUMS = [ 'min_gain', 'stay_bonus', 'busy_bytes', 'call_bytes', 'max_stations', 'min_sta_ratio' ];
 const BOOLS = [ 'enabled', 'nightly', 'nightly_apply', 'remember_channel' ];
+/* written only when given or already set, like the thresholds */
+const OPT_BOOLS = [ 'overlap_2g' ];
+const BUSY = [ 'scanning', 'confirming', 'applying', 'checking', 'rollback' ];
 
 const methods = {
 	status: {
@@ -188,11 +198,26 @@ const methods = {
 			const s = settings(c);
 
 			st.enabled = s.enabled;
+			st.tz_offset ??= tz_offset();
+			st.overlap_2g ??= s.overlap_2g;
+			st.busy_bytes ??= s.busy_bytes;
+			st.max_stations ??= s.max_stations;
 
 			if (!st.running) {
 				st.nightly = s.nightly;
 				st.window = st.window ?? { start: s.window_start, end: s.window_end, slot: null };
 			}
+
+			/* a stopped daemon's last state is not shown as if it were
+			 * live: no plan, no job, a neutral state; the phy readout
+			 * (channels, DFS, 160 MHz) stays */
+			if (!st.running || !st.enabled)
+				for (let r in st.radios ?? []) {
+					r.state = !r.up ? 'disabled' : (!st.enabled ? 'off' : 'stopped');
+					r.reason = null;
+					r.plan = null;
+					r.job = null;
+				}
 
 			if (req.args?.radio)
 				st.radios = filter(st.radios ?? [], (r) => r.name == req.args.radio);
@@ -261,7 +286,7 @@ const methods = {
 	set_settings: {
 		args: {
 			enabled: false, nightly: false, nightly_apply: false, window_start: '', window_end: '',
-			remember_channel: false, radios: {},
+			remember_channel: false, overlap_2g: false, radios: {},
 			min_gain: '', stay_bonus: '', busy_bytes: 0, call_bytes: 0, max_stations: 0, min_sta_ratio: ''
 		},
 		call: function(req) {
@@ -270,7 +295,7 @@ const methods = {
 			const cur = c.get_all(CONF, 'settings') ?? {};
 			const next = {};
 
-			for (let k in BOOLS)
+			for (let k in [ ...BOOLS, ...OPT_BOOLS ])
 				next[k] = a[k] != null ? (yes(a[k]) ? '1' : '0') : cur[k];
 			for (let k in [ 'window_start', 'window_end' ])
 				next[k] = (a[k] != null && a[k] !== '') ? a[k] : cur[k];
@@ -285,6 +310,8 @@ const methods = {
 			const values = {};
 
 			for (let k in BOOLS) values[k] = v[k] ? '1' : '0';
+			for (let k in OPT_BOOLS)
+				if (a[k] != null || cur[k] != null) values[k] = v[k] ? '1' : '0';
 			values.window_start = v.window_start;
 			values.window_end = v.window_end;
 
@@ -325,11 +352,14 @@ const methods = {
 
 			if (bad) return bad;
 
-			const r = radio_of(status_now(), a.radio);
+			const st = status_now();
+			const r = radio_of(st, a.radio);
 
-			if (r.job || r.state in [ 'scanning', 'confirming', 'applying', 'checking', 'rollback' ])
+			if (r.job || r.state in BUSY)
 				return { ok: false, error: 'busy' };
-			if (calls_active())
+			if (r.scan?.supported === false)
+				return { ok: false, error: 'scan_unsupported' };
+			if (call_seen(st))
 				return { ok: false, error: 'call_active' };
 
 			return queue('optimize', a);
@@ -343,7 +373,7 @@ const methods = {
 			const bad = precheck(a, true);
 
 			if (bad) return bad;
-			if (calls_active())
+			if (call_seen(status_now()))
 				return { ok: false, error: 'call_active' };
 
 			return queue('apply', a);

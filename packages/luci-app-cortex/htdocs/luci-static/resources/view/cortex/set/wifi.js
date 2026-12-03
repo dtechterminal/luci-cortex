@@ -242,7 +242,7 @@ return view.extend({
 					if (c.restricted || flag(c, 'no_ir')) return _('Transmitting is not allowed here');
 					if (w >= 40 && flag(c, 'no_ht40+') && flag(c, 'no_ht40-')) return _('Not allowed at this width');
 					if ((w >= 80 && flag(c, 'no_80mhz')) || (w >= 160 && flag(c, 'no_160mhz'))) return _('Not allowed at this width');
-					if (!dfsOk && dfs(c)) return caps?.dfs.known ? _('DFS: this radio has no usable radar detection') : _('DFS: needs radar detection');
+					if (!dfsOk && dfs(c)) return caps?.dfs.known ? _('DFS: this radio has no usable radar detection') : _('DFS: radar detection could not be checked');
 				}
 
 				if (edge && cs[cs.length - 1].mhz + 10 > edge) return _('Runs past the band edge');
@@ -277,7 +277,7 @@ return view.extend({
 			};
 			const notes = [
 				curC != null && off.has(curC) ? _('Channel %d is set in the radio editor and is left out. Pick another channel, or Auto, in the radio editor.').format(curC) : null,
-				d.band == '2g' && !off.size ? _('With every channel on, Channel AI keeps this radio on 1, 6 or 11.') : null,
+				d.band == '2g' ? this.note2g(fl, off) : null,
 				off.size && !blocksOf(fl, d.band, curW).some((b) => !why(b, curW) && !b.some((c) => off.has(c.channel))) ?
 					_('At %d MHz no whole channel block is left on, so Auto channel and Channel AI have nothing to choose from.').format(curW) : null,
 				caps?.dfs.text, caps?.w160.text
@@ -322,6 +322,25 @@ return view.extend({
 		box.id = 'u-plan';
 
 		return box;
+	},
+
+	/*
+	 * What Channel AI does on 2.4 GHz with this plan, the same rule as the
+	 * daemon (chanai.uc band_default_2g): only 1, 6 and 11 (those left on)
+	 * unless overlapping channels are allowed, or none of 1, 6 and 11 is
+	 * left on (then the channels left on are the choice).
+	 */
+	note2g(fl, off) {
+		const std = [ 1, 6, 11 ].filter((c) => fl.some((x) => x.channel == c));
+		const kept = std.filter((c) => !off.has(c));
+
+		if (this.ai?.overlap_2g)
+			return _('Overlapping channels are allowed under Channel AI, so it may use every channel left on.');
+		if (!kept.length && std.length)
+			return _('None of 1, 6 and 11 is left on, so Channel AI uses the channels you left on, overlapping ones included.');
+
+		return off.size ? _('Channel AI uses only %s here: the channels among 1, 6 and 11 that are left on. Leaving channels out never lets it use overlapping ones.').format(kept.join(', ')) :
+			_('Channel AI keeps this radio on 1, 6 or 11, which do not overlap.');
 	},
 
 	/* channels left out of a radio's plan: the unsaved edit, else UCI */
@@ -399,7 +418,7 @@ return view.extend({
 					_('Each radio keeps its own width; set it per band below.')),
 				E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width (MHz)') ]), speeds,
 				...dfs.map(([ d, c ]) => E('div', {}, [
-					check(c.dfs.available, c.dfs.text, dfs.length > 1 ? `${_('Extended 5 GHz Spectrum (DFS)')} · ${d['.name']}` : _('Extended 5 GHz Spectrum (DFS)')),
+					check(c.dfs.available, null, dfs.length > 1 ? `${_('Extended 5 GHz Spectrum (DFS)')} · ${d['.name']}` : _('Extended 5 GHz Spectrum (DFS)')),
 					E('div', { 'class': 'u-fhelp' }, [ c.dfs.text, ' ', c.w160.text ])
 				]))
 			])),
@@ -593,9 +612,10 @@ return view.extend({
 			const f = new set.Form();
 			const fl = freqs.filter((c) => c.channel);
 			const isDfs = (ch) => d.band == '5g' && fl.some((c) => c.channel == ch && chanai.isDfs(ai, c.channel, c.mhz));
-			/* DFS channels: unavailable when the phy has no usable radar detection,
-			   marked when that is not known yet (radio off) */
-			const dfsTag = (c) => !isDfs(c.channel) || dfsOk ? '' : caps?.dfs.known ? ` · ${_('DFS, not available')}` : ` · ${_('DFS, needs radar detection')}`;
+			/* DFS channels: unavailable unless Channel AI's phy readout says
+			   the radio has usable radar detection; an unknown state counts
+			   as unavailable (the readout works while the radio is off) */
+			const dfsTag = (c) => !isDfs(c.channel) || dfsOk ? '' : caps?.dfs.known ? ` · ${_('DFS, not available')}` : ` · ${_('DFS, radar detection not checked')}`;
 			const chans = [ [ 'auto', plan.length ? _('Auto (from your channel plan)') : _('Auto') ] ]
 				.concat(fl.filter((c) => !c.restricted).map((c) => [ String(c.channel), `${c.channel} (${c.mhz} MHz)${dfsTag(c)}` ]));
 			/* 160 MHz blocks this radio may use: never past the band edge (no
@@ -611,12 +631,13 @@ return view.extend({
 				{ help: _('Turning a radio on starts broadcasting every enabled WiFi network on it.') });
 			const chSel = f.select('channel', _('Channel'), d.channel || 'auto', chans, {
 				help: plan.length ? _('Auto picks from the channels left on in the Channel Plan.') : null,
-				validate: (v, all) => all.enabled && v != String(d.channel || 'auto') && isDfs(v) && !dfsOk && caps?.dfs.known ?
-					_('Channel %s is a DFS channel, and this radio has no usable radar detection.').format(v) : null
+				validate: (v, all) => all.enabled && v != String(d.channel || 'auto') && isDfs(v) && !dfsOk ?
+					(caps?.dfs.known ? _('Channel %s is a DFS channel, and this radio has no usable radar detection.').format(v) :
+						_('Channel %s is a DFS channel, and this radio\'s radar detection could not be checked.').format(v)) : null
 			});
 
 			/* the configured channel stays selectable, so the form loads as saved */
-			if (caps?.dfs.known && !dfsOk)
+			if (d.band == '5g' && !dfsOk)
 				Array.from(chSel.ctl.options).forEach((o) => { if (isDfs(o.value) && o.value != String(d.channel)) o.disabled = true; });
 
 			f.chips('width', _('Channel Width'), curW || widths[0], widths.map((w) => [ w, _('%s MHz').format(w) ]), {

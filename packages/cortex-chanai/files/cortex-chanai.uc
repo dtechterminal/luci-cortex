@@ -9,13 +9,15 @@
 //
 // The daemon samples the current channel of every running radio once a
 // minute (nl80211 survey and station counters, in-process), listens for
-// hostapd radar and channel-switch events, runs the nightly optimisation
+// radar and channel-switch events on nl80211 (no hostapd subscription,
+// which would make hostapd notify every probe request), runs the nightly
+// optimisation
 // in the window and the "Optimize now" requests rpcd drops into
 // /var/run/cortex-chanai/req/, and moves channels only by CSA.
 // RAM: /var/run/cortex-chanai/{status,history,state}.json.
 // Flash: /etc/cortex/chanai-history.jsonl and, with "Remember channel",
 // wireless.<radio>.channel; together at most once per 10 minutes.
-// Test options: --run DIR, --persist FILE.
+// Test options: --run DIR, --persist FILE, --sysfs DIR (/sys/class/ieee80211).
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -68,7 +70,7 @@ function daemon() {
 	}
 
 	const queue = [];
-	const env = sys.create({ ubus: ubus, run: opt.run, persist: opt.persist, events: queue });
+	const env = sys.create({ ubus: ubus, run: opt.run, persist: opt.persist, events: queue, sysfs: opt.sysfs });
 	const st = sys.read_json(`${opt.run}/state.json`);
 	const eng = engine.create(env, type(st) == 'object' ? st : null);
 
@@ -80,39 +82,20 @@ function daemon() {
 
 	eng.load_history(h);
 
-	/* hostapd radar / channel-switch notifications, one subscriber per BSS */
-	const subs = {};
-
-	function subscribe() {
-		for (let n, r in eng.state.radios)
-			for (let ifn in r.info?.up ? r.info.ifnames : []) {
-				if (subs[ifn]) continue;
-
-				const name = ifn;
-				const s = ubus.subscriber(
-					(req) => {
-						if (req.type == 'radar-detected')
-							push(queue, { type: 'radar', ifname: name, freq: req.data?.frequency, width: req.data?.width, t: time() });
-						else if (req.type == 'channel-switch')
-							push(queue, { type: 'csa', ifname: name, freq: req.data?.freq, t: time() });
-					},
-					() => { delete subs[name]; });
-
-				if (s && s.subscribe(`hostapd.${name}`))
-					subs[name] = s;
-				else
-					s?.remove();
-			}
-	}
-
 	let timer;
+
+	/* radar and channel-switch events from nl80211 (mlme group), in
+	 * process; a radar event wakes the tick at once */
+	const nll = sys.listen(queue, () => timer?.set(100));
+
+	if (!nll)
+		warn('cortex-chanai: no nl80211 event listener; radar events are not seen\n');
 
 	function tick() {
 		let wait = 60;
 
 		try {
 			wait = eng.tick();
-			subscribe();
 		}
 		catch (e) {
 			warn(`cortex-chanai: ${e}\n${e.stacktrace?.[0]?.context ?? ''}\n`);

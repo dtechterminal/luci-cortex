@@ -38,12 +38,36 @@ function calls(kind, filt) {
 }
 
 const phy = json(fs.readfile(`${FX}/phy-mt7663-in.json`));
+const phy2g = json(fs.readfile(`${FX}/phy-2g.json`));
 const IF = 'phy1-ap0';
+const PATH0 = 'platform/fake-pcie/pci0000:00/0000:01:00.0';
+const PATH1 = 'platform/fake-pcie/pci0000:00/0000:02:00.0';
+const SYSFS = `${TMP}/ieee80211`;
+
+/* /sys/class/ieee80211 with phy0 and phy1 behind their PCI paths, for
+ * finding the phy of a radio that is off */
+for (let i, p in [ PATH0, PATH1 ]) {
+	let d = `${TMP}/devices`;
+
+	fs.mkdir(d);
+
+	for (let part in split(p, '/')) {
+		d = `${d}/${part}`;
+		fs.mkdir(d);
+	}
+
+	fs.mkdir(SYSFS);
+	fs.mkdir(`${SYSFS}/phy${i}`);
+	fs.writefile(`${SYSFS}/phy${i}/index`, `${i}\n`);
+	fs.symlink(d, `${SYSFS}/phy${i}/device`);
+}
 
 global.STUB = {
 	nl: {
-		wiphy: [ { wiphy: 0, wiphy_name: 'phy0', wiphy_bands: [ { freqs: [ { freq: 2412 } ] } ] },
-			{ wiphy: 1, wiphy_name: 'phy1', wiphy_bands: [ null, { freqs: phy.freqs } ], interface_combinations: phy.interface_combinations } ],
+		/* feature_flags 256: NL80211_FEATURE_AP_SCAN (mt7603; mt7615 with
+		 * the mt76 AP-scan patch) */
+		wiphy: [ { wiphy: 0, wiphy_name: 'phy0', feature_flags: 256, wiphy_bands: [ { freqs: phy2g.freqs } ] },
+			{ wiphy: 1, wiphy_name: 'phy1', feature_flags: 256, wiphy_bands: [ null, { freqs: phy.freqs } ], interface_combinations: phy.interface_combinations } ],
 		interface: { [IF]: { ifname: IF, wiphy: 1, wiphy_freq: 5180, channel_width: 3, center_freq1: 5210, iftype: 3 } },
 		reg: { reg_alpha2: 'IN', dfs_region: 0 },
 		station: { [IF]: [ { mac: '00:00:5e:00:53:01', sta_info: { rx_bytes64: 1000, tx_bytes64: 2000 } } ] },
@@ -63,12 +87,19 @@ global.STUB = {
 	},
 	uci: {
 		wireless: {
-			radio0: { '.type': 'wifi-device', band: '2g', channel: '1', htmode: 'HT20', disabled: '1' },
-			radio1: { '.type': 'wifi-device', band: '5g', channel: '36', htmode: 'VHT80', chanlist: [ '36' ], channels: [ '36 40 44 48', '149-161' ] }
+			radio0: { '.type': 'wifi-device', band: '2g', channel: '1', htmode: 'HT20', disabled: '1', path: PATH0 },
+			radio1: { '.type': 'wifi-device', band: '5g', channel: '36', htmode: 'VHT80', chanlist: [ '36' ], channels: [ '36 40 44 48', '149-161' ], path: PATH1 }
 		},
 		'cortex-chanai': { settings: { '.type': 'settings', enabled: '1', window_start: '03:00', window_end: '05:00' } }
 	},
-	uloop_ticks: 3
+	uloop_ticks: 3,
+	/* delivered to the daemon's nl80211 listener in run.sh: radar on 52
+	 * (CAC started, not radar: ignored; then detected), a channel switch */
+	nl_events: [
+		{ cmd: 94, msg: { dev: IF, wiphy_freq: 5260, channel_width: 1, radar_event: 5 } },
+		{ cmd: 94, msg: { dev: IF, wiphy_freq: 5260, channel_width: 1, radar_event: 0 } },
+		{ cmd: 88, msg: { dev: IF, wiphy_freq: 5180, channel_width: 3 } }
+	]
 };
 
 /* the daemon run in run.sh uses the same router, nightly off so the
@@ -81,19 +112,44 @@ delete global.STUB.uci['cortex-chanai'].settings.nightly;
 section('sys');
 
 const ubus = connect();
-const env = sys.create({ ubus: ubus, run: `${TMP}/sys`, persist: `${TMP}/sys/persist.jsonl`, events: [] });
+const env = sys.create({ ubus: ubus, run: `${TMP}/sys`, persist: `${TMP}/sys/persist.jsonl`, events: [], sysfs: SYSFS });
 const radios = env.radios();
 const r1 = filter(radios, (r) => r.name == 'radio1')[0];
 
 eq(map(radios, (r) => [ r.name, r.up ]), [ [ 'radio0', false ], [ 'radio1', true ] ], 'radios: radio0 disabled, radio1 up');
 eq(r1.ifnames, [ IF ], 'AP interfaces');
 eq(r1.phy, 'phy1', 'phy name from hostapd get_status');
+eq(filter(radios, (r) => r.name == 'radio0')[0].phy, 'phy0', 'a radio that is off: phy found from its device path');
+eq(sys.phy_by_config({ path: PATH1 }, SYSFS), 'phy1', 'phy by path');
+eq(sys.phy_by_config({ path: 'platform/other' }, SYSFS), null, 'unknown path: no phy');
 eq(r1.plan, [ 36, 40, 44, 48, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161 ], 'plan from "channels" (alias wins over chanlist)');
 
 const p = env.phy(r1);
 
-eq([ p.band, p.country, p.dfs_region, p.radar_widths ], [ '5g', 'IN', 0, [] ], 'phy: IN, DFS-UNSET, no radar widths');
+eq([ p.band, p.country, p.dfs_region, p.radar_widths, p.ap_scan ], [ '5g', 'IN', 0, [], true ], 'phy: IN, DFS-UNSET, no radar widths, AP scan');
 eq(length(p.freqs), length(phy.freqs), 'phy: freqs from wiphy 1 only');
+
+/* a radio that is off still gets its phy readout (DFS, 160 MHz, channels) */
+const p0 = env.phy(filter(radios, (r) => r.name == 'radio0')[0]);
+
+eq([ p0?.name, p0?.band, length(p0?.freqs ?? []) > 0 ], [ 'phy0', '2g', true ], 'phy of a radio that is off, by name');
+
+global.STUB.ubus['network.wireless status'].radio1.up = false;
+
+const hs_n = length(calls('ubus', (e) => e.obj == `hostapd.${IF}`));
+const r1off = filter(env.radios(), (r) => r.name == 'radio1')[0];
+const p1off = env.phy(r1off);
+
+eq([ r1off.up, r1off.phy, p1off?.name, p1off?.band, p1off?.radar_widths ], [ false, 'phy1', 'phy1', '5g', [] ], '5 GHz radio off: radar widths still read (none)');
+eq(ai.dfs_state(p1off, 80, true).reason, 'no_radar_detection', 'and DFS is known to be unavailable while it is off');
+eq(length(calls('ubus', (e) => e.obj == `hostapd.${IF}`)), hs_n, 'a radio that is off: hostapd is not asked');
+global.STUB.ubus['network.wireless status'].radio1.up = true;
+
+/* without NL80211_FEATURE_AP_SCAN (mt7615 without firmware offload, before
+ * the mt76 patch) the phy says so */
+global.STUB.nl.wiphy[1].feature_flags = 0;
+eq(env.phy(r1).ap_scan, false, 'no AP_SCAN feature: ap_scan false');
+global.STUB.nl.wiphy[1].feature_flags = 256;
 
 const st = env.iface_state(r1);
 
@@ -113,6 +169,16 @@ eq(sc.bss[0], { freq: 5180, channel: 36, width: 80, center1: 5210, signal: -55.0
 const trig = calls('nl80211', (e) => e.cmd == 33)[0];
 
 eq(trig.args, { dev: IF, scan_flags: 4, scan_ssids: [ '' ], scan_frequencies: [ 5180, 5745 ] }, 'scan: AP flag, only the asked frequencies');
+
+/* mac80211 refuses a scan on a beaconing AP without AP_SCAN: EOPNOTSUPP */
+global.STUB.nl.trigger_error = 'Operation not supported';
+
+const sc_no = env.scan(r1, [ 5180 ]);
+
+eq([ sc_no.ok, sc_no.unsupported, sc_no.error ], [ false, true, 'scan refused: Operation not supported' ], 'EOPNOTSUPP: scan unsupported');
+global.STUB.nl.trigger_error = 'Device or resource busy';
+eq(env.scan(r1, [ 5180 ]).unsupported, false, 'another refusal is a plain failure');
+delete global.STUB.nl.trigger_error;
 
 const b = ai.block_for('5g', 149, 80);
 const res = env.csa(r1, ai.csa_args(r1.phy, b));
@@ -144,10 +210,28 @@ eq(env.calls().active, false, 'no asterisk on the host: no call');
 ok(env.persist_history([ { t: 1, radio: 'radio1', type: 'move' } ]), 'persist history');
 eq(sys.history_read(`${TMP}/sys/persist.jsonl`), [ { t: 1, radio: 'radio1', type: 'move' } ], 'persisted JSON lines');
 
-fs.writefile(`${TMP}/sys/req/2.json`, '{"id":"b","cmd":"apply","t":2}');
-fs.writefile(`${TMP}/sys/req/1.json`, '{"id":"a","cmd":"optimize","t":1}');
-eq(map(env.requests(), (r) => r.id), [ 'a', 'b' ], 'requests in order');
-eq(fs.lsdir(`${TMP}/sys/req`), [], 'and consumed');
+const tn = time();
+
+fs.writefile(`${TMP}/sys/req/2.json`, sprintf('{"id":"b","cmd":"apply","t":%d}', tn - 1));
+fs.writefile(`${TMP}/sys/req/1.json`, sprintf('{"id":"a","cmd":"optimize","t":%d}', tn - 2));
+fs.writefile(`${TMP}/sys/req/0.json`, sprintf('{"id":"old","cmd":"optimize","t":%d}', tn - 300));
+eq(map(env.requests(), (r) => r.id), [ 'a', 'b' ], 'requests in order; a 5 minute old one dropped');
+eq(fs.lsdir(`${TMP}/sys/req`), [], 'and all consumed');
+
+/* nl80211 radar / channel-switch events, no hostapd subscription */
+const nq = [];
+let woke = 0;
+
+ok(sys.listen(nq, () => woke++), 'nl80211 listener');
+eq(calls('nl-listener')[0].cmds, [ 94, 88 ], 'listens for RADAR_DETECT and CH_SWITCH_NOTIFY only');
+stub.fire({ cmd: 94, msg: { dev: IF, wiphy_freq: 5260, channel_width: 1, radar_event: 5 } });
+stub.fire({ cmd: 94, msg: { dev: IF, wiphy_freq: 5260, channel_width: 1, radar_event: 0 } });
+stub.fire({ cmd: 88, msg: { dev: IF, wiphy_freq: 5745, channel_width: 3 } });
+stub.fire({ cmd: 88, msg: { wiphy_freq: 5745 } });
+eq(map(nq, (e) => [ e.type, e.ifname, e.freq, e.width ]), [ [ 'radar', IF, 5260, 20 ], [ 'csa', IF, 5745, 80 ] ],
+	'radar (only NL80211_RADAR_DETECTED) and channel switch queued');
+eq(woke, 1, 'radar wakes the daemon');
+eq(length(calls('subscribe')), 0, 'no hostapd subscription');
 
 /* ------------------------------------------------------------------ */
 section('rpcd');
@@ -226,8 +310,35 @@ ok(call('dismiss', { radio: 'radio1', plan_id: 'radio1-1' }).queued, 'dismiss qu
 status.updated = now - 3600;
 fs.writefile(`${RUN}/status.json`, sprintf('%J', status));
 eq(call('optimize', { radio: 'radio1' }).error, 'not_running', 'stale status: daemon not running');
+
+const stale = call('status');
+
+eq([ stale.running, stale.radios[0].state, stale.radios[0].plan, stale.radios[0].channels[0].channel ], [ false, 'stopped', null, 36 ],
+	'stopped daemon: neutral state, no plan, the phy readout stays');
+ok(type(stale.tz_offset) == 'int', 'status carries the router time zone offset');
 status.updated = now;
 fs.writefile(`${RUN}/status.json`, sprintf('%J', status));
+
+/* rpcd forks nothing: a call the daemon saw recently refuses early */
+stub.data().log = [];
+status.call = { active: true, known: true, t: now - 30 };
+fs.writefile(`${RUN}/status.json`, sprintf('%J', status));
+eq(call('optimize', { radio: 'radio1' }).error, 'call_active', 'recent call in status: refused');
+status.call.t = now - 600;
+fs.writefile(`${RUN}/status.json`, sprintf('%J', status));
+ok(call('optimize', { radio: 'radio1' }).queued, 'an old call reading does not block: the daemon checks again');
+delete status.call;
+status.radios[0].scan = { supported: false, reason: 'no_ap_scan' };
+fs.writefile(`${RUN}/status.json`, sprintf('%J', status));
+eq(call('optimize', { radio: 'radio1' }).error, 'scan_unsupported', 'radio that cannot scan: refused');
+delete status.radios[0].scan;
+fs.writefile(`${RUN}/status.json`, sprintf('%J', status));
+ok(!match(fs.readfile(`${PKG}/files/rpcd-cortex-chanai.uc`), /popen\(/), 'rpcd forks nothing (no popen in the plugin)');
+
+stub.data().log = [];
+call('set_settings', { overlap_2g: true });
+eq(calls('defer')[0].args.values.overlap_2g, '1', 'overlap_2g staged');
+eq(call('get_settings').overlap_2g, false, 'overlap_2g default off');
 
 stub.data().log = [];
 

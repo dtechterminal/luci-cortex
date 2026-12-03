@@ -1,9 +1,12 @@
 // cortex.chanai.sys: the engine's view of the router.
 //
 // Everything is read in-process: nl80211 (survey, stations, wiphy, regdb,
-// scan) and ubus (network.wireless, hostapd). The only fork is the
-// asterisk call count, and only when a run or a move is about to start,
-// never per sample. The only things it changes:
+// scan, and radar / channel-switch events from an nl80211 listener) and
+// ubus (network.wireless, hostapd get_status). It subscribes to no hostapd
+// object: a subscriber makes hostapd send a notification for every probe
+// request. The only fork is the asterisk call count, and only when a run
+// or a move is about to start, never per sample. The only things it
+// changes:
 //  - "ubus call hostapd switch_channel" (hostapd.uc), a CSA on the running
 //    interface: args { phy, frequency, center_freq1, center_freq2,
 //    sec_channel, oper_chwidth, csa_count };
@@ -27,6 +30,11 @@ export const CONF = 'cortex-chanai';
 
 const NL = nl80211.const;
 const SCAN_FLAG_AP = 1 << 2;
+const FEATURE_AP_SCAN = 1 << 8;		/* NL80211_FEATURE_AP_SCAN */
+const RADAR_DETECTED = 0;		/* NL80211_RADAR_DETECTED */
+const CMD_RADAR_DETECT = NL.NL80211_CMD_RADAR_DETECT ?? 94;
+const CMD_CH_SWITCH_NOTIFY = NL.NL80211_CMD_CH_SWITCH_NOTIFY ?? 88;
+const QUEUE_MAX = 64;
 
 export function write_atomic(path, text) {
 	const tmp = `${path}.tmp`;
@@ -71,14 +79,85 @@ export function history_read(path) {
 }
 
 /*
+ * The phy of a wifi-device from its config, read-only, the way wifi-scripts'
+ * find_phy() matches it (path, then macaddr, then the phy option), but
+ * without renaming anything. Works while the radio is off. sysfs: the
+ * /sys/class/ieee80211 directory (tests pass a fixture).
+ */
+export function phy_by_config(cfg, sysfs) {
+	sysfs ??= '/sys/class/ieee80211';
+
+	const phys = fs.lsdir(sysfs) ?? [];
+	const idx = (p) => +trim(fs.readfile(`${sysfs}/${p}/index`) ?? '0');
+
+	for (let path in (type(cfg?.path) == 'array' ? cfg.path : [ cfg?.path ])) {
+		if (!path) continue;
+
+		const parts = split(path, '+');
+		let m = filter(phys, (p) => {
+			const rp = fs.realpath(`${sysfs}/${p}/device`) ?? '';
+
+			return rp != '' && substr(rp, -length(parts[0])) == parts[0];
+		});
+
+		m = sort(m, (a, b) => idx(a) - idx(b));
+
+		if (m[+(parts[1] ?? 0)]) return m[+(parts[1] ?? 0)];
+	}
+
+	if (cfg?.macaddr)
+		for (let p in phys)
+			if (trim(fs.readfile(`${sysfs}/${p}/macaddress`) ?? '') == lc(cfg.macaddr)) return p;
+
+	if (cfg?.phy && cfg.phy in phys)
+		return cfg.phy;
+
+	return null;
+}
+
+/*
+ * nl80211 radar and channel-switch events, in-process (the mlme multicast
+ * group, which the ucode module's event socket joins), into the engine's
+ * event queue: { type: "radar" | "csa", ifname, freq, width, t }. Only
+ * NL80211_RADAR_DETECTED counts as radar (not CAC started / finished /
+ * aborted, nor NOP finished). wake(ev) runs on radar. -> the listener, or
+ * null (nl80211.error() says why).
+ */
+export function listen(queue, wake) {
+	return nl80211.listener((ev) => {
+		const m = ev?.msg;
+		let e = null;
+
+		if (!m?.dev) return;
+
+		if (ev.cmd == CMD_RADAR_DETECT && m.radar_event === RADAR_DETECTED)
+			e = { type: 'radar', ifname: m.dev, freq: m.wiphy_freq, width: ai.nl_width(m.channel_width), t: time() };
+		else if (ev.cmd == CMD_CH_SWITCH_NOTIFY)
+			e = { type: 'csa', ifname: m.dev, freq: m.wiphy_freq, width: ai.nl_width(m.channel_width), t: time() };
+
+		if (!e) return;
+
+		push(queue, e);
+
+		if (length(queue) > QUEUE_MAX)
+			splice(queue, 0, length(queue) - QUEUE_MAX);
+
+		if (e.type == 'radar')
+			wake?.(e);
+	}, [ CMD_RADAR_DETECT, CMD_CH_SWITCH_NOTIFY ]);
+}
+
+/*
  * The env for cortex.chanai.engine. opts: { ubus (connection), run: dir,
- * persist: file, events: [] (queue the daemon fills), log: fn }.
+ * persist: file, events: [] (queue the daemon fills), log: fn,
+ * sysfs: /sys/class/ieee80211 }.
  */
 export function create(opts) {
 	const ubus = opts.ubus;
 	const run = opts.run ?? RUN;
 	const persist = opts.persist ?? PERSIST;
 	const queue = opts.events ?? [];
+	const sysfs = opts.sysfs;
 
 	fs.mkdir(run);
 	fs.mkdir(`${run}/req`);
@@ -101,6 +180,7 @@ export function create(opts) {
 	return {
 		now: () => time(),
 		localtime: (t) => localtime(t),
+		tz_offset: () => { const t = time(); return timegm(localtime(t)) - t; },
 		seed: seed,
 		log: opts.log ?? ((m) => warn(`cortex-chanai: ${m}\n`)),
 
@@ -129,6 +209,7 @@ export function create(opts) {
 				}
 
 				const up = !!d.up && !d.disabled && length(ifnames) > 0;
+				const dev = c.get_all('wireless', name) ?? {};
 				let phy = null;
 
 				if (up) {
@@ -137,26 +218,33 @@ export function create(opts) {
 					phy = hs?.phy;
 				}
 
+				/* off: the phy is still there, found from the device path */
+				phy ??= phy_by_config({ path: dev.path ?? d.config?.path, macaddr: dev.macaddr ?? d.config?.macaddr,
+					phy: dev.phy ?? d.config?.phy }, sysfs);
+
 				push(out, {
-					name: name, up: up, band: d.config?.band, ifnames: ifnames, phy: phy,
+					name: name, up: up, band: d.config?.band ?? dev.band, ifnames: ifnames, phy: phy,
 					uci_channel: c.get('wireless', name, 'channel') ?? d.config?.channel,
 					htmode: c.get('wireless', name, 'htmode') ?? d.config?.htmode,
-					plan: ai.plan_from_uci(c.get_all('wireless', name))
+					plan: ai.plan_from_uci(dev)
 				});
 			}
 
 			return out;
 		},
 
+		/* the wiphy needs no interface: a radio that is off is found by
+		 * its phy name (radios() resolves it from the device path) */
 		phy: function(r) {
-			const it = iface(r.ifnames[0]);
+			const it = r.up && length(r.ifnames ?? []) ? iface(r.ifnames[0]) : null;
+			const by_idx = it?.wiphy != null;
 
-			if (!it?.wiphy && it?.wiphy !== 0) return null;
+			if (!by_idx && !r.phy) return null;
 
 			let w = null;
 
 			for (let p in nl80211.request(NL.NL80211_CMD_GET_WIPHY, NL.NLM_F_DUMP, { split_wiphy_dump: true }) ?? [])
-				if (p?.wiphy == it.wiphy) w = p;
+				if (by_idx ? p?.wiphy == it.wiphy : p?.wiphy_name == r.phy) w = p;
 
 			if (!w) return null;
 
@@ -170,15 +258,18 @@ export function create(opts) {
 						no_80mhz: !!f.no_80mhz, no_160mhz: !!f.no_160mhz, dfs_state: f.dfs_state
 					});
 
-			let reg = nl80211.request(NL.NL80211_CMD_GET_REG, 0, { wiphy: it.wiphy });
+			let reg = nl80211.request(NL.NL80211_CMD_GET_REG, 0, { wiphy: w.wiphy });
 
 			if (type(reg) != 'object' || reg.reg_alpha2 == null)
 				reg = nl80211.request(NL.NL80211_CMD_GET_REG, 0, {});
 
 			return {
-				band: ai.band_of(it.wiphy_freq ?? freqs[0]?.freq ?? 0), wiphy: it.wiphy, name: w.wiphy_name,
+				band: it?.wiphy_freq ? ai.band_of(it.wiphy_freq) : (r.band ?? ai.band_of(freqs[0]?.freq ?? 0)),
+				wiphy: w.wiphy, name: w.wiphy_name,
 				freqs: freqs, radar_widths: ai.radar_widths(w.interface_combinations),
-				dfs_region: +(reg?.dfs_region ?? 0), country: reg?.reg_alpha2
+				dfs_region: +(reg?.dfs_region ?? 0), country: reg?.reg_alpha2,
+				/* mac80211 refuses a scan on a beaconing AP without it */
+				ap_scan: w.feature_flags != null ? !!(+w.feature_flags & FEATURE_AP_SCAN) : null
 			};
 		},
 
@@ -234,7 +325,9 @@ export function create(opts) {
 
 			const err = nl80211.error();
 
-			if (err) return { ok: false, error: `scan refused: ${err}` };
+			/* EOPNOTSUPP ("Operation not supported"): mac80211 does not
+			 * scan from this beaconing AP (no NL80211_FEATURE_AP_SCAN) */
+			if (err) return { ok: false, error: `scan refused: ${err}`, unsupported: !!match(err, /not supported/i) };
 
 			const c = clock(true);
 			const end = c[0] + 15;
@@ -310,18 +403,29 @@ export function create(opts) {
 			return out;
 		},
 
+		/* queued requests, oldest first; one older than REQ_MAX_AGE (a
+		 * leftover from before a daemon restart) is dropped, never run */
 		requests: function() {
 			const out = [];
+			const now = time();
 
 			for (let f in fs.lsdir(`${run}/req`) ?? []) {
 				if (!match(f, /\.json$/)) continue;
 
 				const p = `${run}/req/${f}`;
 				const r = read_json(p);
+				const t = +(r?.t ?? fs.stat(p)?.mtime ?? 0);
 
 				fs.unlink(p);
 
-				if (type(r) == 'object') push(out, r);
+				if (type(r) != 'object') continue;
+
+				if (now - t > ai.REQ_MAX_AGE || t > now + 60) {
+					warn(`cortex-chanai: dropped a stale ${r.cmd ?? '?'} request (${r.id ?? f})\n`);
+					continue;
+				}
+
+				push(out, r);
 			}
 
 			return sort(out, (a, b) => (a.t ?? 0) - (b.t ?? 0));

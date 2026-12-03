@@ -43,6 +43,10 @@ function phy_of(name) {
 	};
 }
 
+function absf(x) {
+	return x < 0 ? -x : x;
+}
+
 function usable(c) {
 	return map(filter(c.channels, (x) => x.usable), (x) => x.channel);
 }
@@ -98,8 +102,11 @@ eq(ai.dfs_state({ ...DFSC, dfs_region: 0 }, 80, true).reason, 'dfs_region_unset'
 eq(ai.dfs_state(DFSC, 80, false).reason, 'off', 'capable but not opted in');
 eq(ai.dfs_state(DFSC, 80, true).available, true, 'capable, region set, opted in');
 eq(ai.width160_state(MT).available, false, 'no 160 on MT7663');
+eq(ai.width160_state(MT).reasons, [ 'no_radar_detection', 'not_verified' ], 'MT7663: both reasons, radar and no 160 MHz test');
 eq(ai.width160_state(DFSC).reason, 'no_radar_detection', 'capable phy without 160 radar width: no 160');
 eq(ai.width160_state({ ...DFSC, radar_widths: [ 20, 40, 80, 160 ] }).reason, 'not_verified', '160 also needs the box-test flag');
+eq(ai.width160_state({ ...MT, freqs: map(MT.freqs, (f) => ({ ...f, no_160mhz: true })) }).reasons, [ 'regdb', 'not_verified' ], 'no regdb block: regdb first');
+eq(ai.width160_state(P2G).reasons, [ 'band' ], '2.4 GHz: band');
 
 /* never DFS without radar widths, at any width, opt-in or not */
 for (let w in [ 20, 40, 80 ]) {
@@ -143,9 +150,16 @@ eq(usable(ai.candidates(ctx(MT, 80, { plan: [ 36, 40, 44, 48 ] }))), [ 36, 40, 4
 eq(usable(ai.candidates(ctx(MT, 80, { plan: [ 36, 40, 44, 149, 153, 157, 161 ] }))), [ 149, 153, 157, 161 ], 'omitting 48 drops the whole 36-48 block at 80');
 eq(usable(ai.candidates(ctx(MT, 20, { plan: [ 44, 165 ] }))), [ 44, 165 ], 'plan at 20 MHz');
 
-/* 2.4 GHz: 1/6/11 unless the user widens it */
+/* 2.4 GHz: 1/6/11 unless the user widens it; leaving channels out only
+ * narrows the choice */
 eq(usable(ai.candidates(ctx(P2G, 20))), [ 1, 6, 11 ], '2.4 GHz default 1/6/11');
-eq(usable(ai.candidates(ctx(P2G, 20, { plan: [ 1, 2, 3, 4 ] }))), [ 1, 2, 3, 4 ], '2.4 GHz with a plan');
+eq(usable(ai.candidates(ctx(P2G, 20, { plan: [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 ] }))), [ 1, 6, 11 ], '2.4 GHz: 12 and 13 left out still means 1/6/11, never 3 or 9');
+eq(usable(ai.candidates(ctx(P2G, 20, { plan: [ 1, 2, 3, 4 ] }))), [ 1 ], '2.4 GHz plan with 1: intersected with 1/6/11');
+eq(ai.candidates(ctx(P2G, 20, { plan: [ 1, 2, 3 ] })).channels[1].reason, 'band_default', 'reason band_default for 2 in a plan');
+eq(usable(ai.candidates(ctx(P2G, 20, { plan: [ 2, 3, 4 ] }))), [ 2, 3, 4 ], '2.4 GHz plan without any of 1/6/11: the plan is the choice');
+eq(usable(ai.candidates(ctx(P2G, 20, { plan: [ 1, 2, 3, 4 ], overlap_2g: true }))), [ 1, 2, 3, 4 ], '2.4 GHz overlapping channels allowed: the whole plan');
+eq(ai.candidates(ctx(P2G, 20, { plan: [ 1, 2 ] })).band_default, true, 'band_default reported');
+eq(ai.candidates(ctx(MT, 80)).band_default, false, 'no band_default on 5 GHz');
 
 /* radar ban */
 eq(usable(ai.candidates(ctx(MT, 20, { banned: { '149': 2000 }, now: 1000 }))), [ 36, 40, 44, 48, 153, 157, 161, 165 ], 'radar-banned channel left out');
@@ -582,14 +596,32 @@ F.eng.request({ cmd: 'dismiss', radio: 'radio1', plan_id: F.rs().plan.id });
 F.run_until(F.t + 61);
 eq([ F.rs().plan, F.rs().state ], [ null, 'idle' ], 'dismissed');
 
-/* an unapplied proposal expires after 2 h */
+/* a nightly proposal waits for the user for 24 h, a manual one 2 h */
 F = fake({ settings: { nightly_apply: '0' } });
 F.run_until(slot + 600);
 ok(F.rs().plan, 'proposal made');
+eq(F.rs().plan.expires - F.rs().plan.created, ai.NIGHT_PLAN_TTL, 'nightly proposal lasts 24 h');
 eq(F.eng.request({ cmd: 'apply', radio: 'radio1', plan_id: 'radio1-0' }).error, 'no_plan', 'apply with a wrong plan id refused');
-F.run_until(slot + 600 + ai.PLAN_TTL + 120);
-eq([ F.rs().plan, F.rs().state ], [ null, 'idle' ], 'expired proposal cleared');
-eq(length(F.csa_log), 0, 'nothing switched');
+F.run_until(slot + 9 * 3600);
+ok(F.rs().plan && F.rs().state == 'proposed', 'nightly proposal still there at breakfast');
+
+const late = F.rs().plan.id;
+
+F.cur.freq = 5200;	/* the user moved the radio meanwhile */
+F.run_until(F.t + 61);
+eq(F.eng.request({ cmd: 'apply', radio: 'radio1', plan_id: late }).error, 'stale_plan', 'a late apply on a moved radio is refused');
+F.cur.freq = 5180;
+F.run_until(slot + ai.NIGHT_PLAN_TTL + 900);
+eq([ F.rs().plan?.id == late ? late : null, length(F.csa_log) ], [ null, 0 ], 'expired after 24 h; nothing switched');
+
+F = fake();
+F.run_until(T0 + 5 * 60);
+F.eng.request({ cmd: 'optimize', radio: 'radio1', force: true });
+F.run_until(F.t + 120);
+ok(F.rs().plan, 'manual proposal');
+eq(F.rs().plan.expires - F.rs().plan.created, ai.PLAN_TTL, 'manual proposal lasts 2 h');
+F.run_until(F.t + ai.PLAN_TTL + 120);
+eq([ F.rs().plan, F.rs().state ], [ null, 'idle' ], 'expired manual proposal cleared');
 
 /* radio excluded / Channel AI off / nightly off */
 F = fake({ radios_cfg: { radio1: { enabled: '0' } } });
@@ -653,6 +685,95 @@ F.run_until(slot + 3600);
 eq(length(F.csa_log), 1, '2.4 GHz: one move');
 eq([ F.csa_log[0].frequency, F.csa_log[0].oper_chwidth, F.csa_log[0].sec_channel ], [ 2437, 0, 0 ], '2.4 GHz: to 6, still 20 MHz');
 ok(!length(filter(F.scan_freqs, (f) => f > 3000)), '2.4 GHz scan stays in band');
+
+/* a call that starts after a move: the switch-back waits for it */
+F = fake();
+F.after_csa = (args) => {
+	if (args.frequency != 5180) {
+		F.calls = true;
+		delete F.sta.s0; delete F.sta.s1; delete F.sta.s2;
+	}
+};
+F.run_until(slot + 600);
+eq(length(F.csa_log), 1, 'moved; the post-check failed during a call: no switch-back yet');
+eq([ F.rs().state, F.rs().reason, F.rs().job?.stage ], [ 'rollback', 'call_active', 'rollback_pending' ], 'status: switch-back waits for the call');
+eq(length(hist_of(F, 'move', 'deferred')), 1, 'history: switch-back deferred (once)');
+eq(hist_of(F, 'move', 'deferred')[0].reason, 'call_active', 'deferred because of the call');
+eq(length(hist_of(F, 'move', 'rolled_back')), 0, 'not rolled back during the call');
+F.run_until(F.t + 1800);
+eq(length(F.csa_log), 1, 'half an hour of call: still no channel switch');
+F.calls = false;
+F.run_until(F.t + 120);
+eq(length(F.csa_log), 2, 'call over: switched back');
+eq(F.csa_log[1].frequency, 5180, 'back to 36');
+eq(length(hist_of(F, 'move', 'rolled_back')), 1, 'history: rolled_back after the call');
+eq(hist_of(F, 'move', 'rolled_back')[0].reason, '2 of 5 devices stayed', 'with the original reason');
+eq(length(filter(F.hist(), (e) => e.trigger == 'rollback' && e.result == 'ok')), 1, 'rollback ok');
+
+/* busy devices delay a switch-back for at most 30 minutes */
+F = fake();
+F.after_csa = (args) => {
+	if (args.frequency != 5180) {
+		delete F.sta.s0; delete F.sta.s1; delete F.sta.s2;
+		F.rate.s3 = 50000;	/* 3 MB a minute */
+	}
+};
+F.run_until(slot + 600);
+eq([ length(F.csa_log), F.rs().reason ], [ 1, 'clients_busy' ], 'busy device: switch-back waits');
+F.run_until(slot + 600 + ai.ROLLBACK_SOFT_MAX + 120);
+eq(length(F.csa_log), 2, 'but not longer than 30 minutes');
+
+/* flash: one history write per run, after it ends */
+F = fake({ settings: { remember_channel: '1' } });
+F.run_until(slot + 3600);
+
+const mv = hist_of(F, 'move', 'ok')[0];
+
+eq(length(F.persist_log), 1, 'nightly run with a move: one history write');
+eq(length(F.remember_log), 1, 'and one remembered channel');
+ok(mv && F.persist_log[0].t >= mv.t, 'history written after the run ended (post-checks done)');
+ok(absf(F.persist_log[0].t - F.remember_log[0].t) >= 600, 'the two writes 600 s apart');
+
+/* radar and outside changes reach flash too */
+F = fake();
+F.run_until(T0 + 120);
+push(F.ev, { type: 'radar', ifname: 'phy1-ap0', freq: 5745, t: F.t });
+F.run_until(T0 + 1500);
+eq(length(F.persist_log), 1, 'a radar event is persisted');
+
+/* the sample ring stays small */
+F = fake();
+F.run_until(T0 + 4 * 3600);
+ok(length(F.eng.state.radios.radio1.samples) <= ai.SAMPLE_RING && ai.SAMPLE_RING <= 120, `sample ring ${length(F.eng.state.radios.radio1.samples)}`);
+eq(length(F.rs().samples), 60, 'status: the last 60 minutes');
+
+/* a radio that cannot scan while it beacons (no NL80211_FEATURE_AP_SCAN) */
+F = fake({ phy: { ...MT, ap_scan: false } });
+F.run_until(slot + 3600);
+eq([ F.scans, length(F.csa_log), length(F.persist_log) ], [ 0, 0, 0 ], 'no AP_SCAN: no scan, no switch, no flash write');
+eq(F.rs().scan, { supported: false, reason: 'no_ap_scan', detail: null }, 'status: scan unsupported');
+eq(F.eng.request({ cmd: 'optimize', radio: 'radio1', force: true }).error, 'scan_unsupported', 'Optimize Now: scan_unsupported');
+eq(F.scans, 0, 'still no scan');
+
+/* the kernel refuses the scan as unsupported: tried once, then not again */
+F = fake();
+F.env.scan = function(r, freqs) { F.scans++; return { ok: false, error: 'scan refused: Operation not supported', unsupported: true, bss: [] }; };
+F.run_until(slot + 3600);
+eq(F.scans, 1, 'refused scan: tried once');
+eq(F.rs().scan.reason, 'refused', 'status: refused');
+eq(length(hist_of(F, 'scan', 'failed')), 1, 'logged once (RAM)');
+F.run_until(slot + 2 * 86400 + 3600);
+eq(F.scans, 1, 'not tried again on later nights');
+eq(length(F.persist_log), 0, 'and no flash write for it');
+eq(F.eng.request({ cmd: 'optimize', radio: 'radio1' }).error, 'scan_unsupported', 'Optimize Now refused without a scan');
+
+/* a radio that is off: no sampling, but its phy limits are reported */
+F = fake({ up: false });
+F.run_until(T0 + 600);
+eq(F.surveys, 0, 'off: no survey');
+eq([ F.rs().state, F.rs().width, F.rs().dfs?.reason ], [ 'disabled', 80, 'no_radar_detection' ], 'off: DFS known from the phy');
+eq(F.rs().width160?.reasons, [ 'no_radar_detection', 'not_verified' ], 'off: 160 MHz reasons');
+eq(map(filter(F.rs().channels ?? [], (c) => c.usable), (c) => c.channel), [ 36, 40, 44, 48, 149, 153, 157, 161 ], 'off: channels at the configured width');
 
 printf('%d passed, %d failed\n', passed, failed);
 exit(failed ? 1 : 0);
