@@ -14,6 +14,7 @@
 'require cortex.update as upd';
 'require cortex.speedtest as speedtest';
 'require cortex.voice as voice';
+'require cortex.tzcountry as tzc';
 
 /*
  * The setup wizard (admin/setup): a guided first run through every area
@@ -126,6 +127,7 @@ return view.extend({
 	/* pure helpers, also used by the host smoke test */
 	strength: strength,
 	regionOf: regionOf,
+	browserZone: browserZone,
 
 	load() {
 		const opt = (c) => set.quiet(uci.load(c), null);
@@ -341,8 +343,18 @@ return view.extend({
 		};
 
 		const zoneList = Object.keys(this.zones).sort();
-		const bz = browserZone();
+		const bz = this.browserZone();
 		const clist = this.countries.map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]);
+		/* the country suggestion when none is set: from this browser's time zone
+		 * (a far better hint than its language: en-GB is common in India), else
+		 * from the router's own time zone once someone has set one */
+		const zoneCountry = (z) => {
+			const cc = z ? tzc.of(z) : null;
+
+			return cc && (!clist.length || clist.some(([ k ]) => k == cc)) ? cc : null;
+		};
+		const guessZone = c.country ? null : [ bz, c.zonename != 'UTC' ? c.zonename : null ].find(zoneCountry) || null;
+		const guess = guessZone ? zoneCountry(guessZone) : null;
 
 		if (c.zonename && zoneList.indexOf(c.zonename) < 0)
 			zoneList.unshift(c.zonename);
@@ -353,9 +365,7 @@ return view.extend({
 			intro: _('This guide walks you through every part of your router in a few minutes. Each step explains what a setting does and why you might change it. The suggested choice is already filled in: if you are not sure, keep it. Nothing changes until you apply everything on the last step, and you can change any of it later under Settings. First, where is the router?'),
 			defaults: () => ({
 				lang: c.lang,
-				/* never guessed: the country sets the legal radio rules, and the browser's
-				 * language says little about where the router is (en-GB in India) */
-				country: c.country,
+				country: c.country || guess || '',
 				zonename: c.zonename == 'UTC' && bz && this.zones[bz] ? bz : c.zonename
 			}),
 			build: (f, d) => {
@@ -364,13 +374,16 @@ return view.extend({
 						help: _('The language of this web interface.') });
 
 				if (this.radios.length) {
-					const help = _('WiFi has to follow the radio rules of the country it is used in: they decide which channels and how much transmit power are allowed. This is set on every radio. Choose the country the router is in.');
+					const rules = _('WiFi has to follow the radio rules of the country it is used in: they decide which channels and how much transmit power are allowed. This is set on every radio.');
+					const help = guess && d.country == guess ?
+						`${(guessZone == bz ? _('Suggested from this browser\'s time zone (%s). If the router is in another country, choose that one.') : _('Suggested from the router\'s time zone (%s). If the router is in another country, choose that one.')).format(guessZone.replace(/_/g, ' '))} ${rules}` :
+						`${rules} ${_('Choose the country the router is in.')}`;
 
 					if (clist.length)
-						f.select('country', _('Country or region'), d.country, [ [ '', _('Select a country') ] ].concat(clist), {
+						f.select('country', _('Country'), d.country, [ [ '', _('Select a country') ] ].concat(clist), {
 							help: help, validate: (v) => v ? null : _('Select the country the router is in.') });
 					else
-						f.input('country', _('Country code'), d.country, { placeholder: 'IN', help: help,
+						f.input('country', _('Country'), d.country, { placeholder: 'IN', help: help,
 							validate: (v) => /^[A-Z]{2}$/.test(v) ? null : _('Enter a two-letter country code, e.g. IN or DE.') });
 				}
 

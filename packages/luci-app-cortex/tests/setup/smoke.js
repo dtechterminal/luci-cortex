@@ -137,8 +137,9 @@ const chanai = Object.assign(Object.create(Object.getPrototypeOf(chanaiReal)), c
 	setSettings: (o) => { tasks.push([ 'chanai', o ]); return Promise.resolve({ ok: true }); }
 });
 const wan = load('cortex/wan.js', { baseclass: Base, uci: uciProxy, set, vlan, vui });
+const tzc = load('cortex/tzcountry.js', { baseclass: Base });
 function wizard() {
-	return load('view/cortex/setup.js', { view, dom, uci: uciProxy, ui, rpc, request: {}, data, set, hw, wan, vui, chanai, upd, speedtest, voice });
+	return load('view/cortex/setup.js', { view, dom, uci: uciProxy, ui, rpc, request: {}, data, set, hw, wan, vui, chanai, upd, speedtest, voice, tzc });
 }
 
 /* ---- fixtures ---- */
@@ -363,6 +364,32 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	const r = wizard();
 	r.prepare(loadResults({ done: false, password_set: false, flavour: 'release', ppe: Object.assign({}, PPE, { recovered: true, active: false, next: 'off' }) }));
 	check(r.steps.find((s) => s.id == 'perf').defaults().hwnat === false, 'recovered PPE is not switched back on by default');
+}
+
+/* ---- 5. country suggestion from the time zone ---- */
+{
+	check(tzc.of('Asia/Kolkata') == 'IN' && tzc.of('Asia/Calcutta') == 'IN' && tzc.of('US/Eastern') == 'US', 'tz table: zones and old names');
+	check(tzc.of('Atlantic/Jan_Mayen') == 'SJ' && tzc.of('Pacific/Yap') == 'FM' && tzc.of('Europe/Vaduz') == 'LI', 'tz table: merged zones keep their country');
+	check(tzc.of('UTC') == null && tzc.of('Etc/UTC') == null && tzc.of('Nowhere/Else') == null, 'tz table: no country for UTC and unknown names');
+
+	const noCountry = JSON.parse(JSON.stringify(FRESH));
+	noCountry.wireless.forEach((x) => delete x.country);
+	const region = (zone, fix, countries) => {
+		uci = new Uci(fix);
+		const w = wizard();
+		w.browserZone = () => zone;
+		const r = loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE });
+		if (countries) r[r.length - 1] = countries;
+		w.prepare(r);
+		return w.steps.find((x) => x.id == 'region').defaults();
+	};
+
+	check(region('Asia/Calcutta', noCountry).country == 'IN', 'country suggested from the browser time zone (old name)');
+	check(region('Europe/Berlin', noCountry).country == 'DE', 'country follows the browser time zone');
+	check(region('Europe/Berlin', FRESH).country == 'IN', 'a country already set wins over the time zone');
+	check(region('UTC', noCountry).country == '', 'no suggestion from UTC');
+	check(region('America/New_York', noCountry).country == '', 'no suggestion outside the radio country list');
+	check(region('America/New_York', noCountry, []).country == 'US', 'suggestion kept when the country list is unavailable');
 }
 
 print(`setup wizard smoke test: ${passed} passed, ${failed} failed`);
