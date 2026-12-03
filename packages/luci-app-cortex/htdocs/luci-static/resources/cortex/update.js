@@ -434,7 +434,7 @@ return baseclass.extend({
 		const sv = st.settings || {};
 		const enabled = E('input', { 'type': 'checkbox', 'checked': sv.enabled ? '' : null });
 		const auto = E('input', { 'type': 'checkbox', 'checked': sv.auto_install && !dev ? '' : null, 'disabled': dev ? '' : null });
-		const time = E('input', { 'type': 'text', 'class': 'cbi-input-text u-upd-time', 'value': sv.time || '03:00', 'aria-label': _('Time') });
+		const time = E('input', { 'type': 'text', 'class': 'cbi-input-text u-upd-time', 'value': sv.time, 'aria-label': _('Time') });
 		const smsg = E('span', { 'class': 'u-acts-msg', 'role': 'status' });
 		const sync = () => { time.disabled = !enabled.checked; auto.disabled = dev || !enabled.checked; };
 		const save = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {

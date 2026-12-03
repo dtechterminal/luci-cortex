@@ -4,11 +4,12 @@
 //   cortex-update check [--force] [--max-age S] [--background]
 //       ask GitHub for the latest release (cached: ETag, at most one
 //       request a minute even with --force, and none while rate-limited)
-//       and write /tmp/cortex-update/state.json
+//       and write /var/run/cortex-update/state.json
 //   cortex-update download [--wait]
-//       fetch the latest release's sysupgrade image into /tmp, check its
-//       SHA-256 against SHA256SUMS and run sysupgrade -T; progress in
-//       /tmp/cortex-update/progress.json (in the background unless --wait)
+//       fetch the latest release's sysupgrade image into the run dir
+//       (/var/run is in /tmp), check its SHA-256 against SHA256SUMS and run
+//       sysupgrade -T; progress in /var/run/cortex-update/progress.json
+//       (in the background unless --wait)
 //   cortex-update install [--force-flavour] [--wait]
 //       check the downloaded image again and start sysupgrade (settings
 //       kept) detached; refused on a dev build without --force-flavour.
@@ -23,6 +24,10 @@
 // --sysupgrade CMD --spawn CMD --fwtool CMD --cacert F --allow-http
 // --board NAME --meminfo F --self CMD (how to run this script again)
 // --settings JSON (instead of uci) --no-log
+//
+// The run dir decides which image is fetched and the hash it must have:
+// it is made 0700, and every command but cron refuses to run unless it is
+// a real directory of ours that no one else can write.
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -32,7 +37,7 @@ import * as up from 'cortex.update';
 const CONF = 'cortex-update';
 const UA = 'cortex-update/1.0 (OpenWrt)';
 
-let RUN = '/tmp/cortex-update';
+let RUN = '/var/run/cortex-update';
 let O = {};
 
 function opts(args) {
@@ -69,7 +74,7 @@ function read_json(path) {
 }
 
 function write_json(path, v) {
-	fs.mkdir(RUN);
+	fs.mkdir(RUN, 0700);
 	fs.writefile(`${path}.tmp`, sprintf('%J', v));
 	fs.rename(`${path}.tmp`, path);
 }
@@ -111,7 +116,7 @@ function self_pid() {
 function lock(name) {
 	const d = `${RUN}/${name}.lock`;
 
-	fs.mkdir(RUN);
+	fs.mkdir(RUN, 0700);
 
 	if (!fs.mkdir(d)) {
 		const pid = +(fs.readfile(`${d}/pid`) ?? 0);
@@ -328,6 +333,13 @@ function cmd_download(o) {
 	if (!rel?.asset)
 		return { ok: false, error: 'no release known: check for updates first' };
 
+	/* state.json names the URLs: only the configured repo's release assets */
+	const repo = settings().repo;
+
+	if (!up.release_url_ok(rel.asset.url, repo, rel.tag, up.ASSET, !!O['allow-http']) ||
+	    !up.release_url_ok(rel.sums_url, repo, rel.tag, up.SUMS, !!O['allow-http']))
+		return { ok: false, error: `the release download links are not ${repo}'s ${rel.tag} assets: check for updates again` };
+
 	const p = read_json(`${RUN}/progress.json`);
 
 	if (p?.phase == 'ready' && p.tag == rel.tag && fs.stat(image_path())?.size == rel.asset.size)
@@ -526,29 +538,11 @@ function cmd_auto() {
 }
 
 function cmd_cron() {
-	const s = settings();
-	let seed = null;
+	const e = up.cron_entry(settings(), up.router_seed());
+	const w = up.crontab_update(e?.line);
 
-	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
-		seed = trim(fs.readfile(`/sys/class/net/${d}/address`) ?? '');
-		if (seed != '' && seed != '00:00:00:00:00:00') break;
-	}
-
-	const e = up.cron_entry(s, seed);
-	const path = '/etc/crontabs/root';
-	const old = fs.readfile(path) ?? '';
-	const text = up.crontab_merge(old, e?.line);
-
-	if (text != old) {
-		fs.mkdir('/etc/crontabs');
-
-		const tmp = '/tmp/cortex-update.crontab';
-
-		fs.writefile(tmp, text);
-		system(`crontab ${tmp} && rm -f ${tmp}`);
-
-		if (e) system('/etc/init.d/cron enabled || /etc/init.d/cron enable; /etc/init.d/cron running || /etc/init.d/cron start');
-	}
+	if (w.changed && e)
+		system('/etc/init.d/cron enabled || /etc/init.d/cron enable; /etc/init.d/cron running || /etc/init.d/cron start');
 
 	return { line: e?.line, minute: e?.minute, hour: e?.hour };
 }
@@ -570,6 +564,14 @@ const cmds = {
 if (!cmds[cmd]) {
 	warn('usage: cortex-update check|download|install|auto|cron|status [options]\n');
 	exit(2);
+}
+
+const bad_run = cmd != 'cron' ? up.run_dir_check(RUN, up.euid()) : null;
+
+if (bad_run) {
+	log(`refusing to run: ${bad_run}`);
+	print(sprintf('%J\n', { ok: false, error: bad_run }));
+	exit(1);
 }
 
 const r = cmds[cmd]();

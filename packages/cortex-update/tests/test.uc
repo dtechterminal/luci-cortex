@@ -101,6 +101,68 @@ eq(up.cron_entry({ enabled: '0' }, 'x'), null, 'off: no line');
 eq(up.crontab_merge('1 2 * * * a\n5 3 * * * old # cortex-update\n', 'L # cortex-update'), '1 2 * * * a\nL # cortex-update\n', 'merge replace');
 eq(up.crontab_merge('5 3 * * * old # cortex-update\n', null), '', 'merge remove');
 
+/* the router seed: first MAC that is set and not all zeros */
+const nd = fs.mkdtemp('/tmp/cu-net-XXXXXX');
+
+eq(up.router_seed(nd), null, 'seed: no interfaces');
+fs.mkdir(`${nd}/eth0`); fs.writefile(`${nd}/eth0/address`, '00:00:00:00:00:00\n');
+fs.mkdir(`${nd}/br-lan`); fs.writefile(`${nd}/br-lan/address`, '\n');
+fs.mkdir(`${nd}/lan1`); fs.writefile(`${nd}/lan1/address`, '00:11:22:33:44:77\n');
+eq(up.router_seed(nd), '00:11:22:33:44:77', 'seed: zero and empty MACs skipped');
+fs.writefile(`${nd}/eth0/address`, '00:11:22:33:44:55\n');
+eq(up.router_seed(nd), '00:11:22:33:44:55', 'seed: eth0 first');
+system(`rm -rf ${nd}`);
+
+/* the locked crontab writer (crontab - replaced by cat) */
+const ct = fs.mkdtemp('/tmp/cu-cron-XXXXXX');
+const cf = `${ct}/crontabs/root`, lk = `${ct}/lock`, inst_cmd = `cat > ${cf}`;
+
+fs.mkdir(`${ct}/crontabs`);
+fs.writefile(cf, '1 2 * * * other\n');
+eq(up.crontab_update('L # cortex-update', cf, inst_cmd, lk), { changed: true, ok: true }, 'crontab: line added');
+eq(fs.readfile(cf), '1 2 * * * other\nL # cortex-update\n', 'crontab: other lines kept');
+ok(!fs.access(lk), 'crontab: lock released');
+eq(up.crontab_update('L # cortex-update', cf, inst_cmd, lk), { changed: false, ok: true }, 'crontab: unchanged, not rewritten');
+fs.mkdir(lk);
+system(`touch -d '-60 seconds' ${lk}`);
+eq(up.crontab_update(null, cf, inst_cmd, lk), { changed: true, ok: true }, 'crontab: a stale lock is taken over');
+eq(fs.readfile(cf), '1 2 * * * other\n', 'crontab: line removed');
+ok(!fs.access(lk), 'crontab: stale lock gone');
+eq(up.crontab_update('L # cortex-update', cf, 'exit 3', lk).ok, false, 'crontab: a failing crontab is reported');
+system(`rm -rf ${ct}`);
+
+/* download URLs: only the configured repo's release assets */
+const GH = `https://github.com/o/r/releases/download/v2026.12.2/${up.ASSET}`;
+
+eq(up.release_url_ok(GH, 'o/r', 'v2026.12.2', up.ASSET, false), true, 'url: the release asset');
+eq(up.release_url_ok(replace(GH, 'o/r', 'O/R'), 'o/r', 'v2026.12.2', up.ASSET, false), true, 'url: GitHub names are case-insensitive');
+eq(up.release_url_ok(replace(GH, 'o/r', 'x/r'), 'o/r', 'v2026.12.2', up.ASSET, false), false, 'url: other repo refused');
+eq(up.release_url_ok(replace(GH, 'github.com', 'evil.example'), 'o/r', 'v2026.12.2', up.ASSET, false), false, 'url: other host refused');
+eq(up.release_url_ok(GH, 'o/r', 'v2026.12.3', up.ASSET, false), false, 'url: other tag refused');
+eq(up.release_url_ok(GH, 'o/r', 'v2026.12.2', up.SUMS, false), false, 'url: other asset name refused');
+eq(up.release_url_ok(replace(GH, 'https:', 'http:'), 'o/r', 'v2026.12.2', up.ASSET, false), false, 'url: http refused');
+eq(up.release_url_ok('file:///etc/passwd', 'o/r', 'v2026.12.2', up.ASSET, true), false, 'url: not http(s) refused even in test mode');
+eq(up.release_url_ok(null, 'o/r', 'v2026.12.2', up.ASSET, false), false, 'url: missing');
+
+/* the run directory */
+const rd = fs.mkdtemp('/tmp/cu-run-XXXXXX');
+const me = up.euid();
+
+ok(me != null, 'euid read');
+eq(up.run_dir_check(`${rd}/run`, me), null, 'run dir: created and accepted');
+eq(fs.lstat(`${rd}/run`).perm.group_read || fs.lstat(`${rd}/run`).perm.other_read, false, 'run dir: created 0700');
+ok(up.run_dir_check(`${rd}/run`, me + 1) != null, 'run dir: other owner refused');
+system(`ln -s run ${rd}/link`);
+ok(index(up.run_dir_check(`${rd}/link`, me) ?? '', 'not a directory') >= 0, 'run dir: symlink refused');
+fs.writefile(`${rd}/file`, '');
+ok(up.run_dir_check(`${rd}/file`, me) != null, 'run dir: file refused');
+fs.mkdir(`${rd}/gw`);
+system(`chmod 0777 ${rd}/gw`);
+ok(index(up.run_dir_check(`${rd}/gw`, me) ?? '', 'writable by others') >= 0, 'run dir: world-writable refused');
+system(`rm -rf ${rd}`);
+
+eq(up.check_settings({}).time, up.DEFAULT_TIME, 'default time is DEFAULT_TIME');
+
 /* space */
 eq(up.mem_available('MemTotal: 1 kB\nMemAvailable:      87976 kB\n'), 87976 * 1024, 'MemAvailable');
 eq(up.space_check(15e6, 87e6, 107e6).ok, true, 'room for 15 MB');

@@ -5,8 +5,10 @@
 //                and anything else is "unknown" and never auto-installed
 //   releases     GitHub's /releases/latest JSON -> what the UI shows
 //   SHA256SUMS   the hash of one asset
-//   schedule     uci cortex-update -> the crontab line, spread by MAC
+//   schedule     uci cortex-update -> the crontab line, spread by MAC, and
+//                the locked rewrite of root's crontab
 //   gates        free space, and whether a scheduled run may install
+//   run dir      the private directory the CLI keeps its state in
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -17,6 +19,8 @@ export const ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bi
 export const SUMS = 'SHA256SUMS';
 export const REPO = 'dtechterminal/g2425g-openwrt';
 export const TAG = '# cortex-update';
+/* the shipped default of uci cortex-update.settings.time (keep the .config in step) */
+export const DEFAULT_TIME = '03:00';
 
 /* ---------------------------------------------------------------------
  * versions
@@ -187,6 +191,21 @@ export function parse_release(text, allow_http) {
 	return out;
 }
 
+/*
+ * May the download of release asset `name` of `tag` come from `url`? Only
+ * from the GitHub release of the configured repo (checked again before
+ * curl runs, whatever state.json says). allow_http (the host tests' fake
+ * server) only asks for a well-formed URL.
+ */
+export function release_url_ok(url, repo, tag, name, allow_http) {
+	if (!https_or(url, allow_http))
+		return false;
+	if (allow_http)
+		return true;
+
+	return lc(url) == lc(`https://github.com/${repo}/releases/download/${tag}/${name}`);
+}
+
 /* SHA256SUMS text -> the hex hash of `name`, or null */
 export function parse_sums(text, name) {
 	for (let l in split(text ?? '', '\n')) {
@@ -240,7 +259,7 @@ export function check_settings(s) {
 	const out = {
 		enabled: on(s?.enabled, true),
 		auto_install: on(s?.auto_install, false),
-		time: s?.time ?? '03:00',
+		time: s?.time ?? DEFAULT_TIME,
 		repo: s?.repo ?? REPO,
 		dismissed: s?.dismissed ?? null
 	};
@@ -251,6 +270,17 @@ export function check_settings(s) {
 		return { error: 'repo', message: 'repo must be owner/name' };
 
 	return out;
+}
+
+/* the per-router seed: the first MAC that is set and not all zeros, or null */
+export function router_seed(netdir) {
+	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
+		const m = trim(fs.readfile(`${netdir ?? '/sys/class/net'}/${d}/address`) ?? '');
+
+		if (m != '' && m != '00:00:00:00:00:00') return m;
+	}
+
+	return null;
 }
 
 /* stable 0..n-1 from a per-router seed (MAC), so routers spread out */
@@ -293,6 +323,47 @@ export function crontab_merge(text, line) {
 	return length(keep) ? join('\n', keep) + '\n' : '';
 }
 
+/*
+ * Put our line into root's crontab (or take it out when line is null).
+ * cortex-speedtest rewrites the same file: both take the same lock
+ * directory, read the file again inside it and hand the result to
+ * `crontab -` on stdin (no staging file). A holder that died leaves a
+ * lock older than 30 s, which is taken over; after 5 s without the lock
+ * the write goes ahead anyway. path, install and lockdir are for tests.
+ * Returns { changed, ok }.
+ */
+export function crontab_update(line, path, install, lockdir) {
+	path ??= '/etc/crontabs/root';
+	install ??= 'crontab -';
+	lockdir ??= '/var/lock/cortex-crontab.lock';
+
+	let locked = false;
+
+	for (let i = 0; i < 50 && !(locked = fs.mkdir(lockdir, 0700)); i++) {
+		if (time() - (fs.stat(lockdir)?.mtime ?? time()) > 30)
+			fs.rmdir(lockdir);
+		else
+			sleep(100);
+	}
+
+	const old = fs.readfile(path) ?? '';
+	const text = crontab_merge(old, line);
+	let ok = true;
+
+	if (text != old) {
+		fs.mkdir(replace(path, /\/[^\/]*$/, ''));
+
+		const p = fs.popen(install, 'w');
+
+		ok = p != null && p.write(text) != null;
+		ok = (p?.close() == 0) && ok;
+	}
+
+	if (locked) fs.rmdir(lockdir);
+
+	return { changed: text != old, ok: ok };
+}
+
 /* ---------------------------------------------------------------------
  * locks (directories with a pid file, under the run directory)
  * ------------------------------------------------------------------ */
@@ -313,6 +384,40 @@ export function busy(run, name) {
 	const pid = +(fs.readfile(`${d}/pid`) ?? 0);
 
 	return alive(pid) || (!pid && time() - st.mtime < 15);
+}
+
+/* ---------------------------------------------------------------------
+ * run directory
+ * ------------------------------------------------------------------ */
+
+/* the effective uid of this process */
+export function euid() {
+	const m = match(fs.readfile('/proc/self/status') ?? '', /\nUid:[ \t]+[0-9]+[ \t]+([0-9]+)/);
+
+	return m ? +m[1] : null;
+}
+
+/*
+ * The state directory chooses which image is downloaded and what hash it
+ * must have, so it must be ours alone: created 0700, and refused unless it
+ * is a real directory (no symlink) owned by `uid` that no one else can
+ * write. Returns null when it is fine, or the reason.
+ */
+export function run_dir_check(path, uid) {
+	fs.mkdir(path, 0700);
+
+	const st = fs.lstat(path);
+
+	if (!st)
+		return `cannot create ${path}`;
+	if (st.type != 'directory')
+		return `${path} is not a directory`;
+	if (uid == null || st.uid != uid)
+		return `${path} belongs to uid ${st.uid}, not to this process`;
+	if (st.perm?.group_write || st.perm?.other_write)
+		return `${path} is writable by others`;
+
+	return null;
 }
 
 /* ---------------------------------------------------------------------

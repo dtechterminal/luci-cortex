@@ -16,7 +16,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-update
 PKG_VERSION:=1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -71,9 +71,7 @@ define Package/cortex-update/prerm
 [ -n "$${IPKG_INSTROOT}" ] || {
 	f=/etc/crontabs/root
 	if [ -f $$f ] && grep -q '# cortex-update' $$f; then
-		grep -v '# cortex-update' $$f > /tmp/cortex-update.cron
-		crontab /tmp/cortex-update.cron
-		rm -f /tmp/cortex-update.cron
+		grep -v '# cortex-update' $$f | crontab -
 	fi
 	/etc/init.d/cortex-update disable
 }
