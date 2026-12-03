@@ -174,6 +174,7 @@ function mark_out(soon) {
 
 function changed(r) {
 	r.id = null;              // cached identify() result
+	r.fp_q = r.fp_sig = null; // its device list query and signature
 	persist_dirty = true;
 	mark_out(true);
 }
@@ -871,13 +872,19 @@ function fp_enabled() {
 }
 
 // dev_id, dev_name, dev_vendor_id, dev_vendor, dev_match of a client
-// (an empty object until known)
-function fp_view(id) {
+// (an empty object until known). The query and its signature are cached
+// with r.id; the answer is looked up and a missing one asked for on every
+// call, so the queries come back after fp_answers is reset.
+function fp_view(r) {
 	if (!cfg.fingerprint || !fp_ok)
 		return {};
 
-	const q = fp.query(id);
-	const sig = md5(sprintf('%J', q));
+	if (r.fp_sig == null) {
+		r.fp_q = fp.query(r.id);
+		r.fp_sig = md5(sprintf('%J', r.fp_q));
+	}
+
+	const q = r.fp_q, sig = r.fp_sig;
 	const a = fp_answers[sig];
 
 	if (a == null && !fp_asked[sig] && length(fp_wanted) < 1024)
@@ -975,11 +982,14 @@ function fp_step() {
 /* ------------------------------------------------------------ output */
 
 function public_view(r) {
-	r.id ??= identify({ ...r, gateway: (r.ip != null && r.ip == net.gw) });
+	if (r.id == null) {
+		r.id = identify({ ...r, gateway: (r.ip != null && r.ip == net.gw) });
+		r.fp_q = r.fp_sig = null;
+	}
 
 	return {
 		...r.id,
-		...fp_view(r.id),
+		...fp_view(r),
 		ipaddr: r.ip,
 		first_seen: r.first,
 		last_seen: r.last
