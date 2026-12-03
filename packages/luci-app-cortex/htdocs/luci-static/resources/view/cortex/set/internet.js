@@ -216,7 +216,9 @@ return view.extend({
 			set.put('firewall', sid, 'flow_offloading', v.mode == 'off' ? '0' : '1');
 			set.put('firewall', sid, 'flow_offloading_hw', v.mode == 'hardware' ? '1' : null);
 
-			/* an explicit choice: 96-g2425g-ppe must not override it later */
+			/* an explicit choice: 96-g2425g-ppe must not override it later. This
+			 * stages a change to 'system' as well, so Save & Apply also reloads what
+			 * watches it (system, log, sysntpd), which is harmless. */
 			const sys = uci.sections('system', 'system')[0]?.['.name'];
 			if (sys)
 				set.put('system', sys, 'g2425g_ppe_default', '1');
