@@ -70,6 +70,9 @@ const CLASS_GLYPH = {
 	server: 'server', watch: 'watch', router: 'router', switch: 'switch', ap: 'ap', generic: 'generic'
 };
 
+/* nlbwmon readings per MAC, for rates while cortex-clientid is not running */
+const fallbackPrev = {};
+
 const snapshotCache = new Map();
 
 function snapshotField(name, read, polling, fallback) {
@@ -282,9 +285,9 @@ return baseclass.extend({
 	 * live rate per MAC: { conns, rx, tx, down, up } (bytes, bit/s). The
 	 * client collector samples nlbwmon every 30 s and computes the rates
 	 * (cortex.clientid list -> rates), so the browser does not run nlbw.
-	 * Only while the collector is down is nlbw run here, for the counters
-	 * alone (no rates). Resolves to null when nlbwmon is missing or the ACL
-	 * does not allow it.
+	 * Only while the collector is off or down is nlbw run here; the rates
+	 * then come from this tab's own readings (null on the first one).
+	 * Resolves to null when nlbwmon is missing or the ACL does not allow it.
 	 */
 	loadNlbw(ident) {
 		const rates = ident?.rates;
@@ -311,9 +314,31 @@ return baseclass.extend({
 
 			j.columns.forEach((c, i) => col[c] = i);
 
+			const now = Date.now();
+
 			(j.data || []).forEach((r) => {
-				out[upper(r[col.mac])] = { conns: r[col.conns], rx: r[col.rx_bytes], tx: r[col.tx_bytes], down: null, up: null };
+				const mac = upper(r[col.mac]);
+				const e = { conns: r[col.conns], rx: r[col.rx_bytes], tx: r[col.tx_bytes], down: null, up: null };
+				const p = fallbackPrev[mac];
+
+				/* the rule of history.rates() in the collector: rate from the
+				   last two different readings, idle after 65 s unchanged */
+				if (!p || p.rx != e.rx || p.tx != e.tx) {
+					if (p && now > p.t)
+						p.rate = [ Math.max(0, (e.rx - p.rx) * 8000 / (now - p.t)), Math.max(0, (e.tx - p.tx) * 8000 / (now - p.t)) ];
+
+					fallbackPrev[mac] = { t: now, rx: e.rx, tx: e.tx, rate: p?.rate };
+				}
+
+				const q = fallbackPrev[mac];
+
+				if (q.rate && now - q.t < 65000) { e.down = q.rate[0]; e.up = q.rate[1]; }
+				else if (p) { e.down = 0; e.up = 0; }
+
+				out[mac] = e;
 			});
+
+			Object.keys(fallbackPrev).forEach((m) => { if (!out[m]) delete fallbackPrev[m]; });
 
 			return out;
 		});
