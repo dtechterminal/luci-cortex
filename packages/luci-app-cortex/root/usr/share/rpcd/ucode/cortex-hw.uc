@@ -36,7 +36,7 @@
 // Field layout: gpon/tools/ri_parse.py and notes/research/gpon.md §4.
 'use strict';
 
-import { readfile, open, lsdir, access } from 'fs';
+import { readfile, open, lsdir, access, stat } from 'fs';
 import { cursor } from 'uci';
 
 const RI = {
@@ -51,6 +51,9 @@ const RI_MODEL2 = [ 0x4a, 4 ];		// Mnemonic2
 const RI_VSSN = [ 0x58, 4 ];		// G984Serial: serial bytes 4..7
 
 const DT = '/proc/device-tree';
+/* the DXS blobs the phone port needs (installed by g2425g-fxs) */
+const FXS_FW_DIR = '/lib/firmware/airoha-voice';
+const FXS_FW_LIST = '/usr/share/g2425g-fxs/firmware.list';
 const FXS_DT = { pcm: 'pcm@1fbd0000', csi: 'spi@1fbd1000', dxs: 'dxs-fxs' };
 const FXS_MODULES = [ 'en75xx-lec', 'en75xx-pcm', 'en75xx-voice', 'en75xx-isi-spi', 'drv_tapi_dxs', 'en75xx-slic-dxs' ];
 /* driver directory and the device name prefix it binds, per stage */
@@ -193,9 +196,12 @@ const methods = {
 				out.dt[k] = dt_status(p);
 
 			out.reset_gpios = access(`${DT}/${FXS_DT.csi}/slic@0/reset-gpios`) ? true : false;
-			out.firmware = sort(filter(lsdir('/lib/firmware/airoha-voice') ?? [], (n) => !match(n, /^\./)));
-			/* the owner extracts these from the stock image (README, Phone port) */
-			out.firmware_missing = filter([ 'DXS_FW.bin', 'DXS_BBD_IBB12.bin' ], (n) => !(n in out.firmware));
+			out.firmware = sort(filter(lsdir(FXS_FW_DIR) ?? [], (n) => !match(n, /^\./)));
+			/* the owner extracts these from the stock image (README, Phone
+			 * port); an empty file counts as missing, as in cortex.voice */
+			const fw_list = filter(split(trim(readfile(FXS_FW_LIST) ?? ''), /[ \t\r\n]+/), (n) => n != '');
+			out.firmware_missing = filter(length(fw_list) ? fw_list : [ 'DXS_FW.bin', 'DXS_BBD_IBB12.bin' ],
+				(n) => !((stat(`${FXS_FW_DIR}/${n}`)?.size ?? 0) > 0));
 
 			const loaded = {};
 

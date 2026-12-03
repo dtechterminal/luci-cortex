@@ -114,7 +114,7 @@ return baseclass.extend({
 		const n = (a) => `${NOTES}fxs.md#${a}`;
 		const run = n('85-bring-up-stages-each-one-needs-the-owners-go-ahead-at-that-moment');
 		const dtOn = !!f && Object.values(f.dt || {}).every((s) => s == 'okay');
-		const fw = (x) => (f?.firmware || []).indexOf(x) >= 0;
+		const fwOk = !!f && Array.isArray(f.firmware_missing) && f.firmware_missing.length === 0;
 		const or = (ok, st) => ok ? 'done' : st;
 
 		return [
@@ -122,7 +122,7 @@ return baseclass.extend({
 				text: _('Drivers, the g2425g-fxs service and a test tool, off by default. Part of the next firmware.') },
 			{ state: or(dtOn, f?.installed ? 'next' : 'owner'), title: _('Firmware with the phone port enabled'), href: n('84-build-an-fxs-capable-image-step-1-build-host-only'),
 				text: _('A private build with the PCM, CSI and SLIC device-tree nodes switched on.') },
-			{ state: or(fw('DXS_FW.bin') && fw('DXS_BBD_IBB12.bin'), 'owner'), title: _('Voice chip firmware files'), href: n('83-firmware-never-committed-never-downloaded'),
+			{ state: or(fwOk, 'owner'), title: _('Voice chip firmware files'), href: n('83-firmware-never-committed-never-downloaded'),
 				text: _('Copied from the owner\'s own backup; never downloaded or published.') },
 			{ state: or(f?.modules?.drv_tapi_dxs, 'owner'), title: _('Read-only pre-check'), href: run,
 				text: _('Device tree, firmware and module state; the reset line level.') },
