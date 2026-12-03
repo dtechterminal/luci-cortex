@@ -59,17 +59,7 @@ function schedule(c) {
 	const s = c.get_all(CONF, 'schedule') ?? {};
 	const v = st.check_schedule(s);
 
-	return v.error ? { enabled: false, interval: 'daily', hours: 6, time: '03:00', weekday: 0 } : v;
-}
-
-function seed() {
-	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
-		const m = trim(readfile(`/sys/class/net/${d}/address`) ?? '');
-
-		if (m != '' && m != '00:00:00:00:00:00') return m;
-	}
-
-	return null;
+	return v.error ? st.check_schedule({}) : v;
 }
 
 const methods = {
@@ -129,7 +119,7 @@ const methods = {
 		call: function() {
 			const c = cursor();
 			const s = schedule(c);
-			const e = st.cron_entry({ ...s, enabled: true }, seed());
+			const e = st.cron_entry({ ...s, enabled: true }, st.router_seed());
 
 			return { ...s, minute: e?.minute, hour: e?.hour, cron: s.enabled ? e?.line : null };
 		}

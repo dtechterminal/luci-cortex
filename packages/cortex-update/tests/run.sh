@@ -183,6 +183,28 @@ cli auto $REL --settings "$AUTO_ON" > "$tmp/o"
 check 'grep -qx -- "-v $S/firmware.bin" $tmp/sysupgrade.log' 'auto: release build, older v-tag, auto_install=1 installs'
 check '[ "$(j $S/progress.json "d[\"tag\"]")" = v2026.12.9 ]' 'auto: installed the new tag'
 
+# the run dir must be a private directory of ours: a symlink or a
+# world-writable directory is refused before anything runs
+ln -s "$S" "$tmp/run-link"
+cli status $REL --state "$tmp/run-link" > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"not a directory\" in d[\"error\"]")" = True ]' 'run dir: symlink refused'
+mkdir "$tmp/run-open"; chmod 0777 "$tmp/run-open"
+cli status $REL --state "$tmp/run-open" > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"writable by others\" in d[\"error\"]")" = True ]' 'run dir: world-writable refused'
+cli status $REL --state "$tmp/run-new" > "$tmp/o"
+check '[ "$(stat -c %a "$tmp/run-new")" = 700 ]' 'run dir: created 0700'
+
+# download: the URLs in state.json are checked again before curl runs
+cp "$S/state.json" "$tmp/state.good"
+python3 - "$S/state.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d['release']['asset']['url'] = 'file:///etc/passwd'; json.dump(d, open(p, 'w'))
+PY2
+rm -f "$S/progress.json"
+cli download --wait $REL > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"download links\" in d[\"error\"]")" = True ]' 'download: a non-release URL in state.json refused'
+cp "$tmp/state.good" "$S/state.json"
+
 # the Markdown renderer of the web UI (escaping)
 js=$(command -v gjs || command -v node || true)
 if [ -n "$js" ]; then

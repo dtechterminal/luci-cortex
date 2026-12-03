@@ -30,7 +30,7 @@ import * as up from 'cortex.update';
 
 const ubus = connect();
 const CONF = 'cortex-update';
-const RUN = '/tmp/cortex-update';
+const RUN = '/var/run/cortex-update';
 const CLI = '/usr/sbin/cortex-update';
 
 function read_json(path) {
@@ -60,16 +60,6 @@ function settings(c) {
 	return s.error ? up.check_settings({}) : s;
 }
 
-function seed() {
-	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
-		const m = trim(readfile(`/sys/class/net/${d}/address`) ?? '');
-
-		if (m != '' && m != '00:00:00:00:00:00') return m;
-	}
-
-	return null;
-}
-
 function progress() {
 	const p = read_json(`${RUN}/progress.json`);
 
@@ -97,7 +87,7 @@ function status() {
 	const st = read_json(`${RUN}/state.json`) ?? {};
 	const r = st.release;
 	const cmp = up.classify(i.release, r?.tag);
-	const e = up.cron_entry({ ...s, enabled: true }, seed());
+	const e = up.cron_entry({ ...s, enabled: true }, up.router_seed());
 
 	return {
 		installed: i,
@@ -194,7 +184,7 @@ const methods = {
 	get_settings: {
 		call: function() {
 			const s = settings(cursor());
-			const e = up.cron_entry({ ...s, enabled: true }, seed());
+			const e = up.cron_entry({ ...s, enabled: true }, up.router_seed());
 
 			return { enabled: s.enabled, auto_install: s.auto_install, time: s.time,
 				minute: e?.minute, hour: e?.hour, flavour: up.installed().flavour };
@@ -206,7 +196,7 @@ const methods = {
 		call: function(req) {
 			const a = req.args ?? {};
 			const yes = (v) => v === true || v == 1 || v == '1';
-			const v = up.check_settings({ enabled: yes(a.enabled) ? '1' : '0', auto_install: yes(a.auto_install) ? '1' : '0', time: a.time || '03:00' });
+			const v = up.check_settings({ enabled: yes(a.enabled) ? '1' : '0', auto_install: yes(a.auto_install) ? '1' : '0', time: a.time || null });
 
 			if (v.error)
 				return { ok: false, error: v.message, fields: { [v.error]: v.message } };

@@ -185,6 +185,44 @@ eq(st.crontab_merge('0 1 * * * a\n5 2 * * * b # cortex-speedtest\n', 'L # cortex
 eq(st.crontab_merge('0 1 * * * a\n5 2 * * * b # cortex-speedtest\n', null), '0 1 * * * a\n', 'merge removes our line');
 eq(st.crontab_merge('', null), '', 'merge empty');
 
+/* router seed and the locked crontab writer (crontab - replaced by cat) */
+const ct = fs.mkdtemp('/tmp/cst-cron-XXXXXX');
+const cf = `${ct}/crontabs/root`, lk = `${ct}/lock`, inst_cmd = `cat > ${cf}`;
+
+eq(st.router_seed(ct), null, 'seed: no interfaces');
+fs.mkdir(`${ct}/eth0`); fs.writefile(`${ct}/eth0/address`, '00:00:00:00:00:00\n');
+fs.mkdir(`${ct}/br-lan`); fs.writefile(`${ct}/br-lan/address`, 'aa:bb:cc:dd:ee:ff\n');
+eq(st.router_seed(ct), 'aa:bb:cc:dd:ee:ff', 'seed: zero MAC skipped');
+fs.mkdir(`${ct}/crontabs`);
+fs.writefile(cf, '1 2 * * * a\nL # cortex-update\n');
+eq(st.crontab_update('S # cortex-speedtest', cf, inst_cmd, lk), { changed: true, ok: true }, 'crontab: line added');
+eq(fs.readfile(cf), '1 2 * * * a\nL # cortex-update\nS # cortex-speedtest\n', 'crontab: the updater line kept');
+ok(!fs.access(lk), 'crontab: lock released');
+eq(st.crontab_update('S # cortex-speedtest', cf, inst_cmd, lk).changed, false, 'crontab: unchanged');
+fs.mkdir(lk);
+system(`touch -d '-60 seconds' ${lk}`);
+eq(st.crontab_update(null, cf, inst_cmd, lk), { changed: true, ok: true }, 'crontab: stale lock taken over, line removed');
+eq(fs.readfile(cf), '1 2 * * * a\nL # cortex-update\n', 'crontab: only our line removed');
+eq(st.crontab_update('S # cortex-speedtest', cf, 'exit 3', lk).ok, false, 'crontab: a failing crontab is reported');
+/* a crontab that exits unread: more than a pipe buffer must fail the write, not kill us (SIGPIPE) */
+const pipe0 = signal('PIPE');
+let big = '';
+for (let i = 0; i < 4000; i++) big += `${i % 60} 1 * * * /bin/true padding-padding-padding ${i}\n`;
+fs.writefile(cf, big);
+eq(st.crontab_update('S # cortex-speedtest', cf, 'exit 0', lk).ok, false, 'crontab: an unread write is reported');
+ok(!fs.access(lk), 'crontab: lock released after an unread write');
+eq(signal('PIPE'), pipe0, 'crontab: SIGPIPE action restored');
+/* a stale lock that cannot be removed: waits about 5 s, then writes unlocked */
+fs.mkdir(lk); fs.writefile(`${lk}/junk`, 'x');
+system(`touch -d '-60 seconds' ${lk}`);
+const t0 = time();
+eq(st.crontab_update('S # cortex-speedtest', cf, inst_cmd, lk), { changed: true, ok: true }, 'crontab: a stuck lock does not block the write');
+ok(time() - t0 >= 4, `crontab: a stuck lock is waited for (${time() - t0} s)`);
+ok(fs.access(`${lk}/junk`), 'crontab: a lock that is not ours is left alone');
+system(`rm -rf ${ct}`);
+eq(st.check_schedule({}).time, st.DEFAULT_TIME, 'default time is DEFAULT_TIME');
+eq(st.check_schedule({}), { enabled: false, interval: 'daily', hours: 6, time: '03:00', weekday: 0 }, 'schedule defaults (rpcd fallback)');
+
 /* history */
 const tmp = fs.mkdtemp('/tmp/cst-XXXXXX');
 const hf = `${tmp}/sub/h.jsonl`;

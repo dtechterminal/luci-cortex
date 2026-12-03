@@ -369,34 +369,18 @@ function cmd_run(o) {
 }
 
 function cmd_cron() {
-	const cfg = config();
-	let seed = null;
+	const e = st.cron_entry(config().schedule, st.router_seed());
+	const w = st.crontab_update(e?.line);
 
-	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
-		seed = trim(fs.readfile(`/sys/class/net/${d}/address`) ?? '');
-		if (seed != '' && seed != '00:00:00:00:00:00') break;
-	}
+	if (!w.ok)
+		system(`logger -t cortex-speedtest 'could not ${e ? 'add' : 'remove'} the crontab entry for scheduled tests' 2>/dev/null`);
+	/* busybox crond only runs when there is a crontab to read */
+	else if (w.changed && e)
+		system('/etc/init.d/cron enabled || /etc/init.d/cron enable; /etc/init.d/cron running || /etc/init.d/cron start');
 
-	const e = st.cron_entry(cfg.schedule, seed);
-	const path = '/etc/crontabs/root';
-	const old = fs.readfile(path) ?? '';
-	const text = st.crontab_merge(old, e?.line);
+	print(sprintf('%J\n', { ok: w.ok, line: e?.line, minute: e?.minute, hour: e?.hour, weekday: e?.weekday }));
 
-	if (text != old) {
-		fs.mkdir('/etc/crontabs');
-
-		const tmp = '/tmp/cortex-speedtest.crontab';
-
-		fs.writefile(tmp, text);
-		system(`crontab ${tmp} && rm -f ${tmp}`);
-
-		/* busybox crond only runs when there is a crontab to read */
-		if (e) system('/etc/init.d/cron enabled || /etc/init.d/cron enable; /etc/init.d/cron running || /etc/init.d/cron start');
-	}
-
-	print(sprintf('%J\n', { line: e?.line, minute: e?.minute, hour: e?.hour, weekday: e?.weekday }));
-
-	return 0;
+	return w.ok ? 0 : 1;
 }
 
 const o = opts(slice(ARGV, 0));
