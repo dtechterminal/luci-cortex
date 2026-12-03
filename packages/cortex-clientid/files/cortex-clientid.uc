@@ -148,6 +148,7 @@ let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_
 let out_dirty = false, out_timer = null, persist_dirty = false, persist_last = 0;
 let last_mdns = -MDNS_MIN_GAP, last_browse = -MDNS_BROWSE, last_sweep = 0, last_refresh = -60;
 let ps = null, us = null, ds = null, ms = null, ubus = null;
+let sock_handles = [], sock_bound = null, net_checked = 0;
 
 function next_id() {
 	txid = (txid % 65000) + 1;
@@ -304,6 +305,8 @@ function read_net() {
 
 	net.dev = dev;
 	net.ifindex = int(trim(fs.readfile(sprintf('/sys/class/net/%s/ifindex', dev)) ?? '0'));
+	net.ip = null;
+	net.bits = net.mask = net.net = 0;
 
 	for (let a in rtnl.request(rtnl.const.RTM_GETADDR, rtnl.const.NLM_F_DUMP, { family: socket.AF_INET }) ?? []) {
 		if (a.dev != dev || !a.address)
@@ -1173,7 +1176,7 @@ function open_sockets() {
 
 	if (ps && ps.setopt(socket.SOL_SOCKET, socket.SO_ATTACH_FILTER, { filter: BPF }) &&
 	    ps.bind({ family: socket.AF_PACKET, protocol: 0x0800, interface: net.dev, address: '' }))
-		uloop.handle(ps, timed('packet', on_packet), uloop.ULOOP_READ);
+		push(sock_handles, uloop.handle(ps, timed('packet', on_packet), uloop.ULOOP_READ));
 	else {
 		log('packet socket:', socket.error());
 		ps = null;
@@ -1185,7 +1188,7 @@ function open_sockets() {
 
 	if (us && us.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, net.dev) &&
 	    us.bind({ family: socket.AF_INET, address: net.ip, port: 0 }))
-		uloop.handle(us, () => on_unicast(us), uloop.ULOOP_READ);
+		push(sock_handles, uloop.handle(us, () => on_unicast(us), uloop.ULOOP_READ));
 	else {
 		log('udp socket:', socket.error());
 		us?.close();
@@ -1198,7 +1201,7 @@ function open_sockets() {
 	ds = socket.create(socket.AF_INET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
 
 	if (ds && ds.connect({ family: socket.AF_INET, address: net.dns[0], port: 53 }))
-		uloop.handle(ds, () => on_unicast(ds), uloop.ULOOP_READ);
+		push(sock_handles, uloop.handle(ds, () => on_unicast(ds), uloop.ULOOP_READ));
 	else {
 		log('dns socket:', socket.error());
 		ds?.close();
@@ -1240,7 +1243,47 @@ function open_sockets() {
 	ms.setopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, false);
 
 	// the packet socket parses everything; just drain this one
-	uloop.handle(ms, timed('drain', () => { for (let i = 0; i < 64 && length(ms.recv(2048) ?? ''); i++); }), uloop.ULOOP_READ);
+	push(sock_handles, uloop.handle(ms, timed('drain', () => { for (let i = 0; i < 64 && length(ms.recv(2048) ?? ''); i++); }), uloop.ULOOP_READ));
+}
+
+function net_key() {
+	return join(' ', [ net.dev, net.ifindex, net.ip, net.bits, net.dns[0] ]);
+}
+
+function close_sockets() {
+	for (let h in sock_handles)
+		h?.delete();
+
+	for (let s in [ ps, us, ds, ms ])
+		s?.close();
+
+	sock_handles = [];
+	ps = us = ds = ms = null;
+	pending = {};
+	sweep_queue = [];
+}
+
+// Backstop for the procd interface trigger: when the LAN device (netifd
+// recreating the bridge), its address or the resolver changed, bind the
+// sockets again. Every 10 minutes, every minute while there is no address,
+// and at once on SIGHUP (the init script's reload).
+function check_net(force) {
+	const now = mono();
+
+	if (!force && net.ip && now - net_checked < 600)
+		return;
+
+	net_checked = now;
+	read_net();
+
+	if (!net.ip || net_key() == sock_bound)
+		return;
+
+	log('LAN changed to', net.dev, net.ip, '- binding the sockets again');
+	close_sockets();
+	open_sockets();
+	sock_bound = net_key();
+	poll_neigh();
 }
 
 /* ------------------------------------------------------------ OUI */
@@ -1281,11 +1324,13 @@ publish();
 read_net();
 
 if (!net.ip)
-	log('no IPv4 address on', net.dev, '- probes stay idle until restart');
+	log('no IPv4 address on', net.dev, '- probes stay idle until it has one');
 
 start_oui();
 restore();
 open_sockets();
+sock_bound = net.ip ? net_key() : null;
+net_checked = mono();
 poll_neigh();
 
 // first sweep 20 s after start, then every sweep_interval
@@ -1304,7 +1349,7 @@ if (fs.access(NLBW, 'x')) {
 }
 
 uloop.interval(60000, timed('neigh', poll_neigh));
-uloop.interval(600000, read_net);
+uloop.interval(60000, check_net);
 uloop.interval(60000, () => { prune_services(); persist(false); });
 
 uloop.timer(15000, fp_step);
@@ -1319,5 +1364,12 @@ const stop = () => {
 
 uloop.signal('TERM', stop);
 uloop.signal('INT', stop);
+uloop.signal('HUP', () => {
+	const s = cursor().get_all('cortex', 'clientid');
+
+	cfg.network = s?.network || 'lan';
+	cfg.device = s?.device || null;
+	check_net(true);
+});
 
 uloop.run();
