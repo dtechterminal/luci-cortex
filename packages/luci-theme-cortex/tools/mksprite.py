@@ -27,6 +27,8 @@ circle-dashed grid-2x2 list-checks pencil trash-2 rotate-ccw
 radio-tower users-round binoculars history download upload hand
 mouse-pointer-2 locate-fixed archive calendar-days
 arrow-down-up file
+wand-sparkles key-round map-pin split square-terminal tag sparkles zap tv
+phone-call
 """.split()
 
 # Our own device glyphs, drawn on the same 24 px grid with the same stroke

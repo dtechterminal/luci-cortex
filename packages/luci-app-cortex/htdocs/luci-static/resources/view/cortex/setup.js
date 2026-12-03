@@ -443,12 +443,13 @@ return view.extend({
 				gwaddr: c.lanGw, gwdns: c.lanDns, dhcpoff: c.lanGw ? !c.dhcpOn : true
 			}),
 			build: (f, d) => {
-				f.radios('mode', _('How is the router connected?'), d.mode, [
-					[ 'port', _('Through an Ethernet port (modem, fibre box or another router\'s LAN)') ],
-					[ 'gw', _('As part of an existing network, behind another router') ],
-					[ 'fibre', _('Fibre (GPON) straight into this router: not available yet'), true ],
-					[ 'none', c.wan || c.lanGw ? _('Keep the current connection') : _('Set it up later') ]
-				], { help: _('Ethernet port: plug the cable from your modem or fibre box into one of the router\'s ports; that port then stops serving local devices. Existing network: this router joins your main router\'s network and sends Internet traffic to it, like an access point. Fibre: this firmware can watch the fibre signal, but cannot connect over it yet; use your provider\'s fibre box on an Ethernet port instead.') });
+				f.cards('mode', _('How is the router connected?'), d.mode, [
+					[ 'port', _('Ethernet port'), _('A modem, fibre box or another router\'s LAN port is cabled to this router.'), 'ethernet-port' ],
+					[ 'gw', _('Behind another router'), _('This router joins your main router\'s network, like an access point.'), 'router' ],
+					[ 'fibre', _('Fibre (GPON)'), _('Fibre straight into this router. Not available yet.'), 'cable', true ],
+					c.wan || c.lanGw ? [ 'none', _('Keep the current connection'), _('Nothing about the Internet connection changes.'), 'circle-check' ] :
+						[ 'none', _('Set it up later'), _('You can connect it later under Settings › Internet.'), 'clock' ]
+				], { help: _('The port you pick for the Internet stops serving local devices. This firmware can watch the fibre signal but cannot connect over fibre yet: use your provider\'s fibre box on an Ethernet port instead.') });
 
 				f.select('port', _('Internet port'), d.port, [ [ '', _('Select a port') ] ].concat(Array.from(ports, (p) =>
 					[ p, portUp(p) ? _('%s (cable connected)').format(data.portLabel(p)) : data.portLabel(p) ])), {
@@ -456,8 +457,11 @@ return view.extend({
 					validate: (v, a) => !v ? _('Select the port connected to your modem or fibre box.') : a.override ? null : guarded(v) });
 				f.check('override', _('Access warning'), false, _('I have another way to reach the router. Use this port anyway.'),
 					{ show: (v) => isPort(v) && !!guarded(v.port) });
-				f.radios('proto', _('Connection type'), d.proto, [ [ 'dhcp', _('Automatic (DHCP)') ], [ 'pppoe', 'PPPoE' ], [ 'static', _('Static IP') ] ], {
-					show: isPort, help: _('Automatic: the modem gives the router its address (most common). PPPoE: your provider gave you a user name and password. Static: your provider gave you a fixed address.') });
+				f.cards('proto', _('Connection type'), d.proto, [
+					[ 'dhcp', _('Automatic (DHCP)'), _('The modem gives the router its address. The most common choice.'), 'wand-sparkles' ],
+					[ 'pppoe', 'PPPoE', _('Your provider gave you a user name and password.'), 'key-round' ],
+					[ 'static', _('Static IP'), _('Your provider gave you a fixed address.'), 'map-pin' ]
+				], { show: isPort });
 				f.input('user', _('PPPoE user name'), d.user, { show: (v) => isPort(v) && v.proto == 'pppoe', validate: (v) => v ? null : _('Enter the user name from your provider.') });
 				f.input('pass', _('PPPoE password'), d.pass, { show: (v) => isPort(v) && v.proto == 'pppoe', password: true, trim: false });
 				f.input('address', _('IP address'), d.address, { show: (v) => isPort(v) && v.proto == 'static', validate: (v) => set.vIp(v, true) });
@@ -467,7 +471,7 @@ return view.extend({
 				f.input('dns', _('DNS servers'), d.dns, { show: (v) => isPort(v) && v.proto == 'static', placeholder: '1.1.1.1 8.8.8.8',
 					help: _('Optional. Separate addresses with a space.'),
 					validate: (v) => wan.dnsServers(v).every((ip) => set.IP4.test(ip)) ? null : _('Enter IPv4 addresses.') });
-				f.check('tagged', _('VLAN'), d.tagged, _('My provider gave me a VLAN ID'), { show: isPort,
+				f.check('tagged', _('VLAN'), d.tagged, _('My provider gave me a VLAN ID'), { toggle: true, icon: 'tag', show: isPort,
 					help: _('Some fibre providers send the Internet on a numbered VLAN. Leave this off unless your provider gave you a VLAN ID.') });
 				f.input('vlan', _('VLAN ID'), d.vlan, { show: (v) => isPort(v) && v.tagged,
 					validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
@@ -478,7 +482,7 @@ return view.extend({
 				f.input('gwdns', _('DNS servers'), d.gwdns, { show: (v) => v.mode == 'gw', placeholder: _('the main router'),
 					help: _('Optional. Leave empty to ask the main router.'),
 					validate: (v) => wan.dnsServers(v).every((ip) => set.IP4.test(ip)) ? null : _('Enter IPv4 addresses.') });
-				f.check('dhcpoff', _('Addresses'), d.dhcpoff, _('Let the main router hand out addresses (turn this router\'s DHCP server off)'), {
+				f.check('dhcpoff', _('Addresses'), d.dhcpoff, _('Let the main router hand out addresses (turn this router\'s DHCP server off)'), { toggle: true, icon: 'network',
 					show: (v) => v.mode == 'gw', help: _('Two DHCP servers on one network hand out conflicting addresses. Keep this on unless the main router\'s DHCP server is off.') });
 			},
 			stage: (v) => {
@@ -558,10 +562,11 @@ return view.extend({
 				const bandName = (r) => BAND[this.radios.filter((x) => x['.name'] == r)[0]?.band] || r;
 				const ssidOk = (v) => v && bytes(v) <= 32 ? null : _('Enter a name of 1 to 32 bytes.');
 
-				f.check('on', _('WiFi'), d.on, _('Broadcast WiFi'), { help: _('Off: only devices on a cable can connect.') });
-				f.radios('split', _('Network names'), d.split, [ [ 'one', _('One name for every band (recommended)') ], [ 'split', _('A separate name for each band') ] ], {
-					show: (v) => v.on && this.radios.length > 1,
-					help: _('With one name, each device picks the best band by itself and switches as you move around. Separate names let you choose a band yourself, for example to keep an old device on 2.4 GHz.') });
+				f.check('on', _('WiFi'), d.on, _('Broadcast WiFi'), { toggle: true, icon: 'wifi', help: _('Off: only devices on a cable can connect.') });
+				f.cards('split', _('Network names'), d.split, [
+					[ 'one', _('One name (recommended)'), _('Each device picks the best band by itself and switches as you move around.'), 'wifi' ],
+					[ 'split', _('A name for each band'), _('Choose a band yourself, for example to keep an old device on 2.4 GHz.'), 'split' ]
+				], { show: (v) => v.on && this.radios.length > 1 });
 				f.input('ssid', _('WiFi name'), d.ssid, { show: (v) => v.on && (v.split == 'one' || this.radios.length < 2), validate: ssidOk,
 					help: _('The name is visible to everyone nearby; avoid personal details.') });
 				this.radios.forEach((r) => f.input(`ssid_${r['.name']}`, _('Name on %s').format(bandName(r['.name'])), d[`ssid_${r['.name']}`], {
@@ -585,7 +590,7 @@ return view.extend({
 					help: _('What the hardware and the radio rules allow here. Channels and widths are chosen automatically; you can fine-tune them later under Settings › WiFi.') });
 
 				if (d.chanai != null)
-					f.check('chanai', _('Channel AI'), d.chanai, _('Keep each radio on the quietest channel'), { show: (v) => v.on,
+					f.check('chanai', _('Channel AI'), d.chanai, _('Keep each radio on the quietest channel'), { toggle: true, icon: 'sparkles', show: (v) => v.on,
 						help: _('Checks the channels at night and moves a radio to a quieter one when it clearly helps, but never while a device is busy or a call is going on. Recommended where many neighbours have WiFi.') });
 
 				f.fold(_('Security'));
@@ -673,7 +678,7 @@ return view.extend({
 				f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 					_('After applying, this page moves to the new address, and devices need to reconnect (unplug and replug the cable, or rejoin WiFi). This change is applied without the automatic rollback, because the browser cannot confirm it from the old address.') ]) ]),
 					{ show: (v) => v.address != c.lanIp || v.mask != c.lanBits });
-				f.check('dhcp', _('DHCP server'), d.dhcp, _('Hand out addresses to devices automatically'), { show: () => !gwOff(),
+				f.check('dhcp', _('DHCP server'), d.dhcp, _('Hand out addresses to devices automatically'), { toggle: true, icon: 'network', show: () => !gwOff(),
 					help: _('Recommended. Turn it off only if another device on this network already hands out addresses.') });
 				f.text(_('DHCP server'), _('Off: the main router hands out addresses (chosen in the Internet step).'), { show: () => gwOff() });
 				const range = (v, a) => {
@@ -744,11 +749,11 @@ return view.extend({
 			} : { offload: c.offload, hwnat: c.hwnat, igmp: c.igmp, steering: c.steering },
 			build: (f, d) => {
 				if (this.fwSid)
-					f.check('offload', _('Flow offloading'), d.offload, _('Take a shortcut for established connections'), {
+					f.check('offload', _('Flow offloading'), d.offload, _('Take a shortcut for established connections'), { toggle: true, icon: 'zap',
 						help: _('Once the firewall has checked a connection, its packets skip the firewall rules and routing lookup. Lowers the processor load for Internet traffic.') });
 
 				if (this.fwSid && this.ppe.driver) {
-					f.check('hwnat', _('Hardware NAT'), d.hwnat, _('Let the packet engine forward connections'), {
+					f.check('hwnat', _('Hardware NAT'), d.hwnat, _('Let the packet engine forward connections'), { toggle: true, icon: 'cpu',
 						show: (v) => v.offload,
 						help: [
 							_('The router\'s packet engine forwards wired Internet traffic in hardware, at full speed, without the processor. WiFi traffic stays on the faster software path.'),
@@ -758,10 +763,10 @@ return view.extend({
 				}
 
 				if (this.brSid)
-					f.check('igmp', _('Multicast snooping'), d.igmp, _('Send multicast only where it is wanted (IGMP/MLD)'), {
+					f.check('igmp', _('Multicast snooping'), d.igmp, _('Send multicast only where it is wanted (IGMP/MLD)'), { toggle: true, icon: 'tv',
 						help: _('Streams sent to many devices at once, like IPTV, then go only to the ports and WiFi radios whose devices asked for them, instead of flooding every device.') });
 
-				f.check('steering', _('Packet steering'), d.steering, _('Spread network work over the processor cores'), {
+				f.check('steering', _('Packet steering'), d.steering, _('Spread network work over the processor cores'), { toggle: true, icon: 'layers',
 					help: _('Shares the work of receiving packets between the processor\'s cores instead of one doing it all.') });
 			},
 			stage: (v) => {
@@ -816,7 +821,7 @@ return view.extend({
 						_('The phone port needs firmware files (%s) that cannot be shipped with this image. Settings › Phone explains how to add them.').format(missing.join(', ')) ]) ]));
 
 				if (d.service != null)
-					f.check('service', _('Phone service'), d.service, _('Run the phone service, now and at every start'), {
+					f.check('service', _('Phone service'), d.service, _('Run the phone service, now and at every start'), { toggle: true, icon: 'phone-call',
 						help: _('Off: the phone port stays silent and uses no resources. Turn it on if you plan to connect a phone.') });
 
 				f.select('region', _('Tone region'), d.region, regions, {
@@ -847,12 +852,12 @@ return view.extend({
 			build: (f, d) => {
 				if (this.us) {
 					f.head(_('Firmware updates'));
-					f.check('upd', _('Check for updates'), d.upd, _('Look for a new release every day'), {
+					f.check('upd', _('Check for updates'), d.upd, _('Look for a new release every day'), { toggle: true, icon: 'download',
 						help: _('Asks GitHub once a day; you are told when a new release is ready.') });
 					if (dev)
 						f.text(_('Install automatically'), _('Not available on a development build: install updates by hand under Settings › System › Firmware.'), { show: (v) => v.upd });
 					else
-						f.check('auto', _('Install automatically'), d.auto, _('Install new releases at the check time'), { show: (v) => v.upd,
+						f.check('auto', _('Install automatically'), d.auto, _('Install new releases at the check time'), { toggle: true, icon: 'refresh-cw', show: (v) => v.upd,
 							help: _('The router restarts to install, for about three minutes. Leave it off if you prefer to choose when.') });
 					f.input('utime', _('Check time'), d.utime, { type: 'time', show: (v) => v.upd,
 						help: _('A quiet time, for example at night. The router waits a few extra minutes so routers do not all ask at once.'),
@@ -861,7 +866,7 @@ return view.extend({
 
 				if (this.sched) {
 					f.head(_('Speed test'));
-					f.check('st', _('Automatic speed test'), d.st, _('Measure the Internet speed on a schedule'), {
+					f.check('st', _('Automatic speed test'), d.st, _('Measure the Internet speed on a schedule'), { toggle: true, icon: 'gauge',
 						help: _('Builds a history of your connection\'s speed on the dashboard. Each test uses some of your data allowance.') });
 					f.select('interval', _('Repeat'), d.interval, [ [ 'daily', _('Every day') ], [ 'weekly', _('Every week') ], [ 'hours', _('Every few hours') ] ], { show: (v) => v.st });
 					f.select('weekday', _('Day'), d.weekday, speedtest.DAYS.map((x, i) => [ String(i), x ]), { show: (v) => v.st && v.interval == 'weekly' });
@@ -905,19 +910,22 @@ return view.extend({
 				if (this.dev)
 					f.text(_('SSH'), _('Development build: SSH is set up by the image and is not changed here.'));
 				else if (d.ssh != null)
-					f.radios('ssh', _('SSH access'), d.ssh ? 'on' : 'off', [ [ 'on', _('On, from the local network') ], [ 'off', _('Off') ] ], {
+					f.cards('ssh', _('SSH access'), d.ssh ? 'on' : 'off', [
+						[ 'on', _('On'), _('From the local network only.'), 'square-terminal' ],
+						[ 'off', _('Off'), _('No command-line access.'), 'lock' ]
+					], {
 						help: _('SSH is command-line access for advanced users (user root, with the administrator password). The firewall keeps it closed to the Internet. Turn it off if you never use it; this page keeps working.') });
 
 				if (d.adblock != null)
-					f.check('adblock', _('Ad blocking'), d.adblock, _('Block ads and trackers for every device'), {
+					f.check('adblock', _('Ad blocking'), d.adblock, _('Block ads and trackers for every device'), { toggle: true, icon: 'ban',
 						help: _('The router refuses to look up the names of known ad and tracking servers. Block lists are downloaded from the Internet. A few sites may not work; you can allow them under Settings.') });
 
 				if (d.upnp != null)
-					f.check('upnp', _('Automatic port opening'), d.upnp, _('Let devices open ports themselves (UPnP and NAT-PMP)'), {
+					f.check('upnp', _('Automatic port opening'), d.upnp, _('Let devices open ports themselves (UPnP and NAT-PMP)'), { toggle: true, icon: 'plug',
 						help: _('Some game consoles and calling apps work better with it. But any program on your network could then open a port to the Internet without asking, so it is off unless you need it.') });
 
 				if (d.ping != null)
-					f.check('ping', _('Ping'), d.ping, _('Answer pings from the Internet'), {
+					f.check('ping', _('Ping'), d.ping, _('Answer pings from the Internet'), { toggle: true, icon: 'activity',
 						help: _('Lets your provider and online tools check that your connection is up. Turning it off hides the router a little, but makes troubleshooting harder.') });
 			},
 			stage: (v) => {
@@ -1024,7 +1032,7 @@ return view.extend({
 
 			return E('li', { 'class': cls }, [ E('button', { 'type': 'button', 'disabled': reachable && i != this.idx ? null : '',
 				'aria-current': i == this.idx ? 'step' : null, 'click': () => this.go(i) }, [
-				E('span', { 'class': 'u-wiz-dot' }, [ cls == 'done' ? data.icon('check') : String(i + 1) ]),
+				E('span', { 'class': 'u-wiz-dot', 'aria-hidden': 'true' }, [ data.icon(x.icon), cls == 'done' ? E('i', {}, [ data.icon('check') ]) : '' ]),
 				E('span', {}, [ x.label ]),
 				cls == 'done' && x.id != 'review' ? E('small', {}, [ xs.kept ? _('Default') : '' ]) : ''
 			]) ]);
@@ -1134,8 +1142,8 @@ return view.extend({
 		return E('div', { 'class': 'u-wiz-review' }, [
 			E('div', { 'class': 'u-form' }, rows.map((r) => E('div', { 'class': 'u-wiz-rrow' }, [
 				E('div', { 'class': 'u-wiz-rhead' }, [
-					data.icon(r.step.icon), E('strong', {}, [ r.step.label ]),
-					E('span', { 'class': `u-chip${r.lines.length ? '' : ' off'}` }, [ r.lines.length ? _('Changes') : r.kept ? _('Default') : _('No changes') ]),
+					E('span', { 'class': 'u-wiz-ric' }, [ data.icon(r.step.icon) ]), E('strong', {}, [ r.step.label ]),
+					E('span', { 'class': `u-chip${r.lines.length ? '' : ' off'}` }, [ r.lines.length ? data.icon('circle-check') : '', r.lines.length ? _('Changes') : r.kept ? _('Default') : _('No changes') ]),
 					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.go(this.steps.indexOf(r.step)) }, [ _('Edit') ])
 				]),
 				r.lines.length ? E('dl', {}, [].concat(...r.lines.map(([ k, v ]) => [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))) : ''

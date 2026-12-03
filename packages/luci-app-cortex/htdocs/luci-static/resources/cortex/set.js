@@ -45,7 +45,8 @@ const Form = baseclass.extend({
 		this.node = E('div', { 'class': 'u-form' });
 	},
 
-	/* f: { key, label, help, helpPopover, show(values), validate(v, values), get(), set(v), ctl } */
+	/* f: { key, label, help, helpPopover, icon, show(values), validate(v, values), get(), set(v), ctl }
+	   icon: a sprite icon name, drawn in a tile in front of the row */
 	add(f, label) {
 		const err = E('div', { 'class': 'u-ferr' });
 		const hint = f.help && E('div', { 'class': 'u-fhelp' }, Array.isArray(f.help) ? f.help : [ f.help ]);
@@ -64,7 +65,10 @@ const Form = baseclass.extend({
 		const ctl = E('div', { 'class': 'u-fctl' }, [ f.ctl, !popover && hint ? hint : '', err ]);
 
 		f.err = err;
-		f.row = E('div', { 'class': `u-frow${f.cls ? ` ${f.cls}` : ''}` }, [ heading, ctl ]);
+		f.row = f.icon ?
+			E('div', { 'class': `u-frow u-frow-ic${f.cls ? ` ${f.cls}` : ''}` }, [
+				E('span', { 'class': 'u-frow-icon' }, [ data.icon(f.icon) ]), E('div', { 'class': 'u-frow-main' }, [ heading, ctl ]) ]) :
+			E('div', { 'class': `u-frow${f.cls ? ` ${f.cls}` : ''}` }, [ heading, ctl ]);
 		f.init = JSON.stringify(f.get ? f.get() : null);
 		this.rows.push(f);
 		this.node.appendChild(f.row);
@@ -105,10 +109,14 @@ const Form = baseclass.extend({
 		return this.add(Object.assign({ key, ctl: s, get: () => s.value }, o), label);
 	},
 
+	/* o.toggle: a switch at the end of the line instead of a checkbox in front */
 	check(key, label, val, text, o) {
 		const c = E('input', { 'type': 'checkbox', 'checked': val ? '' : null, 'change': () => this.changed() });
+		const ctl = o?.toggle ?
+			E('label', { 'class': 'u-fcheck u-ftoggle' }, [ E('span', {}, [ text || '' ]), (c.className = 'u-toggle', c.setAttribute('role', 'switch'), c) ]) :
+			E('label', { 'class': 'u-fcheck' }, [ c, text ? E('span', {}, [ text ]) : '' ]);
 
-		return this.add(Object.assign({ key, ctl: E('label', { 'class': 'u-fcheck' }, [ c, text ? E('span', {}, [ text ]) : '' ]), get: () => c.checked }, o), label);
+		return this.add(Object.assign({ key, ctl, get: () => c.checked }, o), label);
 	},
 
 	/* checkboxes for several values: choices [[v, text]], val: [v...] */
@@ -126,6 +134,24 @@ const Form = baseclass.extend({
 			'disabled': dis ? '' : null, 'change': () => this.changed() }), t ]);
 
 		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': label }, rs.map(([ , r, t ]) => E('label', { 'class': `u-fcheck${r.disabled ? ' u-fdis' : ''}` }, [ r, E('span', {}, [ t ]) ]))),
+			get: () => (rs.filter((r) => r[1].checked)[0] || [ '' ])[0] }, o), label);
+	},
+
+	/* choice cards: choices [[v, title, description, icon, disabled]]; one
+	   radio group, so arrow keys and screen readers work as for radios */
+	cards(key, label, val, choices, o) {
+		const name = `c${Math.random().toString(36).slice(2, 8)}`;
+		const rs = choices.map(([ v, title, desc, icon, dis ]) => {
+			const r = E('input', { 'type': 'radio', 'name': name, 'value': v, 'checked': String(v) == String(val) ? '' : null,
+				'disabled': dis ? '' : null, 'change': () => this.changed() });
+
+			return [ v, r, E('label', { 'class': `u-card${dis ? ' u-fdis' : ''}` }, [ r,
+				icon ? E('span', { 'class': 'u-card-ic' }, [ data.icon(icon) ]) : '',
+				E('span', { 'class': 'u-card-txt' }, [ E('strong', {}, [ title ]), desc ? E('span', {}, [ desc ]) : '' ]),
+				E('span', { 'class': 'u-card-tick' }, [ data.icon('check') ]) ]) ];
+		});
+
+		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-cards', 'role': 'radiogroup', 'aria-label': typeof label == 'string' ? label : null }, rs.map((r) => r[2])),
 			get: () => (rs.filter((r) => r[1].checked)[0] || [ '' ])[0] }, o), label);
 	},
 
