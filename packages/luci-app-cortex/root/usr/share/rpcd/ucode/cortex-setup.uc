@@ -20,9 +20,9 @@
 //                   automatic recovery log is not empty
 //   set_done { state: completed | skipped } -> { ok }
 //     writes and commits cortex.setup.done = 1 at once (no Save & Apply):
-//     used by "Skip setup" and when the LAN address changes, where the
-//     apply runs without rollback. A normal finish stages the same option
-//     in the caller's session instead, so a rollback also undoes it.
+//     used by "Skip setup". Finishing the wizard stages the same option in
+//     the caller's session with everything else instead, so a rollback
+//     also undoes it.
 //   set_ppe { enabled: bool } -> { ok, next } | { ok: false, error }
 //     writes "on" or "off" to /etc/econet-ppe, which 05_wait_lan reads at
 //     the next boot. The driver is never reloaded here: changing the PPE

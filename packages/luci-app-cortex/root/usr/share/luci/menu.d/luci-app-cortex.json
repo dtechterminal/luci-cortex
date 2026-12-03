@@ -228,5 +228,14 @@
 		"depends": {
 			"acl": [ "luci-app-cortex" ]
 		}
+	},
+	"admin/setup": {
+		"action": {
+			"type": "view",
+			"path": "cortex/setup"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex", "luci-app-cortex-setup" ]
+		}
 	}
 }
