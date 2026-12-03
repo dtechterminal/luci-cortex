@@ -369,30 +369,12 @@ function cmd_run(o) {
 }
 
 function cmd_cron() {
-	const cfg = config();
-	let seed = null;
+	const e = st.cron_entry(config().schedule, st.router_seed());
+	const w = st.crontab_update(e?.line);
 
-	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
-		seed = trim(fs.readfile(`/sys/class/net/${d}/address`) ?? '');
-		if (seed != '' && seed != '00:00:00:00:00:00') break;
-	}
-
-	const e = st.cron_entry(cfg.schedule, seed);
-	const path = '/etc/crontabs/root';
-	const old = fs.readfile(path) ?? '';
-	const text = st.crontab_merge(old, e?.line);
-
-	if (text != old) {
-		fs.mkdir('/etc/crontabs');
-
-		const tmp = '/tmp/cortex-speedtest.crontab';
-
-		fs.writefile(tmp, text);
-		system(`crontab ${tmp} && rm -f ${tmp}`);
-
-		/* busybox crond only runs when there is a crontab to read */
-		if (e) system('/etc/init.d/cron enabled || /etc/init.d/cron enable; /etc/init.d/cron running || /etc/init.d/cron start');
-	}
+	/* busybox crond only runs when there is a crontab to read */
+	if (w.changed && e)
+		system('/etc/init.d/cron enabled || /etc/init.d/cron enable; /etc/init.d/cron running || /etc/init.d/cron start');
 
 	print(sprintf('%J\n', { line: e?.line, minute: e?.minute, hour: e?.hour, weekday: e?.weekday }));
 

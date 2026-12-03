@@ -17,7 +17,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-speedtest
 PKG_VERSION:=1.1
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -95,9 +95,7 @@ define Package/cortex-speedtest/prerm
 [ -n "$${IPKG_INSTROOT}" ] || {
 	f=/etc/crontabs/root
 	if [ -f $$f ] && grep -q '# cortex-speedtest' $$f; then
-		grep -v '# cortex-speedtest' $$f > /tmp/cortex-speedtest.cron
-		crontab /tmp/cortex-speedtest.cron
-		rm -f /tmp/cortex-speedtest.cron
+		grep -v '# cortex-speedtest' $$f | crontab -
 	fi
 }
 exit 0

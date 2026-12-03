@@ -286,7 +286,7 @@ return baseclass.extend({
 	 */
 	settings(set, sched, hist, onStaged) {
 		const f = new set.Form();
-		const time = (sched.time || '03:00');
+		const time = sched.time;
 		const msg = E('span', { 'class': 'u-ebar-msg' });
 		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
 		const pad = (n) => String(n).padStart(2, '0');

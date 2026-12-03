@@ -122,6 +122,19 @@ export function live_rate(samples, win) {
 
 export const TAG = '# cortex-speedtest';
 export const HOURS = [ 1, 2, 3, 4, 6, 8, 12 ];
+/* the shipped default of uci cortex-speedtest.schedule.time (keep the .config in step) */
+export const DEFAULT_TIME = '03:00';
+
+/* the per-router seed: the first MAC that is set and not all zeros, or null */
+export function router_seed(netdir) {
+	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
+		const m = trim(fs.readfile(`${netdir ?? '/sys/class/net'}/${d}/address`) ?? '');
+
+		if (m != '' && m != '00:00:00:00:00:00') return m;
+	}
+
+	return null;
+}
 
 /* stable 0..n-1 from a per-router seed (MAC), so routers spread out */
 export function spread(seed, n) {
@@ -145,7 +158,7 @@ export function check_schedule(s) {
 		enabled: s?.enabled === true || s?.enabled == '1',
 		interval: s?.interval ?? 'daily',
 		hours: +(s?.hours ?? 6),
-		time: s?.time ?? '03:00',
+		time: s?.time ?? DEFAULT_TIME,
 		weekday: +(s?.weekday ?? 0)
 	};
 
@@ -208,6 +221,47 @@ export function crontab_merge(text, line) {
 	if (line) push(keep, line);
 
 	return length(keep) ? join('\n', keep) + '\n' : '';
+}
+
+/*
+ * Put our line into root's crontab (or take it out when line is null).
+ * cortex-update rewrites the same file: both take the same lock directory,
+ * read the file again inside it and hand the result to `crontab -` on
+ * stdin (no staging file). A holder that died leaves a lock older than
+ * 30 s, which is taken over; after 5 s without the lock the write goes
+ * ahead anyway. path, install and lockdir are for tests.
+ * Returns { changed, ok }.
+ */
+export function crontab_update(line, path, install, lockdir) {
+	path ??= '/etc/crontabs/root';
+	install ??= 'crontab -';
+	lockdir ??= '/var/lock/cortex-crontab.lock';
+
+	let locked = false;
+
+	for (let i = 0; i < 50 && !(locked = fs.mkdir(lockdir, 0700)); i++) {
+		if (time() - (fs.stat(lockdir)?.mtime ?? time()) > 30)
+			fs.rmdir(lockdir);
+		else
+			sleep(100);
+	}
+
+	const old = fs.readfile(path) ?? '';
+	const text = crontab_merge(old, line);
+	let ok = true;
+
+	if (text != old) {
+		fs.mkdir(replace(path, /\/[^\/]*$/, ''));
+
+		const p = fs.popen(install, 'w');
+
+		ok = p != null && p.write(text) != null;
+		ok = (p?.close() == 0) && ok;
+	}
+
+	if (locked) fs.rmdir(lockdir);
+
+	return { changed: text != old, ok: ok };
 }
 
 /* ---------------------------------------------------------------------
