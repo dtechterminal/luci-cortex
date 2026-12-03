@@ -36,7 +36,9 @@ const good = {
 	'local url()': OPEN + '<defs><linearGradient id="g"/></defs><rect fill="url(#g)" width="5" height="5"/></svg>',
 	'comment': OPEN + '<!-- made with an editor --><rect width="1" height="1"/></svg>',
 	'style with local url': OPEN + '<style>rect { fill: url(#g); }</style><rect width="1" height="1"/></svg>',
-	'named entity': OPEN + '<text>A &amp; B</text></svg>'
+	'named entity': OPEN + '<text>A &amp; B</text></svg>',
+	'non-ASCII text': OPEN + '<text>Caf\u00e9: open</text></svg>',
+	'prefixed attribute only': OPEN + '<g xml:space="preserve"><rect/></g></svg>'
 };
 
 const bad = {
@@ -45,6 +47,12 @@ const bad = {
 	'prefixed script': '<svg xmlns="http://www.w3.org/2000/svg"><s:script xmlns:s="http://www.w3.org/2000/svg">alert(1)</s:script></svg>',
 	'prefixed closing tag': OPEN + '<g></s:g></svg>',
 	'prefixed svg root': '<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg viewBox="0 0 1 1"/></svg:svg>',
+	'non-ASCII prefix': '<svg xmlns="http://www.w3.org/2000/svg"><\u00e9:script xmlns:\u00e9="http://www.w3.org/2000/svg">alert(1)</\u00e9:script></svg>',
+	'mixed non-ASCII prefix': '<svg xmlns="http://www.w3.org/2000/svg"><a\u00e9:script xmlns:a\u00e9="http://www.w3.org/2000/svg">alert(1)</a\u00e9:script></svg>',
+	'non-ASCII prefixed closing tag': OPEN + '<g></\u00e9:g></svg>',
+	'CSS escaped import': OPEN + '<style>@\\69mport "https://example.com/x.css";</style></svg>',
+	'CSS escaped url()': OPEN + '<style>rect { fill: u\\72l(https://example.com/x); }</style></svg>',
+	'CSS escape in style attribute': OPEN + '<rect style="fill: u\\72l(https://example.com/x)"/></svg>',
 	'decimal char ref': OPEN + '<a href="#x"><rect/></a><a xlink:href="&#106;avascript:alert(1)"/></svg>',
 	'hex char ref': OPEN + '<a xlink:href="&#x6a;avascript:alert(1)"/></svg>',
 	'event handler': OPEN + '<rect onload="alert(1)"/></svg>',

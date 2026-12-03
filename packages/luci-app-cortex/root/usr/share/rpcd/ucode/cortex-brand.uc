@@ -75,9 +75,16 @@ function visible(l) {
 function markupProblem(l) {
 	/* <s:script xmlns:s="http://www.w3.org/2000/svg"> is a script too; a
 	   prefix can be bound to any namespace, so none are allowed on
-	   elements (prefixed attributes such as xlink:href are checked below) */
-	if (match(l, /<\/?[a-z_][a-z0-9_.-]*:/))
+	   elements (prefixed attributes such as xlink:href are checked below).
+	   XML names may use non-ASCII letters (<\u00e9:script>), so any tag
+	   name with a colon is refused, whatever its other bytes are. */
+	if (match(l, /<\/?[^ \t\r\n>\/!?]*:/))
 		return 'the SVG uses prefixed (namespaced) elements; save it as a plain SVG';
+
+	/* CSS escapes (@\69mport, u\72l(...)) turn into @import and url( only
+	   in the CSS tokenizer, past the substring checks; logos need none */
+	if (index(l, '\\') >= 0)
+		return 'the SVG contains a backslash (CSS escape)';
 
 	/* &#x6a;avascript: and the like */
 	if (index(l, '&#') >= 0)
