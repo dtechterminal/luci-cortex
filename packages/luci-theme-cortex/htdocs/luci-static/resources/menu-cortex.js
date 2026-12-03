@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require ui';
+'require rpc';
 
 /*
  * Cortex theme navigation: the icon rail (Cortex views, Settings, Logs),
@@ -85,12 +86,53 @@ function byId(id) {
 	return document.getElementById(id);
 }
 
+/* the setup wizard's first-run marker (luci-app-cortex, rpcd cortex.setup) */
+const callSetupStatus = rpc.declare({ object: 'cortex.setup', method: 'status', expect: { '': {} } });
+const SETUP_SEEN = 'cortex.setup.checked';
+
 return baseclass.extend({
 	__init__() {
 		this.bindChrome();
-		ui.menu.load().then((tree) => this.render(tree))
-			/* firmware update popup (luci-app-cortex + cortex-update), after the frame */
-			.then(() => L.require('cortex.update')).then((u) => u.popup()).catch(() => {});
+		ui.menu.load().then((tree) => { this.render(tree); return this.setupGate(tree); })
+			/* firmware update popup (luci-app-cortex + cortex-update), after the
+			   frame; never over the setup wizard or while moving to it */
+			.then((wizard) => wizard ? null : L.require('cortex.update').then((u) => u.popup())).catch(() => {});
+	},
+
+	/*
+	 * The setup wizard (admin/setup) opens by itself once per login (browser
+	 * session and LuCI session), while the router has not finished or skipped
+	 * it (cortex.setup.done). -> true on the wizard page or when moving
+	 * there. Without the wizard's menu node (package or ACL missing) it
+	 * asks nothing.
+	 */
+	setupGate(tree) {
+		const path = L.env.dispatchpath || [];
+		const node = tree?.children?.admin?.children?.setup;
+
+		if (path[0] != 'admin' || !L.env.sessionid)
+			return Promise.resolve(false);
+		if (path[1] == 'setup')
+			return Promise.resolve(true);
+		if (!node?.satisfied)
+			return Promise.resolve(false);
+
+		try {
+			if (sessionStorage.getItem(`${SETUP_SEEN}.${L.env.sessionid}`))
+				return Promise.resolve(false);
+			sessionStorage.setItem(`${SETUP_SEEN}.${L.env.sessionid}`, '1');
+		}
+		catch (e) {
+			return Promise.resolve(false);
+		}
+
+		return L.resolveDefault(callSetupStatus(), null).then((st) => {
+			if (st?.done !== false)
+				return false;
+
+			location.href = L.url('admin/setup');
+			return true;
+		});
 	},
 
 	bindChrome() {
