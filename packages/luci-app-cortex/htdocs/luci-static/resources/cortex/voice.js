@@ -28,7 +28,7 @@ const ACC = { id: 1, enabled: 1, registrar: 1, registrar_port: 1, proxy: 1, prox
 const callStatus = rpc.declare({ object: 'cortex.voice', method: 'status', expect: { '': {} } });
 const callMode = rpc.declare({ object: 'cortex.voice', method: 'set_mode', params: { mode: 1, allow_firmware_download: 1, voice_only_mgmt: 1 }, expect: { '': {} } });
 const callAcs = rpc.declare({ object: 'cortex.voice', method: 'set_acs', params: { url: 1, username: 1, password: 1, periodic_enable: 1, periodic_interval: 1,
-	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1 }, expect: { '': {} } });
+	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1, mode: 1 }, expect: { '': {} } });
 const callAccount = rpc.declare({ object: 'cortex.voice', method: 'set_account', params: ACC, expect: { '': {} } });
 const callDelAccount = rpc.declare({ object: 'cortex.voice', method: 'del_account', params: { id: 1 }, expect: { '': {} } });
 const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1 }, expect: { '': {} } });
@@ -365,7 +365,7 @@ return baseclass.extend({
 		f.head(_('Mode'));
 		f.radios('mode', _('TR-069'), c.mode || 'off', MODES, { help: _('Off: nothing runs and nothing listens. Voice only: the provider may read the device and set up the phone service, nothing else. Full: standard TR-069.') });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
-			_('Full lets your provider\'s ACS change any setting, upload the configuration, reboot or reset this router. Use it only if your provider needs more than the phone service.') ]) ]),
+			_('Full lets your provider\'s ACS change any setting, reboot or reset this router. Configuration backup and restore stay blocked unless g2425g-cwmp.main.allow_config_transfer is set. Use it only if your provider needs more than the phone service.') ]) ]),
 			{ show: (v) => v.mode == 'full' });
 		f.text(_('Firmware Download'), E('span', {}, [ data.icon('lock'), ' ', _('Always blocked: a provider firmware image would not boot on this router.') ]));
 
@@ -376,8 +376,15 @@ return baseclass.extend({
 		f.input('username', _('ACS User'), '', { show: on, placeholder: c.acs?.username_set ? KEEP : _('Not set') });
 		f.input('password', _('ACS Password'), '', { show: on, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set') });
 		f.check('periodic_enable', _('Periodic Inform'), c.acs?.periodic_enable !== false, _('Contact the ACS regularly'), { show: on });
-		f.input('periodic_interval', _('Inform Interval'), String(c.acs?.periodic_interval || 3600), { show: (v) => on(v) && v.periodic_enable, help: _('Seconds, 60-604800.'),
-			validate: (v) => /^\d+$/.test(v) && +v >= 60 && +v <= 604800 ? null : _('60-604800 seconds.') });
+		/* the data model's bounds (cortex.voice status) for the mode picked
+		 * above; an unchanged stored value is not sent, so not checked */
+		const ival = String(c.acs?.periodic_interval || 3600);
+		const pmax = c.acs?.periodic_max ?? 604800;
+		const pfull = (c.mode == 'full' ? c.acs?.periodic_min : null) ?? 30, pvoice = (c.mode == 'full' ? null : c.acs?.periodic_min) ?? 300;
+		const pmin = (vals) => (vals?.mode ?? c.mode) == 'full' ? pfull : pvoice;
+		f.input('periodic_interval', _('Inform Interval'), ival, { show: (v) => on(v) && v.periodic_enable,
+			help: _('Seconds: %d-%d in Full, %d-%d in Voice only.').format(pfull, pmax, pvoice, pmax),
+			validate: (v, vals) => same(v, ival) || (/^\d+$/.test(v) && +v >= pmin(vals) && +v <= pmax) ? null : _('%d-%d seconds in this mode.').format(pmin(vals), pmax) });
 
 		f.head(_('Connection Request'), { show: on });
 		f.input('cr_port', _('Port'), String(c.connreq?.port || 7547), { show: on, validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 65535 ? null : _('A port number, 1-65535.') });
@@ -412,7 +419,7 @@ return baseclass.extend({
 			const mode = v.mode != init.mode;
 
 			return Promise.resolve(mode ? callMode({ mode: v.mode, allow_firmware_download: false }).then(check(f, keys)) : null)
-				.then(() => n ? callAcs(acs).then(check(f, keys)) : null)
+				.then(() => n ? callAcs({ ...acs, mode: v.mode }).then(check(f, keys)) : null)
 				.then(() => n + (mode ? 1 : 0));
 		});
 	}
