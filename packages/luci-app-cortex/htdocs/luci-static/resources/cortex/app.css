@@ -887,6 +887,27 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-wf-w.on { border-color: var(--u-blue); color: var(--u-blue); }
 @media (max-width: 1024px) { .u-cp { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 768px) { .u-cp { overflow-x: auto; } .u-cp-grid { min-width: 560px; } }
+/* editable plan: channel numbers toggle a channel in or out (chanlist) */
+.u-cp-tog { height: 18px; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--u-t2); font: 10px var(--u-mono); cursor: pointer; }
+.u-cp-tog:hover { background: var(--u-tint-2); color: var(--u-blue); }
+.u-cp-tog:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -1px; }
+.u-cp-tog.off { color: var(--u-t4); text-decoration: line-through; }
+.u-cp-c.u-cp-off, .u-cp-legend i.u-cp-off { border-style: dashed; border-color: var(--u-t4); background: none; }
+.u-cp-notes { margin: 8px 0 0; padding: 0; list-style: none; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-cp-notes li + li { margin-top: 2px; }
+.u-cp-msg { font-size: 12px; }
+.u-slinks .u-link[disabled] { color: var(--u-t4); cursor: default; }
+
+/* Settings › WiFi › Channel AI (view/cortex/set/chanai.js) */
+.u-ai-reason { margin: 0 0 12px; color: var(--u-t1); font-size: 13px; line-height: 20px; }
+.u-ai-chans { gap: 6px; }
+.u-ai-chans .u-chip { min-width: 28px; text-align: center; font-family: var(--u-mono); }
+.u-chip.u-ai-now { background: var(--u-green); color: #fff; }
+.u-ai-why { margin: 12px 0 0; padding: 0; list-style: none; color: var(--u-t2); font-size: 12px; line-height: 18px; }
+.u-ai-why strong { color: var(--u-t1); font-weight: 500; font-family: var(--u-mono); }
+.u-ai-range { display: inline-flex; margin-bottom: 8px; }
+.u-ai-block { color: var(--u-t1); }
+.u-ai-detail { display: inline-block; max-width: 420px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: 256px minmax(0, 640px); }
 .u-wf-glob .u-fradios, .u-nw-glob .u-fradios { flex-wrap: nowrap; }
 @media (max-width: 768px) {

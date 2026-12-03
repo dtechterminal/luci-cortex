@@ -111,6 +111,18 @@
 			"acl": [ "luci-app-cortex" ]
 		}
 	},
+	"admin/settings/wifi/chanai": {
+		"action": {
+			"type": "view",
+			"path": "cortex/set/chanai"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex", "cortex-chanai" ],
+			"fs": {
+				"/usr/sbin/cortex-chanai": "executable"
+			}
+		}
+	},
 	"admin/settings/networks": {
 		"title": "Networks",
 		"order": 3,
