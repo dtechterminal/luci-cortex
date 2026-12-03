@@ -18,9 +18,11 @@
 // gets dev_id, dev_name and dev_vendor for the browser's static.ui.com
 // images. Nothing of it is kept on flash.
 //
-// Traffic history: once a minute the per-MAC byte counters of nlbwmon
+// Traffic history: every 30 s the per-MAC byte counters of nlbwmon
 // are sampled into in-RAM ring buffers (cortex.clientid.history; 1 h at
 // 1 min, 24 h at 5 min, 64 clients), served by the ubus method history.
+// The same samples give each client's live rate (RUNDIR/rates.json),
+// which rpcd "list" hands to the UI as "rates".
 'use strict';
 
 import * as uloop from 'uloop';
@@ -38,6 +40,11 @@ import { identify } from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
+
+// The init script's reload sends SIGHUP, also to an instance procd has
+// only just started; by default that would kill it. Ignore it until the
+// real handler is installed (uloop.signal below, before the slow start-up).
+signal('SIGHUP', 'ignore');
 
 const RUNDIR = '/tmp/cortex-clientid';
 const OUT = RUNDIR + '/clients.json';
@@ -61,7 +68,7 @@ if (ARGV[0] == 'fp-index')
 
 /* ------------------------------------------------------------ config */
 
-const cfg = {
+const CFG_DEFAULTS = {
 	network: 'lan',
 	device: null,
 	max_clients: 512,
@@ -71,13 +78,24 @@ const cfg = {
 	dhcp: true,
 	sweep_interval: 1800,     // NetBIOS sweep of the subnet (0 = off)
 	persist_interval: 600,    // minimum seconds between flash writes
-	fingerprint: false,       // device images from ui.com: fp_enabled()
 	debug: false
 };
 
-{
-	const c = cursor();
-	const s = c.get_all('cortex', 'clientid');
+const cfg = {
+	...CFG_DEFAULTS,
+	fingerprint: false        // device images from ui.com: fp_enabled()
+};
+
+// Read cortex.clientid into cfg, at start and again on SIGHUP (the init
+// script's reload); options that are gone fall back to their defaults.
+// Every option is read where it is used, so a new value applies from its
+// next use; mdns and the network/device are applied by check_net() binding
+// the sockets again.
+function load_cfg() {
+	const s = cursor().get_all('cortex', 'clientid');
+
+	for (let k, v in CFG_DEFAULTS)
+		cfg[k] = v;
 
 	for (let k in [ 'network', 'device' ])
 		if (s?.[k])
@@ -97,6 +115,8 @@ const cfg = {
 	if (cfg.sweep_interval > 0)
 		cfg.sweep_interval = max(cfg.sweep_interval, 600);
 }
+
+load_cfg();
 
 const RDNS_RETRY = 600;      // per MAC, at most every 10 minutes
 const RDNS_REFRESH = 1800;   // re-check known names every 30 minutes
@@ -148,6 +168,7 @@ let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_
 let out_dirty = false, out_timer = null, persist_dirty = false, persist_last = 0;
 let last_mdns = -MDNS_MIN_GAP, last_browse = -MDNS_BROWSE, last_sweep = 0, last_refresh = -60;
 let ps = null, us = null, ds = null, ms = null, ubus = null;
+let sock_handles = [], sock_bound = null, net_checked = 0;
 
 function next_id() {
 	txid = (txid % 65000) + 1;
@@ -171,6 +192,7 @@ function mark_out(soon) {
 
 function changed(r) {
 	r.id = null;              // cached identify() result
+	r.fp_q = r.fp_sig = null; // its device list query and signature
 	persist_dirty = true;
 	mark_out(true);
 }
@@ -304,6 +326,8 @@ function read_net() {
 
 	net.dev = dev;
 	net.ifindex = int(trim(fs.readfile(sprintf('/sys/class/net/%s/ifindex', dev)) ?? '0'));
+	net.ip = null;
+	net.bits = net.mask = net.net = 0;
 
 	for (let a in rtnl.request(rtnl.const.RTM_GETADDR, rtnl.const.NLM_F_DUMP, { family: socket.AF_INET }) ?? []) {
 		if (a.dev != dev || !a.address)
@@ -866,13 +890,19 @@ function fp_enabled() {
 }
 
 // dev_id, dev_name, dev_vendor_id, dev_vendor, dev_match of a client
-// (an empty object until known)
-function fp_view(id) {
+// (an empty object until known). The query and its signature are cached
+// with r.id; the answer is looked up and a missing one asked for on every
+// call, so the queries come back after fp_answers is reset.
+function fp_view(r) {
 	if (!cfg.fingerprint || !fp_ok)
 		return {};
 
-	const q = fp.query(id);
-	const sig = md5(sprintf('%J', q));
+	if (r.fp_sig == null) {
+		r.fp_q = fp.query(r.id);
+		r.fp_sig = md5(sprintf('%J', r.fp_q));
+	}
+
+	const q = r.fp_q, sig = r.fp_sig;
 	const a = fp_answers[sig];
 
 	if (a == null && !fp_asked[sig] && length(fp_wanted) < 1024)
@@ -970,11 +1000,14 @@ function fp_step() {
 /* ------------------------------------------------------------ output */
 
 function public_view(r) {
-	r.id ??= identify({ ...r, gateway: (r.ip != null && r.ip == net.gw) });
+	if (r.id == null) {
+		r.id = identify({ ...r, gateway: (r.ip != null && r.ip == net.gw) });
+		r.fp_q = r.fp_sig = null;
+	}
 
 	return {
 		...r.id,
-		...fp_view(r.id),
+		...fp_view(r),
 		ipaddr: r.ip,
 		first_seen: r.first,
 		last_seen: r.last
@@ -1106,7 +1139,9 @@ function refresh(mac) {
 /* ------------------------------------------------------------ traffic history */
 
 const NLBW = '/usr/sbin/nlbw';
+const RATES = RUNDIR + '/rates.json';
 const traffic = hist.create({ max_clients: 64 });
+const rate_state = {};
 
 function sample_traffic() {
 	const p = fs.popen(NLBW + ' -c json -g mac 2>/dev/null', 'r');
@@ -1131,7 +1166,17 @@ function sample_traffic() {
 	if (col.mac == null || col.rx_bytes == null || col.tx_bytes == null)
 		return;
 
-	hist.sample(traffic, time(), map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes] ]));
+	const now = time();
+	const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
+
+	hist.sample(traffic, now, rows);
+
+	// live rates for the UI (rpcd "list" serves them as "rates"), so the
+	// browser does not run nlbw itself
+	const o = { updated: now, rates: hist.rates(rate_state, now, rows) };
+
+	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
+		fs.rename(RATES + '.new', RATES);
 }
 
 function publish() {
@@ -1173,7 +1218,7 @@ function open_sockets() {
 
 	if (ps && ps.setopt(socket.SOL_SOCKET, socket.SO_ATTACH_FILTER, { filter: BPF }) &&
 	    ps.bind({ family: socket.AF_PACKET, protocol: 0x0800, interface: net.dev, address: '' }))
-		uloop.handle(ps, timed('packet', on_packet), uloop.ULOOP_READ);
+		push(sock_handles, uloop.handle(ps, timed('packet', on_packet), uloop.ULOOP_READ));
 	else {
 		log('packet socket:', socket.error());
 		ps = null;
@@ -1185,7 +1230,7 @@ function open_sockets() {
 
 	if (us && us.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, net.dev) &&
 	    us.bind({ family: socket.AF_INET, address: net.ip, port: 0 }))
-		uloop.handle(us, () => on_unicast(us), uloop.ULOOP_READ);
+		push(sock_handles, uloop.handle(us, () => on_unicast(us), uloop.ULOOP_READ));
 	else {
 		log('udp socket:', socket.error());
 		us?.close();
@@ -1198,7 +1243,7 @@ function open_sockets() {
 	ds = socket.create(socket.AF_INET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
 
 	if (ds && ds.connect({ family: socket.AF_INET, address: net.dns[0], port: 53 }))
-		uloop.handle(ds, () => on_unicast(ds), uloop.ULOOP_READ);
+		push(sock_handles, uloop.handle(ds, () => on_unicast(ds), uloop.ULOOP_READ));
 	else {
 		log('dns socket:', socket.error());
 		ds?.close();
@@ -1240,7 +1285,48 @@ function open_sockets() {
 	ms.setopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, false);
 
 	// the packet socket parses everything; just drain this one
-	uloop.handle(ms, timed('drain', () => { for (let i = 0; i < 64 && length(ms.recv(2048) ?? ''); i++); }), uloop.ULOOP_READ);
+	push(sock_handles, uloop.handle(ms, timed('drain', () => { for (let i = 0; i < 64 && length(ms.recv(2048) ?? ''); i++); }), uloop.ULOOP_READ));
+}
+
+function net_key() {
+	return join(' ', [ net.dev, net.ifindex, net.ip, net.bits, net.dns[0] ]);
+}
+
+function close_sockets() {
+	for (let h in sock_handles)
+		h?.delete();
+
+	for (let s in [ ps, us, ds, ms ])
+		s?.close();
+
+	sock_handles = [];
+	ps = us = ds = ms = null;
+	pending = {};
+	sweep_queue = [];
+}
+
+// Backstop for the procd interface trigger: when the LAN device (netifd
+// recreating the bridge), its address or the resolver changed, bind the
+// sockets again. Every 10 minutes, every minute while there is no address,
+// and at once on SIGHUP (the init script's reload). rebind: bind anew
+// even when the LAN is the same (the mdns option changed).
+function check_net(force, rebind) {
+	const now = mono();
+
+	if (!force && net.ip && now - net_checked < 600)
+		return;
+
+	net_checked = now;
+	read_net();
+
+	if (!net.ip || (!rebind && net_key() == sock_bound))
+		return;
+
+	log(rebind ? 'settings changed' : 'LAN changed', 'on', net.dev, net.ip, '- binding the sockets again');
+	close_sockets();
+	open_sockets();
+	sock_bound = net_key();
+	poll_neigh();
 }
 
 /* ------------------------------------------------------------ OUI */
@@ -1277,15 +1363,28 @@ function start_oui() {
 
 fs.mkdir(RUNDIR, 0o755);
 uloop.init();
+
+// SIGHUP (reload): take it over before the slow start-up work. uloop
+// delivers it once uloop.run() is running, so a reload during start-up
+// still re-reads the config.
+uloop.signal('HUP', () => {
+	const mdns_was = cfg.mdns;
+
+	load_cfg();
+	check_net(true, cfg.mdns != mdns_was);
+});
+
 publish();
 read_net();
 
 if (!net.ip)
-	log('no IPv4 address on', net.dev, '- probes stay idle until restart');
+	log('no IPv4 address on', net.dev, '- probes stay idle until it has one');
 
 start_oui();
 restore();
 open_sockets();
+sock_bound = net.ip ? net_key() : null;
+net_checked = mono();
 poll_neigh();
 
 // first sweep 20 s after start, then every sweep_interval
@@ -1300,11 +1399,11 @@ uloop.interval(30000, timed('tick', tick));
 
 if (fs.access(NLBW, 'x')) {
 	uloop.timer(5000, timed('traffic', sample_traffic));
-	uloop.interval(60000, timed('traffic', sample_traffic));
+	uloop.interval(30000, timed('traffic', sample_traffic));   // nlbwmon refreshes every 30 s
 }
 
 uloop.interval(60000, timed('neigh', poll_neigh));
-uloop.interval(600000, read_net);
+uloop.interval(60000, check_net);
 uloop.interval(60000, () => { prune_services(); persist(false); });
 
 uloop.timer(15000, fp_step);
@@ -1319,5 +1418,4 @@ const stop = () => {
 
 uloop.signal('TERM', stop);
 uloop.signal('INT', stop);
-
 uloop.run();

@@ -38,7 +38,7 @@ const NO_ANOMALY = _('Port anomaly scores need long-term link statistics, which 
 
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
+		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
 	},
 
 	render(snap) {
@@ -146,7 +146,8 @@ return view.extend({
 		if (m)
 			window.setTimeout(() => this.open(m[1]), 0);
 
-		data.poll(() => data.load().then((s) => {
+		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
+		data.poll(() => data.load(true, { bandwidth: false }).then((s) => {
 			this.take(s);
 			this.draw();
 			this.timeline.load();
@@ -310,7 +311,7 @@ return view.extend({
 		return this.pm[p.device] ??= cui.card([ vui.portForm({
 			port: p.device,
 			snap: this.snap,
-			saved: () => data.load().then((s) => { this.take(s); this.draw(); })
+			saved: () => data.load(false, { bandwidth: false }).then((s) => { this.take(s); this.draw(); })
 		}) ], 'u-pm-card');
 	},
 

@@ -495,7 +495,7 @@ return view.extend({
 			title: _('Traffic Activity'), key: 'client', poll: 60, height: 160, ranges: [ '1h', '1d' ],
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
 			fmt: (v) => data.fmtRate(v),
-			empty: [ _('Needs More Data'), _('Sampled once a minute from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
+			empty: [ _('Needs More Data'), _('Sampled every 30 seconds from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
 			load: (range) => L.resolveDefault(callHistory(c.mac, range), null).then((h) => {
 				if (!h || h.start == null || !Array.isArray(h.rx))
 					return null;

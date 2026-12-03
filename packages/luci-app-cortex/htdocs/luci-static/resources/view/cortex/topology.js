@@ -21,7 +21,7 @@ function sprite(name) {
 
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
+		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
 	},
 
 	render(snap) {
@@ -73,7 +73,8 @@ return view.extend({
 		window.setTimeout(() => { this.size_(); this.fit(); }, 0);
 		window.addEventListener('resize', () => this.size_());
 
-		data.poll(() => data.load().then((s) => { this.snap = s; this.draw(); this.drawSide(); if (this.mode == 'infra') this.timeline.load(); }), 15);
+		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
+		data.poll(() => data.load(true, { bandwidth: false }).then((s) => { this.snap = s; this.draw(); this.drawSide(); if (this.mode == 'infra') this.timeline.load(); }), 15);
 
 		return root;
 	},

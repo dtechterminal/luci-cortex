@@ -70,9 +70,8 @@ const CLASS_GLYPH = {
 	server: 'server', watch: 'watch', router: 'router', switch: 'switch', ap: 'ap', generic: 'generic'
 };
 
-/* nlbwmon samples, to turn its byte counters into rates. */
-const nlbwPrev = {};
-let nlbwCache = null;
+/* nlbwmon readings per MAC, for rates while cortex-clientid is not running */
+const fallbackPrev = {};
 
 const snapshotCache = new Map();
 
@@ -282,16 +281,24 @@ return baseclass.extend({
 	},
 
 	/*
-	 * nlbwmon per-MAC counters for the current accounting period, with a
-	 * rate per MAC derived from the last two different readings (nlbwmon
-	 * refreshes every 30 s, so rates are coarse). Resolves to null when
-	 * nlbwmon is missing or the ACL does not allow it.
+	 * nlbwmon per-MAC counters for the current accounting period and the
+	 * live rate per MAC: { conns, rx, tx, down, up } (bytes, bit/s). The
+	 * client collector samples nlbwmon every 30 s and computes the rates
+	 * (cortex.clientid list -> rates), so the browser does not run nlbw.
+	 * Only while the collector is off or down is nlbw run here; the rates
+	 * then come from this tab's own readings (null on the first one).
+	 * Resolves to null when nlbwmon is missing or the ACL does not allow it.
 	 */
-	loadNlbw(polling) {
-		const now = Date.now();
+	loadNlbw(ident) {
+		const rates = ident?.rates;
 
-		if (nlbwCache && now - nlbwCache.t < (polling ? 25000 : 10000))
-			return Promise.resolve(nlbwCache.data);
+		if (rates && typeof rates == 'object') {
+			const out = {};
+
+			Object.keys(rates).forEach((m) => out[upper(m)] = rates[m]);
+
+			return Promise.resolve(out);
+		}
 
 		return quiet(callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ]), null).then((res) => {
 			let j = null;
@@ -300,34 +307,40 @@ return baseclass.extend({
 			catch (e) { j = null; }
 
 			if (!j || !Array.isArray(j.columns))
-				return (nlbwCache = { t: now, data: null }).data;
+				return null;
 
 			const col = {};
 			const out = {};
 
 			j.columns.forEach((c, i) => col[c] = i);
 
+			const now = Date.now();
+
 			(j.data || []).forEach((r) => {
 				const mac = upper(r[col.mac]);
 				const e = { conns: r[col.conns], rx: r[col.rx_bytes], tx: r[col.tx_bytes], down: null, up: null };
-				const p = nlbwPrev[mac];
+				const p = fallbackPrev[mac];
 
+				/* the rule of history.rates() in the collector: rate from the
+				   last two different readings, idle after 65 s unchanged */
 				if (!p || p.rx != e.rx || p.tx != e.tx) {
 					if (p && now > p.t)
 						p.rate = [ Math.max(0, (e.rx - p.rx) * 8000 / (now - p.t)), Math.max(0, (e.tx - p.tx) * 8000 / (now - p.t)) ];
 
-					nlbwPrev[mac] = { t: now, rx: e.rx, tx: e.tx, rate: p?.rate };
+					fallbackPrev[mac] = { t: now, rx: e.rx, tx: e.tx, rate: p?.rate };
 				}
 
-				/* No change for over a minute means idle. */
-				const q = nlbwPrev[mac];
+				const q = fallbackPrev[mac];
+
 				if (q.rate && now - q.t < 65000) { e.down = q.rate[0]; e.up = q.rate[1]; }
 				else if (p) { e.down = 0; e.up = 0; }
 
 				out[mac] = e;
 			});
 
-			return (nlbwCache = { t: now, data: out }).data;
+			Object.keys(fallbackPrev).forEach((m) => { if (!out[m]) delete fallbackPrev[m]; });
+
+			return out;
 		});
 	},
 
@@ -400,6 +413,8 @@ return baseclass.extend({
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
 		const fdbGuess = quiet(this.loadFdb(guess), {});
+		/* the client list carries the collector's nlbwmon rates */
+		const identP = quiet(callIdent(), null);
 
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
@@ -411,8 +426,8 @@ return baseclass.extend({
 			quiet(callLeases(), {}),
 			snapshotField('ports', callPorts, polling, []),
 			quiet(callUci('network'), {}),
-			bandwidth ? this.loadNlbw(polling) : null,
-			quiet(callIdent(), null),
+			bandwidth ? identP.then((ident) => this.loadNlbw(ident)) : null,
+			identP,
 			this.deviceIcons()
 		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbw, ident ]) => {
 			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
