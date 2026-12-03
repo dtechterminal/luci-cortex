@@ -483,5 +483,8 @@ return baseclass.extend({
 	},
 
 	start: start,
-	show: (st) => showRelease(st, false)
+	show: (st) => showRelease(st, false),
+	isDev: isDev,
+	/* stage the update settings in this session (the setup wizard) */
+	setSettings: (enabled, auto, time) => callSetSettings(!!enabled, !!auto, time)
 });

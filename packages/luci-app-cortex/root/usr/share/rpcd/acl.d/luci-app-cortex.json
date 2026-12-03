@@ -45,5 +45,21 @@
 			},
 			"uci": [ "dhcp", "firewall", "network", "wireless", "system" ]
 		}
+	},
+	"luci-app-cortex-setup": {
+		"description": "Grant access to the Cortex setup wizard: first-run state, the WiFi country list, the hardware NAT switch for the next boot, and the settings it offers (SSH, ad blocking, UPnP, language)",
+		"read": {
+			"ubus": {
+				"cortex.setup": [ "status" ],
+				"iwinfo": [ "countrylist" ]
+			},
+			"uci": [ "cortex", "dropbear", "luci", "adblock-fast", "upnpd" ]
+		},
+		"write": {
+			"ubus": {
+				"cortex.setup": [ "set_done", "set_ppe" ]
+			},
+			"uci": [ "cortex", "dropbear", "luci", "adblock-fast", "upnpd" ]
+		}
 	}
 }

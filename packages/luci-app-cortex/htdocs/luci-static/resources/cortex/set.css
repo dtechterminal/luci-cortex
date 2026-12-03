@@ -244,3 +244,75 @@ button.u-zc:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -2
 .u-pnl .u-pm-card .u-card-t { margin-bottom: 4px; }
 /* VLAN column and pills on the Networks list */
 .u-vid { font-variant-numeric: tabular-nums slashed-zero; }
+
+/* Setup wizard (view cortex/setup): step list, progress, step card, review,
+   ready screen. The step form is a .u-setup-editor card. */
+.u-wiz-page { max-width: 1040px; margin: 0 auto; }
+.u-wiz { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; align-items: start; }
+.u-wiz-side { position: sticky; top: calc(var(--u-head-h, 50px) + 16px); display: flex; flex-direction: column; gap: 12px; }
+.u-wiz-brand { color: var(--u-t3); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.u-wiz-steps { margin: 0; padding: 0; list-style: none; }
+.u-wiz-steps li { position: relative; }
+.u-wiz-steps li + li::before { content: ""; position: absolute; top: -6px; left: 14px; width: 1px; height: 12px; background: var(--u-div); }
+.u-wiz-steps button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px 8px 4px 2px; border: 0; border-radius: 6px; background: none; color: var(--u-t3); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.u-wiz-steps button:not([disabled]):hover { background: var(--u-hover); color: var(--u-t1); }
+.u-wiz-steps button[disabled] { cursor: default; }
+.u-wiz-steps small { margin-left: auto; color: var(--u-t3); font-size: 11px; }
+.u-wiz-dot { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border: 1px solid var(--u-n04); border-radius: 50%; background: var(--u-page); font-size: 11px; }
+.u-wiz-dot .cx-icon { width: 14px; height: 14px; }
+.u-wiz-steps li.done button { color: var(--u-t2); }
+.u-wiz-steps li.done .u-wiz-dot { border-color: var(--u-blue); background: var(--u-blue-tint); color: var(--u-blue); }
+.u-wiz-steps li.cur button { color: var(--u-t1); font-weight: 600; }
+.u-wiz-steps li.cur .u-wiz-dot { border-color: var(--u-blue); background: var(--u-blue); color: #fff; }
+.u-wiz-skip { align-self: flex-start; color: var(--u-t3) !important; font-size: 12px; }
+.u-wiz-main { min-width: 0; max-width: 640px; }
+.u-wiz-prog { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; color: var(--u-t3); font-size: 12px; white-space: nowrap; }
+.u-wiz-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--u-n03); overflow: hidden; }
+.u-wiz-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--u-blue); transition: width var(--u-motion-normal, 200ms) var(--u-ease-out, ease-out); }
+.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font-size: 12px; }
+.u-wiz-head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 16px; }
+.u-wiz-head h2 { margin: 2px 0 4px; font-size: 20px; line-height: 28px; outline: 0; }
+.u-wiz-head p { margin: 0; color: var(--u-t2); font-size: 13px; line-height: 20px; }
+.u-wiz-ic { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--u-blue-tint); color: var(--u-blue); }
+.u-wiz-ic .cx-icon { width: 20px; height: 20px; }
+.u-wiz-body { max-width: none; }
+.u-wiz-body .u-fradios { flex-direction: column; gap: 2px; }
+.u-wiz-body .u-fradios .u-fcheck { align-items: flex-start; min-height: 0; padding-block: 6px; line-height: 20px; }
+.u-wiz-body .u-fradios .u-fcheck > input { margin-top: 3px; }
+.u-wiz-actions { margin-inline: 0; padding-inline: 0; }
+.u-wiz-actions .btn[disabled] { visibility: hidden; }
+.u-wiz-caps { margin: 0; padding-left: 18px; color: var(--u-t2); font-size: 12px; line-height: 18px; }
+.u-wiz-meter { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; align-items: center; padding-top: 6px; }
+.u-wiz-meter > span { height: 4px; border-radius: 2px; background: var(--u-n03); }
+.u-wiz-meter > em { grid-column: 1 / -1; color: var(--u-t2); font-size: 12px; font-style: normal; line-height: 16px; }
+.u-wiz-meter[data-s="0"] > span:first-child, .u-wiz-meter[data-s="1"] > span:first-child { background: var(--u-red); }
+.u-wiz-meter[data-s="2"] > span:nth-child(-n+2) { background: var(--u-orange); }
+.u-wiz-meter[data-s="3"] > span:nth-child(-n+3) { background: var(--u-green); }
+.u-wiz-meter[data-s="4"] > span { background: var(--u-green); }
+.u-wiz-rrow { padding: 10px 0; border-bottom: 1px solid var(--u-div); }
+.u-wiz-rrow:last-child { border-bottom: 0; }
+.u-wiz-rhead { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.u-wiz-rhead > .cx-icon { width: 16px; height: 16px; color: var(--u-blue); }
+.u-wiz-rhead > strong { flex: 1; color: var(--u-t1); font-weight: 600; }
+.u-wiz-rhead .u-link { color: var(--u-blue); font-size: 12px; }
+.u-wiz-rrow dl, .u-wiz-facts { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 4px 16px; margin: 8px 0 0 24px; font-size: 13px; line-height: 20px; }
+.u-wiz-rrow dt, .u-wiz-facts dt { color: var(--u-t3); }
+.u-wiz-rrow dd, .u-wiz-facts dd { margin: 0; color: var(--u-t1); overflow-wrap: anywhere; }
+.u-wiz-review .u-sinfo { margin: 16px 0 0; }
+.u-wiz-ready { max-width: 560px; margin: 32px auto; text-align: center; }
+.u-wiz-ready h2 { margin: 12px 0 4px; font-size: 22px; line-height: 30px; outline: 0; }
+.u-wiz-ready h3 { margin: 24px 0 8px; font-size: 14px; text-align: left; }
+.u-wiz-ok .cx-icon { width: 48px; height: 48px; color: var(--u-green); }
+.u-wiz-ready .u-wiz-facts { margin: 20px 0 0; padding: 16px 20px; border: 1px solid var(--u-div); border-radius: 8px; background: var(--u-card); text-align: left; }
+.u-wiz-next { margin: 0 0 24px; padding-left: 20px; color: var(--u-t2); font-size: 13px; line-height: 22px; text-align: left; }
+.u-wiz-next a, .u-wiz-next .u-link { color: var(--u-blue); }
+.u-wiz-ready .u-sact { justify-content: center; }
+.modal .u-wiz-facts { margin: 12px 0; }
+@media (max-width: 768px) {
+	.u-wiz { grid-template-columns: minmax(0, 1fr); gap: 0; }
+	.u-wiz-side { display: none; }
+	.u-wiz-skip-sm { display: inline; }
+	.u-wiz-rrow dl, .u-wiz-facts { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
+	.u-wiz-rrow dd, .u-wiz-facts dd { margin-bottom: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .u-wiz-bar > i { transition: none; } }

@@ -143,6 +143,11 @@ function card(f, save) {
 return baseclass.extend({
 	status: () => set.quiet(callStatus(), null).then((r) => r && r.voice ? r : null),
 
+	/* tone regions, and the two settings the setup wizard stages in this session */
+	REGIONS: REGIONS,
+	setService: (enabled) => callService({ enabled: !!enabled }),
+	setRegion: (region) => callVoice({ region: region }),
+
 	/* Apply / Discard bar for phone changes staged in this session */
 	bar() {
 		const node = E('div');

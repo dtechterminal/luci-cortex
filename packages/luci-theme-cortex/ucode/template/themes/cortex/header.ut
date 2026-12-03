@@ -139,15 +139,15 @@
 
 	/* Page kind, decided on the server so the frame does not jump once the
 	   menu script runs:
-	   app  - a Cortex view without a side column (dashboard) or the plain
-	          LuCI log tabs
+	   app  - a Cortex view without a side column (dashboard, the setup
+	          wizard, which also hides the rail) or the plain LuCI log tabs
 	   side - a Cortex view with a 277 px filter panel (incl. logs/events)
 	   set  - every other LuCI page: the 220 px settings navigation */
 	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, insights: true };
 	const p1 = ctx.path[1], p2 = ctx.path[2];
 	let kind = 'set';
 
-	if (blank_page || length(ctx.path) < 2 || p1 == 'dashboard' || (p1 == 'status' && p2 == 'logs' && ctx.path[3] != 'events'))
+	if (blank_page || length(ctx.path) < 2 || p1 == 'dashboard' || p1 == 'setup' || (p1 == 'status' && p2 == 'logs' && ctx.path[3] != 'events'))
 		kind = 'app';
 	else if (SIDE_VIEWS[p1] || (p1 == 'status' && p2 == 'logs'))
 		kind = 'side';
@@ -312,7 +312,7 @@
 		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time ?? 0 }}"></script>
 	</head>
 
-	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
+	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}${p1 == 'setup' ? ' u-wizard' : ''}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
 		{% if (!blank_page): %}
 		<header id="u-header">
 			{% if (CX_FRAME == 'classic'): %}
@@ -383,7 +383,8 @@
 
 		<main id="u-main">
 			<div id="maincontent" class="container">
-				{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
+				{#- the setup wizard asks for the password itself, as its first step -#}
+				{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && p1 != 'setup'): %}
 				<div class="alert-message warning u-banner">
 					<h4>{{ _('No password set!') }}</h4>
 					<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>

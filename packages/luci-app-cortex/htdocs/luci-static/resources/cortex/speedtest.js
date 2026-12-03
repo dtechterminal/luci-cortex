@@ -278,6 +278,9 @@ return baseclass.extend({
 	widget: (o) => new Widget(o),
 	history: (n) => callHistory(n || 0).catch(() => null),
 	schedule: () => callGetSchedule().catch(() => null),
+	/* stage a schedule in this session (Save & Apply applies it); the setup wizard uses it too */
+	setSchedule: (o) => callSetSchedule(!!o.enabled, o.interval, +o.hours, o.time, +o.weekday),
+	DAYS: DAYS,
 	fmt: { mbps, ago, when, server, path, engine },
 
 	/*

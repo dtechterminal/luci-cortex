@@ -161,6 +161,8 @@ return view.extend({
 				E('div', { 'class': 'u-sact' }, [
 					E('a', { 'class': 'btn', 'href': L.url('admin/system/flash') }, [ _('Backup / Restore') ]),
 					E('a', { 'class': 'btn', 'href': L.url('admin/system/flash') }, [ _('Firmware Update') ]),
+					/* the setup wizard, from the current settings (view cortex/setup) */
+					E('a', { 'class': 'btn', 'href': L.url('admin/setup') }, [ data.icon('list-checks'), ' ', _('Run setup again') ]),
 					E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reboot }, [ data.icon('power'), ' ', _('Reboot') ])
 				]),
 				set.links([
