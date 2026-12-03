@@ -18,9 +18,11 @@
 // gets dev_id, dev_name and dev_vendor for the browser's static.ui.com
 // images. Nothing of it is kept on flash.
 //
-// Traffic history: once a minute the per-MAC byte counters of nlbwmon
+// Traffic history: every 30 s the per-MAC byte counters of nlbwmon
 // are sampled into in-RAM ring buffers (cortex.clientid.history; 1 h at
 // 1 min, 24 h at 5 min, 64 clients), served by the ubus method history.
+// The same samples give each client's live rate (RUNDIR/rates.json),
+// which rpcd "list" hands to the UI as "rates".
 'use strict';
 
 import * as uloop from 'uloop';
@@ -1109,7 +1111,9 @@ function refresh(mac) {
 /* ------------------------------------------------------------ traffic history */
 
 const NLBW = '/usr/sbin/nlbw';
+const RATES = RUNDIR + '/rates.json';
 const traffic = hist.create({ max_clients: 64 });
+const rate_state = {};
 
 function sample_traffic() {
 	const p = fs.popen(NLBW + ' -c json -g mac 2>/dev/null', 'r');
@@ -1134,7 +1138,17 @@ function sample_traffic() {
 	if (col.mac == null || col.rx_bytes == null || col.tx_bytes == null)
 		return;
 
-	hist.sample(traffic, time(), map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes] ]));
+	const now = time();
+	const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
+
+	hist.sample(traffic, now, rows);
+
+	// live rates for the UI (rpcd "list" serves them as "rates"), so the
+	// browser does not run nlbw itself
+	const o = { updated: now, rates: hist.rates(rate_state, now, rows) };
+
+	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
+		fs.rename(RATES + '.new', RATES);
 }
 
 function publish() {
@@ -1345,7 +1359,7 @@ uloop.interval(30000, timed('tick', tick));
 
 if (fs.access(NLBW, 'x')) {
 	uloop.timer(5000, timed('traffic', sample_traffic));
-	uloop.interval(60000, timed('traffic', sample_traffic));
+	uloop.interval(30000, timed('traffic', sample_traffic));   // nlbwmon refreshes every 30 s
 }
 
 uloop.interval(60000, timed('neigh', poll_neigh));

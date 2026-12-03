@@ -1,8 +1,8 @@
 // Per-client traffic history in RAM: ring buffers of byte counts per
 // client, one hour at 1-minute and 24 hours at 5-minute resolution.
 //
-// sample() takes cumulative per-MAC counters (from nlbwmon) once a minute
-// and books the difference to the previous sample. A client gets a ring
+// sample() takes cumulative per-MAC counters (from nlbwmon, every 30 s)
+// and books the difference to the previous sample into the slot of now. A client gets a ring
 // buffer on its first traffic; at most max_clients (64) rings are kept and
 // the least recently active one makes way. Nothing is written to flash.
 //
@@ -181,6 +181,58 @@ export function query(h, mac, range) {
 		push(out.rx, rx);
 		push(out.tx, tx);
 	}
+
+	return out;
+};
+
+/*
+ * Live rates from the same counters: st keeps the last different reading
+ * per MAC. rows are [ mac, rx_bytes, tx_bytes, conns ], now in seconds.
+ * Returns MAC -> { conns, rx, tx, down, up } with down/up in bit/s from
+ * the last two different readings (nlbwmon refreshes every 30 s, so the
+ * rates are coarse); null until a MAC has two, 0 when nothing changed for
+ * more than 65 s. The only copy of this rule: the UI reads the result.
+ */
+export function rates(st, now, rows, max_macs) {
+	const out = {};
+
+	for (let row in rows) {
+		const mac = row?.[0], rx = +row[1], tx = +row[2];
+
+		if (type(mac) != 'string' || rx != rx || tx != tx)
+			continue;
+
+		const p = st[mac];
+
+		if (p == null && length(st) >= (max_macs ?? 1024))
+			continue;
+
+		const e = { conns: row[3] ?? null, rx: rx, tx: tx, down: null, up: null };
+
+		if (!p || p.rx != rx || p.tx != tx) {
+			if (p && now > p.t)
+				p.rate = [ max(0, (rx - p.rx) * 8 / (now - p.t)), max(0, (tx - p.tx) * 8 / (now - p.t)) ];
+
+			st[mac] = { t: now, rx: rx, tx: tx, rate: p?.rate };
+		}
+
+		const q = st[mac];
+
+		if (q.rate && now - q.t < 65) {
+			e.down = q.rate[0];
+			e.up = q.rate[1];
+		}
+		else if (p) {
+			e.down = 0;
+			e.up = 0;
+		}
+
+		out[mac] = e;
+	}
+
+	for (let mac in keys(st))
+		if (!out[mac])
+			delete st[mac];
 
 	return out;
 };

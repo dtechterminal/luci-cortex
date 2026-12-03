@@ -558,6 +558,39 @@ section('history');
 	ok(hist.size(big) < 1024 * 1024, 'about 1 MB at most: ' + hist.size(big));
 }
 
+section('rates');
+{
+	const A = '00:00:5E:00:53:01', B = '00:00:5E:00:53:02';
+	const T0 = 1800000000;
+	const st = {};
+	let r = hist.rates(st, T0, [ [ A, 1000, 500, 3 ], [ B, 10, 10, 1 ] ]);
+
+	eq(r[A], { conns: 3, rx: 1000, tx: 500, down: null, up: null }, 'first reading: counters, no rate');
+
+	r = hist.rates(st, T0 + 30, [ [ A, 4000, 800, 4 ], [ B, 10, 10, 1 ] ]);
+	eq([ r[A].down, r[A].up, r[A].conns ], [ 800, 80, 4 ], 'bit/s from the last two readings');
+	eq([ r[B].down, r[B].up ], [ 0, 0 ], 'unchanged and no rate yet: idle');
+
+	// nlbwmon had not refreshed: the rate holds for up to 65 s
+	r = hist.rates(st, T0 + 60, [ [ A, 4000, 800, 4 ], [ B, 10, 10, 1 ] ]);
+	eq(r[A].down, 800, 'unchanged reading keeps the last rate');
+
+	// a change after a skipped refresh: averaged since the last change
+	r = hist.rates(st, T0 + 90, [ [ A, 10000, 800, 4 ], [ B, 10, 10, 1 ] ]);
+	eq([ r[A].down, r[A].up ], [ 800, 0 ], 'rate over the time since the last change');
+
+	r = hist.rates(st, T0 + 160, [ [ A, 10000, 800, 4 ], [ B, 10, 10, 1 ] ]);
+	eq([ r[A].down, r[A].up ], [ 0, 0 ], 'no change for over 65 s: idle');
+
+	// counters went back (new period): no negative rate
+	r = hist.rates(st, T0 + 190, [ [ A, 100, 50, 1 ] ]);
+	eq([ r[A].down, r[A].up ], [ 0, 0 ], 'counter reset reads 0');
+	ok(!(B in st) && !(B in r), 'gone from the counters: forgotten');
+
+	r = hist.rates(st, T0 + 200, [ [ A, 100, 50, 1 ], [ B, 1, 1 ], [ null, 1, 1 ] ], 1);
+	ok(!(B in r) && length(r) == 1, 'bounded, bad rows skipped');
+}
+
 /* ------------------------------------------------------------ fingerprint */
 
 // A made-up device list in the format of Ubiquiti's devicelist.json: the

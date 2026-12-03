@@ -1,6 +1,9 @@
 // rpcd ucode plugin: object "cortex.clientid".
 //
-//   list                               -> { clients: { "AA:BB:..": {...} }, updated, running }
+//   list                               -> { clients: { "AA:BB:..": {...} }, updated, running, rates }
+//             rates: { "AA:BB:..": { conns, rx, tx, down, up } } from
+//             nlbwmon (bytes this period, bit/s), null while the
+//             collector is not sampling it
 //   refresh   { mac? }                 -> { ok }
 //   set_alias { mac, name?, icon?, class?, note? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
@@ -39,6 +42,7 @@ import * as fp from 'cortex.clientid.fingerprint';
 import { read_override, apply_override } from 'cortex.clientid.override';
 
 const DATA = '/tmp/cortex-clientid/clients.json';
+const RATES = '/tmp/cortex-clientid/rates.json';
 const CONFIG = '/etc/config/cortex';
 const CATALOG = '/tmp/cortex-clientid/' + fp.PICKER_INDEX;
 let catalog_index = null, catalog_stamp = null;
@@ -53,6 +57,17 @@ function catalog() {
 	}
 
 	return catalog_index;
+}
+
+/* the collector's live per-MAC rates; null when it has not sampled
+   nlbwmon in the last 90 s (stopped, or nlbwmon missing) */
+function rates() {
+	let r = null;
+
+	try { r = json(readfile(RATES) ?? 'null'); }
+	catch (e) { r = null; }
+
+	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 90) ? r.rates : null;
 }
 
 function override_section(mac) {
@@ -173,7 +188,7 @@ const methods = {
 					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
 			});
 
-			return { clients: clients, updated: d?.updated, running: !!d };
+			return { clients: clients, updated: d?.updated, running: !!d, rates: rates() };
 		}
 	},
 
