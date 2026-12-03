@@ -24,6 +24,14 @@ import * as nl80211 from 'nl80211';
 import { cursor } from 'uci';
 import * as ai from 'cortex.chanai';
 
+let syslog_mod = null;
+try {
+	syslog_mod = require('log');
+	syslog_mod.openlog('cortex-chanai', syslog_mod.LOG_PID, syslog_mod.LOG_DAEMON);
+} catch (e) {
+	syslog_mod = null;
+}
+
 export const RUN = '/var/run/cortex-chanai';
 export const PERSIST = '/etc/cortex/chanai-history.jsonl';
 export const CONF = 'cortex-chanai';
@@ -182,7 +190,11 @@ export function create(opts) {
 		localtime: (t) => localtime(t),
 		tz_offset: () => { const t = time(); return timegm(localtime(t)) - t; },
 		seed: seed,
-		log: opts.log ?? ((m) => warn(`cortex-chanai: ${m}\n`)),
+		/* notices go to syslog at notice level; stderr (logged by procd as errors) only without the log module */
+		log: opts.log ?? ((m) => {
+			if (syslog_mod) syslog_mod.syslog(syslog_mod.LOG_NOTICE, '%s', m);
+			else warn(`cortex-chanai: ${m}\n`);
+		}),
 
 		config: function() {
 			const c = cursor();

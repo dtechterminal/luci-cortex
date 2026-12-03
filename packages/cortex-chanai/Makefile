@@ -15,7 +15,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-chanai
 PKG_VERSION:=1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -25,7 +25,7 @@ define Package/cortex-chanai
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Channel AI (automatic Wi-Fi channel optimisation) for Cortex
-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-nl80211 +ucode-mod-ubus +ucode-mod-uci \
+  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-log +ucode-mod-nl80211 +ucode-mod-ubus +ucode-mod-uci \
 	+ucode-mod-uloop +rpcd +rpcd-mod-ucode +cortex-speedtest
   PKGARCH:=all
 endef

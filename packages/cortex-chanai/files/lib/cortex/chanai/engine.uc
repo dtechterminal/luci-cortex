@@ -1054,6 +1054,9 @@ export function create(env, saved) {
 				continue;
 			}
 
+			/* the radio is up and in scope again: drop the state left by the skip above */
+			if (r.state == 'disabled') r.state = 'idle';
+
 			if (r.plan && now > r.plan.expires) {
 				r.plan = null;
 
