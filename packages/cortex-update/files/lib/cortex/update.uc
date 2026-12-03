@@ -78,17 +78,38 @@ export function parse_release_file(text) {
 	return out;
 }
 
+const FLAVOUR_SH = '/lib/g2425g/flavour.sh';
+let image_flavour = null;	/* fixed when the image is built: asked once */
+
+/* does the read-only image hold an SSH key (a dev build)? */
+function image_key(rom_key) {
+	if (rom_key == null && image_flavour == null && fs.access(FLAVOUR_SH)) {
+		const p = fs.popen(`. ${FLAVOUR_SH}; g2425g_flavour`);
+		const out = trim((p ? p.read('all') : '') ?? '');
+
+		p?.close();
+
+		if (out in [ 'dev', 'release' ])
+			image_flavour = out;
+	}
+
+	if (rom_key == null && image_flavour != null)
+		return image_flavour == 'dev';
+
+	/* flavour.sh missing (or a test's key file): its rule, read here */
+	return fs.stat(rom_key ?? (fs.access('/rom/etc') ? '/rom/etc/dropbear/authorized_keys' : '/etc/dropbear/authorized_keys'))?.size > 0;
+}
+
 /*
- * What runs here: { release, flavour }. The flavour follows
- * /lib/g2425g/flavour.sh: an SSH key in the read-only image means dev. A
+ * What runs here: { release, flavour }. The flavour comes from
+ * /lib/g2425g/flavour.sh (an SSH key in the read-only image means dev). A
  * stamp that says dev also counts; when the two disagree, dev wins, as
  * dev is the one an update must not overwrite unasked.
  */
 export function installed(release_file, rom_key) {
 	const r = parse_release_file(fs.readfile(release_file ?? '/etc/g2425g-release'));
-	const key = fs.stat(rom_key ?? (fs.access('/rom/etc') ? '/rom/etc/dropbear/authorized_keys' : '/etc/dropbear/authorized_keys'));
 
-	if (key?.size > 0 || r.flavour == 'dev')
+	if (image_key(rom_key) || r.flavour == 'dev')
 		r.flavour = 'dev';
 	else
 		r.flavour ??= 'release';
