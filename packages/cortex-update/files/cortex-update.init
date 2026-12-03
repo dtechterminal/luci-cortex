@@ -7,14 +7,18 @@
 START=96
 USE_PROCD=1
 
+# enabled: unset means on, as in check_settings
+checks_on() {
+	case "$(uci -q get cortex-update.settings.enabled)" in
+		''|1|on|true) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 start_service() {
 	/usr/sbin/cortex-update cron >/dev/null
 
-	# enabled: unset means on, as in check_settings
-	case "$(uci -q get cortex-update.settings.enabled)" in
-		''|1|on|true) ;;
-		*) return 0 ;;
-	esac
+	checks_on || return 0
 
 	# a first check a few minutes after boot (cached; one GitHub request);
 	# a procd instance without respawn, so stop/restart cancel the wait
@@ -23,8 +27,13 @@ start_service() {
 	procd_close_instance
 }
 
+# a uci change (Save & Apply): rewrite the cron line, and when the checks
+# were switched off, drop a boot check that is still waiting. Switching
+# them on does not add one; the next cron run checks.
 reload_service() {
 	/usr/sbin/cortex-update cron >/dev/null
+
+	checks_on || procd_kill cortex-update boot-check >/dev/null 2>&1
 }
 
 service_triggers() {

@@ -328,9 +328,12 @@ export function crontab_merge(text, line) {
  * cortex-speedtest rewrites the same file: both take the same lock
  * directory, read the file again inside it and hand the result to
  * `crontab -` on stdin (no staging file). A holder that died leaves a
- * lock older than 30 s, which is taken over; after 5 s without the lock
- * the write goes ahead anyway. path, install and lockdir are for tests.
- * Returns { changed, ok }.
+ * lock older than 30 s, which is removed and taken over; after 5 s
+ * without the lock (50 tries 100 ms apart, also when a stale lock cannot
+ * be removed) the write goes ahead anyway. SIGPIPE is ignored while writing, so a crontab
+ * that exits without reading makes the write fail (ok false) instead of
+ * killing this process with the lock still held. path, install and
+ * lockdir are for tests. Returns { changed, ok }.
  */
 export function crontab_update(line, path, install, lockdir) {
 	path ??= '/etc/crontabs/root';
@@ -340,10 +343,11 @@ export function crontab_update(line, path, install, lockdir) {
 	let locked = false;
 
 	for (let i = 0; i < 50 && !(locked = fs.mkdir(lockdir, 0700)); i++) {
-		if (time() - (fs.stat(lockdir)?.mtime ?? time()) > 30)
-			fs.rmdir(lockdir);
-		else
-			sleep(100);
+		/* a stale lock that was removed is retried at once */
+		if (time() - (fs.stat(lockdir)?.mtime ?? time()) > 30 && fs.rmdir(lockdir))
+			continue;
+
+		sleep(100);
 	}
 
 	const old = fs.readfile(path) ?? '';
@@ -355,8 +359,13 @@ export function crontab_update(line, path, install, lockdir) {
 
 		const p = fs.popen(install, 'w');
 
+		/* after popen, so the crontab command keeps the default action */
+		const pipe = signal('PIPE');
+
+		signal('PIPE', 'ignore');
 		ok = p != null && p.write(text) != null;
 		ok = (p?.close() == 0) && ok;
+		signal('PIPE', pipe ?? 'default');
 	}
 
 	if (locked) fs.rmdir(lockdir);

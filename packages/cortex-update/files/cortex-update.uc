@@ -541,10 +541,12 @@ function cmd_cron() {
 	const e = up.cron_entry(settings(), up.router_seed());
 	const w = up.crontab_update(e?.line);
 
-	if (w.changed && e)
+	if (!w.ok)
+		log(`could not ${e ? 'add' : 'remove'} the crontab entry for the daily check`);
+	else if (w.changed && e)
 		system('/etc/init.d/cron enabled || /etc/init.d/cron enable; /etc/init.d/cron running || /etc/init.d/cron start');
 
-	return { line: e?.line, minute: e?.minute, hour: e?.hour };
+	return { ok: w.ok, line: e?.line, minute: e?.minute, hour: e?.hour };
 }
 
 O = opts(slice(ARGV, 0));

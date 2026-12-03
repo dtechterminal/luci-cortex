@@ -372,13 +372,15 @@ function cmd_cron() {
 	const e = st.cron_entry(config().schedule, st.router_seed());
 	const w = st.crontab_update(e?.line);
 
+	if (!w.ok)
+		system(`logger -t cortex-speedtest 'could not ${e ? 'add' : 'remove'} the crontab entry for scheduled tests' 2>/dev/null`);
 	/* busybox crond only runs when there is a crontab to read */
-	if (w.changed && e)
+	else if (w.changed && e)
 		system('/etc/init.d/cron enabled || /etc/init.d/cron enable; /etc/init.d/cron running || /etc/init.d/cron start');
 
-	print(sprintf('%J\n', { line: e?.line, minute: e?.minute, hour: e?.hour, weekday: e?.weekday }));
+	print(sprintf('%J\n', { ok: w.ok, line: e?.line, minute: e?.minute, hour: e?.hour, weekday: e?.weekday }));
 
-	return 0;
+	return w.ok ? 0 : 1;
 }
 
 const o = opts(slice(ARGV, 0));

@@ -129,6 +129,23 @@ eq(up.crontab_update(null, cf, inst_cmd, lk), { changed: true, ok: true }, 'cron
 eq(fs.readfile(cf), '1 2 * * * other\n', 'crontab: line removed');
 ok(!fs.access(lk), 'crontab: stale lock gone');
 eq(up.crontab_update('L # cortex-update', cf, 'exit 3', lk).ok, false, 'crontab: a failing crontab is reported');
+/* a crontab that exits unread: more than a pipe buffer must fail the write, not kill us (SIGPIPE) */
+const pipe0 = signal('PIPE');
+let big = '';
+for (let i = 0; i < 4000; i++) big += `${i % 60} 1 * * * /bin/true padding-padding-padding ${i}\n`;
+fs.writefile(cf, big);
+eq(up.crontab_update('L # cortex-update', cf, 'exit 0', lk).ok, false, 'crontab: an unread write is reported');
+ok(!fs.access(lk), 'crontab: lock released after an unread write');
+eq(signal('PIPE'), pipe0, 'crontab: SIGPIPE action restored');
+eq(up.crontab_update('L # cortex-update', cf, 'exit 3', lk).ok, false, 'crontab: unread and failing is reported');
+ok(!fs.access(lk), 'crontab: lock released after a failed write');
+/* a stale lock that cannot be removed: waits about 5 s, then writes unlocked */
+fs.mkdir(lk); fs.writefile(`${lk}/junk`, 'x');
+system(`touch -d '-60 seconds' ${lk}`);
+const t0 = time();
+eq(up.crontab_update('L # cortex-update', cf, inst_cmd, lk), { changed: true, ok: true }, 'crontab: a stuck lock does not block the write');
+ok(time() - t0 >= 4, `crontab: a stuck lock is waited for (${time() - t0} s)`);
+ok(fs.access(`${lk}/junk`), 'crontab: a lock that is not ours is left alone');
 system(`rm -rf ${ct}`);
 
 /* download URLs: only the configured repo's release assets */
