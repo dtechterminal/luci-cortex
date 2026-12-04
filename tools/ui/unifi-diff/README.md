@@ -57,3 +57,15 @@ To merge all historical batches, build the state-by-state composites, export eve
 A missing chart tooltip is not proved by a hovered empty chart. `--chart-fixture --pages dashboard --states chart-hover --sides unifi --deep` supplies deterministic browser-only telemetry and labels that fact in the manifest; it exposes the real chart implementation without saving any data. Keep the ordinary empty-chart captures as well.
 
 Stop the local UniFi process you started when the capture finishes. Do not stop someone else's controller. Do not commit or push the outputs.
+
+For the setup comparison, start the separate demo-off controller in a fresh scratch tree with its own ports and empty initial data directory. Pass its HTTPS origin explicitly. Chromium opens the first-run wizard in a separate anonymous, GET-only browser context. Its dark-preference capture preserves the theme that first-run actually renders.
+
+```sh
+"$SCRATCH/pw/bin/python" tools/ui/unifi-diff/capture_chromium.py --deep --pages setup --fresh-unifi-url https://localhost:18443 --out "$SCRATCH/codex-diff/setup"
+```
+
+The Cortex walk inspects local draft controls, discards each step with Keep, and stops at Review. On a router that requires an administrator password, later steps are unavailable. The phone layout hides the desktop step rail. SSH choice cards and the automatic firmware installation switch are build-dependent. The three self-hosted first-run screens supply visual references for the longer Cortex flow. A missing paired state has no automatic fidelity score.
+
+Use `--deep --pages chanai,channel-plan,hardware,hardware-phone` for the other routes. AirView Radios supplies the band-filter reference and Settings → WiFi supplies the channel grid. The Hardware menu resolves to its first child, Phone. Both entry routes use the settings extension profile for their SIP editor checks.
+
+For the Channel AI empty-history and unavailable-service renders, add `--channel-fixture`. These records are labelled in the manifest. The browser supplies the corresponding Channel AI read replies locally and forwards the other permitted reads through the read-only relay.

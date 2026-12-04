@@ -20,8 +20,7 @@ CONTROLS={
  'internet':['ISP','Interface','Peak Util.','Latency','Create New'],
  'networks':['Global Switch Settings','IGMP Snooping','Multicast DNS','RADIUS Servers','Available'],
  'wifi':['Broadcasting APs','Radio Band','Global AP Settings','Wireless Meshing','WiFi Speed Limit'],
- 'zones':['Zone Name','Networks / Interfaces','Zone Matrix','Create Zone','Create Policy'],
- 'policies':['Action','IP Version','Src. Zone','Dst. Zone','Hits','Last Hit','Reorder'],
+ 'zones':['Zone Name','Networks / Interfaces','Zone Matrix','Create Zone','Create Policy','Action','IP Version','Src. Zone','Dst. Zone','Hits','Last Hit','Reorder'],
  'security':['Simple','Advanced','Create Entry','Policy Type','Port Forwarding'],
  'system':['General','Backups','Theme','Time Format','Language'],
  'login':['Username','Password','Remember Me','Sign In']}

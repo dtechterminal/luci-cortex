@@ -29,10 +29,14 @@ PAGES = {
     'networks': ('admin/settings/networks', 'settings/networks'),
     'wifi': ('admin/settings/wifi', 'settings/wifi'),
     'zones': ('admin/settings/policy/zones', 'settings/zones'),
-    'policies': ('admin/settings/policy/policies', 'settings/zones'),
     'security': ('admin/settings/security', 'settings/policy-table'),
     'phone': ('admin/settings/phone', None),
     'system': ('admin/settings/system', 'settings/management/general'),
+    'setup': ('admin/setup', None),
+    'chanai': ('admin/settings/wifi/chanai', 'airview/radios'),
+    'channel-plan': ('admin/settings/wifi#plan', 'settings/wifi'),
+    'hardware': ('admin/settings/hardware', None),
+    'hardware-phone': ('admin/settings/hardware/phone', None),
     'login': ('', None),
 }
 MEASURE = Path(__file__).with_name('measure.js').read_text()
@@ -152,7 +156,70 @@ def deep_states(pg, side, page, size, shot, reset):
     editor = visible('.u-pnl .u-editor, .u-set .u-editor')
     editor_advanced = visible('.u-editor .u-fold[aria-expanded=true]')
     rows='.u-tbl tbody tr' if is_c else 'tbody tr'
-    settings=page in ('overview','internet','networks','wifi','zones','policies','security','phone','system')
+    settings=page in ('overview','internet','networks','wifi','zones','security','phone','system')
+    if page == 'setup' and is_c and hasattr(pg, 'page'):
+        from setup_states import cortex_setup
+        cortex_setup(pg.page, shot)
+        return
+    if page == 'chanai' and is_c:
+        band = '.u-cap button[aria-label="2.4 GHz"]'
+        attempt('band-hover', lambda: css_action(pg, band, 'hover'), require=visible(band+':hover'))
+        attempt('band-focus', lambda: css_action(pg, band, 'focus'), require=visible(band+':focus'))
+        for state, label in [('band-2g', '2.4 GHz'), ('band-5g', '5 GHz'), ('history-7d', '7 Days')]:
+            selector = f'.u-cap button[aria-label="{label}"]'
+            attempt(state, lambda selector=selector: css_action(pg, selector),
+                    require=visible(selector+'[aria-pressed=true]'))
+        fold = '.u-form .u-fold'
+        field = '.u-frow-fold ~ .u-frow input[type=text]'
+        attempt('settings-advanced', lambda: css_action(pg, fold), require=visible(fold+'[aria-expanded=true]'))
+        attempt('settings-focus', lambda: css_action(pg, field, 'focus'), require=visible(field+':focus'))
+        return
+    if page == 'channel-plan' and not is_c and hasattr(pg, 'page'):
+        number = pg.page.get_by_text('1', exact=True).filter(visible=True).first
+        grid = number.locator('xpath=ancestor::div[.//button][1]')
+        cell = grid.locator('button:enabled').first
+        attempt('channel-hover', lambda: cell.hover(timeout=2500))
+        def focus_cell():
+            cell.focus(timeout=2500)
+            if not cell.evaluate('e => e === document.activeElement'):
+                raise LookupError('Channel cell did not receive focus')
+        attempt('channel-focus', focus_cell)
+        return
+    if page == 'chanai' and not is_c and hasattr(pg, 'page'):
+        band = pg.page.get_by_text('2.4 GHz', exact=True).filter(visible=True).first
+        attempt('band-hover', lambda: band.hover(timeout=2500))
+        def focus_band():
+            control = band.locator('..').locator('input[type=checkbox]')
+            control.focus(timeout=2500)
+            if not control.evaluate('e => e === document.activeElement'):
+                raise LookupError('Band filter did not receive focus')
+        attempt('band-focus', focus_band)
+        def select_band(desired):
+            for band_name in ('2.4 GHz', '5 GHz', '6 GHz'):
+                label = pg.page.get_by_text(band_name, exact=True).filter(visible=True).first
+                checkbox = label.locator('..').locator('input[type=checkbox]')
+                if checkbox.is_checked() != (band_name == desired):
+                    label.click(timeout=2500)
+                if checkbox.is_checked() != (band_name == desired):
+                    raise LookupError('Radio band filter did not change')
+        for state, label in [('band-2g','2.4 GHz'), ('band-5g','5 GHz')]:
+            attempt(state, lambda label=label: select_band(label))
+        def empty_band():
+            select_band('6 GHz')
+            pg.page.get_by_text(re.compile("couldn.t find a match", re.I)).first.wait_for(timeout=2500)
+        attempt('empty-band', empty_band)
+        return
+    if page == 'channel-plan' and is_c:
+        attempt('channel-hover', lambda: css_action(pg, '#u-plan .u-cp-tog', 'hover'), require=visible('.u-cp-tog:hover'))
+        attempt('channel-focus', lambda: css_action(pg, '#u-plan .u-cp-tog', 'focus'), require=visible('.u-cp-tog:focus'))
+        return
+    if page in ('hardware', 'hardware-phone') and is_c:
+        attempt('account-new', lambda: click_text(pg, 'Add Account', role='button'), require=editor)
+        attempt('account-full', lambda: None, require=editor, full=True)
+        attempt('account-focus', lambda: css_action(pg, '.u-editor input[type=text]', 'focus'),
+                require="document.activeElement.matches('.u-editor input[type=text]')")
+        attempt('account-advanced', lambda: css_action(pg,'.u-editor .u-fold'), require=editor_advanced)
+        return
     if page=='login':
         login_input='input[type=text],input:not([type])'
         attempt('focus',lambda:css_action(pg,login_input,'focus'),
@@ -272,16 +339,20 @@ def deep_states(pg, side, page, size, shot, reset):
             # No submit, even for invalid input: reference may write immediately.
             reset()
             if page=='wifi' and is_c:
-                attempt('radio-editor',lambda:css_action(pg,'.u-sbox:has(.u-sbox-h) .u-stbl tbody tr.u-click'),require=editor)
-        elif page in ('zones','policies'):
-            if page=='zones':
-                attempt('matrix-pair',lambda:css_action(pg,'.u-zc.allow') if is_c else click_text(pg,'Allow All'))
+                radio_buttons = '#u-plan .u-cp-h button'
+                widths = visible('.u-editor [role=radiogroup][aria-label="Channel Width"]')
+                attempt('radio-editor', lambda: css_action(pg, radio_buttons), require=widths)
                 reset()
-                attempt('zone-new',lambda:click_text(pg,'Create Zone',role='button'),require=editor)
-                attempt('zone-new-full',lambda:None,full=True,require=editor)
-                reset()
-                attempt('zone-edit',lambda:css_action(pg,'.u-stbl tbody tr.u-click' if is_c else 'tbody tr'),require=editor)
-                reset()
+                attempt('radio-5g', lambda: click_text(pg, '5 GHz', role='button'), require=widths)
+        elif page=='zones':
+            # the policy table lives under the zone matrix (admin/settings/policy/policies is an alias of Zones)
+            attempt('matrix-pair',lambda:css_action(pg,'.u-zc.allow') if is_c else click_text(pg,'Allow All'))
+            reset()
+            attempt('zone-new',lambda:click_text(pg,'Create Zone',role='button'),require=editor)
+            attempt('zone-new-full',lambda:None,full=True,require=editor)
+            reset()
+            attempt('zone-edit',lambda:css_action(pg,'.u-stbl tbody tr.u-click' if is_c else 'tbody tr'),require=editor)
+            reset()
             attempt('policy-new',lambda:click_text(pg,'Create Policy',role='button'),require=editor)
             attempt('policy-new-full',lambda:None,full=True,require=editor)
             reset()
@@ -362,7 +433,10 @@ def main():
                             if route is None:
                                 # No fictitious matching UniFi Phone page or signed-in login screenshot.
                                 key=f'{page}--base--{size}--{mode}--{side}'
-                                manifest[key]=dict(page=page,state='base',size=size,mode=mode,side=side,status='no-equivalent',note='No same-application reference route')
+                                needs_fresh = page == 'setup' and side == 'unifi'
+                                manifest[key]=dict(page=page,state='base',size=size,mode=mode,side=side,
+                                                   status='unavailable' if needs_fresh else 'no-equivalent',
+                                                   note='Use Chromium with --fresh-unifi-url' if needs_fresh else 'No same-application reference route')
                                 continue
                             url=base+('/cgi-bin/luci/' if side=='cortex' else '')+route
                             def reset():

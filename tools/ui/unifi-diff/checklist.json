@@ -6,12 +6,26 @@
   "color_tolerance": 0,
   "extensions": {
     "description": "Cortex-specific settings states use the shared Cortex frame, color tokens, text roles, and relevant component dimensions. A current Cortex capture is required in every applicable viewport and mode. These states have no UniFi counterpart. Only declared states count for pages covered entirely by shared checks.",
-    "wholePages": ["phone"],
+    "wholePages": ["phone", "hardware", "hardware-phone"],
     "states": {
       "phone": {
         "base": ["sections"],
         "account-new": ["editor", "formLabels", "formControls", "editorActions"],
         "account-full": ["editor", "formLabels", "formControls", "editorActions"]
+      },
+      "hardware": {
+        "base": ["sections"],
+        "account-new": ["editor", "formLabels", "formControls", "editorActions"],
+        "account-full": ["editor", "formLabels", "formControls", "editorActions"],
+        "account-focus": ["editor", "formControls"],
+        "account-advanced": ["editor", "formLabels", "formControls"]
+      },
+      "hardware-phone": {
+        "base": ["sections"],
+        "account-new": ["editor", "formLabels", "formControls", "editorActions"],
+        "account-full": ["editor", "formLabels", "formControls", "editorActions"],
+        "account-focus": ["editor", "formControls"],
+        "account-advanced": ["editor", "formLabels", "formControls"]
       },
       "system": {
         "firmware": ["slot", "slotDetails", "slotActions"]
@@ -40,12 +54,16 @@
     "overview": ["base", "collapsed"],
     "internet": ["base", "row-hover", "edit", "edit-full", "new", "new-advanced", "new-full", "input-focus"],
     "networks": ["base", "row-hover", "edit", "edit-full", "new", "new-advanced", "new-full", "input-focus"],
-    "wifi": ["base", "row-hover", "edit", "edit-full", "new", "new-advanced", "new-full", "input-focus", "radio-editor"],
+    "wifi": ["base", "row-hover", "edit", "edit-full", "new", "new-advanced", "new-full", "input-focus", "radio-editor", "radio-5g"],
     "zones": ["base", "matrix-pair", "zone-new", "zone-new-full", "zone-edit", "policy-new", "policy-new-full", "reorder"],
-    "policies": ["base", "policy-new", "policy-new-full", "reorder"],
     "security": ["base", "forward-new", "forward-advanced", "rule-new", "rule-advanced"],
     "phone": ["base", "account-new", "account-full"],
     "system": ["base", "password", "maintenance", "firmware", "reboot-confirm"],
+    "setup": ["base", "input-focus", "next-hover", "password", "name", "validation-error", "internet", "card-port", "card-hover", "card-focus", "card-dhcp", "card-pppoe", "card-static", "switch-vlan", "card-gw", "switch-addresses", "card-fibre", "card-none", "wifi", "switch-wifi-on", "switch-hover", "switch-focus", "card-one", "card-split", "switch-channel-ai", "switch-wifi-off", "local-network", "switch-dhcp-server", "performance", "switch-flow-offloading", "switch-hardware-nat", "switch-multicast-snooping", "switch-packet-steering", "phone", "switch-phone-service", "updates", "switch-check-for-updates", "switch-install-automatically", "switch-automatic-speed-test", "security", "card-on", "card-off", "switch-ad-blocking", "switch-automatic-port-opening", "switch-ping", "review", "rail-hover", "rail-focus", "rail-return", "name-empty", "account-prompt", "advanced-access"],
+    "chanai": ["base", "band-2g", "band-5g", "band-hover", "band-focus", "settings-advanced", "settings-focus", "history-7d", "history-empty", "service-unavailable", "empty-band"],
+    "channel-plan": ["base", "channel-hover", "channel-focus"],
+    "hardware": ["base", "account-new", "account-full", "account-focus", "account-advanced"],
+    "hardware-phone": ["base", "account-new", "account-full", "account-focus", "account-advanced"],
     "login": ["base", "focus"]
   },
   "manual_required": ["No repeated screenshot tiles or clipped native viewport", "Identical information hierarchy subject to documented hardware/identity exceptions", "Correct hover, sorting, filter, keyboard and close behavior", "No configuration changed", "Charts use the same tooltip structure and accessible keyboard behavior", "Loading, error, toast, validation and destructive-confirmation coverage reviewed"]

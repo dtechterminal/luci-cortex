@@ -120,6 +120,13 @@
     rows:query('tbody tr',3),cells:query('tbody tr:first-child td',30),
     headings:query('h1,h2,h3,h4,strong',150),
     focus:describe(document.activeElement),
+    // Compare corresponding labels even when the apps use different HTML elements.
+    inspection: all.filter(e => {
+      const own = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+      return e.matches('.u-wiz-steps,.u-wiz-dot,.u-wiz-bar,.u-wiz-head,.u-card,.u-frow-icon,.u-ferr,.u-ebar-msg,.u-frow,.u-sbox-h,.u-cp-grid,.u-cp-legend,[role=progressbar]') ||
+        (/^\/setup\//.test(location.pathname) && own && own.length < 100 && e.matches('span,label,h1,h2,h3')) ||
+        /^(Server Name|Country\/Region|Country|Time zone|Channel Plan|Channels|Channel AI|Radio Band|Radios|Default WiFi Speeds|2\.4 GHz|5 GHz|6 GHz|1|20|40|80|160|320|Enabled|Excluded|In Use|Left out|Not available|DFS|20\s*MHz|40\s*MHz|Next|Continue|Back|Advanced Setup|Phone Hardware Status|SIP Accounts|Run setup again|.*cannot be empty\.)$/i.test(own);
+    }).map(describe),
     bodyText:document.body.innerText
   };
 }

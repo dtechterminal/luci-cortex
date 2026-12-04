@@ -813,7 +813,6 @@ SHOTS = {
     'networks': ('admin/settings/networks', False),
     'security': ('admin/settings/security', False),
     'zones': ('admin/settings/policy/zones', False),
-    'policies': ('admin/settings/policy/policies', False),
     'phone': ('admin/settings/phone', False),
     'firmware': ('admin/settings/system#firmware', True),
     'update-popup': ('admin/dashboard', True),

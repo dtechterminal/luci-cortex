@@ -13,7 +13,8 @@ from composite import build
 
 DISPLAY={'dashboard':'Dashboard','clients':'Client Devices','devices':'Devices','ports':'Ports','topology':'Topology',
          'insights':'Insights','logs':'Logs','overview':'Settings Overview','internet':'Internet','networks':'Networks',
-         'wifi':'WiFi','zones':'Zones','policies':'Firewall Policies','security':'Firewall & Security','phone':'Phone','system':'System','login':'Login'}
+         'wifi':'WiFi','zones':'Zones','security':'Firewall & Security','phone':'Phone','system':'System','login':'Login',
+         'setup':'Setup','chanai':'Channel AI','channel-plan':'Channel Plan','hardware':'Hardware extensions','hardware-phone':'Hardware / Phone'}
 VARIANTS=[('desktop','light','DL'),('desktop','dark','DD'),('phone','light','PL'),('phone','dark','PD')]
 
 def safe(text):
@@ -32,7 +33,8 @@ def load_batches(out):
             # A crawl exception is an attempt diagnostic, not an application UI state.
             # Its missing required states remain in the checklist and cannot pass.
             if item.get('state')=='crawl-error':continue
-            if item['side']=='unifi' and not any(part in ('reference','chromium','login','supplement') for part in path.relative_to(out).parts[:-1]):continue
+            fresh_setup = item['page']=='setup' and item.get('note','').startswith('Isolated first-run controller')
+            if item['side']=='unifi' and not fresh_setup and not any(part in ('reference','chromium','login','supplement') for part in path.relative_to(out).parts[:-1]):continue
             item=dict(item)
             score={'captured':1000,'unavailable':100,'no-equivalent':80,'failed':0}.get(item.get('status'),0)
             if str(item.get('engine','')).startswith('Chromium'):score+=200
@@ -60,7 +62,7 @@ def load_batches(out):
             if score>=ranking.get(key,-999):
                 item['reference_version']='10.6.109' if item['side']=='unifi' else None
                 chosen[key]=item;ranking[key]=score
-    for page in ('phone',):
+    for page in ('phone', 'hardware', 'hardware-phone'):
         for state in set(CHECKLIST['pages'][page])|{m['state'] for m in chosen.values() if m['page']==page}:
             for size,mode,_ in VARIANTS:
                 key=f'{page}--{state}--{size}--{mode}--unifi'

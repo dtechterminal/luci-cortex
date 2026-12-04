@@ -43,6 +43,8 @@ def readonly_rpc(call):
                 cmd.endswith('/nlbw') and argv and argv[0] == '-c' or
                 cmd.endswith('/nlbwmon-action') and argv and argv[0] in ('download', 'periods') or
                 cmd.endswith('/df') and argv in ([], ['-k']))
+    if obj == 'iwinfo' and method == 'countrylist':
+        return True
     if obj == 'uci':
         return method in {'get', 'changes', 'configs', 'state'}
     if obj == 'file' and method == 'read':
