@@ -6,14 +6,17 @@
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
- * the widget slots (Top APs, Top Clients, TX retries, WiFi connectivity,
- * signal, active channels, WiFi technology), the Dashboard Widgets
+ * the widget cards (Top APs | Top Clients | Top Apps; band, TX retries,
+ * WiFi connectivity and AP density; active channels, WiFi technology), the Dashboard Widgets
  * drawer, the throughput tooltip and the nlbwmon period. draw(v) and
  * customize(v) work on the view: v.snap, v.chanai, v.widgets.
  * Licensed to the public under the Apache License 2.0.
  */
 
-const DEFAULT = [ 'aps', 'clients', 'retries', 'connectivity', 'signal' ];
+const DEFAULT = [ 'aps', 'clients', 'apps', 'retries', 'connectivity', 'signal' ];
+/* consecutive widgets of a group share one card, as in 11.1 */
+const TOP = [ 'aps', 'clients', 'apps' ], WIFI = [ 'retries', 'connectivity', 'signal' ];
+const RETRY = [ 35, 25, 20, 15, 10, 5, 0 ];
 const GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
 	[ 4, 'WiFi 4', 'var(--u-orange)' ], [ 0, _('Legacy'), 'var(--u-t4)' ] ];
 
@@ -80,13 +83,15 @@ return baseclass.extend({
 				}
 			}
 		});
-		for (const label of [ _('Avg. Latency'), _('Min. Latency'), _('Max. Latency'), _('Packet Loss') ])
-			rows.push({ label, value: '—' });
+		const l = hidden.has(2) ? null : d.detail.lat?.[i];
+		const ms = (v) => v == null ? '—' : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
+		[ [ _('Avg. Latency'), ms(l?.[0]) ], [ _('Min. Latency'), ms(l?.[1]) ], [ _('Max. Latency'), ms(l?.[2]) ],
+			[ _('Packet Loss'), l?.[3] == null ? '—' : `${+l[3].toFixed(1)}%` ] ].forEach(([ label, value ]) => rows.push({ label, value, cls: l ? 'lat' : '' }));
 		const title = time == null ? '' : Number.isFinite(start) && date.formatRange ? date.formatRange(start, time) : date.format(time);
 		return { title, rows };
 	},
 
-	/* D02: the 10.6 widget slots, in the stored order; each shows its real
+	/* The widget cards, in the stored order; each shows its real
 	   data or the reference empty state (no AP/client telemetry invented). */
 	draw(v) {
 		const s = v.snap;
@@ -95,20 +100,6 @@ return baseclass.extend({
 		const radios = s.radios.filter((r) => !r.disabled);
 		const N = this.names();
 		const W = {
-			aps: () => box(N.aps, radios.length ? E('div', { 'class': 'u-tiles' }, radios.map((r) => E('a', { 'class': 'u-tile-i', 'href': L.url('admin/settings/wifi'),
-				'data-tip': `${r.band} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}` },
-				[ E('span', { 'class': 'u-tile-g' }, [ cui.icon('wifi') ]), E('span', { 'class': 'u-tile-l' }, [ r.band ]) ]))) :
-				E('div', { 'class': 'u-wempty' }, [ s.radios.length ? _('All radios are off') : _('No Access Points') ])),
-			clients: () => box(N.clients, this.topClients(s), E('a', { 'href': L.url('admin/clients') }, [ _('All') ])),
-			retries: () => box(N.retries, [ E('div', { 'class': 'u-wscale' }, [ '35%+', '25%', '20%', '15%', '10%', '5%', '0%' ].map((t, i) =>
-				E('div', {}, [ E('i', { 'class': `r${i}` }), E('span', {}, [ t ]) ]))),
-				E('div', { 'class': 'u-wempty sm' }, [ wclients.length ? _('Retry rates are not reported by these radios.') : _('No WiFi Clients') ]) ], null, 'u-w-half'),
-			connectivity: () => box(N.connectivity, [ E('div', { 'class': 'u-wsteps' }, [ _('Association'), _('Authentication'), _('DHCP'), _('DNS') ].map((t) =>
-				E('span', {}, [ t ]))), E('div', { 'class': 'u-wempty sm' }, [ wclients.length ? _('Connection attempts are not recorded.') : _('No WiFi Clients') ]) ], null, 'u-w-half'),
-			signal: () => box(N.signal, [ E('div', { 'class': 'u-wsignal' }, [ E('div', { 'class': 'u-wsignal-bar' },
-				wclients.filter((c) => c.signal != null).map((c) => E('i', { 'style': `left:${Math.max(0, Math.min(100, (c.signal + 90) / 60 * 100)).toFixed(1)}%`, 'data-tip': `${c.display} · ${c.signal} dBm` }))),
-				E('div', { 'class': 'u-wsignal-l' }, [ -90, -85, -80, -75, -70, -65, -60, -55, -50, -45, -40, -35, -30 ].map((n) => E('span', {}, [ String(n) ]))) ]),
-				wclients.length ? '' : E('div', { 'class': 'u-wempty sm' }, [ _('No WiFi Clients') ]) ]),
 			channels: () => box(N.channels, radios.length ? radios.map((r) => {
 				const ai = (v.chanai?.radios || []).filter((x) => x.name == r.name)[0];
 				const busy = ai?.ext_busy, width = ai?.width || (/(\d+)$/.exec(r.htmode || '') || [])[1];
@@ -131,7 +122,117 @@ return baseclass.extend({
 			}
 		};
 
-		dom.content(v.widgets, on.filter((k) => W[k]).map((k) => W[k]()));
+		const keys = on.filter((k) => W[k] || TOP.includes(k) || WIFI.includes(k)), out = [];
+
+		for (let i = 0; i < keys.length;) {
+			const grp = TOP.includes(keys[i]) ? TOP : WIFI.includes(keys[i]) ? WIFI : null;
+			const run = [];
+
+			if (!grp) {
+				out.push(W[keys[i++]]());
+				continue;
+			}
+
+			while (i < keys.length && grp.includes(keys[i]))
+				run.push(keys[i++]);
+			out.push(grp == TOP ? this.topCard(v, run, radios, N) : this.wifiCard(v, run, wclients, N));
+		}
+
+		dom.content(v.widgets, out);
+	},
+
+	/* Top APs | Top Clients | Top Apps in one card */
+	topCard(v, keys, radios, N) {
+		const s = v.snap;
+		const tile = (href, tip, glyph, label) => E(href ? 'a' : 'span', { 'class': 'u-tile-i', 'href': href, 'data-tip': tip },
+			[ E('span', { 'class': 'u-tile-g' }, [ glyph ]), E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
+		const empty = (t) => E('div', { 'class': 'u-wempty' }, [ t ]);
+		const col = {
+			aps: () => radios.length ? radios.map((r) => tile(L.url('admin/settings/wifi'), `${r.band} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}`,
+				cui.icon('wifi'), r.band)) : empty(s.radios.length ? _('All radios are off') : _('No Access Points')),
+			clients: () => {
+				const list = s.clients.filter((c) => c.online).map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ]).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
+					cui.client(c, 24), c.display)) : empty(_('No Active Clients'));
+			},
+			apps: () => v.apps?.length ? v.apps.map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
+				E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), a.name)) :
+				empty(v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running'))
+		};
+
+		return E('section', { 'class': 'u-box u-dtop' }, keys.map((k) => E('div', { 'class': `u-dtop-c ${k}` }, [
+			E('div', { 'class': 'u-dtop-h' }, [ N[k] ]), E('div', { 'class': 'u-tiles' }, col[k]()) ])));
+	},
+
+	/*
+	 * Band, AP Radio TX Retries, WiFi Connectivity and AP Density in one
+	 * card, from the associated clients of the chosen band: retries per
+	 * transmitted frame since each client joined (iwinfo), connectivity as
+	 * the share of clients that are associated, authorized and have an
+	 * IPv4 address (DNS is not observed here), density from the median
+	 * signal.
+	 */
+	wifiCard(v, keys, wclients, N) {
+		const bands = [ '2.4 GHz', '5 GHz', '6 GHz' ];
+		const have = (b) => v.snap.radios.some((r) => r.band == b);
+		const saved = cui.store('cortex.dash.band');
+		const band = v.band ||= have(saved) ? saved : bands.filter(have)[1] || bands.filter(have)[0] || '5 GHz';
+		const cl = wclients.filter((c) => c.wireless.iface?.radio?.band == band);
+		const n = cl.length;
+		const pct = (k) => n ? Math.round(k / n * 100) : null;
+		const none = E('div', { 'class': 'u-wempty sm' }, [ _('No WiFi Clients') ]);
+		const head = (t, extra) => E('div', { 'class': 'u-dw-h' }, [ E('span', {}, [ t ]), extra || '' ]);
+		const parts = {
+			retries: () => {
+				const cnt = RETRY.map(() => 0);
+
+				cl.forEach((c) => {
+					const tx = c.wireless.sta?.tx || {};
+					const r = tx.packets ? tx.retries / tx.packets * 100 : 0;
+
+					cnt[RETRY.findIndex((t) => r >= t)]++;
+				});
+
+				return E('div', { 'class': 'u-dw' }, [ head(N.retries), E('div', { 'class': 'u-wscale', 'data-tip': _('Retries per transmitted frame since each client connected') },
+					RETRY.map((t, i) => E('div', {}, [ E('i', { 'class': `r${i}${cnt[i] ? ' on' : ''}` }, [ cnt[i] ? String(cnt[i]) : '' ]), E('span', {}, [ i ? `${t}%` : `${t}%+` ]) ]))),
+				n ? '' : none ]);
+			},
+			connectivity: () => {
+				const steps = [ [ _('Association'), pct(n), _('Clients associated now') ],
+					[ _('Authentication'), pct(cl.filter((c) => c.wireless.sta?.authorized !== false).length), _('Associated clients that are authorized') ],
+					[ _('DHCP'), pct(cl.filter((c) => c.ipaddrs.length).length), _('Associated clients that have an IPv4 address') ],
+					[ _('DNS'), null, _('DNS lookups are not observed on this router') ] ];
+				const known = steps.map((x) => x[1]).filter((x) => x != null);
+
+				return E('div', { 'class': 'u-dw' }, [ head(N.connectivity, known.length ? E('span', { 'class': 'u-muted' }, [ _('Success'), ' ', E('span', { 'class': 'u-dok' }, [ `${Math.min(...known)}%` ]) ]) : ''),
+					E('div', { 'class': 'u-dsteps' }, steps.map(([ t, p, tip ]) => E('div', { 'data-tip': tip }, [ E('b', { 'class': p != null ? 'ok' : '' }, [ t ]), E('span', {}, [ p != null ? `${p}%` : '' ]) ]))),
+					n ? '' : none ]);
+			},
+			signal: () => {
+				const sig = cl.map((c) => c.signal).filter((x) => x != null).sort((a, b) => a - b);
+				const med = sig.length ? sig[sig.length >> 1] : null;
+				const pos = (d) => `left:${Math.max(0, Math.min(100, (d + 90) / 60 * 100)).toFixed(1)}%`;
+				const lvl = med == null ? null : med >= -67 ? [ 'u-dok', _('AP Density is Good') ] : med >= -75 ? [ 'u-dwarn', _('AP Density is Fair') ] : [ 'u-bad', _('AP Density is Poor') ];
+
+				return E('div', { 'class': 'u-ddens' }, [
+					E('div', { 'class': `u-ddens-h ${lvl ? lvl[0] : ''}` }, lvl ? [ cui.icon('circle-check'), lvl[1] ] : [ N.signal ]),
+					E('div', { 'class': 'u-wsignal' }, [ E('div', { 'class': 'u-wsignal-bar' }, [
+						...cl.filter((c) => c.signal != null).map((c) => E('i', { 'style': pos(c.signal), 'data-tip': `${c.display} · ${c.signal} dBm` })),
+						med != null ? E('b', { 'class': 'u-dmark', 'style': pos(med), 'data-tip': _('Median signal %d dBm').format(med) }) : '' ]),
+						E('div', { 'class': 'u-wsignal-l' }, [ -90, -85, -80, -75, -70, -65, -60, -55, -50, -45, -40, -35, -30 ].map((x) => E('span', {}, [ String(x) ]))) ]),
+					n ? '' : none ]);
+			}
+		};
+		const pick = E('div', { 'class': 'u-dband', 'role': 'group', 'aria-label': _('Band') }, bands.map((b) => E('button', {
+			'type': 'button', 'class': b == band ? 'on' : '', 'aria-pressed': String(b == band), 'disabled': have(b) ? null : '',
+			'click': () => { v.band = b; cui.store('cortex.dash.band', b); this.draw(v); } }, [ b ])));
+		const row = keys.filter((k) => k != 'signal');
+
+		return E('section', { 'class': 'u-box u-dwifi' }, [
+			E('div', { 'class': `u-dwifi-r n${row.length}` }, [ pick, ...row.map((k) => parts[k]()) ]),
+			keys.includes('signal') ? parts.signal() : ''
+		]);
 	},
 
 	/* Stored widget order and visibility (this browser). */
@@ -142,7 +243,7 @@ return baseclass.extend({
 	},
 
 	names() {
-		return { aps: _('Top APs'), clients: _('Top Clients'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
+		return { aps: _('Top APs'), clients: _('Top Clients'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
 			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology') };
 	},
 
@@ -214,20 +315,5 @@ return baseclass.extend({
 		};
 
 		panel.open(_('Dashboard Widgets'), [ { id: 'widgets', icon: 'layout-grid', label: _('Dashboard Widgets'), render } ], 'widgets');
-	},
-
-	topClients(s) {
-		const list = s.clients.filter((c) => c.online)
-			.map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ])
-			.sort((a, b) => b[1] - a[1]).slice(0, 12);
-
-		if (!list.length)
-			return E('div', { 'class': 'u-wempty' }, [ _('No Active Clients') ]);
-
-		return E('div', { 'class': 'u-tiles' }, list.map(([ c, n ]) => E('a', {
-			'class': 'u-tile-i',
-			'href': L.url('admin/clients') + `#client=${c.mac}`,
-			'data-tip': `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`
-		}, [ E('span', { 'class': 'u-tile-g' }, [ cui.client(c, 24) ]), E('span', { 'class': 'u-tile-l' }, [ c.display ]) ])));
 	}
 });

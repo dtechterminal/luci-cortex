@@ -8,7 +8,7 @@
  * Internet speed test (package cortex-speedtest, rpcd object
  * cortex.speedtest), as UniFi has it in the throughput section:
  *
- * - widget(): for the dashboard console. A "Run Speed Test" button puts
+ * - widget(): for the dashboard console. An "ISP Speed Test" button puts
  *   the throughput row into test mode: live ↓/↑ Mbps, a small live line,
  *   the phase and the server, then the result ("Test Again"); after 15 s
  *   it returns to live throughput. When the last test ran and what it
@@ -257,7 +257,7 @@ const Widget = baseclass.extend({
 			]);
 		}
 
-		dom.content(this.button, run ? [ data.icon('x'), _('Cancel') ] : this.testing ? [ _('Close') ] : [ data.icon('gauge'), _('Run Speed Test') ]);
+		dom.content(this.button, run ? [ data.icon('x'), _('Cancel') ] : this.testing ? [ _('Close') ] : [ data.icon('gauge'), _('ISP Speed Test') ]);
 		this.button.classList.toggle('run', run);
 
 		const l = this.last;

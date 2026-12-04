@@ -27,8 +27,10 @@
  * cortex/app.css ("chart.js" block). Licensed to the public under the
  * Apache License 2.0.
  *
- *   const c = chart.create({ series: [{ label, cls, arrow }], fmt, height, pad,
- *                            hidden: [index...], onToggle(hidden) });
+ *   const c = chart.create({ series: [{ label, cls, arrow, axis }], fmt, height, pad,
+ *                            hidden: [index...], onToggle(hidden), vgrid, y2fmt });
+ *   (axis: 'y2' puts a series on a second scale, labelled on the left with
+ *   y2fmt and drawn as a line only; the main scale's labels then move right)
  *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
  *   c.node, c.legend
  *
@@ -65,6 +67,14 @@ function store(key, val) {
 const W = 600;
 const TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
 
+/* a round step for an axis: 1, 2, 2.5 or 5 times a power of ten */
+function nice(v) {
+	const p = Math.pow(10, Math.floor(Math.log10(v)));
+	const n = v / p;
+
+	return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+
 function svgEl(tag, attrs) {
 	const el = document.createElementNS(NS, tag);
 
@@ -88,9 +98,11 @@ const Chart = baseclass.extend({
 		this.px = null;     /* pending pointer position (plot coordinates) */
 		this.raf = 0;
 		this.geo = null;    /* cached plot geometry */
+		this.dual = opts.series.some((s) => s.axis == 'y2');	/* a second scale, labelled on the left */
 
 		this.svg = svgEl('svg', { 'viewBox': `0 0 ${W} ${this.H}`, 'preserveAspectRatio': 'none', 'class': 'u-chart', 'aria-hidden': 'true' });
 		this.yax = E('div', { 'class': 'u-chart-y', 'aria-hidden': 'true' });
+		this.yax2 = E('div', { 'class': 'u-chart-y u-chart-y2', 'aria-hidden': 'true' });
 		this.xax = E('div', { 'class': 'u-chart-x', 'aria-hidden': 'true' });
 		this.cross = E('div', { 'class': 'u-cx-line', 'hidden': '' });
 		this.dots = opts.series.map((s) => E('i', { 'class': `u-cx-dot ${s.cls || ''}`, 'hidden': '' }));
@@ -99,12 +111,12 @@ const Chart = baseclass.extend({
 		this.plot = E('div', { 'class': 'u-cx-plot' }, [ this.cross ].concat(this.dots));
 
 		this.node = E('div', {
-			'class': 'u-chart-wrap u-cx',
+			'class': `u-chart-wrap u-cx${this.dual ? ' u-cx-dual' : ''}`,
 			'style': `height:${this.H}px`,
 			'tabindex': '0',
 			'role': 'group',
 			'aria-label': `${opts.title || _('Chart')}. ${_('Use the left and right arrow keys to read the values.')}`
-		}, [ this.svg, this.yax, this.xax, this.plot, this.tip, this.live ]);
+		}, [ this.svg, this.yax, this.yax2, this.xax, this.plot, this.tip, this.live ]);
 
 		this.legend = E('div', { 'class': 'u-legend u-chart-legend u-cx-legend' }, opts.series.map((s, i) => {
 			const b = E('button', { 'type': 'button', 'class': 'u-cx-chip', 'aria-pressed': String(!this.hidden.has(i)) }, [
@@ -174,37 +186,52 @@ const Chart = baseclass.extend({
 	val(k, i) { const j = i - this.off(k); return j >= 0 ? this.d.values[k][j] : null; },
 
 	draw() {
-		const H = this.H, pad = this.pad, n = this.n;
-		const vis = this.d.values.map((v, k) => this.hidden.has(k) ? [] : v.filter((x) => x != null));
-		const top = Math.max(1, ...vis.map((v) => Math.max(0, ...v)));
+		const H = this.H, pad = this.pad, n = this.n, S = this.o.series;
+		/* visible values of the main (two = false) or the second scale */
+		const vals = (two) => this.d.values.flatMap((v, k) => this.hidden.has(k) || (S[k]?.axis == 'y2') != two ? [] : v.filter((x) => x != null));
+		const top = Math.max(1, ...vals(false));
 		const max = top * 1.1;
+		const top2 = this.dual ? nice(Math.max(1, ...vals(true)) / 4) * 4 : 1;
 		const x = (i) => (i / (n - 1)) * W;
 		const y = (v) => H - pad - (v / max) * (H - pad - 4);
+		const y2 = (v) => H - pad - (v / (top2 * 1.1)) * (H - pad - 4);
 		const frag = document.createDocumentFragment();
 
 		this.x = x;
 		this.y = y;
+		this.y2 = y2;
 
 		for (let g = 0; g <= 4; g++)
 			frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * g / 4), 'y2': y(top * g / 4) }));
 
-		this.o.series.forEach((s, k) => {
+		/* vgrid: a vertical line at each time label */
+		if (this.o.vgrid)
+			this.d.labels.forEach(([ i ]) => frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': x(i), 'x2': x(i), 'y1': 0, 'y2': H - pad })));
+
+		S.forEach((s, k) => {
 			if (this.hidden.has(k))
 				return;
 
-			const pts = (this.d.values[k] || []).map((v, j) => (v == null) ? null : [ x(j + this.off(k)), y(v) ]).filter(Boolean);
+			const fy = s.axis == 'y2' ? y2 : y;
+			const pts = (this.d.values[k] || []).map((v, j) => (v == null) ? null : [ x(j + this.off(k)), fy(v) ]).filter(Boolean);
 
 			if (pts.length < 2)
 				return;
 
 			const line = pts.map((p, j) => `${j ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
 
-			frag.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${line}L${pts[pts.length - 1][0].toFixed(1)},${H - pad}L${pts[0][0].toFixed(1)},${H - pad}Z` }));
+			if (s.axis != 'y2')
+				frag.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${line}L${pts[pts.length - 1][0].toFixed(1)},${H - pad}L${pts[0][0].toFixed(1)},${H - pad}Z` }));
 			frag.appendChild(svgEl('path', { 'class': `u-line ${s.cls}`, 'd': line, 'vector-effect': 'non-scaling-stroke' }));
 		});
 
+		const levels = this.dual ? [ 4, 3, 2, 1, 0 ] : [ 4, 2, 0 ];
+		const marks = (fmt, fy, t) => levels.map((g) => E('span', { 'style': `top:${(fy(t * g / 4) / H * 100).toFixed(1)}%` }, [ fmt(t * g / 4) ]));
+		const second = S.findIndex((s) => s.axis == 'y2');
+
 		this.svg.replaceChildren(frag);
-		this.yax.replaceChildren(...[ 4, 2, 0 ].map((g) => E('span', { 'style': `top:${(y(top * g / 4) / H * 100).toFixed(1)}%` }, [ this.fmt(top * g / 4) ])));
+		this.yax.replaceChildren(...marks(this.fmt, y, top));
+		this.yax2.replaceChildren(...(this.dual && !this.hidden.has(second) && vals(true).length ? marks(this.o.y2fmt || String, y2, top2) : []));
 		this.xax.replaceChildren(...this.d.labels.map(([ i, t ]) => E('span', { 'style': `left:${(x(i) / W * 100).toFixed(1)}%` }, [ t ])));
 	},
 
@@ -360,7 +387,7 @@ const Chart = baseclass.extend({
 			d.hidden = v == null;
 
 			if (v != null)
-				d.style.transform = `translate(${cx.toFixed(1)}px, ${(this.y(v) / this.H * g.h).toFixed(1)}px)`;
+				d.style.transform = `translate(${cx.toFixed(1)}px, ${((this.o.series[k].axis == 'y2' ? this.y2 : this.y)(v) / this.H * g.h).toFixed(1)}px)`;
 		});
 
 		/* one layout read per content change */
@@ -401,15 +428,18 @@ return baseclass.extend({
 		return new Chart(opts);
 	},
 
-	/* a small live sparkline: rows of [down, up], newest last, into an svg
-	   with viewBox 0 0 100 48 */
-	spark(el, rows) {
-		const n = rows.length, top = Math.max(1, ...rows.flat());
+	/* a live sparkline that scrolls: rows of [time (ms), down, up], the
+	   last `span` ms up to `now`, into an svg with viewBox 0 0 100 48 */
+	spark(el, rows, span, now) {
+		const t0 = now - span, live = rows.filter((r) => r[0] >= t0);
+		const top = Math.max(1, ...live.flatMap((r) => [ r[1], r[2] ]));
+		const px = (t) => ((t - t0) / span * 100).toFixed(2);
 
-		dom.content(el, n < 2 ? [] : [ 'down', 'up' ].flatMap((cls, k) => {
-			const pts = rows.map((v, i) => `${(i / (n - 1) * 100).toFixed(1)},${(47 - v[k] / top * 44).toFixed(1)}`).join('L');
+		dom.content(el, live.length < 2 ? [] : [ 1, 2 ].flatMap((k) => {
+			const pts = live.map((r) => `${px(r[0])},${(47 - r[k] / top * 40).toFixed(1)}`).join('L');
+			const cls = k == 1 ? 'down' : 'up';
 
-			return [ svgEl('path', { 'class': `u-area ${cls}`, 'd': `M0,48L${pts}L100,48Z` }),
+			return [ svgEl('path', { 'class': `u-area ${cls}`, 'd': `M${px(live[0][0])},48L${pts}L${px(live[live.length - 1][0])},48Z` }),
 				svgEl('path', { 'class': `u-line ${cls}`, 'd': `M${pts}`, 'vector-effect': 'non-scaling-stroke' }) ];
 		}));
 	},
