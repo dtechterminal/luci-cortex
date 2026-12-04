@@ -571,7 +571,7 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 	white-space: nowrap;
 }
 
-.u-snav-i .cx-icon { width: 20px; height: 20px; stroke-width: 1.25; color: var(--u-t2); }
+.u-snav-i .cx-icon { width: 20px; height: 20px; stroke-width: 1.25; color: var(--u-t3); }
 .u-snav-i:hover { background: var(--u-tint); color: var(--u-t1); }
 .u-snav-i.active { background: var(--u-n02); color: var(--u-blue); }
 .u-snav-i.active .cx-icon { color: var(--u-blue); }
@@ -591,8 +591,16 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 .u-snav-sub a:hover { background: var(--u-tint); color: var(--u-t1); }
 .u-snav-sub a.active { color: var(--u-blue); }
 .u-snav-sep { height: 1px; margin: 8px 0; background: var(--u-div); }
-.u-snav-cap { padding: 0 8px 4px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
-.u-snav-sep + .u-snav-cap { margin-top: -2px; }
+/* 11.1: the device section's heading (the model), 11/16 semibold */
+.u-snav-cap { padding: 0 8px 8px; color: var(--u-t1); font-size: 11px; font-weight: 600; line-height: 16px; }
+/* the collapsible Policy Engine row; its pages sit at the same inset and,
+   as in 11.1, show the current one in blue without a background */
+.u-snav-i.u-snav-par { --b-bg: transparent; width: 100%; padding: 0 8px; border: 0; justify-content: flex-start; font: inherit; color: var(--u-t1); cursor: pointer; }
+.u-snav-i.u-snav-par:hover { --b-bg: var(--u-tint); }
+.u-snav-i .u-snav-chev { width: 22px; height: 22px; margin-left: auto; color: var(--u-t1); transition: transform .15s var(--u-ease); }
+.u-snav-par[aria-expanded="false"] .u-snav-chev { transform: rotate(180deg); }
+.u-snav-kids { margin: 0; list-style: none; }
+.u-snav-kids .u-snav-i.active { background: none; }
 .u-snav-adv a.cur { color: var(--u-t1); font-weight: 600; }
 .u-snav-adv .u-snav-sub { margin: 0; }
 .u-snav-adv .u-snav-sub a { padding-left: 52px; font-size: 12px; }
@@ -607,6 +615,8 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 }
 
 .u-snav-foot a { display: block; margin-bottom: 4px; color: var(--u-t2); }
+/* the version line, like 11.1's "Network 11.1.61" */
+.u-snav-foot a:first-child { color: var(--u-t1); }
 .u-setbar { display: none; }
 
 /* ------------------------------------------------------------------ *
@@ -2425,7 +2435,8 @@ body[data-page="admin-status-overview"] .cbi-title .label.notice:hover { opacity
 [data-page="admin-system-package-manager"] .controls .control-group:not(:has(> input)) { flex-wrap: wrap; gap: 6px; }
 
 /* ------------------------------------------------------------------ *
- * Login: navy-to-black gradient, centred mark, 340 px form
+ * Login: the page frame; the split layout and its colours are in
+ * login.css, which only the sign-in page loads
  * ------------------------------------------------------------------ */
 
 body.cx-blank {
@@ -2433,30 +2444,9 @@ body.cx-blank {
 	flex-direction: column;
 	min-height: 100vh;
 	min-height: 100dvh;
-	background: linear-gradient(180deg, #002759, #151618);
-	color-scheme: dark;
 }
 
-.u-login { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 32px 16px 15vh; }
-.u-login-head { text-align: center; }
-.u-login-mark { display: block; width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 10px; }
-.u-login-logo { display: block; width: auto; height: 28px; max-width: 240px; margin: 0 auto 20px; object-fit: contain; }
-span.u-login-logo { background: #f9fafa; }
-/* OpenWrt logo below the form: 22 px high (84 px wide, above the 70 px
-   minimum of OpenWrt's logo guidelines), clear space >= 1/4 of its height */
-.u-login-owrt { display: block; flex: none; box-sizing: content-box; width: auto; height: 22px; aspect-ratio: 1154.613 / 304.8; padding: 6px; --owrt-navy: #fff; }
-.u-login-head h1 { margin: 0; color: #dee0e3; font-size: 24px; line-height: 32px; font-weight: 400; }
-.u-login-head p { margin: 4px 0 0; color: #808893; font-size: 11px; line-height: 16px; }
-.u-login-form { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 340px; }
 .u-field { display: flex; flex-direction: column; gap: 4px; color: #b6bbc2; font-size: 11px; line-height: 16px; }
-body.cx-blank .u-field input {
-	width: 100%; height: 34px; padding: 0 10px; border: 1px solid #42474d; border-radius: 4px;
-	background: rgba(255, 255, 255, .04); color: #f9fafa; font-size: 13px;
-}
-body.cx-blank .u-field input:focus { border-color: #006eff; outline: none; box-shadow: none; }
-body.cx-blank .u-login-btn { background: #006fff; border-color: #006bf5; color: #fff; }
-.u-login-btn { width: 100%; height: 34px; margin-top: 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-.u-login .alert-message { margin: 0; }
 
 /* ------------------------------------------------------------------ *
  * Phone (<= 768 px), the 10.6 web frame as measured at 412 px: the rail
