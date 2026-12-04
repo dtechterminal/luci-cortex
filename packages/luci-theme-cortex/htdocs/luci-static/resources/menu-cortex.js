@@ -32,7 +32,7 @@ const RAIL = [
    the WiFi settings); Admins is the local administrator account. */
 const RAIL_ALIAS = {
 	airview: [ 'status/channel_analysis', 'settings/wifi' ],
-	admins: [ 'settings/system#password', 'system/admin' ]
+	admins: [ 'settings/management#password', 'system/admin' ]
 };
 
 /* Nodes that are not settings pages. */
@@ -60,10 +60,18 @@ const GROUPS = [
 /* A divider follows these groups. */
 const SEP_AFTER = { overview: 1, traffic: 1 };
 
-/* Native settings pages (luci-app-cortex, admin/settings/*): icons. When
-   they exist, every other page moves under "Advanced (LuCI)". */
-const NATIVE_ICON = { overview: 'layout-grid', wifi: 'wifi', networks: 'network', internet: 'globe', security: 'shield', phone: 'phone', system: 'server-cog',
-	zones: 'grid-2x2' };
+/* Native settings pages (luci-app-cortex, admin/settings/*). When they
+   exist, every other page moves under "Advanced (LuCI)". The 11.1 sidebar:
+   Overview | WiFi, Networks, Internet, VPN, CyberSecure | Policy Engine
+   (collapsible) | the router's model: Updates, Management, Phone. A page
+   not listed here joins the second section in its menu order; a page with
+   pages of its own is a collapsible parent, except in the device section,
+   where its pages (Hardware extensions › Phone) are listed directly. */
+const NATIVE_SECTION = { overview: 0, policy: 2, updates: 3, management: 3, hardware: 3 };
+const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', networks: 'network', internet: 'globe', vpn: 'monitor-check', cybersecure: 'shield',
+	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
+	updates: 'hard-drive-download', management: 'server-cog', phone: 'phone' };
+const MODEL = 'cortex.model';
 
 function media() {
 	return document.body.getAttribute('data-media') || '';
@@ -88,6 +96,25 @@ function byId(id) {
 
 /* the setup wizard's first-run marker (luci-app-cortex, rpcd cortex.setup) */
 const callSetupStatus = rpc.declare({ object: 'cortex.setup', method: 'status', expect: { '': {} } });
+const callBoard = rpc.declare({ object: 'system', method: 'board', expect: { '': {} } });
+
+function store(k, v) {
+	try {
+		if (v === undefined)
+			return localStorage.getItem(k);
+		localStorage.setItem(k, v);
+	}
+	catch (e) {}
+	return null;
+}
+
+/* the device section's heading: the board model without its vendor
+   ("Nokia G-2425G" -> "G-2425G"), as 11.1 shows "UDM SE" */
+function modelName(m) {
+	const w = String(m || '').trim().split(/\s+/);
+
+	return w.length > 1 ? w.slice(1).join(' ') : w[0] || '';
+}
 const SETUP_SEEN = 'cortex.setup.checked';
 
 return baseclass.extend({
@@ -388,38 +415,71 @@ return baseclass.extend({
 		});
 	},
 
-	/* Native pages, then "Advanced (LuCI)" holding the grouped LuCI pages. */
+	/* Native pages in their 11.1 sections, then "Advanced (LuCI)" holding
+	   the grouped LuCI pages. */
 	nativeNav(groups, native, cur, q, setCur) {
 		const hit = (t) => !q || t.toLowerCase().indexOf(q) >= 0;
 		const nodes = [];
 		const advCur = groups.some((g) => g.pages.some(cur));
+		const sections = [ [], [], [], [] ];
+		const sep = () => E('li', { 'class': 'u-snav-sep', 'role': 'separator' });
+		const row = (p, name, crumb) => {
+			const c = cur(p);
 
-		native.filter((p) => p.kids || hit(p.title)).forEach((p) => {
-			/* a section: captioned group of its pages, set off by dividers */
-			if (p.kids) {
-				const kids = p.kids.filter((k) => hit(k.title) || hit(p.title));
+			if (c)
+				setCur({ group: crumb, page: p });
+
+			return E('li', {}, E('a', { 'class': `u-snav-i${c ? ' active' : ''}`, 'href': p.url, 'aria-current': c ? 'page' : null },
+				[ icon(NATIVE_ICON[name] || 'settings'), E('span', {}, [ p.title ]) ]));
+		};
+
+		native.forEach((p) => {
+			const name = p.key.split('/')[1];
+
+			sections[NATIVE_SECTION[name] ?? 1].push(Object.assign({ name }, p));
+		});
+
+		sections.forEach((sec, i) => {
+			const items = [];
+
+			sec.forEach((p) => {
+				const kids = (p.kids || []).filter((k) => hit(k.title) || hit(p.title));
+
+				if (p.kids && i == 3)
+					return kids.forEach((k) => items.push(row(k, k.name, { title: k.title, pages: [ k ] })));
+
+				if (!p.kids)
+					return hit(p.title) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
 
 				if (!kids.length)
 					return;
 
-				nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }), E('li', { 'class': 'u-snav-cap' }, [ p.title ]));
-				kids.forEach((k) => {
-					if (cur(k))
-						setCur({ group: { title: p.title, pages: p.kids }, page: k });
+				/* a collapsible parent (Policy Engine); searching or one of
+				   its pages being open shows its pages */
+				const id = `u-snav-${p.name}`;
+				let shut = !q && !p.kids.some(cur) && store(`cortex.snav.${p.name}`) == '1';
+				const sub = E('ul', { 'class': 'u-snav-kids', 'id': id, 'hidden': shut ? '' : null },
+					kids.map((k) => row(k, k.name, { title: p.title, pages: p.kids })));
+				const btn = E('button', { 'type': 'button', 'class': 'u-snav-i u-snav-par', 'aria-expanded': String(!shut), 'aria-controls': id, 'click': () => {
+					shut = !shut;
+					sub.hidden = shut;
+					btn.setAttribute('aria-expanded', String(!shut));
+					store(`cortex.snav.${p.name}`, shut ? '1' : '');
+				} }, [ icon(NATIVE_ICON[p.name] || 'list'), E('span', {}, [ p.title ]), icon('chevron-up', 'cx-icon u-snav-chev') ]);
 
-					nodes.push(E('li', {}, E('a', { 'class': `u-snav-i${cur(k) ? ' active' : ''}`, 'href': k.url, 'aria-current': cur(k) ? 'page' : null },
-						[ icon(NATIVE_ICON[k.name] || 'settings'), E('span', {}, [ k.title ]) ])));
-				});
-				nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
+				items.push(E('li', {}, [ btn, sub ]));
+			});
 
+			if (!items.length)
 				return;
-			}
 
-			if (cur(p))
-				setCur({ group: { title: p.title, pages: [ p ] }, page: p });
+			if (nodes.length)
+				nodes.push(sep());
 
-			nodes.push(E('li', {}, E('a', { 'class': `u-snav-i${cur(p) ? ' active' : ''}`, 'href': p.url },
-				[ icon(NATIVE_ICON[p.key.split('/')[1]] || 'settings'), E('span', {}, [ p.title ]) ])));
+			if (i == 3)
+				nodes.push(this.modelCap());
+
+			nodes.push(...items);
 		});
 
 		const adv = groups.map((g) => {
@@ -451,6 +511,24 @@ return baseclass.extend({
 		}
 
 		return nodes;
+	},
+
+	/* the device section's caption: the model, kept per browser so the
+	   heading does not jump on the next page */
+	modelCap() {
+		const cap = E('li', { 'class': 'u-snav-cap' }, [ store(MODEL) || _('Router') ]);
+
+		this.board = this.board || L.resolveDefault(callBoard(), {});
+		this.board.then((b) => {
+			const m = modelName(b?.model);
+
+			if (m) {
+				cap.textContent = m;
+				store(MODEL, m);
+			}
+		});
+
+		return cap;
 	},
 
 	/* Third menu level and deeper: capsule tabs above the page. */

@@ -392,3 +392,50 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-card-tick .cx-icon { width: 11px; height: 11px; stroke-width: 3; }
 .u-card:has(> input:checked) .u-card-tick { display: grid; }
 @media (max-width: 600px) { .u-cards { grid-template-columns: minmax(0, 1fr); } }
+
+/* WAN editor (cortex/wanform.js): string lists with an add line, Dynamic DNS */
+.u-wlist-items:not(:empty) { display: grid; gap: 4px; margin-bottom: 6px; }
+.u-wlist-item { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 4px 0 10px; border-radius: 4px; background: var(--u-card); }
+.u-wlist-item > .u-mono { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.u-wlist-item .cx-icon { width: 14px; height: 14px; }
+.u-wlist-add { display: flex; gap: 6px; }
+.u-fctl .u-wlist-add > input:not([type="checkbox"]) { flex: 1 1 0; width: auto; min-width: 0; height: 32px; }
+.u-fctl .u-wlist-add > input.u-wlist-code { flex: 0 0 76px; }
+.u-wlist-add > .btn { flex: none; height: 32px; }
+.u-wddns .u-stbl { width: 100%; }
+.u-wddns-host { overflow-wrap: anywhere; }
+.u-wddns .u-slinks { margin-top: 6px; }
+.u-wmodal .u-form { min-width: min(420px, 80vw); }
+
+/* Policy Engine tables (set/policytable.js, set/routing.js): 11.1's filter
+   column beside the table; on a phone the filters come first */
+.u-pt { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 16px; align-items: start; }
+.u-pt-side { display: flex; flex-direction: column; gap: 8px; padding-right: 12px; border-right: 1px solid var(--u-div); }
+.u-pt-side .u-pt-new { --b-bd: var(--u-blue); --b-fg: var(--u-blue); width: 100%; }
+.u-pt-defs, .u-pt-types { padding-bottom: 8px; border-bottom: 1px solid var(--u-div); }
+.u-pt-cap { padding: 4px 0 0; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-pt-clear { align-self: flex-start; }
+.u-pt-main { min-width: 0; }
+.u-pt-main > .u-slinks, .u-pt-main > .u-sinfo { margin-top: 12px; }
+.u-pt-kinds { display: grid; gap: 8px; margin-bottom: 16px; }
+.u-pt-kinds .btn { justify-content: flex-start; }
+@media (max-width: 768px) {
+	.u-pt { grid-template-columns: minmax(0, 1fr); }
+	.u-pt-side { padding: 0 0 8px; border-right: 0; border-bottom: 1px solid var(--u-div); }
+}
+
+/* Updates (set/updates.js) and Management (set/management.js) */
+.u-upd-name { display: inline-flex; align-items: center; gap: 8px; }
+.u-upd-name .cx-icon { width: 20px; height: 20px; }
+.u-upd-auto { display: inline-flex; align-items: center; gap: 8px; }
+.u-upd-hour { width: auto; height: 28px; }
+.u-upd-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 4px; }
+.u-mgmt > .u-form + .u-form { margin-top: 8px; }
+.u-bk-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 6px; }
+.u-mgmt-pw { margin: 4px 0 8px; }
+.u-mem { display: flex; height: 12px; overflow: hidden; border-radius: 3px; background: var(--u-n02); }
+.u-mem > span { height: 100%; }
+.u-mem-used { background: var(--u-green); }
+.u-mem-cache { background: var(--u-n04); }
+.u-mem-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--u-t2); font-size: 12px; }
+.u-mem-key i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--u-n02); vertical-align: -1px; }

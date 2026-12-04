@@ -146,7 +146,7 @@ return view.extend({
 			return fw.editRule(this.root, this.m, r.s, null, () => this.list());
 
 		if (r.kind == 'redirect')
-			return location.href = L.url('admin/settings/security');
+			return location.href = L.url('admin/settings/policy/table');
 
 		this.pick(r.src, r.dest);
 		this.pairBox.scrollIntoView({ block: 'center', behavior: 'smooth' });

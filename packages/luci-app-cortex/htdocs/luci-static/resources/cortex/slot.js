@@ -133,7 +133,7 @@ return baseclass.extend({
 			E('div', { 'class': 'u-slot-btns' }, [
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => this.keep(onchange) }, [ _('Keep OpenWrt') ]),
 				E('button', { 'type': 'button', 'class': 'btn', 'click': () => this.revert() }, [ _('Return to stock') ]),
-				E('a', { 'href': L.url('admin/settings/system') + '#firmware' }, [ _('Details') + ' ›' ])
+				E('a', { 'href': L.url('admin/settings/management') + '#firmware' }, [ _('Details') + ' ›' ])
 			])
 		]);
 

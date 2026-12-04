@@ -145,12 +145,32 @@
 			"acl": [ "luci-app-cortex" ]
 		}
 	},
-	"admin/settings/security": {
-		"title": "Firewall & Security",
+	"admin/settings/vpn": {
+		"title": "VPN",
 		"order": 5,
 		"action": {
 			"type": "view",
-			"path": "cortex/set/security"
+			"path": "cortex/set/vpn"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex-vpn" ]
+		}
+	},
+	"admin/settings/cybersecure": {
+		"title": "CyberSecure",
+		"order": 6,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/cybersecure"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex-vpn" ]
+		}
+	},
+	"admin/settings/security": {
+		"action": {
+			"type": "alias",
+			"path": "admin/settings/policy/table"
 		},
 		"depends": {
 			"acl": [ "luci-app-cortex" ]
@@ -158,7 +178,7 @@
 	},
 	"admin/settings/policy": {
 		"title": "Policy Engine",
-		"order": 6,
+		"order": 10,
 		"action": {
 			"type": "firstchild"
 		},
@@ -177,6 +197,39 @@
 			"acl": [ "luci-app-cortex" ]
 		}
 	},
+	"admin/settings/policy/objects": {
+		"title": "Objects",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/objects"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/policy/table": {
+		"title": "Policy Table",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/policytable"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/policy/routing": {
+		"title": "Routing Table",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/routing"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
 	"admin/settings/policy/policies": {
 		"action": {
 			"type": "alias",
@@ -186,9 +239,31 @@
 			"acl": [ "luci-app-cortex" ]
 		}
 	},
+	"admin/settings/updates": {
+		"title": "Updates",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/updates"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
+	"admin/settings/management": {
+		"title": "Management",
+		"order": 21,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/management"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
 	"admin/settings/hardware": {
 		"title": "Hardware extensions",
-		"order": 90,
+		"order": 22,
 		"action": {
 			"type": "firstchild"
 		},
@@ -217,11 +292,9 @@
 		}
 	},
 	"admin/settings/system": {
-		"title": "System",
-		"order": 8,
 		"action": {
-			"type": "view",
-			"path": "cortex/set/system"
+			"type": "alias",
+			"path": "admin/settings/management"
 		},
 		"depends": {
 			"acl": [ "luci-app-cortex" ]

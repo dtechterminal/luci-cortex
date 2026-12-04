@@ -104,15 +104,15 @@ return view.extend({
 		const phonebar = cui.side([
 			search,
 			E('div', { 'class': 'u-snote' }, [ data.icon('info'),
-				E('span', {}, [ _('Firmware for this router is managed under System › Firmware.'), ' ',
-					E('a', { 'href': L.url('admin/settings/system') + '#firmware' }, [ _('Open') ]) ]) ]),
+				E('span', {}, [ _('Firmware for this router is managed under Settings › Updates.'), ' ',
+					E('a', { 'href': L.url('admin/settings/updates') }, [ _('Open') ]) ]) ]),
 			cui.toggle(_('Sort by Topology'), false, (on) => { this.topo = on; this.draw(); }),
 			cui.toggle(_('Bulk Update Management'), false, null, _('UniFi update management is not available on OpenWrt.')),
 			this.groupsBox,
 			this.rangeBox,
 			cui.links([
 				[ _('Clear Filters'), () => { search.querySelector('input').value = ''; this.query = ''; this.filters = {}; ranges(); this.draw(); }, false ],
-				[ _('Device Updates & Settings'), () => location.href = L.url('admin/settings/system') + '#firmware' ],
+				[ _('Device Updates & Settings'), () => location.href = L.url('admin/settings/updates') ],
 				[ _('Customize Columns'), () => this.table.customize() ]
 			])
 		]);
@@ -416,9 +416,9 @@ return view.extend({
 					E('input', { 'type': 'checkbox', 'checked': '', 'disabled': '' }), E('span', {}, [ _('LED') ]) ]),
 				manage(_('Set Replacement Device'), null, _('Not available: there is no controller to move settings between devices.')),
 				manage(_('Load Configuration'), L.url('admin/system/flash'), _('Restore a configuration backup (Backup / Flash Firmware).')),
-				manage(_('Manual Firmware Update'), L.url('admin/settings/system') + '#firmware', _('Install firmware with the slot safeguards of System › Firmware.')),
+				manage(_('Manual Firmware Update'), L.url('admin/settings/updates'), _('Install firmware from Settings › Updates; the firmware slots are under Management.')),
 				manage(_('Locate'), null, _('Not available on this router.')),
-				manage(_('Restart'), L.url('admin/settings/system') + '#maintenance', _('Restart from System › Maintenance, with a confirmation.'))
+				manage(_('Restart'), L.url('admin/settings/management') + '#maintenance', _('Restart from Settings › Management › Controls, with a confirmation.'))
 			], { id: 'device.manage' })
 		];
 	},

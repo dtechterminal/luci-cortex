@@ -43,6 +43,18 @@ const IP6 = /^[0-9a-fA-F:]*:[0-9a-fA-F:.]*$/;
 const list = (v) => L.toArray(v).join(' ').split(/[\s,]+/).filter(Boolean);
 const on = (s) => s.enabled != '0';
 
+/* a rule's object (fw4 ipset: "[!]name [src|dest]"); without a direction
+   the set's own match decides (dest_* -> dest, else src) */
+function setOf(r) {
+	const m = /^(!?)(\S+)(?:\s+(src|dest))?$/.exec(String(L.toArray(r?.ipset)[0] || '').trim());
+
+	if (!m) return null;
+
+	const def = uci.sections('firewall', 'ipset').filter((x) => x.name == m[2])[0];
+
+	return { neg: !!m[1], name: m[2], dir: m[3] || (/^dest_/.test(L.toArray(def?.match)[0] || '') ? 'dest' : 'src') };
+}
+
 /* protocol as stored -> one of PROTO's keys (fw4 rules default to tcp+udp) */
 function protoKey(s) {
 	const p = list(s?.proto).map((x) => x.toLowerCase()).sort().join(' ');
@@ -232,10 +244,12 @@ const Model = baseclass.extend({
 
 		rules.forEach((r, i) => {
 			const [ src, dest ] = this.ends(r);
+			const o = setOf(r);
+			const obj = (d) => o?.dir == d ? [ `${o.neg ? '!' : ''}${o.name}` ] : [];
 
 			out.push({ kind: 'rule', s: r, sid: r['.name'], id: i + 1, name: r.name || r['.name'], action: (r.target || 'NONE').toUpperCase(),
 				fam: r.family || 'any', proto: protoKey(r), protoText: this.protoText(r), src, dest,
-				srcAddr: list(r.src_ip).concat(list(r.src_mac)), srcPort: list(r.src_port), destAddr: list(r.dest_ip), destPort: list(r.dest_port),
+				srcAddr: list(r.src_ip).concat(list(r.src_mac), obj('src')), srcPort: list(r.src_port), destAddr: list(r.dest_ip).concat(obj('dest')), destPort: list(r.dest_port),
 				sched: this.schedText(r), enabled: on(r) });
 		});
 
@@ -407,7 +421,7 @@ return baseclass.extend({
 				mv(p, -1, 'chevron-up', _('Move up')), mv(p, 1, 'chevron-down', _('Move down'))
 			]) : '', 'u-mvc' ] : null,
 			[ _('Name'), (p) => E('span', { 'class': 'u-pname' }, [
-				p.kind == 'builtin' ? E('span', { 'data-tip': p.why }, [ data.icon('lock') ]) : p.kind == 'redirect' ? E('span', { 'data-tip': _('Port forward; edit it under Firewall & Security') }, [ data.icon('external-link') ]) : data.icon('list-checks'),
+				p.kind == 'builtin' ? E('span', { 'data-tip': p.why }, [ data.icon('lock') ]) : p.kind == 'redirect' ? E('span', { 'data-tip': _('Port forward; edit it in the Policy Table') }, [ data.icon('external-link') ]) : data.icon('list-checks'),
 				E('strong', {}, [ p.name ]),
 				p.enabled === false ? set.chip(_('Disabled'), 'off') : '',
 				p.sched ? E('span', { 'class': 'u-muted' }, [ p.sched ]) : ''
@@ -656,7 +670,12 @@ return baseclass.extend({
 		/* fw4 renders a rule without target as a bare match (counter only) */
 		const tgt = (r ? (r.target || 'NONE') : 'DROP').toUpperCase();
 		const known = [ 'ACCEPT', 'DROP', 'REJECT' ].indexOf(tgt) >= 0;
-		const sk = list(r?.src_ip).length && list(r?.src_mac).length ? 'both' : list(r?.src_mac).length ? 'mac' : list(r?.src_ip).length ? 'ip' : 'any';
+		/* Objects (Policy Engine › Objects, fw4 ipsets): one per rule */
+		const so = setOf(r);
+		const objs = uci.sections('firewall', 'ipset').map((x) => x.name).filter(Boolean);
+		const ob = (d) => so && !so.neg && so.dir == d;
+		const objChoices = objs.concat(so && objs.indexOf(so.name) < 0 ? [ so.name ] : []).map((n) => [ n, n ]);
+		const sk = ob('src') ? 'object' : list(r?.src_ip).length && list(r?.src_mac).length ? 'both' : list(r?.src_mac).length ? 'mac' : list(r?.src_ip).length ? 'ip' : 'any';
 		const pk = protoKey(r);
 		const sched = !r ? 'always' : (r.start_date || r.stop_date || list(r.monthdays).length || r.utc_time == '1') ? 'custom'
 			: list(r.weekdays).length ? 'weekly' : (r.start_time || r.stop_time) ? 'daily' : 'always';
@@ -673,7 +692,9 @@ return baseclass.extend({
 
 		f.head(_('Source Zone'));
 		f.select('src', '', src0, zones);
-		f.radios('src_kind', '', sk, [ [ 'any', _('Any') ], [ 'device', _('Device'), NA ], [ 'network', _('Network'), NA ], [ 'ip', _('IP') ], [ 'mac', _('MAC') ] ].concat(sk == 'both' ? [ [ 'both', _('IP and MAC') ] ] : []));
+		f.radios('src_kind', '', sk, [ [ 'any', _('Any') ], [ 'device', _('Device'), NA ], [ 'network', _('Network'), NA ], [ 'ip', _('IP') ], [ 'mac', _('MAC') ],
+			[ 'object', _('Object'), !objChoices.length ] ].concat(sk == 'both' ? [ [ 'both', _('IP and MAC') ] ] : []));
+		f.select('src_obj', '', ob('src') ? so.name : objs[0] || '', objChoices, { show: (v) => v.src_kind == 'object' });
 		f.input('src_ip', '', list(r?.src_ip).join(' '), { show: (v) => v.src_kind == 'ip' || v.src_kind == 'both', placeholder: '192.168.1.20 192.168.1.0/24',
 			validate: (v) => v ? vAddrs(v) : _('Enter one or more addresses.') });
 		f.input('src_mac', '', list(r?.src_mac).join(' '), { show: (v) => v.src_kind == 'mac' || v.src_kind == 'both', placeholder: '02:00:00:00:00:01',
@@ -691,7 +712,9 @@ return baseclass.extend({
 
 		f.head(_('Destination Zone'));
 		f.select('dest', '', dest0, zones, { validate: (v, all) => v == GW && all.src == GW ? _('Source and destination cannot both be the gateway.') : null });
-		f.radios('dest_kind', '', list(r?.dest_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'app', _('App'), NA ], [ 'ip', _('IP') ], [ 'domain', _('Domain'), NA ], [ 'region', _('Region'), NA ] ]);
+		f.radios('dest_kind', '', ob('dest') ? 'object' : list(r?.dest_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'app', _('App'), NA ], [ 'ip', _('IP') ], [ 'domain', _('Domain'), NA ], [ 'region', _('Region'), NA ],
+			[ 'object', _('Object'), !objChoices.length ] ], { validate: (v, a) => v == 'object' && a.src_kind == 'object' ? _('fw4 matches one object per policy: pick it for the source or the destination.') : null });
+		f.select('dest_obj', '', ob('dest') ? so.name : objs[0] || '', objChoices, { show: (v) => v.dest_kind == 'object' });
 		f.input('dest_ip', '', list(r?.dest_ip).join(' '), { show: (v) => v.dest_kind == 'ip', placeholder: '192.168.1.20', validate: (v) => v ? vAddrs(v) : _('Enter one or more addresses.') });
 		f.radios('dest_pk', _('Port'), list(r?.dest_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ], [ 'list', _('List'), NA ] ], { show: tcpudp });
 		f.input('dest_port', '', list(r?.dest_port).join(' '), { show: (v) => tcpudp(v) && v.dest_pk == 'specific', placeholder: '443 8000-8080', validate: (v) => v ? vPorts(v) : _('Enter a port.') });
@@ -768,6 +791,14 @@ return baseclass.extend({
 					put('dest_port', tu && v.dest_pk == 'specific' ? list(v.dest_port) : null);
 					put('family', v.family == 'any' ? null : v.family);
 					set.put('firewall', sid, 'proto', pv);
+
+					/* a negated object is kept as is; an unchanged one stays as stored */
+					if (!so?.neg) {
+						const want = v.src_kind == 'object' ? { name: v.src_obj, dir: 'src' } : v.dest_kind == 'object' ? { name: v.dest_obj, dir: 'dest' } : null;
+
+						if (!(want && so && want.name == so.name && want.dir == so.dir))
+							put('ipset', want ? `${want.name} ${want.dir}` : null);
+					}
 
 					if (!/icmp/.test(String(p))) put('icmp_type', null);
 
