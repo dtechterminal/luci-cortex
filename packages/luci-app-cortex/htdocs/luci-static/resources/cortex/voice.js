@@ -11,7 +11,10 @@
  * cortex.voice (packages g2425g-voice and g2425g-cwmp; API in
  * notes/research/voice-tr069.md §7): SIP accounts with their registration
  * state, the line (tone region, caller ID), TR-069 provisioning and the
- * phone service itself (g2425g-voice: state and the Enable switch).
+ * phone service itself (g2425g-voice: state and the Enable switch), and
+ * the TR-069 card of Settings > Management (management(), record()): on/off,
+ * what the router takes from the ISP, the ACS and the record of what the
+ * ISP pushed.
  *
  * Writes are staged in this browser's rpcd session, like LuCI form changes,
  * and applied with Save & Apply (rollback-protected). The API validates on
@@ -26,7 +29,7 @@ const ACC = { id: 1, enabled: 1, registrar: 1, registrar_port: 1, proxy: 1, prox
 	source: 1, sources: 1, keep_source: 1 };
 
 const callStatus = rpc.declare({ object: 'cortex.voice', method: 'status', expect: { '': {} } });
-const callMode = rpc.declare({ object: 'cortex.voice', method: 'set_mode', params: { mode: 1, allow_firmware_download: 1, voice_only_mgmt: 1 }, expect: { '': {} } });
+const callMode = rpc.declare({ object: 'cortex.voice', method: 'set_mode', params: { mode: 1, allow_firmware_download: 1, voice_only_mgmt: 1, apply_all: 1 }, expect: { '': {} } });
 const callAcs = rpc.declare({ object: 'cortex.voice', method: 'set_acs', params: { url: 1, username: 1, password: 1, periodic_enable: 1, periodic_interval: 1,
 	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1, mode: 1 }, expect: { '': {} } });
 const callAccount = rpc.declare({ object: 'cortex.voice', method: 'set_account', params: ACC, expect: { '': {} } });
@@ -59,7 +62,15 @@ const REGIONS = { at: 'Austria', au: 'Australia', be: 'Belgium', bg: 'Bulgaria',
 	jp: 'Japan', lt: 'Lithuania', mx: 'Mexico', my: 'Malaysia', nl: 'Netherlands', no: 'Norway', nz: 'New Zealand', ph: 'Philippines', pl: 'Poland',
 	pt: 'Portugal', ru: 'Russia', se: 'Sweden', sg: 'Singapore', th: 'Thailand', tw: 'Taiwan', uk: 'United Kingdom', us: 'United States',
 	'us-old': 'United States (old)', ve: 'Venezuela', za: 'South Africa' };
-const MODES = [ [ 'off', _('Off') ], [ 'voice-only', _('Voice only') ], [ 'full', _('Full') ] ];
+const MODES = [ [ 'off', _('Off') ], [ 'voice-only', _('Voice only') ], [ 'provision', _('VoIP, Internet and IPTV') ], [ 'full', _('Full') ] ];
+/* Settings > Management: what the router takes from the ISP's ACS */
+const POLICIES = [ [ 'provision', _('VoIP, Internet and IPTV settings only (recommended)') ], [ 'voice-only', _('Phone service only, refuse everything else') ],
+	[ 'full', _('Everything (standard TR-069)') ] ];
+const CATS = { voice: _('VoIP'), wan: _('Internet (WAN)'), iptv: _('IPTV'), wifi: _('WiFi'), lan: _('LAN'), firewall: _('Firewall and remote access'),
+	mgmt: _('Management server'), security: _('Passwords and accounts'), time: _('Time'), device: _('Device'), routing: _('Routing'), qos: _('QoS'),
+	ddns: _('Dynamic DNS'), diagnostics: _('Diagnostics'), firmware: _('Firmware'), config: _('Configuration file'), other: _('Other') };
+const ACTIONS = { applied: _('Applied'), recorded: _('Recorded, not applied'), ignored: _('Ignored'), kept: _('Kept (set by hand)'), invalid: _('Invalid value'),
+	refused: _('Refused'), note: _('Note'), fetched: _('Fetched'), failed: _('Failed'), 'rolled back': _('Rolled back') };
 const KEEP = _('Set; leave empty to keep');
 
 const FWDOC = 'https://github.com/dtechterminal/g2425g-openwrt#phone-port-fxs';
@@ -153,7 +164,7 @@ return baseclass.extend({
 		const node = E('div');
 		const draw = () => dom.content(node, pending.get() ? E('div', { 'class': 'u-sinfo warn u-vbar' }, [
 			data.icon('triangle-alert'),
-			E('span', {}, [ _('Phone settings are staged but not applied yet. They are not listed under Unsaved Changes; apply or discard them here.') ]),
+			E('span', {}, [ _('Phone or TR-069 settings are staged but not applied yet. They are not listed under Unsaved Changes; apply or discard them here.') ]),
 			E('span', { 'class': 'u-sacts' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': () => Promise.all([ callRevert('g2425g-voice'), callRevert('g2425g-cwmp') ].map((p) => p.catch(() => null)))
 					.then(() => { pending.set(false); location.reload(); }) }, [ _('Discard') ]),
@@ -329,6 +340,135 @@ return baseclass.extend({
 		});
 	},
 
+	/*
+	 * Settings > Management: TR-069 on/off and what it may change, the ACS,
+	 * periodic inform and the connection-request credentials. Only changed
+	 * fields are sent; passwords are write-only (the router only says
+	 * whether one is set). Firmware from the ISP is always ignored.
+	 */
+	management(st) {
+		const c = st.cwmp;
+		const f = new set.Form();
+		const mode0 = c.mode || 'off';
+		const on = (v) => v.enabled;
+
+		f.check('enabled', _('TR-069 (CWMP)'), mode0 != 'off', _('Let your provider\'s management server (ACS) set up this router'), { toggle: true,
+			help: _('Off: nothing runs and nothing listens. Settings already taken from the provider stay as they are.') });
+		f.select('policy', _('Take From the Provider'), mode0 == 'off' ? 'provision' : mode0, POLICIES, { show: on,
+			help: _('Recommended: the phone (SIP) accounts, the Internet connection (PPPoE or DHCP, VLAN and priority) and IPTV (multicast VLAN, IGMP proxy) are applied. Everything else the provider sends is recorded below and not applied, and the provider is told it was accepted.') });
+		f.check('apply_all', _('Apply All ISP-Pushed Settings'), !!c.apply_all, _('Also apply the other settings that exist on this router'), {
+			show: (v) => on(v) && v.policy == 'provision',
+			help: _('Off by default. On: WiFi names and passwords, NTP servers and the management server settings the provider sends are applied too. Settings without an equivalent here (passwords of the provider\'s own web interface, port forwards, LAN) stay recorded only.') });
+		f.text(_('Firmware Updates From the ISP'), E('span', {}, [ data.icon('lock'), ' ', _('Always ignored') ]), {
+			help: _('A firmware download from the provider is recorded and never downloaded or installed, whatever the settings above say. The provider is told the request was denied.') });
+		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+			_('Everything lets your provider change any setting, reboot or reset this router.') ]) ]), { show: (v) => on(v) && v.policy == 'full' });
+
+		f.head(_('Management Server (ACS)'), { show: on });
+		f.input('url', _('ACS URL'), '', { show: on, placeholder: c.acs?.host ? _('Set (%s); leave empty to keep').format(c.acs.host) : 'https://acs.provider.example/',
+			validate: (v) => !v || /^https?:\/\/\S+$/.test(v) ? null : _('An http:// or https:// URL.') });
+		f.input('username', _('ACS User'), '', { show: on, placeholder: c.acs?.username_set ? KEEP : _('Not set') });
+		f.input('password', _('ACS Password'), '', { show: on, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set') });
+		f.check('periodic_enable', _('Periodic Inform'), c.acs?.periodic_enable !== false, _('Contact the ACS regularly'), { show: on });
+		const ival = String(c.acs?.periodic_interval || 3600);
+		const pmax = c.acs?.periodic_max ?? 604800;
+		const pmin = (v) => v.policy == 'full' ? 30 : 300;
+		f.input('periodic_interval', _('Inform Interval'), ival, { show: (v) => on(v) && v.periodic_enable,
+			help: _('Seconds between two contacts.'),
+			validate: (v, vals) => same(v, ival) || (/^\d+$/.test(v) && +v >= pmin(vals) && +v <= pmax) ? null : _('%d-%d seconds.').format(pmin(vals), pmax) });
+
+		f.head(_('Connection Request'), { show: on });
+		f.input('cr_username', _('User'), '', { show: on, placeholder: c.connreq?.username_set ? KEEP : _('Generated on first start') });
+		f.input('cr_password', _('Password'), '', { show: on, password: true, placeholder: c.connreq?.password_set ? KEEP : _('Generated on first start'),
+			help: _('What the provider uses to ask this router to call in. Port %d, open on the WAN only while TR-069 is on.').format(c.connreq?.port || 7547) });
+
+		const init = f.values();
+		const keys = { url: 'url', username: 'username', password: 'password', periodic_enable: 'periodic_enable', periodic_interval: 'periodic_interval',
+			cr_username: 'cr_username', cr_password: 'cr_password', mode: 'policy', apply_all: 'apply_all' };
+
+		return card(f, (v) => {
+			const mode = v.enabled ? v.policy : 'off';
+			const acs = {};
+			let n = 0;
+
+			if (v.enabled) {
+				[ 'url', 'username', 'password', 'cr_username', 'cr_password' ].forEach((k) => { if (v[k]) { acs[k] = v[k]; n++; } });
+				if (!same(v.periodic_interval, init.periodic_interval)) { acs.periodic_interval = +v.periodic_interval; n++; }
+				if (v.periodic_enable != init.periodic_enable) { acs.periodic_enable = v.periodic_enable; n++; }
+			}
+
+			const all = mode == 'provision' && v.apply_all != !!c.apply_all;
+			const m = mode != mode0 || all;
+
+			return Promise.resolve(m ? callMode(Object.assign({ mode }, all ? { apply_all: v.apply_all } : {})).then(check(f, keys)) : null)
+				.then(() => n ? callAcs({ ...acs, mode }).then(check(f, keys)) : null)
+				.then(() => n + (m ? 1 : 0));
+		});
+	},
+
+	/* the TR-069 client's state and the last session */
+	session(st) {
+		const c = st.cwmp;
+		const li = c.last_inform;
+		const lp = c.last_provisioning;
+		const f = new set.Form();
+		const when = (t) => t ? new Date(t * 1000).toLocaleString() : '-';
+
+		f.text(_('Client'), set.status(c.running, c.running ? _('Running') : _('Not running')));
+		f.text(_('ACS Host'), c.acs?.host || c.acs?.dhcp_host || '-');
+		f.text(_('Last Session'), li ? [ when(li.time), li.stage, li.result, li.retry_count ? _('%d retries').format(li.retry_count) : '' ].filter(Boolean).join(' · ') : _('Never'));
+		f.text(_('Last Phone Change'), lp ? _('%s: %d parameter(s)').format(when(lp.time), lp.count || 0) : _('None'));
+		f.text(_('Refused Requests'), c.last_rejected ? _('%d (last: %s, fault %s)').format(c.rejected, c.last_rejected.method, c.last_rejected.fault) : String(c.rejected || 0));
+		f.refresh();
+
+		return f.node;
+	},
+
+	/*
+	 * What the ISP pushed and what became of it: counts per category (the
+	 * persistent summary, no values) and the newest entries of the log in
+	 * RAM (values of non-secret parameters only).
+	 */
+	record(st) {
+		const p = st.cwmp?.pushed || {};
+		const sm = p.summary;
+		const log = (p.log || []).slice().reverse();
+		const when = (t) => t ? new Date(t * 1000).toLocaleString() : '-';
+		const counts = Object.entries(sm?.counts || {}).map(([ k, a ]) => ({ cat: k, a }));
+		const total = (a, ...ks) => ks.reduce((n, k) => n + (a[k] || 0), 0);
+		const fw = (sm?.firmware || []).slice().reverse();
+
+		if (!sm && !log.length)
+			return E('div', { 'class': 'u-sempty' }, [ _('Nothing pushed by the provider yet.') ]);
+
+		return E('div', {}, [
+			sm ? E('p', { 'class': 'u-muted' }, [ _('Last update %s, %d session(s). Kept across reboots without any values.').format(when(sm.updated), sm.sessions || 0) ]) : '',
+			set.table([
+				[ _('Category'), (r) => CATS[r.cat] || r.cat ],
+				[ _('Applied'), (r) => String(total(r.a, 'applied')) ],
+				[ _('Recorded'), (r) => String(total(r.a, 'recorded')) ],
+				[ _('Ignored'), (r) => String(total(r.a, 'ignored', 'kept', 'invalid', 'refused')) ]
+			], counts.sort((x, y) => x.cat < y.cat ? -1 : 1), null, _('No counts yet.')),
+			fw.length ? E('div', { 'class': 'u-fhead' }, [ _('Firmware Pushes (ignored)') ]) : '',
+			fw.length ? set.table([
+				[ _('Time'), (r) => when(r.t) ],
+				[ _('Type'), (r) => r.file_type || '-' ],
+				[ _('Server'), (r) => r.host || '-' ],
+				[ _('Size'), (r) => r.size ? _('%d MB').format(Math.round(+r.size / 1048576)) : '-' ]
+			], fw) : '',
+			E('div', { 'class': 'u-fhead' }, [ _('Latest Pushed Settings') ]),
+			E('p', { 'class': 'u-muted' }, [ _('Kept in memory until the next restart. Passwords and keys are never shown.') ]),
+			set.table([
+				[ _('Time'), (r) => when(r.t) ],
+				[ _('Request'), (r) => r.rpc || '-' ],
+				[ _('Setting'), (r) => E('span', { 'class': 'u-two' }, [ E('span', { 'class': 'u-mono', 'style': 'word-break:break-all' }, [ r.name || r.file_type || '-' ]), r.note ? E('small', {}, [ r.note ]) : '' ]) ],
+				[ _('Category'), (r) => CATS[r.cat] || r.cat || '-' ],
+				[ _('Value'), (r) => r.value != null ? E('span', { 'class': 'u-mono' }, [ r.value ]) : '-' ],
+				[ _('Result'), (r) => set.chip(ACTIONS[r.action] || r.action, r.action == 'applied' ? '' : 'off') ]
+			], log.slice(0, 100), null, _('The log in memory is empty (it starts again after a restart).'))
+		]);
+	},
+
 	/* TR-069 provisioning: mode, ACS, connection request, identity, status */
 	cwmp(st) {
 		const c = st.cwmp;
@@ -368,7 +508,7 @@ return baseclass.extend({
 		f.text('', E('div', { 'class': 'u-sacts' }, [ inform, imsg ]));
 
 		f.head(_('Mode'));
-		f.radios('mode', _('TR-069'), c.mode || 'off', MODES, { help: _('Off: nothing runs and nothing listens. Voice only: the provider may read the device and set up the phone service, nothing else. Full: standard TR-069.') });
+		f.radios('mode', _('TR-069'), c.mode || 'off', MODES, { help: _('Off: nothing runs and nothing listens. Voice only: the provider may read the device and set up the phone service, nothing else. VoIP, Internet and IPTV: those settings are taken, everything else the provider sends is recorded (Settings > Management). Full: standard TR-069.') });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 			_('Full lets your provider\'s ACS change any setting, reboot or reset this router. Configuration backup and restore stay blocked unless g2425g-cwmp.main.allow_config_transfer is set. Use it only if your provider needs more than the phone service.') ]) ]),
 			{ show: (v) => v.mode == 'full' });
