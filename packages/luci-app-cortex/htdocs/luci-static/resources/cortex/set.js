@@ -374,6 +374,7 @@ return baseclass.extend({
 	/*
 	 * Editor page: back link, title, form and the action bar.
 	 * o: { back, title, form, creating, setup, applyLabel, save() -> promise (stages UCI), remove() }
+	 * o.untilDirty: a new form shows no action until something is entered
 	 */
 	editor(o) {
 		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
@@ -381,20 +382,25 @@ return baseclass.extend({
 		let saving = false;
 		let creating = !!o.creating;
 		const isPending = () => creating || o.form.dirty();
+		/* The bar stays empty while an existing form is untouched and offers
+		   Cancel and Apply Changes once it differs. A new form offers its
+		   primary action at once (o.untilDirty: once edited) and Save for
+		   Later in the setup flows or once something was entered. */
 		const syncActions = () => {
-			const pending = isPending();
+			const dirty = o.form.dirty();
 			o.form.node.inert = saving;
 			for (const button of [ cancel, headerBack, remove ]) {
 				if (button)
 					button.disabled = saving;
 			}
-			for (const b of [ save, apply ]) {
+			for (const [ b, on ] of [ [ cancel, dirty && !creating ], [ save, creating && (!!o.setup || dirty) ], [ apply, creating && !o.untilDirty || dirty ] ]) {
 				const focused = document.activeElement === b;
-				b.hidden = !pending;
+				b.hidden = !on;
 				b.disabled = saving;
 				if (b.hidden && focused)
-					cancel.focus();
+					headerBack?.focus();
 			}
+			bar.hidden = cancel.hidden && save.hidden && apply.hidden && !msg.firstChild;
 		};
 		const stage = async (operation) => {
 		if (saving)
@@ -444,14 +450,8 @@ return baseclass.extend({
 				o.form.markClean(values);
 				const ready = await refreshChanges(!!leave);
 
-				if (ready && !applyNow) {
-					if (o.setup && o.creating)
-						ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
-					else {
-						dom.content(msg, _('Saved. Apply it with Save & Apply under Unsaved Changes.'));
-						msg.className = 'u-ebar-msg u-ok';
-					}
-				}
+				if (ready && !applyNow)
+					ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
 				leave?.();
 				if (ready && applyNow)
 					ui.changes.apply(true);
@@ -459,7 +459,7 @@ return baseclass.extend({
 		};
 		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': o.back }, [ o.flat ? _('Reset') : _('Cancel') ]);
 		const headerBack = o.flat ? null : E('button', { 'type': 'button', 'class': 'u-back', 'click': o.back, 'aria-label': _('Back') }, [ data.icon('chevron-left') ]);
-		const save = E('button', { 'type': 'button', 'class': 'btn', 'click': () => submit(false) }, [ o.setup && o.creating ? _('Save for Later') : _('Save') ]);
+		const save = E('button', { 'type': 'button', 'class': 'btn', 'click': () => submit(false) }, [ _('Save for Later') ]);
 		const apply = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => submit(true) },
 			[ o.applyLabel || _('Apply Changes') ]);
 		const bar = E('div', { 'class': 'u-ebar' }, [ msg, cancel, save, apply ]);

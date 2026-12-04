@@ -1045,7 +1045,7 @@ return view.extend({
 			[ this.first ? _('Keep the default') : _('Keep as it is') ]);
 		const next = s.id == 'review' ?
 			E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': (ev) => this.apply(ev.currentTarget, msg) }, [ _('Apply settings') ]) :
-			E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => this.next(false, msg) }, [ _('Continue') ]);
+			E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => this.next(false, msg) }, [ _('Next') ]);
 
 		dom.content(this.root, E('div', { 'class': 'u-wiz' }, [
 			E('aside', { 'class': 'u-wiz-side' }, [

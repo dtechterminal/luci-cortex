@@ -103,21 +103,21 @@ return view.extend({
 
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (c) => cui.dot(c.online ? 'ok' : '') },
-			{ key: 'display', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name u-c-client-name', render: (c) => this.nameCell(c) },
-			{ key: 'vendor', title: _('Vendor') },
-			{ key: 'via', title: _('Connection') },
-			{ key: 'network', title: _('Network') },
-			{ key: 'ssid', title: _('WiFi'), value: (c) => c.wireless ? c.wireless.iface.ssid : null },
-			{ key: 'experience', title: _('Experience'), tip: EXP_TIP, render: (c) => c.experience ? E('span', { 'class': expTone(c.experience) }, [ c.experience ]) : null },
-			{ key: 'tech', title: _('Technology'), render: (c) => c.tech ? E('span', { 'class': c.wireless ? '' : 'u-ok' }, [ c.tech ]) : null },
-			{ key: 'channel', title: _('Channel'), value: (c) => c.wireless ? c.wireless.iface.radio.channel : null },
-			{ key: 'ip', title: _('IP Address'), value: (c) => ipKey(c.ip), render: (c) => c.ip || null },
+			{ key: 'display', w: 142, title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name u-c-client-name', render: (c) => this.nameCell(c) },
+			{ key: 'vendor', w: 82, title: _('Vendor') },
+			{ key: 'via', w: 118, title: _('Connection') },
+			{ key: 'network', w: 88, title: _('Network') },
+			{ key: 'ssid', w: 88, title: _('WiFi'), value: (c) => c.wireless ? c.wireless.iface.ssid : null },
+			{ key: 'experience', w: 104, title: _('Experience'), tip: EXP_TIP, render: (c) => c.experience ? E('span', { 'class': expTone(c.experience) }, [ c.experience ]) : null },
+			{ key: 'tech', w: 102, title: _('Technology'), render: (c) => c.tech ? E('span', { 'class': c.wireless ? '' : 'u-ok' }, [ c.tech ]) : null },
+			{ key: 'channel', w: 130, title: _('Channel'), value: (c) => c.wireless ? c.wireless.iface.radio.channel : null },
+			{ key: 'ip', w: 98, title: _('IP Address'), value: (c) => ipKey(c.ip), render: (c) => c.ip || null },
 			{ key: 'mac', title: _('MAC Address'), hidden: true, cls: 'u-mono' },
-			{ key: 'activity', title: _('Activity'), phone: true, render: (c) => rate(c.activity, '') },
-			{ key: 'down', title: _('Download'), render: (c) => rate(c.down, 'u-down', '↓') },
-			{ key: 'up', title: _('Upload'), render: (c) => rate(c.up, 'u-up', '↑') },
-			{ key: 'usage', title: _('Data Usage'), hidden: true, value: (c) => (c.rx_bytes != null) ? c.rx_bytes + c.tx_bytes : null, render: (c) => (c.rx_bytes != null) ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null },
-			{ key: 'uptime', title: _('Uptime'), hidden: true, render: (c) => c.uptime ? data.fmtDuration(c.uptime) : null }
+			{ key: 'activity', w: 98, title: _('Activity'), phone: true, render: (c) => rate(c.activity, '') },
+			{ key: 'down', w: 98, title: _('Download'), render: (c) => rate(c.down, 'u-down', '↓') },
+			{ key: 'up', w: 98, title: _('Upload'), render: (c) => rate(c.up, 'u-up', '↑') },
+			{ key: 'usage', w: 114, title: _('Data Usage'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'), value: (c) => (c.rx_bytes != null) ? c.rx_bytes + c.tx_bytes : null, render: (c) => (c.rx_bytes != null) ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null },
+			{ key: 'uptime', w: 134, title: _('Uptime'), render: (c) => c.uptime ? data.fmtDuration(c.uptime) : null }
 		], {
 			id: 'clients',
 			rowKey: 'mac',
@@ -325,7 +325,7 @@ return view.extend({
 		const addrs = (list) => list && list.length ? E('span', { 'class': 'u-addrs' }, list.map((a) => E('span', {}, [ a ]))) : null;
 		const via = c.via ? E('a', { 'href': w ? L.url('admin/settings/wifi') : L.url('admin/ports') }, [ c.via ]) : null;
 		const usage = c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null;
-		const picture = cui.client(c, 64, 'cx-icon u-glyph u-dimg-l');
+		const picture = cui.client(c, 80, 'cx-icon u-glyph u-dimg-l');
 		const canEdit = this.snap.identify && !c.gateway && c.mac != '00:00:00:00:00:00';
 
 		return [
@@ -335,7 +335,7 @@ return view.extend({
 						'type': 'button', 'class': 'u-icon-edit', 'aria-label': _('Change Icon'),
 						'data-tip': _('Change Icon'), 'click': (ev) => this.iconPicker(c, ev.currentTarget)
 					}, [ picture, E('span', { 'class': 'u-icon-edit-badge' }, [ data.icon('pencil') ]) ]) : picture,
-					off: !c.online,
+					off: !c.online, cls: 'u-pid-l',
 					sub: c.mac, title: c.display,
 					link: via ? [ c.online ? _('Connected to') : _('Last Connected to'), ' ', via, c.tech ? E('span', { 'class': 'u-ok' }, [ ' ', c.tech ]) : '' ] : null,
 					when: c.uptime ? _('Connected for %s').format(data.fmtDuration(c.uptime)) : (c.online ? null : _('Offline')),
@@ -638,7 +638,7 @@ return view.extend({
 
 		const saveIp = () => {
 			const ip = ipIn.value.trim();
-			const dns = dnsIn.value.trim();
+			const dns = dnsOn.checked ? dnsIn.value.trim() : '';
 
 			if (!/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(ip))
 				return bad(_('Enter a valid IPv4 address.'));
@@ -662,19 +662,27 @@ return view.extend({
 			return stage(_('Fixed IP %s staged.').format(ip));
 		};
 
+		/* CL05: Local DNS Record is listed from the start, disabled until
+		   Fixed IP is on; its name field opens when it is ticked. */
+		const dnsOn = E('input', { 'type': 'checkbox', 'checked': host?.name ? '' : null, 'disabled': host ? null : '', 'change': (ev) => {
+			dnsIn.hidden = !ev.target.checked;
+			if (ev.target.checked)
+				dnsIn.focus();
+		} });
 		const fixed = E('input', { 'type': 'checkbox', 'checked': host ? '' : null, 'disabled': protectedWhy ? '' : null, 'change': (ev) => {
-			editor.hidden = !ev.target.checked;
+			editor.hidden = save.hidden = !ev.target.checked;
+			dnsOn.disabled = !ev.target.checked;
+			dnsIn.hidden = !(ev.target.checked && dnsOn.checked);
 			if (!ev.target.checked && host) {
 				uci.remove('dhcp', host['.name']);
 				stage(_('Reservation removal staged.'));
 			}
 		} });
-		const editor = E('div', { 'class': 'u-pfix', 'hidden': host ? null : '' }, [
-			ipIn,
-			E('label', { 'class': 'u-flabel' }, [ _('Local DNS Record') ]),
-			dnsIn,
-			E('div', { 'class': 'u-acts-row u-mt8' }, [ E('button', { 'class': 'btn', 'click': saveIp }, [ host ? _('Update') : _('Reserve') ]) ])
-		]);
+		const editor = E('div', { 'class': 'u-pfix', 'hidden': host ? null : '' }, [ ipIn ]);
+		const save = E('div', { 'class': 'u-acts-row u-mt8', 'hidden': host ? null : '' }, [
+			E('button', { 'class': 'btn', 'click': saveIp }, [ host ? _('Update') : _('Reserve') ]) ]);
+
+		dnsIn.hidden = !host?.name;
 
 		const block = () => ui.showModal(_('Block %s?').format(c.display), [
 			E('p', {}, [ _('Adds a firewall rule that rejects traffic this device sends through the router (MAC %s).').format(c.mac) ]),
@@ -726,6 +734,9 @@ return view.extend({
 			cui.section(_('IP Settings'), [
 				E('label', { 'class': 'u-check' }, [ fixed, E('span', {}, [ _('Fixed IP Address') ]) ]),
 				editor,
+				E('label', { 'class': 'u-check' }, [ dnsOn, E('span', {}, [ _('Local DNS Record') ]) ]),
+				dnsIn,
+				save,
 				host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : ''
 			], { id: 'client.ip' }),
 			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, [

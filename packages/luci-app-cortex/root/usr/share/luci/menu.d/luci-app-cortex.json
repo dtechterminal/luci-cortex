@@ -178,11 +178,9 @@
 		}
 	},
 	"admin/settings/policy/policies": {
-		"title": "Firewall Policies",
-		"order": 2,
 		"action": {
-			"type": "view",
-			"path": "cortex/set/policies"
+			"type": "alias",
+			"path": "admin/settings/policy/zones"
 		},
 		"depends": {
 			"acl": [ "luci-app-cortex" ]

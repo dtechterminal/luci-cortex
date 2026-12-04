@@ -53,14 +53,18 @@ return view.extend({
 			this.sideBox
 		]);
 
+		/* the sprite has no minus; draw one so Zoom out matches the other icons */
+		const minus = cui.svgEl('svg', { 'class': 'cx-icon', 'viewBox': '0 0 24 24', 'aria-hidden': 'true' });
+		minus.appendChild(cui.svgEl('path', { 'd': 'M5 12h14' }));
+
 		this.canvas = E('div', { 'class': 'u-topo' }, [
 			this.svg,
 			E('div', { 'class': 'u-zoom' }, [
-				E('button', { 'type': 'button', 'aria-label': _('Reset view'), 'data-tip': _('Reset view'), 'click': () => this.center(1) }, [ cui.icon('rotate-ccw') ]),
+				/* TO04: the four 10.6 controls; Reset view fits the whole tree */
+				E('button', { 'type': 'button', 'aria-label': _('Reset view'), 'data-tip': _('Reset view'), 'click': () => this.fit() }, [ cui.icon('rotate-ccw') ]),
 				E('button', { 'type': 'button', 'aria-label': _('Recenter'), 'data-tip': _('Recenter'), 'click': () => this.center(this.view.k) }, [ cui.icon('locate-fixed') ]),
-				E('button', { 'type': 'button', 'aria-label': _('Zoom in'), 'click': () => this.zoom(1.25) }, [ cui.icon('plus') ]),
-				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'click': () => this.zoom(0.8) }, [ E('span', {}, [ '−' ]) ]),
-				E('button', { 'type': 'button', 'aria-label': _('Fit'), 'data-tip': _('Fit'), 'click': () => this.fit() }, [ cui.icon('scan') ])
+				E('button', { 'type': 'button', 'aria-label': _('Zoom in'), 'data-tip': _('Zoom in'), 'click': () => this.zoom(1.25) }, [ cui.icon('plus') ]),
+				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'data-tip': _('Zoom out'), 'click': () => this.zoom(0.8) }, [ minus ])
 			])
 		]);
 

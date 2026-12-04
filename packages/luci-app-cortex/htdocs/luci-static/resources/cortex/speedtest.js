@@ -11,8 +11,9 @@
  * - widget(): for the dashboard console. A "Run Speed Test" button puts
  *   the throughput row into test mode: live ↓/↑ Mbps, a small live line,
  *   the phase and the server, then the result ("Test Again"); after 15 s
- *   it returns to live throughput. Below the button: when the last test
- *   ran and what it measured.
+ *   it returns to live throughput. When the last test ran and what it
+ *   measured is the button's tooltip and description (10.6 shows no
+ *   result line in the console; the history is on Settings › Internet).
  * - settings(): Settings › Internet: schedule (staged in uci, applied with
  *   Save & Apply) and the history.
  *
@@ -107,8 +108,8 @@ const Widget = baseclass.extend({
 		this.values = E('span', { 'class': 'u-st-val' });
 		this.sr = E('span', { 'class': 'u-cx-sr', 'aria-live': 'polite', 'aria-atomic': 'true' });
 		this.panel = E('div', { 'class': 'u-st-panel', 'hidden': '' });
-		this.lastLine = E('div', { 'class': 'u-st-last' });
-		this.button = E('button', { 'type': 'button', 'class': 'btn u-st-btn', 'click': () => this.press() });
+		this.lastLine = E('span', { 'class': 'u-cx-sr', 'id': 'u-st-last' });
+		this.button = E('button', { 'type': 'button', 'class': 'btn u-st-btn', 'aria-describedby': 'u-st-last', 'click': () => this.press() });
 		this.node = E('div', { 'class': 'u-st', 'hidden': '' }, [ this.panel, this.sr, this.button, this.lastLine ]);
 	},
 
@@ -261,14 +262,13 @@ const Widget = baseclass.extend({
 
 		const l = this.last;
 
-		/* flat list: dom.content prints nested arrays as text */
-		const what = !l ? [ _('No speed test yet') ] : l.error ? [ _('Last test %s failed').format(ago(l.time)) ] : [
-			E('span', { 'title': when(l.time) }, [ _('Last tested %s').format(ago(l.time)) ]), ' · ',
-			E('span', { 'class': 'u-down' }, [ '↓ ', short(l.down) ]), ' ',
-			E('span', { 'class': 'u-up' }, [ '↑ ', short(l.up) ]), ' Mbps'
-		];
+		const what = !l ? _('No speed test yet') : l.error ? _('Last test %s failed').format(ago(l.time)) :
+			`${_('Last tested %s').format(ago(l.time))} (${when(l.time)}) · ↓ ${short(l.down)} ↑ ${short(l.up)} Mbps`;
 
-		dom.content(this.lastLine, [ ...what, ' · ', E('a', { 'href': `${L.url('admin/settings/internet')}#speedtest` }, [ _('History') ]) ]);
+		dom.content(this.lastLine, what);
+		this.button.toggleAttribute('data-tip', !this.testing);
+		if (!this.testing)
+			this.button.dataset.tip = what;
 	}
 });
 

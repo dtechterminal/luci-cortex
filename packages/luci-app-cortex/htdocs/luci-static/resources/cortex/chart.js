@@ -401,6 +401,19 @@ return baseclass.extend({
 		return new Chart(opts);
 	},
 
+	/* a small live sparkline: rows of [down, up], newest last, into an svg
+	   with viewBox 0 0 100 48 */
+	spark(el, rows) {
+		const n = rows.length, top = Math.max(1, ...rows.flat());
+
+		dom.content(el, n < 2 ? [] : [ 'down', 'up' ].flatMap((cls, k) => {
+			const pts = rows.map((v, i) => `${(i / (n - 1) * 100).toFixed(1)},${(47 - v[k] / top * 44).toFixed(1)}`).join('L');
+
+			return [ svgEl('path', { 'class': `u-area ${cls}`, 'd': `M0,48L${pts}L100,48Z` }),
+				svgEl('path', { 'class': `u-line ${cls}`, 'd': `M${pts}`, 'vector-effect': 'non-scaling-stroke' }) ];
+		}));
+	},
+
 	/* x-axis labels at round times: every `every` seconds */
 	labels(times, every, fmt) {
 		const out = [];

@@ -15,8 +15,9 @@
  * hour or day (cortex/chart.js: hover, touch and arrow keys) and, on
  * hover or expand, average, jitter, loss and how it was measured.
  *
- * - widget(): the dashboard section, with a pencil that opens the editor
- *   in a dialog;
+ * - widget({ open }): the dashboard's console row (each target's icon and
+ *   current latency) and the full section, which open() shows in a
+ *   drawer; its pencil opens the editor in a dialog;
  * - settings(set, status): Settings › Internet: probe interval and the
  *   same editor inline.
  *
@@ -332,8 +333,12 @@ const Editor = baseclass.extend({
  * ------------------------------------------------------------------ */
 
 const Widget = baseclass.extend({
-	__init__() {
+	__init__(o) {
 		let r = null;
+
+		this.o = o || {};
+		/* D05: UniFi's console row under Throughput; it opens the full section */
+		this.bar = E('button', { 'type': 'button', 'class': 'u-dlat', 'hidden': '', 'click': () => this.o.open?.() });
 
 		try { r = JSON.parse(localStorage.getItem('cortex.lat.range')); } catch (e) {}
 
@@ -377,7 +382,7 @@ const Widget = baseclass.extend({
 	load() {
 		return this.refresh().then((ok) => {
 			if (ok)
-				poll.add(() => this.node.isConnected ? this.refresh() : Promise.resolve(), 30);
+				poll.add(() => (this.node.isConnected || this.bar.isConnected) ? this.refresh() : Promise.resolve(), 30);
 
 			return ok;
 		});
@@ -389,7 +394,7 @@ const Widget = baseclass.extend({
 				return false;
 
 			this.st = st;
-			this.node.hidden = false;
+			this.node.hidden = this.bar.hidden = false;
 
 			return syncIcons(st.targets).then(() => this.range == '24h' ? this.loadHist() : null).then(() => {
 				this.draw();
@@ -433,6 +438,10 @@ const Widget = baseclass.extend({
 	draw() {
 		const st = this.st;
 		const ts = st.targets.filter((t) => t.enabled);
+
+		/* the name says each target and its value (an aria-label would hide them) */
+		dom.content(this.bar, [ data.icon('globe'), E('span', { 'class': 'u-cx-sr' }, [ _('Internet Latency') ]), ...(ts.length ? ts.slice(0, 3).map((t) => E('span', { 'class': `u-dlat-t ${level(t)}`,
+			'data-tip': `${t.name} · ${LEVEL[level(t)]}` }, [ avatar(t), E('span', { 'class': 'u-cx-sr' }, [ `${t.name}:` ]), t.current != null ? ms(t.current) : '-' ])) : [ _('No latency targets') ]) ]);
 
 		if (!ts.length) {
 			dom.content(this.list, E('div', { 'class': 'u-empty sm' }, [ data.icon('activity'), E('strong', {}, [ _('No latency targets') ]),
@@ -556,31 +565,51 @@ const Widget = baseclass.extend({
 	edit() {
 		const ed = new Editor(this.st, { onSaved: () => { this.fast = 0; this.hist = {}; this.refresh(); } });
 		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important' }, [ _('Save') ]);
+		let dlg = null;
+		/* showModal focuses while the overlay is still fading in (visibility: hidden), so focus
+		   never enters the dialog; Escape is heard on the document while this editor is open */
+		const key = (ev) => {
+			if (!dlg?.classList.contains('u-lat-modal') || !document.body.classList.contains('modal-overlay-active'))
+				return document.removeEventListener('keydown', key, true);
+
+			if (ev.key == 'Escape') {
+				ev.preventDefault();
+				ev.stopPropagation();
+				cancel();
+			}
+		};
+		const cancel = () => {
+			document.removeEventListener('keydown', key, true);
+			ui.hideModal();
+			this.node.querySelector('.u-lat-edit')?.focus();
+		};
 
 		save.addEventListener('click', () => {
 			save.disabled = true;
-			ed.save().then(() => {
-				ui.hideModal();
-				this.node.querySelector('.u-lat-edit')?.focus();
-			}, (e) => ed.say(e.message, true)).finally(() => { save.disabled = false; });
+			ed.save().then(cancel, (e) => ed.say(e.message, true)).finally(() => { save.disabled = false; });
 		});
 
-		ui.showModal(_('Internet Latency Targets'), [
+		dlg = ui.showModal(_('Internet Latency Targets'), [
 			E('p', { 'class': 'u-lat-intro' }, [ _('The router measures its latency to these hosts every minute. Enter a host name or IP address; up to %d targets.').format(ed.max) ]),
 			ed.node,
 			E('div', { 'class': 'button-row u-lat-mbar' }, [
 				E('a', { 'href': `${L.url('admin/settings/internet')}#latency`, 'class': 'u-lat-more-link' }, [ _('More settings') ]),
-				E('button', { 'type': 'button', 'class': 'btn', 'click': () => { ui.hideModal(); this.node.querySelector('.u-lat-edit')?.focus(); } }, [ _('Cancel') ]),
+				E('button', { 'type': 'button', 'class': 'btn', 'click': cancel }, [ _('Cancel') ]),
 				save
 			])
 		], 'u-lat-modal');
+		document.addEventListener('keydown', key, true);
 
-		requestAnimationFrame(() => ed.list.querySelector('input')?.focus());
+		/* the first host field, once the overlay can take focus */
+		const focus = (n) => getComputedStyle(dlg.parentNode).visibility == 'visible' || n > 60
+			? ed.list.querySelector('input')?.focus() : requestAnimationFrame(() => focus(n + 1));
+
+		focus(0);
 	}
 });
 
 return baseclass.extend({
-	widget: () => new Widget(),
+	widget: (o) => new Widget(o),
 	status: () => callStatus().then((s) => Array.isArray(s?.targets) ? s : null).catch(() => null),
 	fmt: { ms, pct, level },
 

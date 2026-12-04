@@ -77,8 +77,8 @@
 	--u-cap-on: #fff;
 	--u-tip-bg: #2b2b2b;
 	--u-tip-fg: #e0e0e0;
-	--u-sh-low: 0 8px 24px rgba(var(--u-ink), .08), 0 0 1px rgba(var(--u-ink), .12);
-	--u-sh-high: 0 12px 48px rgba(var(--u-ink), .16), 0 0 1px rgba(var(--u-ink), .12);
+	--u-sh-low: 0 8px 24px rgba(var(--u-ink), .08), 0 0 1px rgba(var(--u-ink), .08);
+	--u-sh-high: 0 12px 48px rgba(var(--u-ink), .12), 0 0 1px rgba(var(--u-ink), .08);
 	--u-sh-panel: -4px 0 48px rgba(var(--u-ink), .12), 0 0 1px rgba(var(--u-ink), .08);
 
 	--u-head-h: 50px;
@@ -186,9 +186,9 @@
 	--u-panel: #131416;
 	--u-card: #1c1e21;
 	--u-cap-on: #34383d;
-	--u-sh-low: 0 8px 24px rgba(0, 0, 0, .45), 0 0 1px rgba(255, 255, 255, .14);
-	--u-sh-high: 0 12px 48px rgba(0, 0, 0, .55), 0 0 1px rgba(255, 255, 255, .14);
-	--u-sh-panel: -4px 0 48px rgba(0, 0, 0, .5), 0 0 1px rgba(255, 255, 255, .12);
+	--u-sh-low: 0 8px 24px rgba(0, 0, 0, .4), 0 0 1px rgba(255, 255, 255, .08);
+	--u-sh-high: 0 12px 48px rgba(0, 0, 0, .4), 0 0 1px rgba(255, 255, 255, .08);
+	--u-sh-panel: -4px 0 48px #000, 0 0 1px rgba(255, 255, 255, .08);
 
 	--u-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b7bcc2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 
@@ -549,6 +549,7 @@ body.u-fold #u-side { visibility: hidden; }
 
 #maincontent { padding: 16px 16px 24px; min-width: 0; }
 body.u-k-side #maincontent { padding: 0; }
+body.u-k-app #maincontent { padding: 12px 12px 24px; }
 body.u-k-side #maincontent > .alert-message { margin: 12px 16px 0; }
 body.u-k-side #tabmenu { margin: 12px 16px 0; }
 
@@ -637,7 +638,7 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 	justify-content: center;
 	gap: 6px;
 	height: 28px;
-	padding: 0 12px;
+	padding: 0 16px;
 	border: 0;
 	border-radius: 6px;
 	background: none;
@@ -2432,7 +2433,7 @@ body.cx-blank {
 	flex-direction: column;
 	min-height: 100vh;
 	min-height: 100dvh;
-	background: linear-gradient(180deg, #0b1a33 0%, #0d121b 55%, #0b0c0e 100%);
+	background: linear-gradient(180deg, #002759, #151618);
 	color-scheme: dark;
 }
 
@@ -2453,7 +2454,7 @@ body.cx-blank .u-field input {
 	background: rgba(255, 255, 255, .04); color: #f9fafa; font-size: 13px;
 }
 body.cx-blank .u-field input:focus { border-color: #006eff; outline: none; box-shadow: none; }
-body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: #fff; }
+body.cx-blank .u-login-btn { background: #006fff; border-color: #006bf5; color: #fff; }
 .u-login-btn { width: 100%; height: 34px; margin-top: 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .u-login .alert-message { margin: 0; }
 
@@ -2578,9 +2579,6 @@ body.cx-blank .u-login-btn { background: #006eff; border-color: #006eff; color: 
 	.cbi-value-field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
 	.cbi-value-field select,
 	.cbi-value-field textarea { width: 100%; }
-
-	input, select, textarea,
-	.cbi-dropdown:not(.btn):not(.cbi-button) > ul > li { font-size: 16px !important; }
 
 	/* a flag sits on its label's line */
 	.cbi-value:has(> .cbi-value-field > .cbi-checkbox) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }

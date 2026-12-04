@@ -11,8 +11,7 @@ body.cx-blank .u-login-form .u-field input {
 	border-color: #3e494f;
 	border-radius: 0;
 	background: transparent;
-	/* The application-wide phone rule gives ordinary form inputs 16 px. */
-	font-size: 12px !important;
+	font-size: 12px;
 	line-height: normal;
 }
 
@@ -43,3 +42,4 @@ body.cx-blank .u-login-form .u-field input:focus {
 .u-login-form .u-field { gap: 5px; }
 .u-login-form .u-login-btn { margin-top: 0; }
 .u-login-owrt { margin-top: 28px; }
+@media (max-width: 768px) { .u-login-form { max-width: 300px; } }

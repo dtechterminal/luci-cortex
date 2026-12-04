@@ -57,7 +57,7 @@ return view.extend({
 
 		const wg = uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard');
 
-		return E('div', { 'class': 'u-set' }, [
+		return E('div', { 'class': 'u-set u-ov' }, [
 			set.box(_('WiFi'), 'wifi', set.table([
 				[ _('Name'), (l) => l[0].ssid || '?' ],
 				[ _('Network'), (l) => L.toArray(l[0].network).join(', ').toUpperCase() ],
@@ -81,7 +81,8 @@ return view.extend({
 			], set.lans(), () => location.href = S('networks'), _('No local networks.')),
 			[ [ _('Create New'), `${S('networks')}#new` ], [ _('IP Table'), L.url('admin/clients') ], [ _('Manage'), S('networks') ] ], 'ov-net'),
 
-			set.box(_('VPN Server'), 'lock', set.table([
+			/* B01: the VPN table keeps its header when there is no server, as 10.6 */
+			set.box(_('VPN Server'), 'lock', [ set.table([
 				[ _('Name'), (s) => set.status(live[s['.name']]?.up, s['.name']) ],
 				[ _('VPN Type'), () => 'WireGuard' ],
 				[ _('Subnet'), (s) => L.toArray(s.addresses).filter((a) => a.indexOf(':') < 0).join(', ') ],
@@ -90,7 +91,7 @@ return view.extend({
 				[ _('Port'), (s) => s.listen_port ],
 				[ _('Interface'), (s) => s['.name'] ],
 				[ _('Active Clients'), (s) => String(uci.sections('network', `wireguard_${s['.name']}`).filter((p) => p.disabled != '1').length) ]
-			], wg, () => location.href = L.url('admin/network/network'), _('No VPN servers.')),
+			], wg, () => location.href = L.url('admin/network/network')), wg.length ? '' : E('div', { 'class': 'u-sempty' }, [ _('No VPN servers.') ]) ],
 			[ [ _('Create New'), () => cui.drawer(_('Create New VPN Server'), (close) => this.vpnForm(close)) ], [ _('Manage'), L.url('admin/status/wireguard') ] ], 'ov-vpn')
 		]);
 	},

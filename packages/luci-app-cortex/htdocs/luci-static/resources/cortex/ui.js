@@ -1,7 +1,6 @@
 'use strict';
 'require baseclass';
 'require dom';
-'require ui as lui';
 'require fs';
 'require cortex.data as data';
 'require cortex.chart as cchart';
@@ -37,7 +36,8 @@ function store(key, val) {
 
 const Table = baseclass.extend({
 	/*
-	 * cols: [{ key, title, cls, tip, render(row), value(row), hidden, phone, fixed, action }]
+	 * cols: [{ key, title, cls, tip, render(row), value(row), hidden, phone, fixed, action, w }]
+	 * w: the column's width in px (cells beyond it are cut with an ellipsis).
 	 * opts: { id, rowKey, onclick(row), canOpen(row), noData, unavailable(), empty(), noun }
 	 * noData and unavailable() supply [title, text] for an empty or unavailable source.
 	 */
@@ -53,7 +53,9 @@ const Table = baseclass.extend({
 		this.filtered = false;
 		this.status = E('div', { 'class': 'u-note', 'role': 'status' });
 		this.content = E('div', { 'class': 'u-tbl-viewport' });
-		this.node = E('div', { 'class': 'u-tbl-wrap' }, [ this.status, this.content ]);
+		/* CL06: the table and its headers stay when nothing matches; the
+		   status line sits under the headers. */
+		this.node = E('div', { 'class': 'u-tbl-wrap' }, [ this.content, this.status ]);
 		this.range = E('span', { 'role': 'status' });
 		this.previous = this.pageButton(_('Previous'), -1);
 		this.next = this.pageButton(_('Next'), 1);
@@ -136,19 +138,7 @@ const Table = baseclass.extend({
 				});
 		}
 
-		if (!list.length) {
-			this.page = 0;
-			dom.content(this.content, '');
-			this.showEmpty();
-			this.foot.hidden = true;
-			return;
-		}
-		if (this.status.hasChildNodes()) {
-			delete this.status.dataset.emptyKind;
-			dom.content(this.status, '');
-		}
-
-		const lastPage = Math.ceil(list.length / this.pageSize) - 1;
+		const lastPage = Math.max(0, Math.ceil(list.length / this.pageSize) - 1);
 		this.page = Math.max(0, Math.min(this.page, lastPage));
 		const start = this.page * this.pageSize;
 		const end = Math.min(start + this.pageSize, list.length);
@@ -157,6 +147,7 @@ const Table = baseclass.extend({
 			'class': [ c.cls, c.phone ? 'u-ph' : '', s.key == c.key ? 'sorted' : '' ].join(' '),
 			'scope': 'col',
 			'data-tip': c.tip || null,
+			'style': c.w ? `width:${c.w}px;min-width:${c.w}px` : null,
 			'aria-sort': s.key == c.key ? (s.dir > 0 ? 'ascending' : 'descending') : null,
 			'click': c.title ? () => {
 				this.sort = { key: c.key, dir: (s.key == c.key) ? -s.dir : 1 };
@@ -184,7 +175,7 @@ const Table = baseclass.extend({
 					const v = c.render ? c.render(r) : this.value(c, r);
 					const content = (v == null || v === '') ? '-' : v;
 
-					return E('td', { 'class': [ c.cls, c.phone ? 'u-ph' : '' ].join(' ') }, [
+					return E('td', { 'class': [ c.cls, c.phone ? 'u-ph' : '' ].join(' '), 'style': c.w ? `max-width:${c.w}px` : null }, [
 						openable && c.action ? E('button', {
 							'type': 'button', 'class': 'u-tbl-action', 'data-table-focus': `row:${r[key]}`
 						}, [ content ]) : content
@@ -196,6 +187,16 @@ const Table = baseclass.extend({
 		if (focusKey) {
 			const target = this.node.querySelector(`[data-table-focus="${CSS.escape(focusKey)}"]`);
 			target?.focus({ preventScroll: true });
+		}
+
+		if (!list.length) {
+			this.showEmpty();
+			this.foot.hidden = true;
+			return;
+		}
+		if (this.status.hasChildNodes()) {
+			delete this.status.dataset.emptyKind;
+			dom.content(this.status, '');
 		}
 
 		this.foot.hidden = false;
@@ -219,39 +220,77 @@ const Table = baseclass.extend({
 		this.node.querySelectorAll('tbody tr').forEach((tr) => tr.classList.toggle('sel', tr.getAttribute('data-key') == k));
 	},
 
-	/* A small "Customize Columns" sheet. */
+	/*
+	 * Customize Columns (A03): an editor beside the list, not a dialog:
+	 * All, one checkbox per optional column, Restore (the defaults) and
+	 * Done. Calling it again closes it.
+	 */
 	customize() {
-		const box = E('div', { 'class': 'u-colpick' }, this.cols.filter((c) => !c.fixed && c.title).map((c) =>
-			E('label', { 'class': 'u-check' }, [
-				E('input', {
-					'type': 'checkbox',
-					'checked': this.visible(c) ? '' : null,
-					'change': (ev) => {
-						const on = this.cols.filter((x) => !x.fixed && this.visible(x) && x !== c).map((x) => x.key);
+		if (this.picker)
+			return this.closePicker(true);
 
-						if (ev.target.checked)
-							on.push(c.key);
+		const cols = this.cols.filter((c) => !c.fixed && c.title);
+		const id = `u-cc-${this.opts.id}`;
+		const save = (on) => {
+			this.shown = on;
+			store(`cortex.cols.${this.opts.id}`, on);
+			if (this.rows)
+				this.update(this.rows);
+			draw();
+		};
+		const all = E('input', { 'type': 'checkbox', 'change': (ev) => save(ev.target.checked ? cols.map((c) => c.key) : []) });
+		const boxes = cols.map((c) => E('input', { 'type': 'checkbox', 'change': (ev) => {
+			const on = cols.filter((x) => x !== c && this.visible(x)).map((x) => x.key);
 
-						this.shown = on;
-						store(`cortex.cols.${this.opts.id}`, on);
-						this.update(this.rows);
-					}
-				}),
-				E('span', {}, [ c.title ])
-			])));
+			if (ev.target.checked)
+				on.push(c.key);
 
-		lui.showModal(_('Customize Columns'), [
-			box,
-			E('div', { 'class': 'button-row' }, [
-				E('button', { 'class': 'btn', 'click': () => {
-					this.shown = null;
-					store(`cortex.cols.${this.opts.id}`, null);
-					this.update(this.rows);
-					lui.hideModal();
-				} }, [ _('Reset') ]),
-				E('button', { 'class': 'btn primary', 'click': () => lui.hideModal() }, [ _('Done') ])
-			])
+			save(on);
+		} }));
+		const done = E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.closePicker(true) }, [ _('Done') ]);
+		const restore = E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { save(null); done.focus(); } }, [ _('Restore') ]);
+		const draw = () => {
+			const n = cols.filter((c) => this.visible(c)).length;
+
+			all.checked = n == cols.length;
+			all.indeterminate = n > 0 && n < cols.length;
+			boxes.forEach((b, i) => b.checked = this.visible(cols[i]));
+			restore.disabled = this.shown == null;
+		};
+
+		this.opener = document.activeElement;
+		this.picker = E('div', { 'class': 'u-colpick', 'role': 'group', 'aria-labelledby': id, 'keydown': (ev) => {
+			if (ev.key == 'Escape') {
+				ev.stopPropagation();
+				this.closePicker(true);
+			}
+		} }, [
+			E('div', { 'class': 'u-colpick-h', 'id': id }, [ _('Customize Columns') ]),
+			E('div', { 'class': 'u-colpick-l' }, [ all ].concat(boxes).map((b, i) =>
+				E('label', { 'class': 'u-check' }, [ b, E('span', {}, [ i ? cols[i - 1].title : _('All') ]) ]))),
+			E('div', { 'class': 'u-colpick-a' }, [ restore, done ])
 		]);
+		draw();
+		this.node.prepend(this.picker);
+		this.node.classList.add('u-cc-on');
+
+		/* A list that starts lower down (Insights) gets a shorter box, so
+		   Restore and Done are on screen without scrolling. */
+		const room = innerHeight - this.picker.getBoundingClientRect().top - 12;
+
+		if (room < this.picker.offsetHeight)
+			this.picker.style.height = `${Math.max(room, 240)}px`;
+
+		all.focus({ preventScroll: true });
+	},
+
+	closePicker(refocus) {
+		this.picker?.remove();
+		this.picker = null;
+		this.node.classList.remove('u-cc-on');
+
+		if (refocus && this.opener?.isConnected)
+			this.opener.focus();
 	}
 });
 
@@ -626,7 +665,7 @@ return baseclass.extend({
 	/* Identity block: image slot, primary/secondary lines, a contextual
 	   "connected to" line and the card's own action. */
 	ident(o) {
-		return E('div', { 'class': 'u-pid' }, [
+		return E('div', { 'class': `u-pid ${o.cls || ''}` }, [
 			E('div', { 'class': 'u-pid-row' }, [
 				E('span', { 'class': `u-tile${o.off ? ' off' : ''}` }, [ o.glyph ]),
 				E('div', { 'class': 'u-pid-t' }, [
@@ -659,14 +698,47 @@ return baseclass.extend({
 
 	/* A stepped range with tick labels (last-seen, signal, usage filters).
 	   labels: [ '1D', '3D', ... ]; value: index; onchange(index) or null
-	   when the router has no data for it (shown disabled with a reason). */
-	ticks(labels, value, onchange, tip) {
-		const input = E('input', { 'type': 'range', 'class': 'u-ticks-in', 'min': 0, 'max': labels.length - 1, 'step': 1, 'value': value || 0,
-			'disabled': onchange ? null : '', 'aria-label': tip || labels.join(' – '),
-			'input': onchange ? (ev) => onchange(+ev.target.value) : null });
+	   when the router has no data for it (shown disabled with a reason);
+	   name: the group title, so two-handle ranges announce "Uptime from". */
+	ticks(labels, value, onchange, tip, name) {
+		const max = labels.length - 1;
+		const range = (v, label) => E('input', { 'type': 'range', 'class': 'u-ticks-in', 'min': 0, 'max': max, 'step': 1, 'value': v || 0,
+			'disabled': onchange ? null : '', 'aria-label': label });
+		const wrap = (track, extra) => E('div', { 'class': `u-ticks${onchange ? '' : ' off'}`, 'data-tip': onchange ? null : (tip || null) }, [
+			extra || '', track, E('div', { 'class': 'u-ticks-l' }, labels.map((l) => E('span', {}, [ l ]))) ]);
 
-		return E('div', { 'class': `u-ticks${onchange ? '' : ' off'}`, 'data-tip': onchange ? null : (tip || null) }, [
-			input, E('div', { 'class': 'u-ticks-l' }, labels.map((l) => E('span', {}, [ l ]))) ]);
+		if (!Array.isArray(value)) {
+			const input = range(value, tip || labels.join(' – '));
+
+			if (onchange)
+				input.addEventListener('input', () => onchange(+input.value));
+
+			return wrap(input);
+		}
+
+		/* value [ from, to ]: a two-handle range (Uptime, Install Date). */
+		const lo = range(value[0], name ? _('%s from').format(name) : _('From')), hi = range(value[1] ?? max, name ? _('%s to').format(name) : _('To'));
+		const cap = E('div', { 'class': 'u-ticks-v' });
+		const track = E('div', { 'class': 'u-ticks2' }, [ lo, hi ]);
+		const sync = (moved) => {
+			if (+lo.value > +hi.value)
+				moved.value = (moved === lo ? hi : lo).value;
+
+			lo.setAttribute('aria-valuetext', labels[lo.value]);
+			hi.setAttribute('aria-valuetext', labels[hi.value]);
+			lo.style.zIndex = +lo.value >= max ? 2 : '';
+			track.style.setProperty('--pa', lo.value / max);
+			track.style.setProperty('--pb', hi.value / max);
+			cap.textContent = _('%s to %s').format(labels[lo.value], labels[hi.value]);
+		};
+
+		[ lo, hi ].forEach((r) => r.addEventListener('input', () => {
+			sync(r);
+			onchange?.([ +lo.value, +hi.value ]);
+		}));
+		sync(lo);
+
+		return wrap(track, cap);
 	},
 
 	/*

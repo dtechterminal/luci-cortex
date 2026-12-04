@@ -9,7 +9,7 @@
 				"network.wireless": [ "status" ],
 				"luci-rpc": [ "getNetworkDevices", "getWirelessDevices", "getHostHints", "getDHCPLeases" ],
 				"luci": [ "getBuiltinEthernetPorts", "getTimezones", "getLEDs" ],
-				"iwinfo": [ "info", "assoclist", "freqlist", "txpowerlist" ],
+				"iwinfo": [ "info", "assoclist", "freqlist", "txpowerlist", "countrylist" ],
 				"file": [ "read", "list", "exec" ],
 				"uci": [ "get", "changes" ],
 				"cortex.clientid": [ "list", "history", "get_settings" ],
@@ -31,7 +31,7 @@
 				"/usr/share/nlbwmon/protocols": [ "read" ],
 				"/sbin/logread": [ "exec" ]
 			},
-			"uci": [ "network", "dhcp", "firewall", "wireless", "system" ],
+			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci" ],
 			"cgi-io": [ "exec" ]
 		},
 		"write": {
@@ -43,7 +43,7 @@
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ]
 			},
-			"uci": [ "dhcp", "firewall", "network", "wireless", "system" ]
+			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci" ]
 		}
 	},
 	"luci-app-cortex-setup": {

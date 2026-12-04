@@ -4,29 +4,35 @@
 'require uci';
 'require cortex.set as set';
 'require cortex.ui as cui';
+'require cortex.fw as fw';
 
 /*
- * Settings > Firewall & Security: port forwards (redirect, DNAT) and links
- * to the common zone and rule editor. Port-forward edits are staged as UCI.
- * Licensed to the public under the Apache License 2.0.
+ * Settings > Firewall & Security: one policy table (SC01) for firewall
+ * rules, NAT rules, port forwards and static routes with a Policy Type
+ * filter; firewall rules and port forwards open their editors in the
+ * drawer. Edits are staged as UCI. Licensed to the public under the Apache
+ * License 2.0.
  */
 
-const PROTO = [ [ 'tcp udp', 'TCP/UDP' ], [ 'tcp', 'TCP' ], [ 'udp', 'UDP' ], [ 'icmp', 'ICMP' ], [ 'all', _('Any') ] ];
-
 const proto = (s) => L.toArray(s.proto).join(' ').toLowerCase() || 'tcp udp';
-const pname = (p) => (PROTO.filter((x) => x[0] == p)[0] || [ p, p.toUpperCase() ])[1];
 const on = (s) => s.enabled != '0';
 
 /* the stored value when the choice did not change, so no change is staged */
 const protoVal = (s, p) => s && proto(s) == p ? (s.proto ?? null) : (p == 'tcp udp' ? [ 'tcp', 'udp' ] : p);
 const enVal = (s, en) => en ? (s?.enabled == '1' ? '1' : null) : '0';
+const list = (v) => L.toArray(v).join(' ').split(/[\s,]+/).filter(Boolean);
+const TYPES = [ [ 'all', _('All Policies') ], [ 'rule', _('Firewall') ], [ 'nat', _('NAT Rules') ], [ 'redirect', _('Port Forwarding') ], [ 'route', _('Static Routes') ] ];
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'firewall', 'network' ]) ]);
+		return fw.load();
 	},
 
-	render() {
+	render(m) {
+		this.m = m;
+		this.type = 'all';
+		this.defs = true;
+		this.pg = {};
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
 
@@ -37,39 +43,110 @@ return view.extend({
 		return uci.sections('firewall', 'zone').map((z) => z.name).filter(Boolean);
 	},
 
+	/* Every policy as a table row: fw4 rules (and, with View Default
+	   Policies, the zone verdicts), port forwards, NAT rules, routes. */
+	rows() {
+		const m = this.m;
+		const any = (a) => a.length ? a.join(', ') : _('Any');
+		const nets = (z) => m.nets(m.zone(z)).map((n) => n.toUpperCase()).join(', ') || '-';
+		const out = m.policies().filter((p) => p.kind != 'builtin' || this.defs).map((p) => ({
+			type: p.kind == 'redirect' ? 'redirect' : 'rule', p, name: p.name, enabled: p.enabled !== false,
+			action: fw.ACTION[p.action] || p.action, proto: p.protoText, srcZone: m.label(p.src), src: any(p.srcAddr),
+			dstZone: m.label(p.dest), dst: any(p.destAddr), dport: any(p.destPort),
+			iface: p.kind == 'redirect' ? nets(p.src) : p.s?.device || '-'
+		}));
+
+		uci.sections('firewall', 'nat').concat(uci.sections('firewall', 'redirect').filter((s) => (s.target || '').toUpperCase() == 'SNAT')).forEach((s) => {
+			const t = (s.target || (s['.type'] == 'nat' ? 'SNAT' : 'DNAT')).toUpperCase();
+
+			out.push({ type: 'nat', s, name: s.name || s['.name'], enabled: on(s), action: fw.ACTION[t] || t,
+				proto: s.proto ? m.protoText(s) : _('All'), srcZone: s.src ? m.label(s.src) : _('Any'), src: any(list(s.src_ip)),
+				dstZone: s.dest ? m.label(s.dest) : '-', dst: any(list(s.dest_ip)), dport: any(list(s.dest_port)),
+				iface: s.device || (s.src ? nets(s.src) : '-') });
+		});
+
+		uci.sections('network', 'route').concat(uci.sections('network', 'route6')).forEach((s) => {
+			const dst = s.target ? (s.netmask && s.target.indexOf('/') < 0 ? `${s.target}/${set.mask2bits(s.netmask)}` : s.target) : _('Any');
+
+			out.push({ type: 'route', s, name: dst, enabled: s.disabled != '1', action: s.gateway ? _('Route via %s').format(s.gateway) : _('Route'),
+				proto: _('All'), srcZone: '-', src: _('Any'), dstZone: '-', dst, dport: _('Any'), iface: (s.interface || '-').toUpperCase() });
+		});
+
+		return out;
+	},
+
+	open(r) {
+		const back = () => this.list();
+
+		if (r.type == 'route')
+			return location.href = L.url('admin/network/routes');
+		if (r.type == 'nat')
+			return location.href = L.url(r.s['.type'] == 'nat' ? 'admin/network/firewall/snats' : 'admin/network/firewall/forwards');
+		if (r.type == 'redirect')
+			return this.editFwd(r.p.s);
+		if (r.p.kind == 'rule')
+			return fw.editRule(this.root, this.m, r.p.s, null, back);
+
+		location.href = L.url('admin/settings/policy/zones') + fw.pairHash(r.p.src, r.p.dest);
+	},
+
 	/*
-	 * SC02: port forwards in the 10.6 policy-table columns (Name, Action,
-	 * IP Version, Protocol, Src. Zone, Src., Src. Port, Dst. Zone, Dst.,
-	 * Dst. Port). A DNAT redirect matches the external port on the source
-	 * side and forwards to Dst./Dst. Port. The header stays when the list is
-	 * empty, with the empty line and Create New under it.
+	 * SC01/SC02: the 10.6 policy table: a Policy Type filter (kept when
+	 * nothing matches) and the columns Name, Policy Type, Action, Protocol,
+	 * Src. Zone, Source, Dst. Zone, Destination, Dst. Port and Interface.
 	 */
 	list() {
-		const fwds = uci.sections('firewall', 'redirect').filter((s) => (s.target || 'DNAT') == 'DNAT');
-		const zl = (z) => z ? z.toUpperCase() : '-';
-		const any = (v) => L.toArray(v).join(', ') || _('Any');
-		const fam = (s) => s.family == 'ipv6' ? 'IPv6' : s.family == 'any' ? _('Both') : 'IPv4';
+		const all = this.rows();
+		const n = (t) => all.filter((r) => t == 'all' || r.type == t).length;
+		const tname = {};
 
+		TYPES.forEach(([ k, t ]) => tname[k] = t);
+
+		if (!n(this.type))
+			this.type = 'all';
+
+		const rows = all.filter((r) => this.type == 'all' || r.type == this.type);
+		const defs = this.m.policies().filter((p) => p.kind == 'builtin').length;
+		const radio = ([ k, t ]) => E('label', { 'class': `u-fcheck${n(k) || k == 'all' ? '' : ' u-fdis'}` }, [
+			E('input', { 'type': 'radio', 'name': 'u-ptype', 'value': k, 'checked': this.type == k ? '' : null, 'disabled': n(k) || k == 'all' ? null : '',
+				'change': () => { this.type = k; this.pg.page = 0; this.list(); } }),
+			E('span', {}, [ k == 'all' ? t : `${t} (${n(k)})` ]) ]);
+
+		/* the policy table pages at 25 rows */
+		const [ shown, foot ] = fw.pager(rows, this.pg, () => this.list(), 25);
+		/* SC01: four links wrap on a phone; u-wlinks keeps a wrapped line
+		   from starting with a separator */
+		const links = set.links([
+			[ _('Create New Policy'), () => fw.editRule(this.root, this.m, null, null, () => this.list()) ],
+			[ _('Create Port Forward'), () => this.editFwd(null) ],
+			[ _('Zones'), L.url('admin/settings/policy/zones') ],
+			[ _('Manage'), L.url('admin/network/firewall/rules') ]
+		]);
+
+		links.classList.add('u-wlinks');
 		history.replaceState(null, '', location.pathname);
 		dom.content(this.root, [
-			set.box(_('Port Forwarding'), 'external-link', [
+			set.box(null, null, [
+				E('div', { 'class': 'u-ptype' }, [
+					E('label', { 'class': 'u-fcheck' }, [ E('input', { 'type': 'checkbox', 'checked': this.defs ? '' : null,
+						'change': (ev) => { this.defs = ev.target.checked; this.pg.page = 0; this.list(); } }), E('span', {}, [ _('Show Built-In Policies (%d)').format(defs) ]) ]),
+					E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': _('Policy Type') }, [ E('strong', {}, [ _('Policy Type') ]) ].concat(TYPES.map(radio)))
+				]),
 				set.table([
-					[ _('Name'), (s) => E('span', { 'class': `u-sc-name${on(s) ? '' : ' u-muted'}` }, [ s.name || s['.name'] ]) ],
-					[ _('Action'), () => _('Forward') ],
-					[ _('IP Version'), fam ],
-					[ _('Protocol'), (s) => pname(proto(s)) ],
-					[ _('Src. Zone'), (s) => zl(s.src || 'wan') ],
-					[ _('Src.'), (s) => any(s.src_ip) ],
-					[ _('Src. Port'), (s) => s.src_dport || _('Any') ],
-					[ _('Dst. Zone'), (s) => s.dest ? zl(s.dest) : _('Auto') ],
-					[ _('Dst.'), (s) => s.dest_ip || '-' ],
-					[ _('Dst. Port'), (s) => s.dest_port || s.src_dport || _('Any') ]
-				], fwds, (s) => this.editFwd(s)),
-				fwds.length ? '' : E('div', { 'class': 'u-sempty u-sc-none' }, [ _('No port forwards. Forward a port to make a device on your network reachable from the Internet.') ])
-			], [ [ _('Create New'), () => this.editFwd(null) ], [ _('Manage'), L.url('admin/network/firewall/forwards') ] ], 'fwd'),
-			set.box(_('Traffic policy'), 'shield', set.info(_('Zones and traffic rules use the Policy Engine.')),
-				[ [ _('Zones and policies'), L.url('admin/settings/policy/zones') ],
-					[ _('Firewall Policies'), L.url('admin/settings/policy/policies') ] ]),
+					[ _('Name'), (r) => E('span', { 'class': `u-sc-name${r.enabled ? '' : ' u-muted'}` }, [ r.name ]) ],
+					[ _('Policy Type'), (r) => tname[r.type] ],
+					[ _('Action'), (r) => r.action ],
+					[ _('Protocol'), (r) => r.proto ],
+					[ _('Src. Zone'), (r) => r.srcZone ],
+					[ _('Source'), (r) => r.src ],
+					[ _('Dst. Zone'), (r) => r.dstZone ],
+					[ _('Destination'), (r) => r.dst ],
+					[ _('Dst. Port'), (r) => r.dport ],
+					[ _('Interface'), (r) => r.iface ]
+				], shown, (r) => this.open(r), _('No policies of this type.')),
+				foot,
+				links
+			]),
 			set.box(_('Detection services'), 'activity', set.info(_('Intrusion detection and application inspection are unavailable on this router. Use local rules and port forwarding to control network access.')))
 		]);
 	},
@@ -120,7 +197,7 @@ return view.extend({
 		cui.drawer(s ? (s.name || _('Port Forward')) : _('Create New Port Forward'), (close) => set.editor({
 			title: s ? (s.name || _('Port Forward')) : _('Create New Port Forward'),
 			creating: !s,
-			applyLabel: !s ? _('Create') : null,
+			applyLabel: !s ? _('Add') : null,
 			form: f,
 			back: () => { close(); this.list(); },
 			saved: () => { close(); this.list(); },

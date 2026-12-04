@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require poll';
+'require rpc';
 'require dom';
 'require fs';
 'require uci';
@@ -10,24 +11,20 @@
 'require cortex.chart as chart';
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
+'require cortex.dashw as dashw';
 
 /*
  * Cortex dashboard (10.6 layout): a console column (this router, device
- * chain, uptime, period usage, throughput and the speed test from
+ * chain, uptime, internet uplink, period usage, throughput, internet
+ * latency from cortex/latency.js and the speed test from
  * cortex/speedtest.js, Default WiFi Speeds, Dashboard Widgets), the
- * throughput chart from collectd's rrd files with internet latency
- * (cortex/latency.js), the widget slots (Top APs, Top Clients, TX
- * retries, WiFi connectivity, signal), and a banner while a dual-slot
- * board runs a one-shot trial boot. Licensed to the public under the Apache
- * License 2.0.
+ * throughput chart from collectd's rrd files, the widget slots
+ * (cortex/dashw.js) and a banner while a dual-slot board runs a one-shot
+ * trial boot. Licensed to the public under the Apache License 2.0.
  */
 
-function box(title, body, extra, cls) {
-	return E('section', { 'class': `u-box u-widget ${cls || ''}` }, [
-		title ? E('header', { 'class': 'u-widget-h' }, [ E('span', {}, [ title ]), extra || '' ]) : ''
-	].concat(body));
-}
-
+/* Channel AI (package cortex-chanai): channel, width and outside airtime per radio */
+const callChanai = rpc.declare({ object: 'cortex.chanai', method: 'status', expect: { '': {} } });
 /* D04: the 10.6 chart empty state, an empty plot grid with the pictogram,
    title and text left-aligned over it, not a bare message. */
 function chartEmpty(title, text) {
@@ -45,12 +42,14 @@ return view.extend({
 	load() {
 		return Promise.all([ data.useStyles(), data.load(), slot.status(),
 			L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'periods' ], 'json'), null),
-			L.resolveDefault(uci.load('nlbwmon').then(() => uci.get_first('nlbwmon', 'nlbwmon', 'database_interval')), null) ]);
+			L.resolveDefault(uci.load('nlbwmon').then(() => uci.get_first('nlbwmon', 'nlbwmon', 'database_interval')), null),
+			L.resolveDefault(callChanai(), null) ]);
 	},
 
-	render([ , snap, st, periods, interval ]) {
+	render([ , snap, st, periods, interval, chanai ]) {
 		this.snap = snap;
-		this.periodStart = this.period(periods, interval);
+		this.chanai = chanai;
+		this.periodStart = dashw.period(periods, interval);
 		this.dev = data.trafficDevice(snap);
 		const savedRange = cui.store('cortex.dash.range');
 		this.range = Object.hasOwn(chart.RANGES, savedRange) ? savedRange : '1h';
@@ -58,6 +57,10 @@ return view.extend({
 		this.historyRequest = 0;
 		this.historyTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 		this.live = null;
+		/* D03: UniFi's live throughput sparkline under the Throughput row */
+		this.samples = [];
+		this.sparkEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		[ [ 'class', 'u-dspark' ], [ 'viewBox', '0 0 100 48' ], [ 'preserveAspectRatio', 'none' ], [ 'aria-hidden', 'true' ] ].forEach(([ k, v ]) => this.sparkEl.setAttribute(k, v));
 
 		this.console = E('div', { 'class': 'u-dcol' });
 
@@ -76,7 +79,11 @@ return view.extend({
 		]);
 		this.updateSources();
 		/* internet latency (package cortex-latency): hidden when it is not installed */
-		this.latency = latency.widget();
+		this.latency = latency.widget({ open: () => {
+			this.wpanel?.close();
+			this.lpanel ??= new cui.Panel({});
+			this.lpanel.open(_('Internet Latency'), [ { id: 'lat', icon: 'globe', label: _('Internet Latency'), render: () => this.latency.node } ], 'lat');
+		} });
 		this.latency.load();
 		this.widgets = E('div', { 'class': 'u-dgrid' });
 
@@ -86,7 +93,7 @@ return view.extend({
 			height: 220,
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
 			fmt: (v) => data.fmtRate(v),
-			tooltip: (d, i, hidden) => this.throughputTooltip(d, i, hidden),
+			tooltip: (d, i, hidden) => dashw.tooltip(this.historyTime, d, i, hidden),
 			hidden: cui.store('cortex.dash.hidden') || [],
 			onToggle: (h) => cui.store('cortex.dash.hidden', h)
 		});
@@ -97,7 +104,7 @@ return view.extend({
 		const root = E('div', { 'class': 'u-dash' }, [
 			this.console,
 			E('div', { 'class': 'u-dmain' }, [
-				box(null, [
+				dashw.box(null, [
 					E('div', { 'class': 'u-chart-bar' }, [
 						E('div', { 'class': 'u-chart-title' }, [
 							E('strong', {}, [ _('Throughput') ]),
@@ -117,8 +124,7 @@ return view.extend({
 							this.history();
 						}, 'u-cap-sm')
 					]),
-					this.chartBody,
-					this.latency.node
+					this.chartBody
 				], null, 'u-chart-card'),
 				this.widgets
 			])
@@ -138,8 +144,10 @@ return view.extend({
 		this.tick().then(() => window.setTimeout(() => this.tick(), 1500));
 
 		poll.add(() => this.tick(), 5);
-		data.poll(() => data.load(true).then((s) => {
+		/* Channel AI only while it answered at load and its widget is shown */
+		data.poll(() => Promise.all([ data.load(true), this.chanai && dashw.layout().includes('channels') ? L.resolveDefault(callChanai(), this.chanai) : this.chanai ]).then(([ s, c ]) => {
 			this.snap = s;
+			this.chanai = c;
 			if (this.updateSources())
 				this.history();
 			this.draw();
@@ -147,40 +155,6 @@ return view.extend({
 		poll.add(() => this.history(), 60);
 
 		return E('div', {}, [ this.slotBox, root ]);
-	},
-
-	/*
-	 * Start of the current bandwidth-monitor (nlbwmon) accounting period:
-	 * the newest stored period, else derived from database_interval (a
-	 * day of the month, or "YYYY-MM-DD/days"); null when neither is known.
-	 */
-	period(periods, interval) {
-		const stored = (periods?.periods || []).slice().sort().reverse()[0];
-		const now = new Date();
-		let m;
-
-		if (stored)
-			return stored;
-
-		if ((m = /^(-?\d+)$/.exec(String(interval || '')))) {
-			const day = +m[1];
-			const at = (y, mo) => day > 0 ? new Date(y, mo, day) : new Date(y, mo + 1, day + 1);
-			let d = at(now.getFullYear(), now.getMonth());
-
-			if (d > now)
-				d = at(now.getFullYear(), now.getMonth() - 1);
-
-			return d.getTime();
-		}
-
-		if ((m = /^(\d{4})-(\d\d)-(\d\d)\/(\d+)$/.exec(String(interval || '')))) {
-			const base = new Date(+m[1], +m[2] - 1, +m[3]).getTime();
-			const step = +m[4] * 86400000;
-
-			return base + Math.floor((now.getTime() - base) / step) * step;
-		}
-
-		return null;
 	},
 
 	/* Live throughput from the traffic device's counters. */
@@ -202,6 +176,8 @@ return view.extend({
 
 				/* On the LAN bridge the router transmits what clients download. */
 				this.live = (this.dev.label == 'LAN') ? [ tx, rx ] : [ rx, tx ];
+				this.samples = this.samples.concat([ this.live ]).slice(-60);
+				chart.spark(this.sparkEl, this.samples);
 			}
 
 			this.last = { t: now, rx: s.rx_bytes, tx: s.tx_bytes };
@@ -243,25 +219,6 @@ return view.extend({
 		if (this.sources.has(preferred))
 			this.sourceMenu.value = preferred;
 		return true;
-	},
-
-	throughputTooltip(d, i, hidden) {
-		const time = d.times[i], start = d.times[i - 1] ?? (time - (d.times[i + 1] - time));
-		const date = this.historyTime;
-		const rows = [];
-		const series = [ [ _('Avg. Download'), _('Peak Download'), 'down' ], [ _('Avg. Upload'), _('Peak Upload'), 'up' ] ];
-		series.forEach(([ average, peak, cls ], k) => {
-			if (!hidden.has(k)) {
-				for (const [ label, samples ] of [ [ average, d.detail.avg ], [ peak, d.detail.peak ] ]) {
-					const value = samples[k]?.[i];
-					rows.push({ label, value: value == null ? '—' : data.fmtRate(value), cls });
-				}
-			}
-		});
-		for (const label of [ _('Avg. Latency'), _('Min. Latency'), _('Max. Latency'), _('Packet Loss') ])
-			rows.push({ label, value: '—' });
-		const title = time == null ? '' : Number.isFinite(start) && date.formatRange ? date.formatRange(start, time) : date.format(time);
-		return { title, rows };
 	},
 
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
@@ -313,9 +270,11 @@ return view.extend({
 
 	/*
 	 * D03 console, in the 10.6 order: device chain, System Uptime and the
-	 * release, then Data Usage (labelled with the real nlbwmon accounting
-	 * period) and Throughput (the speed test reports there while it runs),
-	 * then Default WiFi Speeds and the Dashboard Widgets link. LAN IP,
+	 * release, then Internet (the default route's interface and uptime),
+	 * Data Usage (labelled with the real nlbwmon accounting period) and
+	 * Throughput (the speed test reports there while it runs) with its
+	 * live sparkline, internet latency, the speed test button, then
+	 * Default WiFi Speeds and the Dashboard Widgets link. LAN IP,
 	 * Fibre and the memory/storage meters are diagnostics: they live on
 	 * Settings › Internet and Devices › Insights.
 	 */
@@ -327,6 +286,7 @@ return view.extend({
 		const aps = s.radios.filter((r) => !r.disabled).length;
 		const usage = s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0);
 		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
+		const up = s.uplink?.iface;
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const widths = (r) => {
 			const cur = (/(\d+)$/.exec(r.htmode || '') || [])[1];
@@ -357,10 +317,14 @@ return view.extend({
 				E('a', { 'class': 'u-rel', 'href': L.url('admin/settings/system') + '#firmware' },
 					[ b.release ? `${b.release.distribution} ${b.release.version}` : _('Firmware') ]),
 				E('div', { 'class': 'u-console-kv' }, cui.kv([
+					[ E('a', { 'class': 'u-dwan', 'href': `${L.url('admin/settings/internet')}#speedtest` }, [ cui.icon('globe'), _('Internet') ]),
+						up ? E('span', { 'data-tip': _('Default route via %s').format(up.interface.toUpperCase()) }, [ data.fmtDuration(up.uptime) ]) : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ since ? _('Data Usage since %s').format(since) : _('Data Usage'), haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
 						[ _('Throughput'), E('span', { 'id': 'u-live' }, this.live ? this.rate2(this.live) : [ '-' ]) ]
 				])),
+				this.dev ? this.sparkEl : '',
+				this.latency.bar,
 				this.speed.node
 			]),
 			E('section', { 'class': 'u-box u-console' }, [
@@ -369,98 +333,10 @@ return view.extend({
 				s.radios.length ? E('div', { 'class': 'u-wspeed-l' }, [ _('Channel Widths (MHz)') ]) : '',
 				...s.radios.map(widths)
 			]),
-			E('button', { 'type': 'button', 'class': 'u-link u-dlink', 'click': () => this.customize() }, [ _('Dashboard Widgets') ])
+			E('button', { 'type': 'button', 'class': 'u-link u-dlink', 'click': () => dashw.customize(this) }, [ _('Dashboard Widgets') ])
 		]);
 
-		this.drawWidgets();
-	},
-
-	/* D02: the 10.6 widget slots, in the stored order; each shows its real
-	   data or the reference empty state (no AP/client telemetry invented). */
-	drawWidgets() {
-		const s = this.snap;
-		const on = this.layout();
-		const wclients = s.clients.filter((c) => c.online && c.wireless);
-		const radios = s.radios.filter((r) => !r.disabled);
-		const W = {
-			aps: () => box(_('Top APs'), radios.length ? E('div', { 'class': 'u-tiles' }, radios.map((r) => E('a', { 'class': 'u-tile-i', 'href': L.url('admin/settings/wifi'),
-				'data-tip': `${r.band} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}` },
-				[ E('span', { 'class': 'u-tile-g' }, [ cui.icon('wifi') ]), E('span', { 'class': 'u-tile-l' }, [ r.band ]) ]))) :
-				E('div', { 'class': 'u-wempty' }, [ s.radios.length ? _('All radios are off') : _('No Access Points') ])),
-			clients: () => box(_('Top Clients'), this.topClients(s), E('a', { 'href': L.url('admin/clients') }, [ _('All') ])),
-			retries: () => box(_('AP Radio TX Retries'), [ E('div', { 'class': 'u-wscale' }, [ '35%+', '25%', '20%', '15%', '10%', '5%', '0%' ].map((t, i) =>
-				E('div', {}, [ E('i', { 'class': `r${i}` }), E('span', {}, [ t ]) ]))),
-				E('div', { 'class': 'u-wempty sm' }, [ wclients.length ? _('Retry rates are not reported by these radios.') : _('No WiFi Clients') ]) ], null, 'u-w-half'),
-			connectivity: () => box(_('WiFi Connectivity'), [ E('div', { 'class': 'u-wsteps' }, [ _('Association'), _('Authentication'), _('DHCP'), _('DNS') ].map((t) =>
-				E('span', {}, [ t ]))), E('div', { 'class': 'u-wempty sm' }, [ wclients.length ? _('Connection attempts are not recorded.') : _('No WiFi Clients') ]) ], null, 'u-w-half'),
-			signal: () => box(_('Signal Strength'), [ E('div', { 'class': 'u-wsignal' }, [ E('div', { 'class': 'u-wsignal-bar' },
-				wclients.filter((c) => c.signal != null).map((c) => E('i', { 'style': `left:${Math.max(0, Math.min(100, (c.signal + 90) / 60 * 100)).toFixed(1)}%`, 'data-tip': `${c.display} · ${c.signal} dBm` }))),
-				E('div', { 'class': 'u-wsignal-l' }, [ -90, -85, -80, -75, -70, -65, -60, -55, -50, -45, -40, -35, -30 ].map((n) => E('span', {}, [ String(n) ]))) ]),
-				wclients.length ? '' : E('div', { 'class': 'u-wempty sm' }, [ _('No WiFi Clients') ]) ])
-		};
-
-		dom.content(this.widgets, on.filter((k) => W[k]).map((k) => W[k]()));
-	},
-
-	/* Stored widget order and visibility (this browser). */
-	layout() {
-		const all = [ 'aps', 'clients', 'retries', 'connectivity', 'signal' ];
-		const saved = cui.store('cortex.dash.widgets');
-
-		return Array.isArray(saved) ? saved.filter((k) => all.indexOf(k) >= 0) : all;
-	},
-
-	/* D06: Dashboard Widgets drawer (choose and reorder, Restore Default). */
-	customize() {
-		const names = { aps: _('Top APs'), clients: _('Top Clients'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'), signal: _('Signal Strength') };
-		const all = Object.keys(names);
-		const panel = this.wpanel ??= new cui.Panel({});
-		const render = () => {
-			const on = this.layout();
-			const order = on.concat(all.filter((k) => on.indexOf(k) < 0));
-			const save = (list) => { cui.store('cortex.dash.widgets', list); this.drawWidgets(); panel.draw(); };
-			const move = (k, d) => {
-				const list = on.slice();
-				const i = list.indexOf(k);
-
-				if (i < 0 || i + d < 0 || i + d >= list.length)
-					return;
-
-				list.splice(i, 1);
-				list.splice(i + d, 0, k);
-				save(list);
-			};
-
-			return [
-				cui.section(null, order.map((k) => E('div', { 'class': 'u-wpick' }, [
-					E('label', { 'class': 'u-check' }, [ E('input', { 'type': 'checkbox', 'checked': on.indexOf(k) >= 0 ? '' : null,
-						'change': (ev) => save(ev.target.checked ? on.concat([ k ]) : on.filter((x) => x != k)) }), E('span', {}, [ names[k] ]) ]),
-					E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Move up'), 'disabled': on.indexOf(k) <= 0 ? '' : null,
-						'click': () => move(k, -1) }, [ cui.icon('chevron-up') ]),
-					E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Move down'), 'disabled': on.indexOf(k) < 0 || on.indexOf(k) == on.length - 1 ? '' : null,
-						'click': () => move(k, 1) }, [ cui.icon('chevron-down') ])
-				]))),
-				cui.note(_('The chart stays at the top. Choices are kept in this browser.')),
-				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { cui.store('cortex.dash.widgets', null); this.drawWidgets(); panel.draw(); } }, [ _('Restore Default') ])
-			];
-		};
-
-		panel.open(_('Dashboard Widgets'), [ { id: 'widgets', icon: 'layout-grid', label: _('Dashboard Widgets'), render } ], 'widgets');
-	},
-
-	topClients(s) {
-		const list = s.clients.filter((c) => c.online)
-			.map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ])
-			.sort((a, b) => b[1] - a[1]).slice(0, 12);
-
-		if (!list.length)
-			return E('div', { 'class': 'u-wempty' }, [ _('No Active Clients') ]);
-
-		return E('div', { 'class': 'u-tiles' }, list.map(([ c, n ]) => E('a', {
-			'class': 'u-tile-i',
-			'href': L.url('admin/clients') + `#client=${c.mac}`,
-			'data-tip': `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`
-		}, [ E('span', { 'class': 'u-tile-g' }, [ cui.client(c, 24) ]), E('span', { 'class': 'u-tile-l' }, [ c.display ]) ])));
+		dashw.draw(this);
 	},
 
 	handleSave: null,

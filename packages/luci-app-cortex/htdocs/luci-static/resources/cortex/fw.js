@@ -368,38 +368,43 @@ return baseclass.extend({
 
 	/*
 	 * Policy table. o: { pair: [s, d] | null, match(row), f: { v4, v6, builtin, custom },
-	 * reorder, edit(row), redraw() }.
+	 * order: [rule sid...] while reordering, pg: { size, page }, edit(row), redraw() }.
+	 * B24: moves only change o.order; reorder() stages it on Done, so Cancel
+	 * drops them. G05: past 25 rows a pager with Rows per page follows.
 	 */
 	table(m, o) {
 		const f = o.f || {};
-		const rows = m.policies().filter((p) =>
+		const pos = (p) => o.order.indexOf(p.sid);
+		let rows = m.policies().filter((p) =>
 			(o.match ? o.match(p) : !o.pair || m.hit([ p.src, p.dest ], o.pair[0], o.pair[1])) &&
 			(p.kind == 'builtin' ? f.builtin !== false : f.custom !== false) &&
 			((p.fam == 'any') || (p.fam == 'ipv4' ? f.v4 !== false : f.v6 !== false)));
-		const ruleIds = uci.sections('firewall', 'rule').map((r) => r['.name']);
+
+		if (o.order)
+			rows = rows.filter((p) => p.kind == 'rule').sort((a, b) => pos(a) - pos(b)).concat(rows.filter((p) => p.kind != 'rule'));
+
+		const ruleRows = rows.filter((p) => p.kind == 'rule');
 		const addr = (a) => a.length ? a.join(', ') : _('Any');
-		let moving = false;
+		/* swap with the next visible rule: the move stays within the shown pair */
 		const move = (p, dir) => {
-			const i = ruleIds.indexOf(p.sid);
-			const j = i + dir;
+			const q = ruleRows[ruleRows.indexOf(p) + dir];
 
-			if (moving || p.kind !== 'rule' || i < 0 || j < 0 || j >= ruleIds.length) return;
+			if (!q) return;
 
-			moving = true;
-			uci.move('firewall', p.sid, ruleIds[j], dir > 0);
-			this.stage().then(() => {
-				o.redraw();
-				const row = document.querySelector(`[data-rule-order="${CSS.escape(p.sid)}"]`);
-				const buttons = row?.querySelectorAll('button');
-				const next = buttons?.[dir < 0 ? 0 : 1];
-				(next?.disabled ? row?.querySelector('button:not([disabled])') : next)?.focus();
-			}).catch((error) => ui.addNotification(null, E('p', {}, [ error.message ]))).finally(() => { moving = false; });
+			o.order.splice(pos(p), 1);
+			o.order.splice(pos(q) + (dir > 0 ? 1 : 0), 0, p.sid);
+			o.redraw();
+
+			const row = document.querySelector(`[data-rule-order="${CSS.escape(p.sid)}"]`);
+			const next = row?.querySelectorAll('button')[dir < 0 ? 0 : 1];
+			(next?.disabled ? row?.querySelector('button:not([disabled])') : next)?.focus();
 		};
+		const mv = (p, dir, icon, label) => E('button', { 'type': 'button', 'class': 'u-icon-btn', 'aria-label': label,
+			'disabled': ruleRows[ruleRows.indexOf(p) + dir] ? null : '', 'click': (ev) => { ev.stopPropagation(); move(p, dir); } }, [ data.icon(icon) ]);
 
 		const cols = [
-			o.reorder ? [ '', (p) => p.kind == 'rule' ? E('span', { 'class': 'u-mv', 'data-rule-order': p.sid }, [
-				E('button', { 'type': 'button', 'class': 'u-icon-btn', 'aria-label': _('Move up'), 'disabled': p.id == 1 ? '' : null, 'click': (ev) => { ev.stopPropagation(); move(p, -1); } }, [ data.icon('chevron-up') ]),
-				E('button', { 'type': 'button', 'class': 'u-icon-btn', 'aria-label': _('Move down'), 'disabled': p.id == ruleIds.length ? '' : null, 'click': (ev) => { ev.stopPropagation(); move(p, 1); } }, [ data.icon('chevron-down') ])
+			o.order ? [ '', (p) => p.kind == 'rule' ? E('span', { 'class': 'u-mv', 'data-rule-order': p.sid }, [
+				mv(p, -1, 'chevron-up', _('Move up')), mv(p, 1, 'chevron-down', _('Move down'))
 			]) : '', 'u-mvc' ] : null,
 			[ _('Name'), (p) => E('span', { 'class': 'u-pname' }, [
 				p.kind == 'builtin' ? E('span', { 'data-tip': p.why }, [ data.icon('lock') ]) : p.kind == 'redirect' ? E('span', { 'data-tip': _('Port forward; edit it under Firewall & Security') }, [ data.icon('external-link') ]) : data.icon('list-checks'),
@@ -421,7 +426,64 @@ return baseclass.extend({
 			[ _('ID'), (p) => p.id ? String(p.id) : '' ]
 		].filter(Boolean);
 
-		return set.table(cols, rows, (p) => o.edit(p), o.pair ? _('No policies between %s and %s.').format(m.label(o.pair[0]), m.label(o.pair[1])) : _('No matching policies.'));
+		const [ shown, foot ] = this.pager(rows, o.pg, o.redraw, 100);
+		const tbl = set.table(cols, shown, o.order ? null : (p) => o.edit(p), o.pair ? _('No policies between %s and %s.').format(m.label(o.pair[0]), m.label(o.pair[1])) : _('No matching policies.'));
+
+		return foot ? E('div', {}, [ tbl, foot ]) : tbl;
+	},
+
+	/*
+	 * G05: past 25 rows only one page of rows is shown, with a pager and
+	 * Rows per page. pg: { size, page } kept by the caller; def: default size.
+	 * Returns [ rows to show, pager node or '' ].
+	 */
+	pager(rows, pg, redraw, def) {
+		if (!pg || rows.length <= 25)
+			return [ rows, '' ];
+
+		const size = pg.size || def;
+		const last = Math.ceil(rows.length / size) - 1;
+
+		pg.page = Math.max(0, Math.min(pg.page || 0, last));
+
+		const start = pg.page * size;
+		const end = Math.min(start + size, rows.length);
+		const step = (icon, label, d, on) => E('button', { 'type': 'button', 'class': 'btn', 'aria-label': label, 'disabled': on ? null : '',
+			'click': () => { pg.page += d; redraw(); } }, [ data.icon(icon) ]);
+
+		return [ rows.slice(start, end), E('div', { 'class': 'u-tbl-bar' }, E('div', { 'class': 'u-tbl-pager' }, [
+			step('chevron-left', _('Previous'), -1, pg.page > 0),
+			E('span', {}, [ _('%d–%d of %d').format(start + 1, end, rows.length) ]),
+			step('chevron-right', _('Next'), 1, pg.page < last),
+			E('label', { 'class': 'u-tbl-pagesize' }, [ _('Rows per page'), E('select', { 'change': (ev) => { pg.size = +ev.target.value; pg.page = 0; redraw(); } },
+				[ 25, 50, 100 ].map((n) => E('option', { 'value': n, 'selected': n == size ? '' : null }, [ String(n) ]))) ])
+		])) ];
+	},
+
+	/*
+	 * Stages a new rule order (every rule sid). The rules take the places
+	 * rules hold now, so sections of other types keep their positions; only
+	 * sections out of place are moved.
+	 */
+	reorder(order) {
+		const cur = uci.sections('firewall').map((s) => s['.name']);
+		const rules = new Set(uci.sections('firewall', 'rule').map((r) => r['.name']));
+		let i = 0;
+		const want = cur.map((sid) => rules.has(sid) ? order[i++] : sid);
+
+		if (want.join(' ') == cur.join(' '))
+			return Promise.resolve();
+
+		want.forEach((sid, n) => {
+			if (cur[n] == sid)
+				return;
+
+			uci.move('firewall', sid, cur[n], false);
+			cur.splice(cur.indexOf(sid), 1);
+			cur.splice(n, 0, sid);
+		});
+
+		return this.stage();
 	},
 
 	/* IPv4 / IPv6 / Built-In / Custom checkboxes */
@@ -511,12 +573,14 @@ return baseclass.extend({
 			return [ s['.name'], `${s['.name'].toUpperCase()}${other && other.name != name ? ` (${_('in %s').format(m.label(other.name))})` : ''}` ];
 		}), { help: _('A network belongs to one zone; picking it here moves it out of its current zone.') });
 
-		if (!z && m.zone('wan'))
-			f.check('inet', _('Internet Access'), true, _('Allow new connections to %s').format(m.label('wan')), { help: _('Adds a forwarding to the External zone. All other zones stay blocked until you allow them.') });
-
-		/* the 10.6 panel shows name and networks only; fw4's per-zone default
-		   policies and NAT stay editable under Advanced */
+		/* the 10.6 panel shows name and networks only; External access (on
+		   by default, ZN04), fw4's per-zone default policies and NAT stay
+		   editable under Advanced */
 		f.fold();
+
+		if (!z && m.zone('wan'))
+			f.check('inet', _('Internet Access'), true, _('Allow new connections to %s').format(m.label('wan')), { adv: true, help: _('Adds a forwarding to the External zone. All other zones stay blocked until you allow them.') });
+
 		f.head(_('Default Policies'), { adv: true });
 		f.radios('input', _('To Gateway'), (z?.input || 'ACCEPT').toUpperCase(), VERDICTS, { adv: true, help: _('New connections from this zone to the router itself (input).') });
 		f.radios('output', _('From Gateway'), (z?.output || 'ACCEPT').toUpperCase(), VERDICTS, { adv: true, help: _('New connections from the router into this zone (output).') });
@@ -532,6 +596,7 @@ return baseclass.extend({
 			title: z ? m.label(name) : _('Create Zone'),
 			creating: !z,
 			applyLabel: !z ? _('Create') : null,
+			untilDirty: true,
 			note: !z ? _('Create zones for additional segmentation. Networks can only be placed in a single zone and new zones are blocked from all other zones except the ones you allow.') : null,
 			form: f,
 			save: (v) => {
@@ -653,12 +718,23 @@ return baseclass.extend({
 		if (list(r?.icmp_type).length)
 			f.text(_('ICMP Types'), list(r.icmp_type).join(', '), { show: (v) => /icmp/.test(v.proto == 'custom' ? v.proto_custom : ''), help: _('Kept as is.') });
 
+		/* FP03: the 10.6 match options. fw4 accepts return traffic before any
+		   policy and has no IPsec match or description field, so those
+		   choices are shown unavailable with the reason. */
+		f.radios('ctstate', _('Connection State'), 'all', [ [ 'all', _('All') ], [ 'ret', _('Return Traffic'), NA ], [ 'custom', _('Custom'), NA ] ],
+			{ help: _('Return traffic of allowed connections always passes before the policies, so a policy applies to new connections.') });
+		const ipsec = f.check('ipsec', '', false, _('Match IPsec'), { help: _('Unavailable: fw4 cannot match IPsec traffic.') });
+		ipsec.row.querySelector('input').disabled = true;
+		ipsec.row.querySelector('label').classList.add('u-fdis');
+		f.check('log', _('Syslog Logging'), r?.log == '1', _('Log matching packets'));
+
 		f.radios('sched', _('Schedule'), sched, [ [ 'always', _('Always') ], [ 'daily', _('Daily') ], [ 'weekly', _('Weekly') ] ].concat(sched == 'custom' ? [ [ 'custom', _('Custom (kept as is)') ] ] : []));
 		f.multi('weekdays', _('Days'), list(r?.weekdays), DAYS, { show: (v) => v.sched == 'weekly', validate: (v) => v.length ? null : _('Pick at least one day.') });
 		f.input('start_time', _('From'), r?.start_time || '', { show: (v) => v.sched == 'daily' || v.sched == 'weekly', placeholder: '08:00', validate: vTime });
 		f.input('stop_time', _('To'), r?.stop_time || '', { show: (v) => v.sched == 'daily' || v.sched == 'weekly', placeholder: '17:00',
 			validate: (v, all) => vTime(v) || (all.sched == 'daily' && !v && !all.start_time ? _('Enter a start or end time.') : null), help: _('Router time (System › Time Zone).') });
-		f.check('log', _('Syslog Logging'), r?.log == '1', _('Log matching packets'));
+		f.text(_('Description'), E('textarea', { 'class': 'cbi-input-textarea', 'rows': 3, 'disabled': '', 'aria-label': _('Description') }),
+			{ help: _('Unavailable: fw4 keeps no description for a policy; describe it in the name.') });
 
 		return this.host(r ? (r.name || _('Firewall Policy')) : _('Create Policy'), {
 			title: r ? (r.name || _('Firewall Policy')) : _('Create Policy'),

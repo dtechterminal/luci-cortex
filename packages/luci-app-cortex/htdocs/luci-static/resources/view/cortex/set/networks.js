@@ -18,6 +18,11 @@
 
 const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|wireguard|openvpn|l2tp|pptp|6in4|6to4|6rd|dslite|map|gre|vxlan)$/;
 
+const DOPT = { 6: 'dns-server', 43: 'vendor-encap', 44: 'netbios-ns', 66: 'tftp-server', 67: 'bootfile-name' };
+const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
+/* the first value of DHCP option n in a dhcp section, its arguments joined with j */
+const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
+
 function label(n) {
 	return n.length <= 4 ? n.toUpperCase() : n;
 }
@@ -101,15 +106,15 @@ return view.extend({
 
 		dom.content(this.root, [
 			set.box(null, null, set.table([
-				[ _('Name'), (s) => E('span', {}, [ set.status(this.live[s['.name']]?.up, label(s['.name'])) ]) ],
+				[ _('Name'), (s) => E('span', {}, [ set.status(this.live[s['.name']]?.up, label(s['.name'])) ]), 'u-nwc-n' ],
 				/* UniFi shows the VLAN ID column once a second VLAN exists */
-				vids ? [ _('VLAN ID'), (s) => { const v = vm.vidOfNet(s['.name']); return v != null ? E('span', { 'class': 'u-vid' }, [ String(v) ]) : null; } ] : null,
-				[ _('Router'), () => host ],
-				[ _('Subnet'), (s) => this.sub(s)?.cidr ],
-				[ _('IPv6 Subnet'), (s) => { const p = (this.live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : null; } ],
-				[ _('DHCP'), (s) => { const d = this.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); } ],
-				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; } ],
-				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; } ]
+				vids ? [ _('VLAN ID'), (s) => { const v = vm.vidOfNet(s['.name']); return v != null ? E('span', { 'class': 'u-vid' }, [ String(v) ]) : null; }, 'u-nwc-v' ] : null,
+				[ _('Router'), () => host, 'u-nwc-r' ],
+				[ _('Subnet'), (s) => this.sub(s)?.cidr, 'u-nwc-s' ],
+				[ _('IPv6 Subnet'), (s) => { const p = (this.live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : null; }, 'u-nwc-6' ],
+				[ _('DHCP'), (s) => { const d = this.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); }, 'u-nwc-d' ],
+				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; }, 'u-nwc-l' ],
+				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
 			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
 			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
 			this.globals(),
@@ -145,7 +150,7 @@ return view.extend({
 
 		return E('div', { 'class': 'u-form u-nw-glob' }, [
 			row(_('Default Security Posture'), E('div', {}, [ radio('nw-posture', [ [ 'allow', _('Allow All') ], [ 'block', _('Block All') ] ], posture,
-				_('Set by the LAN zone policies; change it in Zones.')), E('a', { 'class': 'u-nw-sub', 'href': L.url('admin/settings/zones') }, [ _('Zones') ]) ])),
+				_('Set by the LAN zone policies; change it in Zones.')), E('a', { 'class': 'u-nw-sub', 'href': L.url('admin/settings/policy/zones') }, [ _('Zones') ]) ])),
 			row(_('Gateway mDNS Proxy'), radio('nw-mdns', [ [ 'auto', _('Auto') ], [ 'off', _('Off') ], [ 'custom', _('Custom') ] ], 'off',
 				_('mDNS reflection between networks is not installed in this firmware.'))),
 			row(_('IGMP Snooping'), check(br.igmp_snooping == '1', _('Change it in the LAN network editor, under Advanced.'),
@@ -171,7 +176,8 @@ return view.extend({
 		const sb = s ? this.sub(s) : null;
 		const f = new set.Form();
 		const taken = uci.sections('network', 'interface').map((x) => x['.name']);
-		const dns = L.toArray(d?.dhcp_option).filter((o) => /^(6|option:dns-server),/.test(o)).map((o) => o.split(',').slice(1).join(' '))[0] || '';
+		const dns = optOf(d, 6, ' ');
+		const o43 = optOf(d, 43), wins = optOf(d, 44, ' '), bsrv = optOf(d, 66), bfile = optOf(d, 67);
 		const zones = uci.sections('firewall', 'zone').map((z) => [ z.name, z.name ]);
 		const vm = vlan.model(vui.io);
 		const net = vm?.nets.filter((x) => x.name == n)[0];
@@ -198,6 +204,10 @@ return view.extend({
 
 			return ((x & m) >>> 0) == ((set.ip2n(c[1]) & m) >>> 0) ? null : _('The address must be inside %s.').format(all.cidr);
 		};
+		const srv = (v) => v.dhcp == 'server';
+		/* an existing DHCP option left as it is always passes, so an untouched network saves unchanged */
+		const same = (init, fn) => (v, all) => init && v == init ? null : fn(v, all);
+		const ips = (v) => v.split(/[\s,]+/).filter(Boolean).length && v.split(/[\s,]+/).filter(Boolean).every((x) => set.IP4.test(x)) ? null : _('Enter one or more IPv4 addresses.');
 		const startIp = sb && d ? set.n2ip(sb.net + (+d.start || 100)) : '';
 		const endIp = sb && d ? set.n2ip(sb.net + (+d.start || 100) + (+d.limit || 150) - 1) : '';
 
@@ -255,7 +265,9 @@ return view.extend({
 			: _('No port is set to Allow All; add it to ports under Port Profiles. Leave empty for a WiFi-only network.');
 
 		if (!n || vidNow != null || (vm && !s.device)) {
-			f.input('vlan', _('VLAN ID'), vidNow != null ? String(vidNow) : '', { placeholder: _('none'), validate: vVlan, help: vlanHelp });
+			const fv = f.input('vlan', _('VLAN ID'), vidNow != null ? String(vidNow) : '', { type: 'number', placeholder: _('none'), validate: vVlan, help: vlanHelp });
+			/* a number input reads '' for text it cannot parse; that is an error, not "no VLAN" */
+			fv.get = () => fv.ctl.validity.badInput ? '?' : fv.ctl.value.trim();
 			f.check('override', '', false, _('I have another way in; change it anyway'), { show: (v) => n && n == sess && String(v.vlan) != String(vidNow ?? '') });
 		}
 		else if (net?.def) {
@@ -272,7 +284,7 @@ return view.extend({
 			validate: (v, all) => inSub(v, all) || (set.ip2n(v) < set.ip2n(all.start) ? _('The range ends before it starts.') : null) });
 		f.radios('dnsmode', _('DNS Server'), dns ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ], { show: (v) => v.dhcp == 'server' });
 		f.input('dns', '', dns, { show: (v) => v.dhcp == 'server' && v.dnsmode == 'manual', placeholder: '1.1.1.1 8.8.8.8',
-			validate: (v) => v.split(/[\s,]+/).filter(Boolean).length && v.split(/[\s,]+/).filter(Boolean).every((x) => set.IP4.test(x)) ? null : _('Enter one or more IPv4 addresses.') });
+			validate: same(dns, ips) });
 		f.input('lease', _('Lease Time'), d?.leasetime || '12h', { show: (v) => v.dhcp == 'server',
 			validate: (v) => /^(\d+[smhdw]?|infinite)$/.test(v) ? null : _('E.g. 12h, 30m, 7d or infinite.') });
 
@@ -286,6 +298,21 @@ return view.extend({
 			helpPopover: true, help: _('Offer IPv6 addressing and other settings to clients that request DHCPv6.') });
 
 		f.fold();
+
+		/* NW04: the 10.6 DHCP service options, as dnsmasq DHCP options of this network */
+		f.text('', E('label', { 'class': 'u-fcheck u-fdis' }, [ E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('DHCP Guarding') ]) ]), { adv: true, show: srv,
+			help: _('Not available: traffic between the LAN ports is switched in hardware, so the router cannot block DHCP offers from other devices.') });
+		f.check('o43on', '', !!o43, _('Option 43'), { adv: true, show: srv });
+		f.input('o43', '', o43, { adv: true, show: (v) => srv(v) && v.o43on, placeholder: '01:04:c0:00:02:0a', help: _('Vendor-specific information, as hex bytes.'),
+			validate: same(o43, (v) => /^[\da-f]{2}(:[\da-f]{2})*$/i.test(v) ? null : _('Enter hex bytes separated by colons.')) });
+		f.check('bootOn', '', !!(bsrv || bfile), _('Network Boot'), { adv: true, show: srv });
+		/* option 66 and 67 each stand alone: a server without a file name, or a file name served by this router */
+		f.input('bsrv', _('Boot Server'), bsrv, { adv: true, show: (v) => srv(v) && v.bootOn, placeholder: '192.0.2.10',
+			validate: same(bsrv, (v, all) => set.vIp(v, !all.bfile)) });
+		f.input('bfile', _('Boot File'), bfile, { adv: true, show: (v) => srv(v) && v.bootOn, placeholder: 'pxelinux.0',
+			validate: same(bfile, (v, all) => (!v && all.bsrv) || (v && !/[\s,]/.test(v)) ? null : _('Enter a file name without spaces or commas.')) });
+		f.check('winsOn', '', !!wins, _('WINS Server'), { adv: true, show: srv });
+		f.input('wins', '', wins, { adv: true, show: (v) => srv(v) && v.winsOn, placeholder: '192.0.2.20', validate: same(wins, ips) });
 
 		if (n) {
 			f.input('gateway', _('Upstream Gateway'), s.gateway || '', { adv: true, validate: (v) => set.vIp(v), placeholder: _('none'),
@@ -305,17 +332,19 @@ return view.extend({
 				helpPopover: true, help: _('Needed when nothing else on this network sends IGMP/MLD queries. Another querier (e.g. an upstream router) takes over automatically.') });
 		}
 
-		/* 10.6: the editor is the right-hand drawer over the list */
+		/* 10.6: the editor is the right-hand drawer over the list; only a removal changes the list */
+		let gone = false;
+
 		cui.drawer(n ? label(n) : _('Create New Network'), (close) => {
 			const ed = set.editor({
 				creating: !n,
 				form: f,
-				back: () => { close(); history.replaceState(null, '', location.pathname); },
+				back: () => { close(); gone ? this.list() : history.replaceState(null, '', location.pathname); },
 				saved: () => { close(); this.list(); },
 				applyLabel: n ? null : _('Create'),
 				save: (v) => this.save(n, v),
 				note: n && n == sess ? _('This browser reaches the router through this network.') : null,
-				remove: n && n != 'lan' && n != sess ? () => this.remove(n) : null,
+				remove: n && n != 'lan' && n != sess ? () => { gone = true; return this.remove(n); } : null,
 				removeLabel: _('Remove Network'),
 				removeText: _('Remove the network %s, its DHCP server and its firewall zone membership?').format(n)
 			});
@@ -406,8 +435,23 @@ return view.extend({
 			put('dhcp', sid, 'start', a != null ? String(a - net) : '100');
 			put('dhcp', sid, 'limit', a != null && b != null ? String(b - a + 1) : '150');
 			put('dhcp', sid, 'leasetime', v.lease);
-			put('dhcp', sid, 'dhcp_option', L.toArray(d?.dhcp_option).filter((o) => !/^(6|option:dns-server),/.test(o))
-				.concat(v.dnsmode == 'manual' ? [ `6,${v.dns.split(/[\s,]+/).filter(Boolean).join(',')}` ] : []));
+			const list = (x) => x.split(/[\s,]+/).filter(Boolean).join(',');
+			/* an option the form left as it was keeps its entries byte for byte (spelling, order, duplicates);
+			   only a changed one is rewritten, and options this form does not know are never touched */
+			const chg = {
+				6: (v.dnsmode == 'manual' ? v.dns : '') != optOf(d, 6, ' '),
+				43: (v.o43on ? v.o43 : '') != optOf(d, 43),
+				44: (v.winsOn ? v.wins : '') != optOf(d, 44, ' '),
+				66: (v.bootOn ? `${v.bsrv}\n${v.bfile}` : '\n') != `${optOf(d, 66)}\n${optOf(d, 67)}`
+			};
+
+			chg[67] = chg[66];
+
+			if (Object.values(chg).some(Boolean))
+				put('dhcp', sid, 'dhcp_option', L.toArray(d?.dhcp_option).filter((o) => !Object.keys(chg).some((k) => chg[k] && dopt(k).test(o))).concat(
+					chg[6] && v.dnsmode == 'manual' ? [ `6,${list(v.dns)}` ] : [], chg[43] && v.o43on ? [ `43,${v.o43}` ] : [],
+					chg[44] && v.winsOn ? [ `44,${list(v.wins)}` ] : [],
+					chg[66] && v.bootOn && v.bsrv ? [ `66,${v.bsrv}` ] : [], chg[66] && v.bootOn && v.bfile ? [ `67,${v.bfile}` ] : []));
 		}
 
 		put('dhcp', sid, 'ra', v.v6 == 'pd' && v.ra ? 'server' : 'disabled');

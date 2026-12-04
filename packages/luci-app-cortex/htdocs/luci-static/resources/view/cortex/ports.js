@@ -50,6 +50,12 @@ return view.extend({
 		this.selectionStatus = E('span', { 'class': 'u-tbl-note', 'role': 'status' });
 		this.take(snap);
 
+		/* A04: a column list saved before Name and PoE Mode existed gets them once */
+		const saved = cui.store('cortex.cols.ports');
+		if (Array.isArray(saved) && !cui.store('cortex.cols.ports.v2'))
+			cui.store('cortex.cols.ports', saved.concat([ 'name', 'poe' ].filter((k) => !saved.includes(k))));
+		cui.store('cortex.cols.ports.v2', 1);
+
 		/* For a switch port, what the port transmits goes to the client. */
 		this.table = new cui.Table([
 			{ key: 'select', title: '', cls: 'u-c-select', fixed: true, render: (p) => E('input', {
@@ -68,18 +74,22 @@ return view.extend({
 			{ key: 'idx', title: _('Port'), fixed: true, phone: true, action: true, cls: 'u-c-port',
 				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ String(p.idx) ]), E('span', { 'class': 'u-name-t' }, [
 					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
-			{ key: 'state', title: _('Status'), value: (p) => p.up ? 1 : 0, render: (p) => p.up ? E('span', { 'class': 'u-ok' }, [ _('Up') ]) : E('span', { 'class': 'u-muted' }, [ _('Down') ]) },
-			{ key: 'device', title: _('Interface') },
+			/* A04/PT02: the 10.6 default set (Port, Name, Anomaly, STP,
+			   Connection, Operation, PoE Mode, Speed, VLANs); Status and
+			   Interface stay available in Customize Columns */
+			{ key: 'name', title: _('Name'), value: (p) => p.label },
+			{ key: 'state', title: _('Status'), hidden: true, value: (p) => p.up ? 1 : 0, render: (p) => p.up ? E('span', { 'class': 'u-ok' }, [ _('Up') ]) : E('span', { 'class': 'u-muted' }, [ _('Down') ]) },
+			{ key: 'device', title: _('Interface'), hidden: true },
 			{ key: 'anomaly', title: _('Anomaly'), render: () => '—' },
 			{ key: 'stp', title: _('STP'), render: () => '—' },
 			{ key: 'conn', title: _('Connection') },
 			{ key: 'role', title: _('Operation'), render: (p) => p.role ? String(p.role).toUpperCase() : null },
-			{ key: 'speed', title: _('Link Speed'), render: (p) => speedName(p) ? E('span', { 'class': 'u-ok' }, [ speedName(p) ]) : null },
+			{ key: 'poe', title: _('PoE Mode'), tip: _('This router has no PoE ports.'), render: () => _('Unavailable') },
+			{ key: 'speed', title: _('Speed'), render: (p) => speedName(p) ? E('span', { 'class': 'u-ok' }, [ speedName(p) ]) : null },
 			{ key: 'duplex', title: _('Duplex'), hidden: true, render: (p) => p.up ? p.duplex : null },
 			/* VLAN port profile (cortex/vlanui.js) */
 			{ key: 'native', title: _('Native VLAN'), value: (p) => p.vlan?.native },
 			{ key: 'tagged', title: _('Tagged VLANs'), value: (p) => p.vlan?.tagged },
-			{ key: 'poe', title: _('PoE'), hidden: true, render: () => '—' },
 			{ key: 'down', title: _('Download'), phone: true, value: (p) => this.rates[p.device]?.[0], render: (p) => this.rate(p, 0, 'u-down', '↓') },
 			{ key: 'up', title: _('Upload'), value: (p) => this.rates[p.device]?.[1], render: (p) => this.rate(p, 1, 'u-up', '↑') },
 			{ key: 'tx', title: _('Total ↓'), hidden: true, value: (p) => p.stats.tx_bytes, render: (p) => data.fmtBytes(p.stats.tx_bytes) },
@@ -256,16 +266,17 @@ return view.extend({
 
 		this.table.select(dev);
 
-		/* #port=lan1&tab=settings opens the Port Manager (links from Settings › Networks) */
-		const tab = /[#&]tab=settings/.test(location.hash) ? 'settings' : 'overview';
+		/* PT05: a row opens Settings (the Port Manager), as in 10.6;
+		   #port=lan1&tab=overview opens the statistics instead */
+		const tab = /[#&]tab=overview/.test(location.hash) ? 'overview' : 'settings';
 
 		if (!refresh)
 			history.replaceState(null, '', `#port=${dev}`);
 
 		/* 10.6: Settings (gear) and the port's statistics (chart) */
 		this.panel.open(p.label, [
-			{ id: 'overview', icon: 'chart-column', label: _('Overview'), render: () => this.overview(p) },
-			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings(p) }
+			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings(p) },
+			{ id: 'overview', icon: 'chart-column', label: _('Overview'), render: () => this.overview(p) }
 		], refresh ? this.panel.active : tab);
 	},
 

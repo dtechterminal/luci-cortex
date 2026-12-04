@@ -101,19 +101,30 @@ return view.extend({
 				return box;
 			}));
 
+			/* IN02: the per-field source and destination filters, folded
+			   and disabled like the rest of this view */
+			const field = (title) => E('section', { 'class': 'u-fgrp shut u-fdis', 'data-tip': noFlows }, [
+				E('button', { 'type': 'button', 'class': 'u-fgrp-head', 'disabled': '', 'aria-expanded': 'false' }, [ E('span', {}, [ title ]), data.icon('chevron-up') ]) ]);
+			/* G07: Flows opens on Blocked, as in 10.6 */
+			const kind = cui.group('ins.f.kind', _('Flows'), [ E('div', { 'class': 'u-fradios', 'data-tip': noFlows }, [ [ _('Blocked'), true ], [ _('Threats'), false ] ].map(([ label, on ]) =>
+				E('label', { 'class': 'u-fcheck u-fdis' }, [ E('input', { 'type': 'radio', 'name': 'ins-fkind', 'disabled': '', 'checked': on ? '' : null }), E('span', {}, [ label ]) ]))) ]);
+
 			dom.content(this.sideBox, [
 				this.search,
 				E('div', { 'class': 'u-ins-ranges', 'data-tip': noFlows }, [ cui.cap([ '1h', '1D', '1W', '1M' ].map((id) => ({ id, label: id })), '1D', () => {}, 'u-cap-sm u-cap-off') ]),
 				off('risk', _('Risk'), [ _('Low'), _('Suspicious'), _('Concerning'), _('High') ]),
-				off('action', _('Action'), [ _('Allowed'), _('Blocked') ]),
+				kind,
 				off('dir', _('Direction'), [ _('Incoming'), _('Outgoing'), _('Internal') ]),
 				off('src', _('Source'), [ _('Clients'), _('Zones'), _('IP Address') ]),
+				...[ _('Source Zone'), _('Source Network'), _('Source MAC'), _('Source IP'), _('Source Port'), _('Source Region') ].map(field),
 				off('dst', _('Destination'), [ _('Applications'), _('Regions'), _('Domains') ]),
-				cui.links([ [ _('Clear Filters'), null, true ] ])
+				...[ _('Destination Zone'), _('Destination Network'), _('Destination MAC'), _('Destination IP'), _('Destination Port'), _('Destination Region') ].map(field),
+				/* IN05: the list actions, disabled while there is no flow list */
+				cui.links([ [ _('Clear Filters'), null, true ], [ _('Download'), null, true, noFlows ], [ _('Customize Columns'), null, true, noFlows ] ])
 			]);
 			dom.content(this.flows, E('div', { 'class': 'u-ins-fempty' }, [
-				E('strong', {}, [ _('No Flows') ]),
-				E('span', {}, [ _('Flow logging is not available on this router, so there are no allowed or blocked flows to show. Traffic totals are under Activity.') ])
+				E('strong', {}, [ _('No Blocked Flows') ]),
+				E('span', {}, [ _('This router does not log firewall flows, so blocked connections are not recorded here. Traffic totals are under Activity.') ])
 			]));
 			return;
 		}

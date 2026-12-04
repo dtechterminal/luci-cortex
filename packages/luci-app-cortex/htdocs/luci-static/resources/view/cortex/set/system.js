@@ -22,13 +22,26 @@
 const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
+const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
+
+/* the regulatory countries the radios know: any radio will do, but one may list nothing */
+function countries() {
+	return set.quiet(uci.load('wireless'), null).then(() => {
+		const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
+		const next = (i) => i >= radios.length ? Promise.resolve([]) :
+			set.quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
+
+		return next(0);
+	});
+}
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status() ]);
+		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
+			set.quiet(uci.load('luci'), null), countries() ]);
 	},
 
-	render([ , , zones, st, devIcons, us ]) {
+	render([ , , zones, st, devIcons, us, , cl ]) {
 		const fromHash = () => ({ '#password': 'password', '#firmware': this.slot || this.upd ? 'firmware' : null,
 			'#maintenance': 'maintenance', '#backups': 'backups', '#branding': 'branding' })[location.hash];
 
@@ -36,6 +49,7 @@ return view.extend({
 		this.devIcons = devIcons;
 		this.slot = st;
 		this.upd = us;
+		this.countries = (cl || []).filter((c) => c?.iso3166 && c.iso3166 != '00');
 		this.root = E('div', { 'class': 'u-set' });
 		this.tab = fromHash() || (slot.isTrial(st) ? 'firmware' : 'general');
 		this.draw();
@@ -51,11 +65,28 @@ return view.extend({
 		const zn = Object.keys(this.zones).sort();
 		const nopw = !!document.querySelector('#maincontent .u-banner');
 		const leds = uci.sections('system', 'led').length;
+		/* the WiFi country of every radio and the LuCI language. Radios that
+		 * disagree show '*' until a country is picked, which then goes to all */
+		const radios = uci.sections('wireless', 'wifi-device');
+		const ccs = [ ...new Set(radios.map((d) => d.country || '')) ];
+		const cl = this.countries.map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]);
+		const cc = ccs.length > 1 ? (cl.length ? '*' : '') : ccs[0] || '';
+		const lang = uci.get('luci', 'main') ? uci.get('luci', 'main', 'lang') || 'auto' : null;
+		const langs = Object.entries(Object.assign({ en: 'English' }, uci.get('luci', 'languages'))).filter(([ k ]) => k[0] != '.');
 
 		if (sys.zonename && zn.indexOf(sys.zonename) < 0) zn.unshift(sys.zonename);
 
 		f.head(_('Router identity'));
 		f.input('hostname', _('Device Name'), sys.hostname || '', { validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
+		if (radios.length && cl.length)
+			f.select('country', _('Country/Region'), cc, [ [ '', _('Not set') ] ].concat(cc == '*' ? [ [ cc, _('Different on each radio') ] ] : [],
+				cc && cc != '*' && !cl.some(([ k ]) => k == cc) ? [ [ cc, cc ] ] : [], cl),
+				{ help: _('Sets the WiFi radio rules (channels and transmit power) on every radio.') });
+		else if (radios.length)
+			f.input('country', _('Country/Region'), cc, { placeholder: 'IN',
+				validate: (v) => !v || /^[A-Z]{2}$/.test(v) ? null : _('Use a two-letter code, e.g. DE.') });
+		if (lang != null)
+			f.select('lang', _('Language'), lang, [ [ 'auto', _('Same as this browser') ] ].concat(langs));
 		f.head(_('Time'));
 		f.select('zonename', _('Time Zone'), sys.zonename || 'UTC', zn.map((z) => [ z, z.replace(/_/g, ' ') ]));
 		f.check('ntp', _('Network Time Protocol (NTP)'), ntp.enabled != '0', _('Auto'));
@@ -71,6 +102,12 @@ return view.extend({
 				const sid = sys['.name'];
 
 				set.put('system', sid, 'hostname', v.hostname);
+
+				if (v.country != null && v.country != cc)
+					radios.forEach((d) => set.put('wireless', d['.name'], 'country', v.country));
+
+				if (v.lang != null && v.lang != lang)
+					set.put('luci', 'main', 'lang', v.lang);
 
 				if (v.zonename != (sys.zonename || 'UTC')) {
 					set.put('system', sid, 'zonename', v.zonename);
@@ -203,7 +240,7 @@ return view.extend({
 	},
 
 	/*
-	 * SY03: the 10.6 Backups view. Download streams LuCI's configuration
+	 * The 10.6 Backups view. Download streams LuCI's configuration
 	 * archive (cgi-backup, the same request as System › Backup / Flash
 	 * Firmware). Restore goes to LuCI's restore, which checks the archive and
 	 * asks before it reboots. OpenWrt keeps no automatic backups, so Auto

@@ -9,6 +9,7 @@
 'require cortex.hw as hw';
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
+'require cortex.ui as cui';
 'require ui';
 
 /*
@@ -124,13 +125,7 @@ return view.extend({
 		});
 
 		dom.content(this.root, [
-			set.box(null, null, [
-				set.table(cols, wans, (s) => this.edit(s)),
-				wans.length ? '' : E('div', { 'class': 'u-sempty u-it-none' }, [
-					_('No Internet connection is configured on this router.'), ' ',
-					gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : ''
-				])
-			], [ [ _('Create New'), () => this.edit(null) ] ]),
+			set.box(null, null, set.table(cols, wans, (s) => this.edit(s)), [ [ _('Create New'), () => this.edit(null) ] ]),
 			E('div', { 'class': 'u-it-ports' }, [
 				set.table([
 					[ _('Port'), (p) => p.label ],
@@ -145,6 +140,8 @@ return view.extend({
 					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.')) :
 						_('The speed test is not installed.') ]) ]) ])
 			]),
+			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),
+				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : '' ].filter(Boolean).join(' ')),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			fold,
 			adv
@@ -320,10 +317,10 @@ return view.extend({
 		const n = s ? s['.name'] : null;
 
 		if (s && !CONNECTIONS.some(([ id ]) => id === s.proto)) {
-			dom.content(this.root, [
+			cui.drawer(n.toUpperCase(), () => E('div', {}, [
 				set.info(_('The %s connection uses %s. Manage it in the full interface settings.').format(n.toUpperCase(), TYPE[s.proto] || s.proto)),
-				set.links([ [ _('Back to Internet'), () => this.list() ], [ _('Interface settings'), L.url('admin/network/network') ] ])
-			]);
+				set.links([ [ _('Interface settings'), L.url('admin/network/network') ] ])
+			]));
 			return;
 		}
 
@@ -383,18 +380,30 @@ return view.extend({
 					all.v6 && !isPppoe(all) && taken.has(`${v}6`) ? _('Choose a different name. Its IPv6 companion name is already used.') : null) });
 		}
 
+		if (n) {
+			let gone = false;	/* only a removal changes the list behind the drawer */
+
+			cui.drawer(n.toUpperCase(), (close) => set.editor({
+				form: f,
+				back: () => { close(); if (gone) this.list(); },
+				saved: () => { close(); this.list(); },
+				save: (v) => this.save(n, v),
+				remove: () => { gone = true; return this.remove(n); },
+				removeLabel: _('Remove Connection'),
+				removeText: _('Remove the Internet connection %s?').format(n.toUpperCase())
+			}));
+			return;
+		}
+
 		dom.content(this.root, set.editor({
-			title: n ? n.toUpperCase() : _('Set Up Internet'),
-			creating: !n,
+			title: _('Set Up Internet'),
+			creating: true,
 			setup: true,
-			applyLabel: !n ? _('Create Connection') : null,
-			note: !n ? _('If applying this connection cuts off access to the router, it rolls the changes back.') : null,
+			applyLabel: _('Create Connection'),
+			note: _('If applying this connection cuts off access to the router, it rolls the changes back.'),
 			form: f,
 			back: () => this.list(),
-			save: (v) => this.save(n, v),
-			remove: n ? () => this.remove(n) : null,
-			removeLabel: _('Remove Connection'),
-			removeText: _('Remove the Internet connection %s?').format(n?.toUpperCase())
+			save: (v) => this.save(null, v)
 		}));
 	},
 

@@ -47,6 +47,9 @@ function portMap(snap) {
 	]);
 }
 
+/* Uptime filter steps in seconds: Min, 1D, 3D, 1W, 1M, All. */
+const UPTIME = [ 0, 86400, 259200, 604800, 2592000, Infinity ];
+
 return view.extend({
 	load() {
 		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
@@ -59,8 +62,8 @@ return view.extend({
 
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (d) => cui.dot(d.online ? 'ok' : '') },
+			{ key: 'type', title: _('Type'), w: 70, cls: 'u-c-type', render: () => cui.glyph('gateway') },
 			{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
-				cui.glyph('gateway'),
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ])
 			]) },
 			{ key: 'app', title: _('Application') },
@@ -73,7 +76,6 @@ return view.extend({
 			{ key: 'ch6', title: _('Ch. 6 GHz') },
 			{ key: 'clients', title: _('Connected') },
 			{ key: 'model', title: _('Model'), hidden: true },
-			{ key: 'type', title: _('Type'), hidden: true, render: () => cui.glyph('gateway') },
 			{ key: 'version', title: _('Firmware'), hidden: true },
 			{ key: 'uptime', title: _('Uptime'), hidden: true, render: (d) => data.fmtDuration(d.uptime) }
 		], { id: 'devices', rowKey: 'id', noun: _('Devices'), onclick: (d) => this.open() });
@@ -81,21 +83,35 @@ return view.extend({
 		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
 		this.groupsBox = E('div');
 		this.filters = {};
+		/* The range groups are built once (and on Clear Filters), so a
+		   redraw never detaches a handle that is being dragged. */
+		this.rangeBox = E('div');
+		const ranges = () => {
+			this.uptime = [ 0, UPTIME.length - 1 ];
+			dom.content(this.rangeBox, [
+				cui.group('devices.uptime', _('Uptime'), [ cui.ticks([ _('Min'), '1D', '3D', '1W', '1M', _('All') ], this.uptime,
+					(v) => { this.uptime = v; this.draw(); }, null, _('Uptime')) ]),
+				cui.group('devices.install', _('Install Date'), [ cui.ticks([ _('Min'), '3D', '1W', '1M', '6M', '1Y', _('All') ], [ 0, 6 ], null,
+					_('The router does not record an install date.'), _('Install Date')) ])
+			]);
+		};
+		ranges();
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
-		/* DV02: the 10.6 management column. The update notice, Sort by
-		   Topology and Bulk Update Management belong to UniFi's device
-		   management service and are shown in their unavailable state. */
+		/* DV02: the 10.6 management column. Sort by Topology orders the
+		   list from the gateway down; Bulk Update Management belongs to
+		   UniFi's device management service and is shown unavailable. */
 		const phonebar = cui.side([
 			search,
 			E('div', { 'class': 'u-snote' }, [ data.icon('info'),
 				E('span', {}, [ _('Firmware for this router is managed under System › Firmware.'), ' ',
 					E('a', { 'href': L.url('admin/settings/system') + '#firmware' }, [ _('Open') ]) ]) ]),
-			cui.toggle(_('Sort by Topology'), false, null, _('There is a single managed device.')),
+			cui.toggle(_('Sort by Topology'), false, (on) => { this.topo = on; this.draw(); }),
 			cui.toggle(_('Bulk Update Management'), false, null, _('UniFi update management is not available on OpenWrt.')),
 			this.groupsBox,
+			this.rangeBox,
 			cui.links([
-				[ _('Clear Filters'), () => { search.querySelector('input').value = ''; this.query = ''; this.filters = {}; this.draw(); }, false ],
+				[ _('Clear Filters'), () => { search.querySelector('input').value = ''; this.query = ''; this.filters = {}; ranges(); this.draw(); }, false ],
 				[ _('Device Updates & Settings'), () => location.href = L.url('admin/settings/system') + '#firmware' ],
 				[ _('Customize Columns'), () => this.table.customize() ]
 			])
@@ -174,7 +190,10 @@ return view.extend({
 			[ 'model', _('Models'), (x) => x.model, null ]
 		];
 		const searched = (!q || [ d.name, d.model, d.ip, d.app ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0)) ? [ d ] : [];
-		const rows = searched.filter((x) => groups.every(([ id, , fn ]) => !this.filters[id]?.length || this.filters[id].indexOf(fn(x)) >= 0));
+		const [ lo, hi ] = this.uptime;
+		const depth = (x) => [ _('Gateway'), _('Switch'), _('Access Point') ].indexOf(x.type);
+		const rows = searched.filter((x) => groups.every(([ id, , fn ]) => !this.filters[id]?.length || this.filters[id].indexOf(fn(x)) >= 0) &&
+			(x.uptime ?? 0) >= UPTIME[lo] && (hi == UPTIME.length - 1 || (x.uptime ?? 0) <= UPTIME[hi]));
 
 		dom.content(this.groupsBox, [
 			...groups.map(([ id, title, fn, fixed ]) => {
@@ -194,11 +213,12 @@ return view.extend({
 			}),
 			cui.group('devices.recovery', _('Device Auto-Recovery'), [ E('label', { 'class': 'u-check u-fdis', 'data-tip': _('This router has no PoE ports.') }, [
 				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('PoE Recovery') ]), E('span', { 'class': 'u-cnt' }, [ '(0)' ]) ]) ]),
-			cui.group('devices.uptime', _('Uptime'), [ cui.ticks([ _('Min'), '1D', '3D', '1W', '1M', _('All') ], 0, null, _('One device: its uptime is shown in the table.')) ]),
-			cui.group('devices.install', _('Install Date'), [ cui.ticks([ _('Min'), '3D', '1W', '1M', '6M', '1Y', _('All') ], 0, null, _('The router does not record an install date.')) ])
 		]);
 
-		this.table.update(rows, q || Object.keys(this.filters).length);
+		if (this.topo)
+			rows.sort((a, b) => depth(a) - depth(b));
+
+		this.table.update(rows, q || Object.keys(this.filters).length || lo > 0 || hi < UPTIME.length - 1);
 	},
 
 	open(refresh) {
