@@ -6,6 +6,7 @@
 'require cortex.set as set';
 'require cortex.vlanui as vui';
 'require cortex.wan as wan';
+'require cortex.wanform as wanform';
 'require cortex.hw as hw';
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
@@ -16,23 +17,25 @@
  * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of
  * this router, optionally VLAN-tagged, in the "wan" firewall zone, and the
  * fibre (GPON) port: its status, the ONT identity from flash and the
- * bring-up progress (read-only), flow offloading (fw4 flow_offloading and
+ * bring-up progress (read-only), an owner-typed ONU identity override
+ * (/etc/config/g2425g-gpon, staged; never prefilled from the unit's own
+ * identity), the fibre port as a WAN port choice (it stays down while
+ * the GPON stack is receive-only), flow offloading (fw4 flow_offloading and
  * flow_offloading_hw) and the speed test schedule and history
  * (cortex/speedtest.js). Edits are staged as UCI changes. Licensed to the
  * public under the Apache License 2.0.
  */
 
 const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
-const CONNECTIONS = [ [ 'dhcp', _('Automatic (DHCP)') ], [ 'static', TYPE.static ], [ 'pppoe', TYPE.pppoe ] ];
-const dnsServers = wan.dnsServers;
+const EDITABLE = [ 'dhcp', 'static', 'pppoe' ];
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null) ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid ]) {
 		const fibre = location.hash == '#fibre';
 		const speed = location.hash == '#speedtest';
 		const accel = location.hash == '#offload';
@@ -44,6 +47,7 @@ return view.extend({
 		this.hist = hist || [];
 		this.gpon = gpon;
 		this.gst = gst;
+		this.gidConf = !!gid;
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.ports = ports.map((p) => p.device).filter(Boolean);
@@ -63,7 +67,7 @@ return view.extend({
 	bridge: () => wan.bridge(),
 
 	portName(dev) {
-		return dev ? `${data.portLabel(dev)} (${dev})` : '-';
+		return dev ? `${wanform.portLabel(dev)} (${dev})` : '-';
 	},
 
 	/*
@@ -88,7 +92,7 @@ return view.extend({
 			[ _('Interface'), (s) => TYPE[s.proto] || s.proto ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => (this.live[`${s['.name']}6`]?.['ipv6-address'] || this.live[s['.name']]?.['ipv6-address'] || []).map((a) => a.address)[0] ],
-			[ _('Port'), (s) => { const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${data.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
+			[ _('Port'), (s) => { const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
 			[ _('Peak Util.'), () => null ],
 			[ _('Latency'), lat ]
@@ -99,6 +103,7 @@ return view.extend({
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
 			this.fibre(),
+			this.ponIdentity(),
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
 				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
@@ -285,6 +290,52 @@ return view.extend({
 		], [ [ _('GPON notes on GitHub'), `${hw.NOTES}gpon.md` ] ], 'net-fibre'));
 	},
 
+	/*
+	 * GPON identity override (/etc/config/g2425g-gpon, package g2425g-gpon):
+	 * what the owner types, staged like any form. The fields are blank by
+	 * default and never filled from the unit's own identity; the PLOAM
+	 * password and the LOID password are password fields. Nothing uses it
+	 * while the GPON stack is receive-only.
+	 */
+	ponIdentity() {
+		if (!this.gidConf)
+			return '';
+
+		const id = uci.get('g2425g-gpon', 'identity') || {};
+		const f = new set.Form();
+		const own = _('Use the ONU\'s own serial');
+
+		f.input('serial', _('ONU Serial Number'), id.serial || '', { placeholder: own,
+			help: _('Vendor ID (4 letters or digits) and 8 hexadecimal digits, as your provider registered it. Leave empty to use the ONU\'s own.'),
+			validate: (v) => !v || /^[A-Za-z0-9]{4}[0-9A-Fa-f]{8}$/.test(v) ? null : _('Four letters or digits, then 8 hexadecimal digits.') });
+		f.input('ploam', _('PLOAM Password / Registration ID'), id.ploam_password || '', { password: true, trim: false, placeholder: _('Use the ONU\'s own'),
+			help: _('Up to 10 characters (GPON) or 36 characters (XG-PON registration ID), or the same in hexadecimal digits.'),
+			validate: (v) => !v || /^[\x20-\x7e]{1,36}$/.test(v) || /^[0-9A-Fa-f]{1,72}$/.test(v) ? null : _('Up to 36 characters or 72 hexadecimal digits.') });
+		f.input('loid', _('LOID'), id.loid || '', { placeholder: _('Not used'),
+			help: _('Only if your provider registers fibre connections by logical ONU ID.'),
+			validate: (v) => !v || /^[\x21-\x7e]{1,24}$/.test(v) ? null : _('Up to 24 characters, no spaces.') });
+		f.input('loidpw', _('LOID Password'), id.loid_password || '', { password: true, trim: false, placeholder: _('Not used'),
+			validate: (v) => !v || /^[\x20-\x7e]{1,12}$/.test(v) ? null : _('Up to 12 characters.') });
+
+		return E('div', { 'id': 'u-gpon-id' }, set.box(_('GPON Identity Override'), 'shield', [
+			set.info(_('Fibre upstream is not available yet, so these values are only stored. Once this router can register on the fibre network, it uses them instead of its own identity.')),
+			set.editor({
+				flat: true,
+				form: f,
+				back: () => { uci.unload('g2425g-gpon'); set.quiet(uci.load('g2425g-gpon'), null).then(() => this.list()); },
+				save: (v) => {
+					if (!uci.get('g2425g-gpon', 'identity'))
+						uci.add('g2425g-gpon', 'identity', 'identity');
+
+					set.put('g2425g-gpon', 'identity', 'serial', v.serial.toUpperCase());
+					set.put('g2425g-gpon', 'identity', 'ploam_password', v.ploam);
+					set.put('g2425g-gpon', 'identity', 'loid', v.loid);
+					set.put('g2425g-gpon', 'identity', 'loid_password', v.loidpw);
+				}
+			})
+		], null, 'internet-gpon-id'));
+	},
+
 	/* masked serial with a Show/Hide toggle; the full value is fetched on demand only */
 	serial(masked) {
 		if (!masked)
@@ -316,7 +367,7 @@ return view.extend({
 	edit(s) {
 		const n = s ? s['.name'] : null;
 
-		if (s && !CONNECTIONS.some(([ id ]) => id === s.proto)) {
+		if (s && EDITABLE.indexOf(s.proto) < 0) {
 			cui.drawer(n.toUpperCase(), () => E('div', {}, [
 				set.info(_('The %s connection uses %s. Manage it in the full interface settings.').format(n.toUpperCase(), TYPE[s.proto] || s.proto)),
 				set.links([ [ _('Interface settings'), L.url('admin/network/network') ] ])
@@ -324,61 +375,16 @@ return view.extend({
 			return;
 		}
 
-		const f = new set.Form();
-		const [ port, vid ] = String(s?.device || '').split('.');
+		const port = String(s?.device || '').split('.')[0];
 		const br = L.toArray(this.bridge()?.ports);
 		const ports = new Set(this.ports);
 		if (port) ports.add(port);
 
-		const up = (p) => this.snap?.ports?.find((x) => x.device === p)?.up;
-		const guarded = (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null;
-		const companion = n ? uci.get('network', `${n}6`) : null;
-		const v6 = n ? (s.proto === 'pppoe' ? s.ipv6 === 'auto' || s.ipv6 === '1' : companion?.proto === 'dhcpv6') : true;
-		const dns = L.toArray(s?.dns).join(' ');
-		const [ address, prefix ] = s?.proto === 'static' ? (set.cidr(s) || '').split('/') : [];
-		const isStatic = (v) => v.proto === 'static';
-		const isPppoe = (v) => v.proto === 'pppoe';
-
-		f.select('port', _('Internet Port'), port || '',
-			[ [ '', _('Select a port') ], ...Array.from(ports, (p) => [ p, up(p) ? _('%s (link active)').format(data.portLabel(p)) : data.portLabel(p) ]) ], {
-				validate: (v, all) => !v ? _('Select the port connected to your modem or ONT.') : all.override ? null : guarded(v),
-				help: br.length ? _('Connect your modem or ONT here. This port will stop serving local devices.') : _('Select the port connected to your modem or ONT.')
-			});
-		f.check('override', _('Access warning'), false, _('I have another way to reach the router. Use this port anyway.'),
-			{ show: (v) => !!guarded(v.port) });
-		f.radios('proto', _('Connection Type'), s?.proto || 'dhcp', CONNECTIONS);
-		f.input('address', _('IPv4 Address'), address, { show: isStatic, validate: (v) => set.vIp(v, true) });
-		f.input('netmask', _('Subnet Mask'), prefix ? set.bits2mask(Number(prefix)) : '', { show: isStatic, placeholder: '255.255.255.0',
-			validate: (v) => set.IP4.test(v) && set.mask2bits(v) > 0 && set.bits2mask(set.mask2bits(v)) === v ? null : _('Enter a valid subnet mask, such as 255.255.255.0.') });
-		f.input('gateway', _('Gateway'), s?.gateway || '', { show: isStatic, validate: (v) => set.vIp(v, true) });
-		f.input('user', _('PPPoE Username'), s?.username || '', { show: isPppoe, validate: (v) => v ? null : _('Enter the username from your provider.') });
-		f.input('pass', _('PPPoE Password'), s?.password || '', { show: isPppoe, password: true, trim: false });
-
-		f.fold();
-		f.check('tagged', _('VLAN Tag'), !!vid, _('My provider supplied a VLAN ID'), { adv: true });
-		f.input('vlan', _('VLAN ID'), vid || '', { adv: true, show: (v) => v.tagged,
-			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
-		f.radios('dnsmode', _('DNS'), dns || s?.peerdns === '0' ? 'manual' : 'auto',
-			[ [ 'auto', _('Automatic') ], [ 'manual', _('Manual') ] ], { adv: true, show: (v) => !isStatic(v) });
-		f.input('dns', _('DNS Servers'), dns, { adv: true, show: (v) => v.dnsmode === 'manual' || isStatic(v),
-			help: _('Separate IPv4 addresses with a comma or space.'),
-			validate: (v, all) => {
-				const servers = dnsServers(v);
-				return (servers.length || isStatic(all)) && servers.every((ip) => set.IP4.test(ip)) ? null : _('Enter one or more IPv4 addresses.');
-			} });
-		f.check('v6', _('IPv6'), v6, _('Request an IPv6 address and prefix'), { adv: true,
-			validate: (v, all) => v && !isPppoe(all) && companion && companion.proto !== 'dhcpv6' ?
-				_('Another interface already uses this connection’s IPv6 companion name.') : null });
-		f.input('mtu', _('MTU'), s?.mtu || '', { adv: true, placeholder: '1500', validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 9200) ? null : _('Enter 576-9200.') });
-
-		if (!n) {
-			const taken = new Set(uci.sections('network', 'interface').map((x) => x['.name']));
-			const name = wan.freeName();
-
-			f.input('name', _('Profile Name'), name, { adv: true, validate: (v, all) => set.vName(v) ||
-				(taken.has(v) ? _('This profile name is already used.') :
-					all.v6 && !isPppoe(all) && taken.has(`${v}6`) ? _('Choose a different name. Its IPv6 companion name is already used.') : null) });
-		}
+		const { form: f, before } = wanform.build(s, {
+			ports, br: br.length > 0, pon: true,
+			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
+			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null
+		});
 
 		if (n) {
 			let gone = false;	/* only a removal changes the list behind the drawer */
@@ -387,7 +393,7 @@ return view.extend({
 				form: f,
 				back: () => { close(); if (gone) this.list(); },
 				saved: () => { close(); this.list(); },
-				save: (v) => this.save(n, v),
+				save: (v) => this.save(n, v, before),
 				remove: () => { gone = true; return this.remove(n); },
 				removeLabel: _('Remove Connection'),
 				removeText: _('Remove the Internet connection %s?').format(n.toUpperCase())
@@ -403,15 +409,16 @@ return view.extend({
 			note: _('If applying this connection cuts off access to the router, it rolls the changes back.'),
 			form: f,
 			back: () => this.list(),
-			save: (v) => this.save(null, v)
+			save: (v) => this.save(null, v, before)
 		}));
 	},
 
-	save(n, v) {
-		return wan.save(n, v, this.ports);
+	save(n, v, before) {
+		return wanform.save(n, v, this.ports, before);
 	},
 
 	remove(n) {
+		wanform.removeExtras(n);
 		return wan.remove(n, this.ports);
 	},
 
