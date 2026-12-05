@@ -9,7 +9,22 @@
 # the OpenWrt defaults are changed.
 [ -f /etc/config/luci_statistics ] || exit 0
 uci -q get luci_statistics.collectd >/dev/null || exit 0
-[ "$(uci -q get luci_statistics.collectd.cortex_defaults)" = 1 ] && exit 0
+
+# uplinks that only exist at runtime: PPPoE (pppoe-wan), the fibre ONU
+# netdev and its VLANs (pon0, pon0.4051) and WireGuard. Added once to a
+# list this script wrote earlier (marker cortex_defaults set, no uplink
+# pattern yet), so a fibre uplink gets its history after an upgrade too.
+UPLINKS='/^(pppoe-|pon[0-9]|wg)/'
+if [ "$(uci -q get luci_statistics.collectd.cortex_defaults)" = 1 ]; then
+	ifs=" $(uci -q get luci_statistics.collectd_interface.Interfaces) "
+	case "$ifs" in
+	*" $UPLINKS "*) ;;
+	*" br-lan lan1 lan2 lan3 lan4 "*)
+		[ "$(uci -q get luci_statistics.collectd_interface.IgnoreSelected)" = 1 ] ||
+			{ uci add_list luci_statistics.collectd_interface.Interfaces="$UPLINKS"; uci commit luci_statistics; } ;;
+	esac
+	exit 0
+fi
 
 # 60 s step instead of the default 30 s: half the writes, the same charts
 [ "$(uci -q get luci_statistics.collectd.Interval)" = 30 ] &&
@@ -25,7 +40,7 @@ if [ -f /usr/lib/collectd/interface.so ]; then
 		uci -q delete luci_statistics.collectd_interface.Interfaces
 		for i in br-lan lan1 lan2 lan3 lan4 \
 			$(uci -q get network.wan.device) $(uci -q get network.wan6.device) \
-			'/^phy[0-9]+-/' '/^wlan[0-9]/'; do
+			"$UPLINKS" '/^phy[0-9]+-/' '/^wlan[0-9]/'; do
 			case " $added " in *" $i "*) continue ;; esac
 			added="$added $i"
 			uci add_list luci_statistics.collectd_interface.Interfaces="$i"
