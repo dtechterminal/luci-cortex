@@ -15,6 +15,18 @@ uci -q get luci_statistics.collectd >/dev/null || exit 0
 # list this script wrote earlier (marker cortex_defaults set, no uplink
 # pattern yet), so a fibre uplink gets its history after an upgrade too.
 UPLINKS='/^(pppoe-|pon[0-9]|wg)/'
+
+# MIN/MAX archives next to AVERAGE: the dashboard's "Peak throughput"
+# reads MAX, which RRASingle=1 (the OpenWrt default) never writes. About
+# 3x the RRD size in RAM (a few MB). Existing files keep their layout until
+# they are recreated (they are in RAM, so at the next boot).
+if [ "$(uci -q get luci_statistics.collectd_rrdtool.RRASingle)" = 1 ] &&
+   [ "$(uci -q get luci_statistics.collectd_rrdtool.cortex_peak)" != 1 ]; then
+	uci set luci_statistics.collectd_rrdtool.RRASingle=0
+	uci set luci_statistics.collectd_rrdtool.cortex_peak=1
+	uci commit luci_statistics
+fi
+
 if [ "$(uci -q get luci_statistics.collectd.cortex_defaults)" = 1 ]; then
 	ifs=" $(uci -q get luci_statistics.collectd_interface.Interfaces) "
 	case "$ifs" in
