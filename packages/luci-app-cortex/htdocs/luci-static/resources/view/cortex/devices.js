@@ -149,7 +149,9 @@ return view.extend({
 			this.snap = s;
 			this.draw();
 
-			if (this.panel.isOpen)
+			/* live tabs follow the poll; the Settings form is never rebuilt
+			   under the user (it would lose what they typed, and reload) */
+			if (this.panel.isOpen && this.panel.active != 'settings')
 				this.open(true);
 		}), 5);
 
