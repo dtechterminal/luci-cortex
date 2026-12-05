@@ -282,6 +282,14 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 .u-psec-form .u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 4px 0; }
 .u-psec-form .u-flabel { color: var(--u-t3); font-size: 11px; }
 .u-psec-form .u-fctl input:not([type="checkbox"]):not([type="radio"]), .u-psec-form .u-fctl select { width: 100%; }
+/* device Settings › Radios (cortex/radio.js): width and channel side by side, dBm boxes */
+.u-psec-form .u-form:has(.u-rad-w) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; }
+.u-psec-form .u-form:has(.u-rad-w) > * { grid-column: 1 / -1; }
+.u-psec-form .u-form:has(.u-rad-w) > .u-rad-w { grid-column: 1; }
+.u-psec-form .u-form:has(.u-rad-w) > .u-rad-ch { grid-column: 2; }
+.u-psec-form .u-rad-dbm .u-fctl { position: relative; max-width: 140px; }
+.u-psec-form .u-rad-dbm .u-fctl::after { content: "dBm"; position: absolute; top: 8px; right: 12px; color: var(--u-t3); font-size: 13px; pointer-events: none; }
+.u-psec-form .u-rad-dbm input { padding-right: 44px; }
 .u-psec-form .u-ebar { position: static; margin: 12px 0 0; padding: 12px 0 0; background: none; }
 .u-psec-form .u-ebar .btn { flex: 1; }
 .u-psec-form .u-ebar-msg { flex-basis: 100%; }

@@ -6,6 +6,8 @@
 'require cortex.chart as chart';
 'require uci';
 'require cortex.set as set';
+'require cortex.radio as radio';
+'require cortex.chanai as chanai';
 
 /*
  * Cortex device list. OpenWrt manages exactly one device, this router, so
@@ -359,7 +361,8 @@ return view.extend({
 	},
 
 	/*
-	 * Settings (DV04): in-panel controls in the 10.6 order: Name, IP
+	 * Settings (DV04): in-panel controls in the 10.6 order: Name, Radios
+	 * (per band: width, channel, transmit power, minimum RSSI), IP
 	 * Settings, Advanced, Manage. Name, the LAN address and the MTU are
 	 * staged through the shared form and LuCI's apply with rollback; the
 	 * LAN address keeps the browser-reachability warning. UniFi-only
@@ -369,13 +372,19 @@ return view.extend({
 	settings() {
 		const box = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
 
-		Promise.all([ set.useStyles(), uci.load([ 'system', 'network' ]) ]).then(() => dom.content(box, this.settingsForm()),
+		Promise.all([ set.useStyles(), uci.load([ 'system', 'network', 'wireless' ]), set.radios(), L.resolveDefault(chanai.status(), null) ])
+			.then(([ , , rinfo, ai ]) => {
+				const devs = radio.devices(rinfo);
+
+				return radio.load(devs).then((lists) => dom.content(box, this.settingsForm({ rinfo, ai, devs, lists })));
+			}).catch(
 			(e) => dom.content(box, cui.section(null, [ E('span', { 'class': 'u-bad' }, [ e.message ]) ])));
 
 		return box;
 	},
 
-	settingsForm() {
+	/* rad: { rinfo, ai, devs, lists } for the Radios rows (cortex/radio.js) */
+	settingsForm(rad) {
 		const sys = uci.sections('system', 'system')[0] || {};
 		const lan = uci.get('network', 'lan') || {};
 		const devsec = uci.sections('network', 'device').filter((d) => d.name == (lan.device || 'br-lan'))[0];
@@ -384,6 +393,12 @@ return view.extend({
 		/* The router's own address stays in the Networks editor, which owns
 		   the browser-lockout checks; here it is shown with a link. */
 		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
+		/* Radios, per band, as UniFi's device settings show them */
+		const radSaves = [];
+		if (rad?.devs.length) {
+			f.head(_('Radios'));
+			rad.devs.forEach((d) => radSaves.push(radio.rows(f, d, { rinfo: rad.rinfo, ai: rad.ai, lists: rad.lists[d['.name']] })));
+		}
 		f.head(_('IP Settings'));
 		f.check('override', '', false, _('Network Override'), { help: _('Not available: this router is the gateway of its own network.'), helpPopover: true });
 		f.text(_('IP Configuration'), E('span', {}, [ lan.proto == 'dhcp' ? _('DHCP') : `${_('Static')} · ${set.cidr(lan) || '-'}`, ' ',
@@ -400,9 +415,10 @@ return view.extend({
 		const ed = set.editor({
 			flat: true,
 			form: f,
-			back: () => { uci.unload([ 'system', 'network' ]); this.panel.draw(); },
+			back: () => { uci.unload([ 'system', 'network', 'wireless' ]); this.panel.draw(); },
 			save: (v) => {
 				set.put('system', sys['.name'], 'hostname', v.hostname);
+				radSaves.forEach((fn) => fn(v));
 
 				if (devsec && (v.mtu || null) != (devsec.mtu || null))
 					set.put('network', devsec['.name'], 'mtu', v.mtu || null);
