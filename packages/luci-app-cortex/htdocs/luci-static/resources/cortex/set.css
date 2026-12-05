@@ -443,3 +443,9 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 /* Internet: ISP cell of the WAN table */
 .u-isp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .u-isp-logo { flex: none; width: 16px; height: 16px; object-fit: contain; }
+
+/* CyberSecure › DNS: the DoH server list under the switches */
+.u-doh-list { margin-top: 16px; }
+.u-doh-list .u-tbl td { vertical-align: top; }
+.u-doh-list .u-muted { font-size: 12px; word-break: break-all; }
+.u-doh-add { margin-top: 12px; }
