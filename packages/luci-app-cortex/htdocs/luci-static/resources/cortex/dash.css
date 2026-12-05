@@ -196,3 +196,8 @@
 .u-dqos-i .cx-icon { width: 20px; height: 20px; }
 .u-dqos-i.off { color: var(--u-t4); }
 .u-ip6 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; display: inline-block; vertical-align: bottom; }
+
+/* ISP panel (dashboard ispPanel): SLA target status dot, a gap between targets */
+.u-sla-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--u-green); vertical-align: 1px; }
+.u-sla-dot.off { background: var(--u-red); }
+.u-sla + .u-sla { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--u-div); }

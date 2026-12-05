@@ -12,6 +12,7 @@
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
 'require cortex.dashw as dashw';
+'require cortex.hw as hw';
 
 /*
  * Cortex dashboard (UniFi Network 11.1 layout): the console column (this
@@ -541,19 +542,31 @@ return view.extend({
 		}), 3000);
 	},
 
-	/* 24 h reachability of the uplink from the latency probes */
+	/*
+	 * Reachability of the uplink from the latency probes, over the history
+	 * there is (at most 24 h; it is kept in RAM, so it starts again at each
+	 * boot): for each 5-minute point the best target's loss, averaged.
+	 * -> { pct, span (seconds covered) } or null; also fills the console row
+	 */
 	uptime() {
 		return this.latHist('24h').then((lists) => {
 			const best = {};
 
 			lists.forEach((r) => (r?.points || []).forEach((p) => { best[p[0]] = Math.min(best[p[0]] ?? 100, +p[4] || 0); }));
 
+			const ts = Object.keys(best).map(Number);
 			const v = Object.values(best);
 			const pct = v.length ? 100 - v.reduce((a, b) => a + b, 0) / v.length : null;
+			const span = ts.length ? Math.max(...ts) - Math.min(...ts) + 300 : 0;
+			const full = span >= 86400 - 600;
+			const range = full ? _('24 h') : '%t'.format(span).replace(/ ?\d+s$/, '') || _('5 min');
 
 			this.ispEl.className = pct == null ? '' : pct >= 99 ? 'u-dok' : 'u-dwarn';
-			this.ispEl.dataset.tip = _('Share of latency probes answered in the last 24 hours');
-			dom.content(this.ispEl, pct == null ? '' : `${pct.toFixed(2)}%`);
+			this.ispEl.dataset.tip = pct == null ? '' : full ? _('Share of latency probes answered in the last 24 hours') :
+				_('Share of latency probes answered in the last %s (the history starts again after each reboot)').format(range);
+			dom.content(this.ispEl, pct == null ? '' : full ? `${pct.toFixed(2)}%` : [ `${pct.toFixed(2)}%`, E('span', { 'class': 'u-muted' }, [ ` · ${range}` ]) ]);
+
+			return pct == null ? null : { pct, span, full, range };
 		});
 	},
 
@@ -684,17 +697,7 @@ return view.extend({
 		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
 		const ui = s.uplink?.iface;
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
-		/* the uplink's global IPv6: its own address, else its dynamic _6 companion, else the router's
-		   address from the delegated prefix (ISPs that only delegate put none on the WAN) */
-		const ip6 = (() => {
-			const name = ui?.interface;
-			const g = (i) => (i?.['ipv6-address'] || []).map((a) => a.address).filter((a) => !/^(fe80|fd|fc)/i.test(a))[0];
-			const all = s.ifaces || [];
-			const six = all.filter((i) => i.interface == `${name}_6` || i.interface == `${name}6`);
-
-			return g(ui) || six.map(g).filter(Boolean)[0] ||
-				all.filter((i) => i.interface != name).map((i) => (i['ipv6-prefix-assignment'] || []).map((p) => p['local-address']?.address).filter((a) => a && !/^(fd|fc)/i.test(a))[0]).filter(Boolean)[0];
-		})();
+		const ip6 = this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const u = this.upd;
 		/* Cortex (this firmware's release) and the OpenWrt it is built on */
@@ -743,7 +746,7 @@ return view.extend({
 				E('div', { 'class': 'u-dsep' }),
 				E('div', {}, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
-					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'),
+					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (ui) { ev.preventDefault(); this.ispPanel(); } },
 						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : ui.interface.toUpperCase()} · AS${+isp.asn}` : null },
 						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (s.uplink.kind == 'fibre' ? _('Fibre') : ui.interface.toUpperCase()) : _('Internet') ]),
 						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
@@ -770,6 +773,110 @@ return view.extend({
 		]);
 
 		dashw.draw(this);
+	},
+
+	/* the uplink's global IPv6: its own address, else its dynamic _6 companion, else the router's
+	   address from the delegated prefix (ISPs that only delegate put none on the WAN) */
+	uplinkIp6(s, ui) {
+		const name = ui?.interface;
+		const g = (i) => (i?.['ipv6-address'] || []).map((a) => a.address).filter((a) => !/^(fe80|fd|fc)/i.test(a))[0];
+		const all = s.ifaces || [];
+		const six = all.filter((i) => i.interface == `${name}_6` || i.interface == `${name}6`);
+
+		return g(ui) || six.map(g).filter(Boolean)[0] ||
+			all.filter((i) => i.interface != name).map((i) => (i['ipv6-prefix-assignment'] || []).map((p) => p['local-address']?.address).filter((a) => a && !/^(fd|fc)/i.test(a))[0]).filter(Boolean)[0];
+	},
+
+	/*
+	 * The uplink's side panel, as UniFi opens it from the ISP on the
+	 * dashboard: Wired Connectivity Details (status, provider, interface,
+	 * port, addresses), Connection (throughput, latency, loss, uptime),
+	 * Physical & Link Details (fibre optics, or the Ethernet link), SLA
+	 * Monitor (the latency targets: latency and availability over 24 h) and
+	 * Capacity (Smart Queues' rates). Everything comes from what the
+	 * router measures; nothing is estimated.
+	 */
+	ispPanel() {
+		const s = this.snap;
+		const ui = s.uplink?.iface;
+
+		if (!ui)
+			return;
+
+		const fibre = s.uplink.kind == 'fibre';
+		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : ui.interface.toUpperCase()})`;
+		const body = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
+		const dev = s.devices?.[ui.l3_device || ui.device] || {};
+		const lower = s.devices?.[ui.device] || {};
+		const ok = (t) => E('span', { 'class': 'u-dok' }, [ t ]);
+		const warn = (t) => E('span', { 'class': 'u-dwarn' }, [ t ]);
+		const ip6 = this.uplinkIp6(s, ui);
+		const ms = (v) => v == null ? '-' : `${Math.round(v)} ms`;
+
+		this.wpanel?.close();
+		this.lpanel?.close();
+		this.ipanel ??= new cui.Panel({});
+		this.ipanel.open(title, [ { id: 'isp', icon: 'binoculars', label: _('Overview'), render: () => body } ], 'isp');
+
+		Promise.all([ fibre ? hw.gponStatus() : null, this.latHist('24h'), this.uptime() ]).then(([ g, hist, up ]) => {
+			const win = up || { full: false, range: null };
+			const targets = (this.latSt?.targets || []).filter((t) => t.enabled);
+			/* per target: share of 24 h probes answered (100 - mean loss of its points) */
+			const avail = targets.map((t, i) => {
+				const pts = (hist[i]?.points || []).filter((p) => p[4] != null);
+				return pts.length ? 100 - pts.reduce((a, p) => a + +p[4], 0) / pts.length : null;
+			});
+			const cur = targets.map((t) => t.current).filter((v) => v != null);
+			const loss = targets.map((t) => t.loss).filter((v) => v != null);
+			const lat = cur.length ? Math.min(...cur) : null;
+			const lossNow = loss.length ? Math.min(...loss) : null;
+			const up24 = avail.filter((v) => v != null);
+			const uptime24 = up24.length ? Math.max(...up24) : null;
+			const level = lat == null ? null : lat <= 50 && (lossNow ?? 0) < 2 ? 'good' : lat <= 150 && (lossNow ?? 0) < 10 ? 'fair' : 'poor';
+			const gt = fibre ? hw.gponText(g) : null;
+			const q = (uci.sections('sqm', 'queue') || []).filter((x) => x.enabled == '1' && (x.interface == ui.l3_device || x.interface == ui.device || x.interface == ui.interface))[0];
+			const mbit = (k) => `${Math.round(+k / 1000)} Mbps`;
+			const passing = up24.length && up24.every((v) => v >= 99);
+
+			dom.content(body, [
+				cui.section(_('Wired Connectivity Details'), cui.kv([
+					[ _('Connection Status'), ui.up ? ok(_('Online')) : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
+					[ _('Service Provider'), isp ? this.ispTag(isp) : '-' ],
+					[ _('Interface'), ui.interface.toUpperCase() ],
+					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
+					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
+					[ _('IPv4 Address'), (ui['ipv4-address'] || [])[0]?.address || '-' ],
+					[ _('IPv6 Address'), ip6 ? E('span', { 'class': 'u-ip6', 'data-tip': ip6 }, [ ip6 ]) : '-' ]
+				])),
+				cui.section(_('Connection'), cui.kv([
+					[ _('Throughput'), this.live ? E('span', {}, [ E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.live[0]) ]), '  ', E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.live[1]) ]) ]) : '-' ],
+					[ _('Latency'), ms(lat) ],
+					[ _('Packet Loss'), lossNow == null ? '-' : `${+lossNow.toFixed(1)}%` ],
+					[ win.full ? _('Internet Uptime (24h)') : _('Internet Uptime (%s)').format(win.range || '-'), uptime24 == null ? '-' : `${+uptime24.toFixed(2)}%` ],
+					[ _('Connected For'), ui.uptime ? data.fmtDuration(ui.uptime) : '-' ]
+				]), { extra: level ? E('span', { 'class': level == 'good' ? 'u-dok' : 'u-dwarn' }, [ { good: _('Excellent'), fair: _('Fair'), poor: _('Poor') }[level] ]) : null }),
+				fibre ? cui.section(_('Physical & Link Details'), cui.kv([
+					[ _('Registration'), gt.registered ? ok(gt.short) : warn(gt.short || '-') ],
+					[ _('Received Power'), gt.rx ],
+					[ _('Transmit Power'), gt.txpower ],
+					[ _('Optics Temperature'), gt.temp ],
+					[ _('ONU-ID'), gt.onuId ]
+				])) : cui.section(_('Physical & Link Details'), cui.kv([
+					[ _('Speed'), lower.speed ? ok(lower.speed) : '-' ],
+					[ _('Duplex'), lower.duplex || '-' ]
+				])),
+				targets.length ? cui.section(_('SLA Monitor'), targets.map((t, i) => E('div', { 'class': 'u-sla' }, cui.kv([
+					[ _('Verification Server %d').format(i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.current == null ? ' off' : ''}` }), ' ', `${t.method == 'tcp' || t.probe == 'tcp' ? 'TCP' : 'Ping'} (${t.host})` ]) ],
+					[ _('Latency'), ms(t.current) ],
+					[ win.full ? _('Availability') : _('Availability (%s)').format(win.range || '-'), avail[i] == null ? '-' : `${+avail[i].toFixed(2)}%` ]
+				]))), { extra: up24.length ? (passing ? ok(_('Passing')) : warn(_('Degraded'))) : null }) : '',
+				q ? cui.section(_('Capacity'), cui.kv([
+					[ _('ISP Download Capacity'), +q.download ? mbit(q.download) : '-' ],
+					[ _('ISP Upload Capacity'), +q.upload ? mbit(q.upload) : '-' ]
+				])) : ''
+			]);
+		});
 	},
 
 	/* Smart Queues (sqm-scripts, cake): cake serves sparse, latency-sensitive
