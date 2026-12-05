@@ -2,6 +2,7 @@
 'require baseclass';
 'require ui';
 'require rpc';
+'require poll';
 
 /*
  * Cortex theme navigation: the icon rail (Cortex views, Settings, Logs),
@@ -120,6 +121,7 @@ const SETUP_SEEN = 'cortex.setup.checked';
 return baseclass.extend({
 	__init__() {
 		this.bindChrome();
+		this.quietApply();
 		ui.menu.load().then((tree) => { this.render(tree); return this.setupGate(tree); })
 			/* firmware update popup (luci-app-cortex + cortex-update), after the
 			   frame; never over the setup wizard or while moving to it */
@@ -160,6 +162,76 @@ return baseclass.extend({
 			location.href = L.url('admin/setup');
 			return true;
 		});
+	},
+
+	/*
+	 * Apply progress as a toast, as UniFi shows it: "Applying changes…" with
+	 * a spinner (no rollback countdown), then "Changes applied" with a tick,
+	 * and the page stays visible. Only LuCI's plain progress and success
+	 * notices move to the toast; anything that needs a decision (rollback,
+	 * connectivity change, unreachable, failures) is still LuCI's dialog.
+	 */
+	quietApply() {
+		const ch = ui.changes;
+		const orig = ch.displayStatus;
+		const pre = (s) => s.split('%')[0].replace(/[\s…]+$/, '');
+		const MAP = [
+			[ pre(_('Starting configuration apply…')), 'busy', _('Applying changes…') ],
+			[ pre(_('Applying configuration changes… %ds')), 'busy', _('Applying changes…') ],
+			[ pre(_('Configuration changes applied.')), 'ok', _('Changes applied') ],
+			[ pre(_('Reverting configuration…')), 'busy', _('Reverting changes…') ],
+			[ pre(_('Changes have been reverted.')), 'ok', _('Changes reverted') ],
+			[ pre(_('There are no changes to apply')), 'info', _('No changes to apply') ]
+		];
+		let box = null;
+		const show = (kind, text) => {
+			if (!box) {
+				box = E('div', { 'id': 'u-toast', 'class': 'u-toast', 'role': 'status', 'aria-live': 'polite' }, [ E('span', { 'class': 'u-toast-i', 'aria-hidden': 'true' }), E('span', { 'class': 'u-toast-t' }) ]);
+				document.body.appendChild(box);
+				requestAnimationFrame(() => box && box.classList.add('in'));
+			}
+			box.dataset.kind = kind;
+			if (box.lastChild.textContent != text)
+				box.lastChild.textContent = text;
+			/* LuCI reloads the page right after success: carry the toast over */
+			try { kind == 'ok' ? sessionStorage.setItem('u-toast', text) : sessionStorage.removeItem('u-toast'); } catch (e) {}
+		};
+		const hide = () => {
+			if (!box)
+				return;
+			const b = box;
+			box = null;
+			b.classList.remove('in');
+			window.setTimeout(() => b.remove(), 250);
+		};
+
+		let carried = null;
+		try { carried = sessionStorage.getItem('u-toast'); sessionStorage.removeItem('u-toast'); } catch (e) {}
+		if (carried) {
+			show('ok', carried);
+			try { sessionStorage.removeItem('u-toast'); } catch (e) {}
+			window.setTimeout(() => box?.dataset.kind == 'ok' && hide(), 2500);
+		}
+
+		ch.displayStatus = function(type, content) {
+			const t = String(type || '');
+			const text = (Array.isArray(content) ? '' : content?.textContent || '').trim();
+			const hit = /^notice\b/.test(t) && (!content ? [ '', 'busy', _('Applying changes…') ] : MAP.find((m) => m[0] && text.indexOf(m[0]) == 0));
+
+			if (hit) {
+				/* LuCI pauses polling while its dialog is up; keep that */
+				if (!this.was_polling) {
+					this.was_polling = poll.active();
+					poll.stop();
+				}
+				ui.hideModal();
+				show(hit[1], hit[2]);
+				return;
+			}
+
+			hide();
+			return orig.call(this, type, content);
+		};
 	},
 
 	bindChrome() {

@@ -2082,6 +2082,36 @@ body.modal-overlay-active #modal_overlay {
 }
 
 @keyframes cx-spin { to { transform: rotate(360deg); } }
+
+/* apply progress toast (menu-cortex.js quietApply) */
+.u-toast {
+	position: fixed;
+	z-index: 1200;
+	left: 50%;
+	bottom: 24px;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	max-width: calc(100vw - 32px);
+	padding: 10px 16px 10px 12px;
+	border-radius: 8px;
+	background: var(--u-tip-bg);
+	color: var(--u-tip-fg);
+	box-shadow: var(--u-sh-high);
+	font-size: 13px;
+	line-height: 20px;
+	opacity: 0;
+	transform: translate(-50%, 8px);
+	transition: opacity var(--u-motion-normal) var(--u-ease), transform var(--u-motion-normal) var(--u-ease-out);
+	pointer-events: none;
+}
+.u-toast.in { opacity: 1; transform: translate(-50%, 0); }
+.u-toast-i { flex: none; width: 16px; height: 16px; }
+.u-toast[data-kind="busy"] .u-toast-i { border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: cx-spin .7s linear infinite; }
+.u-toast[data-kind="ok"] .u-toast-i,
+.u-toast[data-kind="info"] .u-toast-i { background: var(--u-green); -webkit-mask: var(--u-tick) center / 14px no-repeat; mask: var(--u-tick) center / 14px no-repeat; }
+.u-toast[data-kind="info"] .u-toast-i { background: var(--u-blue); -webkit-mask-image: var(--u-i-info); mask-image: var(--u-i-info); -webkit-mask-size: 16px; mask-size: 16px; }
+.u-toast-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes flash { 0% { opacity: 1; } 50% { opacity: .5; } 100% { opacity: 1; } }
 @keyframes fade-in { 0% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes fade-out { 0% { opacity: 1; } 100% { opacity: 0; } }
