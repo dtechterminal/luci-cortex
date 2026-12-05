@@ -13,6 +13,12 @@
  */
 
 const callStatus = rpc.declare({ object: 'luci.adblock-fast', method: 'getInitStatus', params: [ 'name' ], expect: { 'adblock-fast': {} } });
+/* procd's view of the DoH proxy: one instance per resolver */
+const callDoh = rpc.declare({ object: 'service', method: 'list', params: [ 'name' ], expect: { 'https-dns-proxy': {} } });
+
+/* resolver URL -> the name people know it by */
+const DOH = { 'cloudflare-dns.com': 'Cloudflare', 'dns.google': 'Google', 'dns.quad9.net': 'Quad9', 'doh.opendns.com': 'OpenDNS',
+	'dns.adguard-dns.com': 'AdGuard', 'dns.nextdns.io': 'NextDNS', 'doh.mullvad.net': 'Mullvad' };
 
 const STATUS = {
 	statusSuccess: _('Active'), statusStopped: _('Stopped'), statusFail: _('Failed'), statusDownloading: _('Downloading lists'),
@@ -21,11 +27,13 @@ const STATUS = {
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(uci.load('adblock-fast'), null), set.quiet(callStatus('adblock-fast'), {}) ]);
+		return Promise.all([ set.useStyles(), set.quiet(uci.load('adblock-fast'), null), set.quiet(callStatus('adblock-fast'), {}),
+			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null) ]);
 	},
 
-	render([ , , st ]) {
+	render([ , , st, , doh ]) {
 		this.st = st || {};
+		this.doh = doh;
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 
@@ -36,11 +44,35 @@ return view.extend({
 		return E('div', {}, [ set.chip(text, 'off'), E('div', { 'class': 'u-fhelp' }, [ why ]) ]);
 	},
 
+	/* DNS over HTTPS (https-dns-proxy): which resolvers, and whether it runs */
+	encDns() {
+		const inst = uci.sections('https-dns-proxy', 'https-dns-proxy');
+
+		if (!inst.length)
+			return this.na(_('Not installed'), _('Needs https-dns-proxy (with libcares and libev, about 0.15 MB more in the image) or stubby (with getdns and libyaml, about 0.22 MB).'));
+
+		const names = inst.map((s) => {
+			const host = (/^https:\/\/([^/:]+)/.exec(s.resolver_url || '') || [])[1] || '';
+			return DOH[host] || host;
+		}).filter((n, i, a) => n && a.indexOf(n) == i);
+		const all = Object.values(this.doh?.instances || {});
+		const up = all.filter((i) => i.running).length;
+		const running = up > 0;
+
+		return E('div', {}, [
+			set.status(running, running ? (up < all.length ? _('Active (%d of %d resolvers)').format(up, all.length) : _('Active')) : _('Stopped')),
+			E('div', { 'class': 'u-fhelp' }, [
+				names.length ? _('DNS over HTTPS through %s: the router\'s own lookups and every device\'s, over IPv4 and IPv6.').format(names.join(', '))
+					: _('DNS over HTTPS has no resolver configured.')
+			])
+		]);
+	},
+
 	threats() {
 		const f = new set.Form();
 
 		f.text(_('Region Blocking'), this.na(_('Not installed'), _('Needs banIP with GeoIP country sets (packages banip, gawk, libreadline8; about 0.4 MB more in the image, plus the country lists in RAM).')));
-		f.text(_('Encrypted DNS'), this.na(_('Not installed'), _('Needs https-dns-proxy (with libcares and libev, about 0.15 MB more in the image) or stubby (with getdns and libyaml, about 0.22 MB).')));
+		f.text(_('Encrypted DNS'), this.encDns());
 		f.text(_('Intrusion Prevention'), this.na(_('Unavailable'), _('This router has no intrusion detection engine. Snort 3 alone needs about 8 MB of flash and far more memory than this router has.')));
 
 		return f.node;
