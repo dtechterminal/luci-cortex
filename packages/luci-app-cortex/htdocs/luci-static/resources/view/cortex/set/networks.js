@@ -32,6 +32,16 @@ return view.extend({
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases() ]);
 	},
 
+	/* uplinks with a delegated prefix: [ { name, label, prefix, len } ] (netifd's
+	   ipv6-prefix, as ip6class names it: the interface, or its _6 companion) */
+	pdSources() {
+		return Object.values(this.live).filter((i) => (i['ipv6-prefix'] || []).length).map((i) => {
+			const p = i['ipv6-prefix'][0];
+
+			return { name: i.interface, label: `${i.interface.replace(/_6$/, '').toUpperCase()} (${p.address}/${p.mask})`, prefix: p.address, len: p.mask };
+		});
+	},
+
 	render([ , , ifaces, leases ]) {
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
@@ -293,6 +303,27 @@ return view.extend({
 		f.radios('v6', _('Interface Type'), v6cur, [ [ 'off', _('None') ], [ 'pd', _('Prefix Delegation') ] ].concat(n == 'lan' ? [] : [ [ 'share', _('Share LAN /64') ] ]).concat([ [ 'static', _('Static'), true ] ]), {
 			helpPopover: true, help: _('Prefix Delegation assigns part of an IPv6 prefix delegated to this router to the network. Share LAN /64 gives the network addresses from the LAN\'s prefix when the ISP delegates a single /64: the router answers neighbour discovery for the hosts on each side (NDP proxy).') });
 		f.select('v6size', _('IPv6 Prefix Size'), s?.ip6assign || '64', [ 64, 63, 62, 60, 56 ].map((x) => [ String(x), `/${x}` ]), { show: (v) => v.v6 == 'pd' });
+
+		/* UniFi: Prefix Delegation Interface + Prefix Delegation ID */
+		const pds = this.pdSources();
+		f.select('v6class', _('Prefix Delegation Interface'), s?.ip6class ? L.toArray(s.ip6class)[0] : '', [ [ '', _('Any') ] ].concat(pds.map((x) => [ x.name, x.label ])), {
+			show: (v) => v.v6 == 'pd', helpPopover: true,
+			help: _('The uplink whose delegated prefix this network takes a part of. Any: the first one with room.') });
+		f.check('v6hintauto', _('Prefix Delegation ID'), !s?.ip6hint, _('Auto'), { show: (v) => v.v6 == 'pd' });
+		f.input('v6hint', '', s?.ip6hint || '', { show: (v) => v.v6 == 'pd' && !v.v6hintauto, placeholder: '1',
+			help: (() => { const big = pds.filter((x) => x.len).sort((a, b) => a.len - b.len)[0];
+				return big ? _('Which /%s of the delegated %s this network gets, in hex (0 to %s).').format('64', `${big.prefix}/${big.len}`, (2 ** Math.max(0, 64 - big.len) - 1).toString(16))
+					: _('Which part of the delegated prefix this network gets, in hex. A /64 delegation has only one: 0.'); })(),
+			validate: (v, all) => {
+				if (all.v6hintauto || all.v6 != 'pd') return null;
+				if (!/^[0-9a-fA-F]{1,4}$/.test(v)) return _('Enter a hex number, e.g. 1 or a0.');
+				const big = pds.filter((x) => !all.v6class || x.name == all.v6class).map((x) => x.len).filter(Boolean).sort((a, b) => a - b)[0];
+				const room = big ? 2 ** Math.max(0, +all.v6size - big) : null;
+				if (room != null && parseInt(v, 16) >= room) return _('The delegated /%d has room for %d networks of /%s: enter 0 to %s.').format(big, room, all.v6size, (room - 1).toString(16));
+				const dup = uci.sections('network', 'interface').filter((x) => x['.name'] != n && x.ip6assign && x.ip6hint && parseInt(x.ip6hint, 16) == parseInt(v, 16) &&
+					(!all.v6class || !x.ip6class || L.toArray(x.ip6class)[0] == all.v6class))[0];
+				return dup ? _('The network %s already uses this ID.').format(dup['.name'].toUpperCase()) : null;
+			} });
 		f.check('ra', _('Router Advertisement'), !d || d.ra == 'server', _('SLAAC'), { show: (v) => v.v6 == 'pd',
 			helpPopover: true, help: _('Advertise the prefix so clients can configure their own IPv6 addresses.') });
 		f.check('dhcpv6', _('DHCPv6 Server'), d?.dhcpv6 == 'server', null, { show: (v) => v.v6 == 'pd',
@@ -401,6 +432,8 @@ return view.extend({
 		put('network', name, 'ipaddr', m[1]);
 		put('network', name, 'netmask', set.bits2mask(bits));
 		put('network', name, 'ip6assign', v.v6 == 'pd' ? v.v6size : null);
+		put('network', name, 'ip6hint', v.v6 == 'pd' && !v.v6hintauto && v.v6hint ? v.v6hint.toLowerCase() : null);
+		put('network', name, 'ip6class', v.v6 == 'pd' && v.v6class ? [ v.v6class ] : null);
 		put('network', name, 'cortex_ip6share', v.v6 == 'share' ? '1' : null);
 
 		if (n) {
