@@ -19,6 +19,11 @@ LUCI_PKGARCH:=all
 # csstidy is off (see luci-theme-cortex); comments and insignificant
 # whitespace are stripped instead.
 LUCI_MINIFY_CSS:=0
+# jsmin is off too: it treats a template literal as a plain string, so a
+# backtick nested in ${...} flips its state and it strips spaces that
+# belong to the string (`u-frow${c ? ` ${c}` : ''}` lost the space
+# before the extra class).
+LUCI_MINIFY_JS:=0
 
 define Build/Prepare/luci-app-cortex
 	$(FIND) $(PKG_BUILD_DIR)/htdocs -type f -name '*.css' | $(XARGS) perl -0777 -i -pe 's|/\*[^!].*?\*/||gs; s|^[ \t]+||gm; s|[ \t]+\n|\n|g; s|\n+|\n|g; s|([;{},])\n|\1|g; s|\n(?=[}])||g; s|\s*([{;,])\s*|\1|g; s|:\s+|:|g; s|\s*}\s*|}|g; s|;}|}|g'

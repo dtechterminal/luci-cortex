@@ -26,6 +26,11 @@ LUCI_PKGARCH:=all
 # is off; Build/Prepare instead strips comments (keeping the /*! notice)
 # and insignificant whitespace, nothing else.
 LUCI_MINIFY_CSS:=0
+# jsmin is off too: it treats a template literal as a plain string, so a
+# backtick nested in ${...} flips its state and it strips spaces that
+# belong to the string (`u-frow${c ? ` ${c}` : ''}` lost the space
+# before the extra class).
+LUCI_MINIFY_JS:=0
 
 PKG_LICENSE:=Apache-2.0 OFL-1.1 ISC
 PKG_LICENSE_FILES:=LICENSE
