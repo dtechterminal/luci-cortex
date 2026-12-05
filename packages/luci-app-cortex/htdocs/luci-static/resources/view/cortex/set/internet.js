@@ -10,6 +10,7 @@
 'require cortex.hw as hw';
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
+'require cortex.chart as chart';
 'require cortex.ui as cui';
 'require ui';
 'require rpc';
@@ -34,7 +35,7 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null),
+			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null).then((g) => set.quiet(uci.load('sqm'), null).then(() => g)),
 			L.resolveDefault(callIsp(), null) ]);
 	},
 
@@ -69,6 +70,50 @@ return view.extend({
 	wanZone: () => wan.wanZone(),
 	wans: () => wan.wans(),
 	bridge: () => wan.bridge(),
+
+	/*
+	 * UniFi's Peak Util.: the highest 5-minute throughput of the last day
+	 * (collectd's MAX archive of the WAN's device) against the line's
+	 * capacity, download / upload. Capacity: the Smart Queues rates when a
+	 * queue is on for this WAN, else the newest speed test; without either
+	 * the cell stays "-" and says why. Filled in once the RRD is read.
+	 */
+	peakUtil(s) {
+		const i = this.live[s['.name']];
+		const host = this.snap?.board?.hostname;
+		const dev = i?.l3_device || i?.device;
+
+		if (!i?.up || !dev || !host)
+			return null;
+
+		const q = uci.sections('sqm', 'queue').filter((x) => x.enabled == '1' && [ dev, i.device, s['.name'] ].indexOf(x.interface) >= 0)[0];
+		const t = (this.hist || []).filter((r) => r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0];
+		/* Mbit/s */
+		const cap = q && +q.download && +q.upload ? { down: +q.download / 1000, up: +q.upload / 1000, src: _('Smart Queues rates') }
+			: t ? { down: +t.down, up: +t.up, src: _('speed test of %s').format(new Date(t.time * 1000).toLocaleString()) } : null;
+		const cell = E('span', { 'data-tip': cap ? null : _('Run a speed test (or set Smart Queues rates) so the line capacity is known.') }, [ '-' ]);
+
+		if (!cap)
+			return cell;
+
+		chart.rrd(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, '1d', 'MAX').then((r) => {
+			/* if_octets: rx, tx bytes/s; the WAN's rx is the download */
+			const peak = (k) => Math.max(0, ...((r?.cols?.[k] || []).filter((v) => v != null))) * 8 / 1e6;
+			const d = peak(0), u = peak(1);
+
+			if (!r || (!d && !u))
+				return cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.');
+
+			const pct = (v, c) => `${Math.round(v / c * 100)}%`;
+			const hi = Math.max(d / cap.down, u / cap.up) >= 1;
+
+			cell.className = hi ? 'u-dwarn' : '';
+			cell.dataset.tip = _('Peak in the last day: ↓ %s, ↑ %s Mbit/s, against ↓ %s, ↑ %s Mbit/s (%s)').format(d.toFixed(1), u.toFixed(1), cap.down.toFixed(0), cap.up.toFixed(0), cap.src);
+			dom.content(cell, `${pct(d, cap.down)} / ${pct(u, cap.up)}`);
+		});
+
+		return cell;
+	},
 
 	portName(dev) {
 		return dev ? `${wanform.portLabel(dev)} (${dev})` : '-';
@@ -115,7 +160,7 @@ return view.extend({
 			} ],
 			[ _('Port'), (s) => { const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
-			[ _('Peak Util.'), () => null ],
+			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
 		];
 		const wanOf = (dev) => wans.filter((s) => String(s.device || '').split('.')[0] == dev).map((s) => s['.name'].toUpperCase());
