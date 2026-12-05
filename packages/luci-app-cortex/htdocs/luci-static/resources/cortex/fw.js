@@ -225,15 +225,23 @@ const Model = baseclass.extend({
 		return (e[0] == s || (e[0] == ANY && s != GW)) && (e[1] == d || (e[1] == ANY && d != GW));
 	},
 
-	/* the zone this browser reaches the router through */
-	uiZone() {
+	/* the network the browser reached the router through: the one owning
+	   the address in the URL (a host name: the LAN) */
+	uiNet() {
 		const h = location.hostname.replace(/^\[|\]$/g, '');
 
 		for (const i of this.ifaces)
 			if ((i['ipv4-address'] || []).concat(i['ipv6-address'] || []).some((a) => a.address == h))
-				return set.zoneOf(i.interface)?.name || null;
+				return i.interface;
 
-		return this.zone('lan') ? 'lan' : null;
+		return uci.get('network', 'lan') ? 'lan' : null;
+	},
+
+	/* the zone this browser reaches the router through */
+	uiZone() {
+		const n = this.uiNet();
+
+		return n ? set.zoneOf(n)?.name || null : null;
 	},
 
 	/* All policies as table rows: custom rules in fw4 order, port forwards,
@@ -571,7 +579,7 @@ return baseclass.extend({
 		const ifs = uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback');
 		const mine = m.nets(z);
 		const ui = m.uiZone();
-		const uiNets = ui ? m.nets(m.zone(ui)) : [];
+		const uiNet = m.uiNet();
 		const taken = m.zones().map((x) => x.name).filter((x) => x != name);
 		const refs = (n) => [ 'forwarding', 'rule', 'redirect', 'nat' ].reduce((a, t) => a.concat(uci.sections('firewall', t).filter((x) => x.src == n || x.dest == n)), []);
 
@@ -615,8 +623,11 @@ return baseclass.extend({
 			form: f,
 			save: (v) => {
 				const zn = fixed ? name : v.name;
-				const lose = ui && (zn == ui || v.network.some((x) => uiNets.indexOf(x) >= 0)) && v.input != 'ACCEPT';
-				const leave = ui && zn == ui && uiNets.some((x) => v.network.indexOf(x) < 0);
+				/* only the browser's own network matters: it ends up in this
+				   zone (kept or moved here) with a non-Allow "To Gateway",
+				   or it is taken out of the zone it is in */
+				const lose = uiNet && v.network.indexOf(uiNet) >= 0 && v.input != 'ACCEPT';
+				const leave = uiNet && zn == ui && mine.indexOf(uiNet) >= 0 && v.network.indexOf(uiNet) < 0;
 
 				return (lose || leave ? confirmRisk(lose ? _('Zone %s carries this browser\'s connection; setting "To Gateway" to %s can block this web interface and SSH.').format(m.label(ui), ACTION[v.input])
 					: _('Removing a network from zone %s can move this browser\'s connection out of it.').format(m.label(ui))) : Promise.resolve()).then(() => {
@@ -676,7 +687,8 @@ return baseclass.extend({
 		const ob = (d) => so && !so.neg && so.dir == d;
 		const objChoices = objs.concat(so && objs.indexOf(so.name) < 0 ? [ so.name ] : []).map((n) => [ n, n ]);
 		const sk = ob('src') ? 'object' : list(r?.src_ip).length && list(r?.src_mac).length ? 'both' : list(r?.src_mac).length ? 'mac' : list(r?.src_ip).length ? 'ip' : 'any';
-		const pk = protoKey(r);
+		/* a new policy matches every protocol, as UniFi's; fw4's own default for a rule without proto is TCP/UDP */
+		const pk = r ? protoKey(r) : 'all';
 		const sched = !r ? 'always' : (r.start_date || r.stop_date || list(r.monthdays).length || r.utc_time == '1') ? 'custom'
 			: list(r.weekdays).length ? 'weekly' : (r.start_time || r.stop_time) ? 'daily' : 'always';
 		const tcpudp = (v) => ports(v.proto == 'custom' ? v.proto_custom : v.proto);
