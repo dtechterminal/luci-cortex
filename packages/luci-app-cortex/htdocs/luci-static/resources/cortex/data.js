@@ -116,8 +116,13 @@ function rank6(a) {
 	return LL6_RE.test(a) ? 2 : /^f[cd]/i.test(a) ? 1 : 0;
 }
 
+/* Adds addresses once. odhcpd's DHCPv6 leases carry them as host routes
+   ("2001:db8::5/128") while the neighbour table has them bare, so the
+   prefix length goes and IPv6 is compared lower-case. */
 function addAddrs(list, addrs) {
 	(addrs || []).forEach((a) => {
+		a = String(a || '').replace(/\/(32|128)$/, '');
+		if (a.indexOf(':') >= 0) a = a.toLowerCase();
 		if (a && list.indexOf(a) < 0)
 			list.push(a);
 	});
