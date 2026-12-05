@@ -24,11 +24,23 @@
 .u-dok { color: var(--u-green); }
 .u-dwarn { color: var(--u-orange); }
 .u-dfw { color: inherit; }
-.u-dfw:hover { color: var(--u-blue); }
+.u-dfw:hover, .u-dfw.new { color: var(--u-blue); }
+/* WAN row: ISP logo and name in place of the globe and interface */
+.u-disp-n { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; }
+.u-disp-logo { flex: none; height: 20px; width: auto; max-width: 80px; object-fit: contain; }
+/* history charts fade in (0.15 s), as each range loads */
+@keyframes u-fade { from { opacity: 0; } to { opacity: 1; } }
+.u-fade .u-line, .u-fade .u-area { animation: u-fade .15s ease-in-out; }
+@media (prefers-reduced-motion: reduce) { .u-fade .u-line, .u-fade .u-area { animation: none; } }
 .u-live { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.u-dash .u-dspark { height: 40px; margin-top: 12px; overflow: visible; }
+.u-dash .u-dspark { height: 56px; margin-top: 12px; overflow: hidden; }
 .u-dspark .u-line { stroke-width: 1; }
-.u-dspark .u-area { opacity: .25; }
+/* filled like UniFi's: the series colour fading towards the bottom */
+.u-dspark .u-area { opacity: 1; }
+.u-spk-s0 { stop-color: var(--u-down); stop-opacity: .45; }
+.u-spk-s1 { stop-color: var(--u-down); stop-opacity: .06; }
+.u-spk-s0.up { stop-color: var(--u-up); stop-opacity: .5; }
+.u-spk-s1.up { stop-color: var(--u-up); stop-opacity: .15; }
 
 /* latency: three chips */
 .u-console .u-dlat { gap: 8px; height: 32px; padding: 0; background: none; }
@@ -116,7 +128,52 @@
 .u-ddens .u-wsignal { margin-top: 20px; }
 .u-ddens .u-wsignal-bar > b.u-dmark { position: absolute; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px var(--u-green); }
 
+/* Most Common Devices: count above each tile */
+.u-dtopw { grid-column: 1 / -1; }
+.u-dmcd { gap: 8px 6px; }
+.u-dmcd .u-tile-i { width: 52px; }
+.u-dmcd b { color: var(--u-t2); font-size: 10px; font-weight: 400; line-height: 12px; }
+.u-dmcd .u-tile-g { width: 40px; height: 40px; border: 0; border-radius: 10px; background: var(--u-n02); }
+.u-dmcd .u-tile-l { max-width: 52px; font-size: 10px; }
+
+/* Application and WiFi technology: a ring and its table */
+.u-dring { display: flex; align-items: center; gap: 24px; min-width: 0; }
+.u-donut { position: relative; flex: none; width: 152px; height: 152px; }
+.u-donut-r { display: block; width: 100%; height: 100%; }
+.u-donut-r circle { fill: none; stroke-width: 7; }
+.u-donut-r .u-donut-bg { stroke: var(--u-tint-2); }
+.u-donut-c { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.u-donut-c strong { color: var(--u-t1); font-size: 18px; font-weight: 500; line-height: 24px; }
+.u-donut-c span { color: var(--u-t2); font-size: 12px; line-height: 18px; }
+.u-dring-t { flex: 1 1 auto; min-width: 0; border-collapse: collapse; font-size: 12px; line-height: 18px; }
+.u-dring-t th { padding: 0 0 6px 12px; color: var(--u-t1); font-weight: 400; text-align: right; white-space: nowrap; }
+.u-dring-t th.on { color: var(--u-blue); }
+.u-dring-t td { padding: 3px 0 3px 12px; color: var(--u-t1); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.u-dring-t th:first-child, .u-dring-t td:first-child { padding-left: 0; text-align: left; }
+.u-dring-t td:first-child { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.u-dring-t td:first-child > * { vertical-align: middle; }
+.u-dring-t td:first-child > i { display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; }
+.u-dring-t .u-dapp { display: inline-block; width: 16px; margin-right: 6px; font-size: 11px; text-align: center; }
+.u-dring-t th:last-child, .u-dring-t td:last-child { width: 16px; padding-left: 4px; }
+.u-dring-t th:last-child .cx-icon { width: 16px; height: 16px; color: var(--u-t2); }
+.u-dring-b { margin-left: 8px; padding-left: 8px; border-left: 1px solid var(--u-div); color: var(--u-t1); }
+.u-dring-t .u-bar { width: 100%; min-width: 72px; height: 8px; border-radius: 4px; }
+.u-dring-t .u-bar > i { border-radius: 4px; }
+
+/* Active Channels: the channels of each band, those in use lit */
+.u-dchanw { grid-column: 1 / -1; }
+.u-dchan { display: grid; gap: 24px; }
+.u-dchan-h { margin-bottom: 10px; color: var(--u-t1); font-size: 12px; line-height: 16px; }
+.u-dchan-s { display: flex; gap: 3px; }
+.u-dchan-s > div { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+.u-dchan-s i { width: 100%; height: 4px; border-radius: 1px; background: var(--u-tint-2); }
+.u-dchan-s .p i { background: var(--u-green); }
+.u-dchan-s .s i { background: rgba(var(--u-green-rgb), .45); }
+.u-dchan-s span { color: var(--u-t1); font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 1000px) {
+	.u-dchan { grid-template-columns: minmax(0, 1fr) !important; }
+	.u-dring { flex-wrap: wrap; justify-content: center; }
 	.u-dash .u-chart-box { min-height: 300px; }
 	.u-dash .u-chart-card .u-chart-wrap { height: 300px !important; }
 }
@@ -138,3 +195,4 @@
 .u-dqos-i { display: flex; align-items: center; justify-content: center; height: 40px; border-radius: 6px; background: var(--u-n02); color: var(--u-blue); }
 .u-dqos-i .cx-icon { width: 20px; height: 20px; }
 .u-dqos-i.off { color: var(--u-t4); }
+.u-ip6 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; display: inline-block; vertical-align: bottom; }

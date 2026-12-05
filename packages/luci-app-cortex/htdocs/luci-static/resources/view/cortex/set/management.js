@@ -25,6 +25,8 @@ const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expe
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
 const callInfo = rpc.declare({ object: 'system', method: 'info', expect: { '': {} } });
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 
 /* the regulatory countries the radios know: any radio will do, but one may list nothing */
@@ -43,10 +45,11 @@ const mb = (n) => n >= 1073741824 ? _('%.2f GB').format(n / 1073741824) : _('%d 
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
-			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status() ]);
+			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
+			set.quiet(callIsp(), {}) ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs ]) {
+	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp ]) {
 		/* System › Firmware moved to Updates; a trial boot keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
 			location.replace(L.url('admin/settings/updates'));
@@ -55,6 +58,7 @@ return view.extend({
 
 		this.zones = zones || {};
 		this.devIcons = devIcons;
+		this.ispOn = isp?.enabled !== false;
 		this.slot = st;
 		this.info = info || {};
 		this.board = board || {};
@@ -258,12 +262,17 @@ return view.extend({
 			/* applied at once, for every browser (cortex-clientid) */
 			if (v.devIcons != this.devIcons)
 				data.setDeviceIcons(v.devIcons).then((on) => { this.devIcons = on; }).catch(() => {});
+			if (v.ispOn != this.ispOn)
+				callIspSet(!!v.ispOn).then((r) => { this.ispOn = r?.enabled !== false; }).catch(() => {});
 		});
 
 		af.radios('mode', _('Theme'), mode, [ [ 'light', _('Light') ], [ 'dark', _('Dark') ], [ 'auto', _('System') ] ],
 			{ helpPopover: true, help: _('Saved in this browser.') });
 		af.check('devIcons', _('Device icons from ui.com'), this.devIcons, _('Show product pictures of clients'), {
 			help: _('Client pictures are loaded by the browser from Ubiquiti\'s server (static.ui.com); the router downloads Ubiquiti\'s device list once a day to match clients. Off: the built-in icons only, nothing is fetched.')
+		});
+		af.check('ispOn', _('ISP lookup'), this.ispOn, _('Show the name and logo of your Internet provider'), {
+			help: _('The router asks Cloudflare (speed.cloudflare.com) once a day, and when the Internet connection changes, for the AS number of its public address, and names it from a built-in list of Indian providers. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
 		});
 		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. SVG or PNG, up to 64 KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.') });
 

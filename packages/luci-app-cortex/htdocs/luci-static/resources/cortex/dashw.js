@@ -6,19 +6,64 @@
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
- * the widget cards (Top APs | Top Clients | Top Apps; band, TX retries,
- * WiFi connectivity and AP density; active channels, WiFi technology), the Dashboard Widgets
+ * the widget cards (Top APs | Top Clients | Top Apps; Most Common Devices;
+ * Application and WiFi technology rings; active channels; band, TX retries,
+ * WiFi connectivity and AP density), the Dashboard Widgets
  * drawer, the throughput tooltip and the nlbwmon period. draw(v) and
  * customize(v) work on the view: v.snap, v.chanai, v.widgets.
  * Licensed to the public under the Apache License 2.0.
  */
 
-const DEFAULT = [ 'aps', 'clients', 'apps', 'retries', 'connectivity', 'signal' ];
+const DEFAULT = [ 'aps', 'clients', 'apps', 'devices', 'traffic', 'tech', 'channels', 'retries', 'connectivity', 'signal' ];
 /* consecutive widgets of a group share one card, as in 11.1 */
 const TOP = [ 'aps', 'clients', 'apps' ], WIFI = [ 'retries', 'connectivity', 'signal' ];
 const RETRY = [ 35, 25, 20, 15, 10, 5, 0 ];
 const GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
 	[ 4, 'WiFi 4', 'var(--u-orange)' ], [ 0, _('Legacy'), 'var(--u-t4)' ] ];
+
+/* Application card: the six largest, then the rest */
+const APP_COLOURS = [ '#006eff', '#1d9bf0', '#56c3ff', '#38cc65', '#b5d334', '#f5c524' ];
+const KIND = {
+	phone: _('Phone'), tablet: _('Tablet'), laptop: _('Laptop'), desktop: _('Desktop'), tv: _('TV'), streaming: _('Streaming'),
+	speaker: _('Speaker'), console: _('Game Console'), printer: _('Printer'), camera: _('Camera'), iot: _('Smart Home'),
+	watch: _('Watch'), server: _('Server'), network: _('Network Device'), router: _('Router'), generic: _('Device')
+};
+/* channels of the strip; a radio's width covers the aligned block around its primary */
+const CHANNELS = {
+	'2.4 GHz': [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 ],
+	'5 GHz': [ 36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165 ]
+};
+const BLOCKS = {
+	40: [ [ 36, 40 ], [ 44, 48 ], [ 52, 56 ], [ 60, 64 ], [ 100, 104 ], [ 108, 112 ], [ 116, 120 ], [ 124, 128 ], [ 132, 136 ], [ 140, 144 ], [ 149, 153 ], [ 157, 161 ] ],
+	80: [ [ 36, 48 ], [ 52, 64 ], [ 100, 112 ], [ 116, 128 ], [ 132, 144 ], [ 149, 161 ] ],
+	160: [ [ 36, 64 ], [ 100, 128 ] ]
+};
+
+/* experience from the median signal of a group of clients */
+function experience(sig) {
+	return sig == null ? [ '', '-' ] : sig >= -67 ? [ 'u-dok', _('Excellent') ] : sig >= -72 ? [ 'u-dok', _('Good') ] :
+		sig >= -80 ? [ 'u-dwarn', _('Fair') ] : [ 'u-bad', _('Poor') ];
+}
+
+/* a ring of segments [ [ value, colour ], ... ] with a figure in the middle */
+function donut(parts, figure, caption) {
+	const R = 44, C = 2 * Math.PI * R, total = parts.reduce((n, p) => n + p[0], 0);
+	const svg = cui.svgEl('svg', { 'viewBox': '0 0 100 100', 'class': 'u-donut-r', 'aria-hidden': 'true' });
+	const gap = parts.filter((p) => p[0] > 0).length > 1 ? 1.2 : 0;
+	let at = 0;
+
+	svg.appendChild(cui.svgEl('circle', { 'cx': 50, 'cy': 50, 'r': R, 'class': 'u-donut-bg' }));
+	parts.forEach(([ value, colour ]) => {
+		const len = total ? value / total * C : 0;
+
+		if (len > gap)
+			svg.appendChild(cui.svgEl('circle', { 'cx': 50, 'cy': 50, 'r': R, 'stroke': colour,
+				'stroke-dasharray': `${(len - gap).toFixed(2)} ${C.toFixed(2)}`, 'stroke-dashoffset': (-at).toFixed(2), 'transform': 'rotate(-90 50 50)' }));
+		at += len;
+	});
+
+	return E('div', { 'class': 'u-donut' }, [ svg, E('div', { 'class': 'u-donut-c' }, [ E('strong', {}, [ figure ]), E('span', {}, [ caption ]) ]) ]);
+}
 
 /* WiFi generation of a client from the rate flags of its association */
 function gen(c) {
@@ -100,25 +145,99 @@ return baseclass.extend({
 		const radios = s.radios.filter((r) => !r.disabled);
 		const N = this.names();
 		const W = {
-			channels: () => box(N.channels, radios.length ? radios.map((r) => {
-				const ai = (v.chanai?.radios || []).filter((x) => x.name == r.name)[0];
-				const busy = ai?.ext_busy, width = ai?.width || (/(\d+)$/.exec(r.htmode || '') || [])[1];
+			/* Most Common Devices: online clients by matched product, else vendor and kind */
+			devices: () => {
+				const g = {};
 
-				return E('div', { 'class': 'u-wch' }, [ E('span', {}, [ r.band ]),
-					E('strong', {}, [ (ai?.channel ?? r.channel) > 0 ? _('Ch %d').format(ai?.channel ?? r.channel) : _('Auto'), width ? ` · ${_('%d MHz').format(width)}` : '' ]),
-					E('span', { 'class': 'u-bar', 'data-tip': _('Airtime used by other networks') }, [ E('i', { 'style': `width:${Math.round((busy || 0) * 100)}%` }) ]),
-					E('span', {}, [ busy != null ? `${Math.round(busy * 100)}%` : '-' ]) ]);
-			}) : E('div', { 'class': 'u-wempty sm' }, [ s.radios.length ? _('All radios are off') : _('No Radios') ]), null, 'u-w-half'),
+				s.clients.filter((c) => c.online).forEach((c) => {
+					const prod = v.devIcons && c.dev?.name;
+					const key = prod ? `d:${prod}` : c.vendor ? `v:${c.vendor}:${c.kind}` : `k:${c.kind}`;
+					const e = g[key] ||= { n: 0, c, label: prod || (c.vendor ? `${c.vendor} ${KIND[c.kind] || ''}`.trim() : KIND[c.kind] || KIND.generic) };
+
+					e.n++;
+				});
+
+				const list = Object.values(g).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label)).slice(0, 24);
+
+				return box(N.devices, list.length ? E('div', { 'class': 'u-tiles u-dmcd' }, list.map((e) => E('a', { 'class': 'u-tile-i', 'href': L.url('admin/clients'),
+					'data-tip': `${e.label} · ${e.n}` }, [ E('b', {}, [ String(e.n) ]), E('span', { 'class': 'u-tile-g' }, [ cui.client(e.c, 24) ]),
+					E('span', { 'class': 'u-tile-l' }, [ e.label ]) ]))) : E('div', { 'class': 'u-wempty sm' }, [ _('No Active Clients') ]), null, 'u-dtopw');
+			},
+			/* Application: traffic per application this period (nlbwmon) */
+			traffic: () => {
+				const apps = v.apps || [], top = apps.slice(0, 6);
+				const total = apps.reduce((n, a) => n + a.bytes, 0), rest = total - top.reduce((n, a) => n + a.bytes, 0);
+				const parts = top.map((a, i) => [ a.bytes, APP_COLOURS[i] ]).concat(rest > 0 ? [ [ rest, 'var(--u-t4)' ] ] : []);
+				const more = E('a', { 'href': L.url('admin/insights'), 'aria-label': _('All applications') }, [ cui.icon('chevron-right') ]);
+
+				return box(null, apps.length ? E('div', { 'class': 'u-dring' }, [ donut(parts, data.fmtBytes(total), _('Total Traffic')),
+					E('table', { 'class': 'u-dring-t' }, [
+						E('tr', {}, [ E('th', {}, [ N.traffic ]), E('th', {}, [ _('Down') ]), E('th', {}, [ _('Up') ]), E('th', { 'class': 'on' }, [ _('Traffic') ]), E('th', {}, [ more ]) ]),
+						...top.map((a, i) => E('tr', {}, [
+							E('td', {}, [ E('i', { 'style': `background:${APP_COLOURS[i]}` }), E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), E('span', {}, [ a.name ]) ]),
+							E('td', { 'class': 'u-down' }, [ data.fmtBytes(a.rx) ]), E('td', { 'class': 'u-up' }, [ data.fmtBytes(a.tx) ]),
+							E('td', {}, [ data.fmtBytes(a.bytes) ]), E('td') ])) ]) ]) :
+					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running') ]), null, 'u-w-half u-dringw');
+			},
+			/* WiFi technology: clients per generation and band, their traffic, signal and number */
 			tech: () => {
-				const n = {};
+				const g = {};
 
-				wclients.forEach((c) => { const g = gen(c); n[g] = (n[g] || 0) + 1; });
+				wclients.forEach((c) => {
+					const k = gen(c), band = c.wireless.iface?.radio?.band || '';
+					const e = g[`${k}|${band}`] ||= { k, band, n: 0, bytes: 0, sig: [] };
 
-				const list = GEN.filter(([ g ]) => n[g]);
+					e.n++;
+					e.bytes += (c.rx_bytes || 0) + (c.tx_bytes || 0);
+					if (c.signal != null) e.sig.push(c.signal);
+				});
 
-				return box(N.tech, list.length ? [ E('div', { 'class': 'u-wtech' }, list.map(([ g, , c ]) => E('i', { 'style': `flex:${n[g]};background:${c}` }))),
-					...list.map(([ g, l, c ]) => E('div', { 'class': 'u-wtech-l' }, [ E('i', { 'style': `background:${c}` }), E('span', {}, [ l ]), E('span', {}, [ String(n[g]) ]) ])) ] :
-					E('div', { 'class': 'u-wempty sm' }, [ _('No WiFi Clients') ]), null, 'u-w-half');
+				const colour = (k) => (GEN.filter((x) => x[0] == k)[0] || GEN[GEN.length - 1])[2];
+				const label = (k) => (GEN.filter((x) => x[0] == k)[0] || GEN[GEN.length - 1])[1];
+				const rows = Object.values(g).sort((a, b) => b.bytes - a.bytes || b.n - a.n);
+				const most = Math.max(1, ...rows.map((e) => e.bytes));
+				const more = E('a', { 'href': L.url('admin/clients'), 'aria-label': _('All clients') }, [ cui.icon('chevron-right') ]);
+
+				return box(null, rows.length ? E('div', { 'class': 'u-dring' }, [ donut(rows.map((e) => [ e.n, colour(e.k) ]), String(wclients.length), _('Total Connections')),
+					E('table', { 'class': 'u-dring-t' }, [
+						E('tr', {}, [ E('th', {}, [ _('Type') ]), E('th', { 'class': 'on' }, [ _('Activity') ]), E('th', {}, [ _('Experience') ]), E('th', {}, [ _('Connections') ]), E('th', {}, [ more ]) ]),
+						...rows.map((e) => {
+							const sig = e.sig.sort((a, b) => a - b)[e.sig.length >> 1];
+							const [ cls, word ] = experience(sig);
+
+							return E('tr', {}, [
+								E('td', {}, [ E('i', { 'style': `background:${colour(e.k)}` }), E('span', {}, [ label(e.k) ]), E('span', { 'class': 'u-dring-b' }, [ e.band.replace(/\s*GHz/, ' GHz') ]) ]),
+								E('td', { 'data-tip': data.fmtBytes(e.bytes) }, [ E('span', { 'class': 'u-bar' }, [ E('i', { 'style': `width:${Math.max(e.bytes ? 3 : 0, Math.round(e.bytes / most * 100))}%` }) ]) ]),
+								E('td', { 'class': cls, 'data-tip': sig != null ? _('Median signal %d dBm').format(sig) : null }, [ word ]),
+								E('td', {}, [ String(e.n) ]), E('td') ]);
+						}) ]) ]) :
+					E('div', { 'class': 'u-wempty sm' }, [ _('No WiFi Clients') ]), null, 'u-w-half u-dringw');
+			},
+			/* Active Channels: every channel of each band, the ones the radios use lit */
+			channels: () => {
+				const bands = Object.keys(CHANNELS).filter((b) => s.radios.some((r) => r.band == b));
+				const lit = {};
+
+				radios.forEach((r) => {
+					const ai = (v.chanai?.radios || []).filter((x) => x.name == r.name)[0];
+					const ch = +(ai?.channel ?? r.channel) || 0, width = +(ai?.width || (/(\d+)$/.exec(r.htmode || '') || [])[1] || 20);
+					const blk = r.band == '5 GHz' ? (BLOCKS[width] || []).filter(([ a, z ]) => ch >= a && ch <= z)[0] : null;
+					const tip = `${r.band} · ${_('Ch %d').format(ch)} · ${_('%d MHz').format(width)}${ai?.ext_busy != null ? ` · ${_('%d%% used by other networks').format(Math.round(ai.ext_busy * 100))}` : ''}`;
+
+					if (!ch) return;
+					(CHANNELS[r.band] || []).forEach((c) => {
+						if (c == ch) lit[`${r.band}|${c}`] = [ 'p', tip ];
+						else if (blk && c >= blk[0] && c <= blk[1]) lit[`${r.band}|${c}`] ||= [ 's', tip ];
+					});
+				});
+
+				return box(null, bands.length ? E('div', { 'class': 'u-dchan', 'style': `grid-template-columns:${bands.map((b) => `${CHANNELS[b].length}fr`).join(' ')}` },
+					bands.map((b) => E('div', {}, [ E('div', { 'class': 'u-dchan-h' }, [ b ]),
+						E('div', { 'class': 'u-dchan-s' }, CHANNELS[b].map((c) => {
+							const l = lit[`${b}|${c}`];
+
+							return E('div', { 'class': l ? l[0] : '', 'data-tip': l ? l[1] : null }, [ E('i'), E('span', {}, [ String(c) ]) ]);
+						})) ]))) : E('div', { 'class': 'u-wempty sm' }, [ _('No Radios') ]), null, 'u-dchanw');
 			}
 		};
 
@@ -156,7 +275,7 @@ return baseclass.extend({
 				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
 					cui.client(c, 24), c.display)) : empty(_('No Active Clients'));
 			},
-			apps: () => v.apps?.length ? v.apps.map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
+			apps: () => v.apps?.length ? v.apps.slice(0, 7).map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
 				E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), a.name)) :
 				empty(v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running'))
 		};
@@ -244,7 +363,7 @@ return baseclass.extend({
 
 	names() {
 		return { aps: _('Top APs'), clients: _('Top Clients'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
-			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology') };
+			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology'), devices: _('Most Common Devices'), traffic: _('Application') };
 	},
 
 	/* D06: Dashboard Widgets drawer: choose, one Reorder mode (drag the

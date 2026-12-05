@@ -6,6 +6,8 @@
 				"system": [ "board", "info" ],
 				"network.interface": [ "dump" ],
 				"network.device": [ "status" ],
+				"cortex.live": [ ":subscribe", "sample" ],
+				"cortex.isp": [ "status" ],
 				"network.wireless": [ "status" ],
 				"luci-rpc": [ "getNetworkDevices", "getWirelessDevices", "getHostHints", "getDHCPLeases" ],
 				"luci": [ "getBuiltinEthernetPorts", "getTimezones", "getLEDs" ],
@@ -47,6 +49,7 @@
 				"hostapd.*": [ "del_client" ],
 				"uci": [ "add", "set", "delete", "order", "rename", "revert" ],
 				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings" ],
+				"cortex.isp": [ "set_settings" ],
 				"cortex.brand": [ "logo_set", "logo_remove" ],
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ]

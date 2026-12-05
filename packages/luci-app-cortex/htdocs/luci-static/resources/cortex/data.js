@@ -450,9 +450,11 @@ return baseclass.extend({
 			if (mac) own[mac] = true;
 		});
 
-		/* Default route: WAN-style interface, or a gateway on the LAN. */
+		/* Default route: the one the kernel uses (lowest metric; a WAN
+		 * wins a tie over a LAN gateway kept as fallback). */
 		let uplink = null;
 		const wans = [];
+		const cands = [];
 
 		d.ifaces.forEach((i) => {
 			if (i.interface == 'loopback')
@@ -474,9 +476,25 @@ return baseclass.extend({
 			if (isWan && i.interface != 'lan')
 				wans.push(i);
 
-			if (!uplink && (routes.length || routes6.length))
-				uplink = { iface: i, gateway: (routes[0] || routes6[0]).nexthop };
+			if (i.up && (routes.length || routes6.length))
+				cands.push({ iface: i, gateway: (routes[0] || routes6[0]).nexthop, v4: routes.length > 0,
+					metric: +((routes[0] || routes6[0]).metric ?? i.metric ?? 0), wan: isWan && i.interface != 'lan' });
 		});
+		/* IPv4 routes first (the dashboard's address and gateway are IPv4),
+		 * then metric, then a WAN before the LAN */
+		cands.sort((a, b) => (b.v4 - a.v4) || (a.metric - b.metric) || (b.wan - a.wan));
+		if (cands.length) {
+			const c = cands[0], i = c.iface;
+			const dev = String(i.device || '');
+			const cfg = (d.netcfg || {})[i.interface] || {};
+
+			uplink = { iface: i, gateway: c.gateway, metric: c.metric,
+				/* fibre: PPPoE/IPoE on the GPON netdev (pon0 or a VLAN on it) */
+				kind: /^pon\d/.test(dev) ? 'fibre' : c.wan ? 'wan' : 'lan',
+				device: i.l3_device || dev, port: dev.split('.')[0],
+				vlan: (/\.(\d+)$/.exec(dev) || [])[1] || null, proto: cfg.proto || i.proto,
+				fallback: cands.slice(1).map((x) => x.iface.interface) };
+		}
 
 		const touch = (mac) => {
 			mac = upper(mac);
@@ -534,7 +552,8 @@ return baseclass.extend({
 			});
 		});
 
-		const gw = uplink?.gateway;
+		/* a client is the upstream gateway only when the route goes through it */
+		const gw = uplink?.kind == 'lan' ? uplink.gateway : null;
 		const hidden = [];
 
 		/* IPv4 subnets of the configured interfaces, to name a client's network. */
@@ -772,7 +791,7 @@ return baseclass.extend({
 
 	/* The device whose counters represent "internet" traffic. */
 	trafficDevice(snap) {
-		const w = snap.wans.filter((i) => i.up)[0] || (snap.uplink && snap.uplink.iface);
+		const w = snap.uplink?.kind != 'lan' && snap.uplink?.iface || snap.wans.filter((i) => i.up)[0] || (snap.uplink && snap.uplink.iface);
 
 		if (w)
 			return { name: w.l3_device || w.device, label: w.interface.toUpperCase() };

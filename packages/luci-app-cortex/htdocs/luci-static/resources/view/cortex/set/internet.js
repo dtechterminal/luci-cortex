@@ -12,6 +12,7 @@
 'require cortex.latency as latency';
 'require cortex.ui as cui';
 'require ui';
+'require rpc';
 
 /*
  * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of
@@ -28,14 +29,17 @@
 
 const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
 const EDITABLE = [ 'dhcp', 'static', 'pppoe' ];
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null) ]);
+			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null),
+			L.resolveDefault(callIsp(), null) ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp ]) {
+		this.isp = isp;
 		const fibre = location.hash == '#fibre';
 		const speed = location.hash == '#speedtest';
 		const accel = location.hash == '#offload';
@@ -87,11 +91,28 @@ return view.extend({
 			return this.live[s['.name']]?.up && t ? `${Math.round(t.current)} ms` : null;
 		};
 		const cols = [
-			[ _('ISP'), () => null ],
+			[ _('ISP'), (s) => {
+				const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+				const cur = gw?.iface?.interface;
+
+				if (!isp || !cur || (s['.name'] != cur && `${s['.name']}_6` != cur) || !this.live[s['.name']]?.up)
+					return null;
+				const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
+					'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
+
+				img.addEventListener('error', () => img.remove());
+				return E('span', { 'class': 'u-isp', 'data-tip': `AS${+isp.asn}` }, [ isp.asn ? img : '', isp.name ]);
+			} ],
 			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, s['.name'].toUpperCase()) ],
 			[ _('Interface'), (s) => TYPE[s.proto] || s.proto ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
-			[ _('IPv6 Address'), (s) => (this.live[`${s['.name']}6`]?.['ipv6-address'] || this.live[s['.name']]?.['ipv6-address'] || []).map((a) => a.address)[0] ],
+			[ _('IPv6 Address'), (s) => {
+				const n = s['.name'], ifs = [ this.live[`${n}6`], this.live[`${n}_6`], this.live[n] ].filter(Boolean);
+				const a = ifs.flatMap((i) => i['ipv6-address'] || []).filter((x) => !/^fe80:/i.test(x.address))[0];
+				const p = ifs.flatMap((i) => i['ipv6-prefix'] || [])[0];
+
+				return a ? a.address : p ? `${p.address}/${p.mask}` : (ifs.flatMap((i) => i['ipv6-address'] || [])[0] || {}).address;
+			} ],
 			[ _('Port'), (s) => { const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
 			[ _('Peak Util.'), () => null ],
@@ -234,7 +255,7 @@ return view.extend({
 		];
 	},
 
-	/* Fibre (GPON): no driver yet; identity and progress, read-only */
+	/* Fibre (GPON): link state, identity and progress, read-only */
 	fibre() {
 		const g = this.gpon;
 		const ri = g?.ri || {};
@@ -245,7 +266,13 @@ return view.extend({
 
 		if (st) {
 			f.head(_('Fibre Link'));
-			f.text(_('Laser'), E('strong', {}, [ t.laser || '—' ]), { help: _('This firmware only receives: the transmitter is held off in hardware (TX_DISABLE) and nothing is sent to the provider.') });
+			f.text(_('Laser'), E('strong', {}, [ t.laser || '—' ]), { help: t.tx ? _('The transmitter is driven by the ONU driver: it is on only while registered with the provider, and held off in hardware (TX_DISABLE) otherwise.')
+				: _('This firmware only receives: the transmitter is held off in hardware (TX_DISABLE) and nothing is sent to the provider.') });
+			if (t.tx) {
+				f.text(_('ONU-ID'), t.onuId);
+				f.text(_('Transmit Power'), t.txpower);
+				f.text(_('Traffic'), t.traffic);
+			}
 			f.text(_('TX Disable'), t.txdis);
 			f.text(_('Receive Power'), t.rx);
 			f.text(_('Signal'), t.los);
@@ -254,7 +281,8 @@ return view.extend({
 			f.text(_('Optics Temperature'), t.temp);
 			f.text(_('Optics Voltage'), t.volt);
 			f.text(_('Drivers Loaded'), t.loaded);
-			f.text(_('Upstream Traffic'), E('span', { 'class': t.upBad ? 'u-bad' : null }, [ t.upstream ]));
+			if (!t.tx)
+				f.text(_('Upstream Traffic'), E('span', { 'class': t.upBad ? 'u-bad' : null }, [ t.upstream ]));
 		}
 
 		f.head(_('ONT Identity'));
@@ -274,6 +302,12 @@ return view.extend({
 
 		return E('div', { 'id': 'u-fibre' }, set.box(_('Fibre (GPON)'), 'cable', [
 			st && t.laser ? E('div', { 'class': 'u-sinfo u-laser' }, [ data.icon('shield'), E('strong', {}, [ t.laser ]) ]) : '',
+			st?.service?.phase == 'no-rxinit' ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+				_('The fibre service is waiting: this unit\'s optics are not the ones the built-in receive setup is for (%s). Put this unit\'s bank6.txt and bank3.txt in /root/gpon-rxinit/.').format(st.service.last || _('no details')) ]) ]) :
+			st && t.registered ? E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [
+				_('Registered with the provider (O5). The fibre port carries the Internet connection: select "Fibre (PON)" as the port of the WAN.') ]) ]) :
+			st && t.tx ? set.info(_('The ONU driver is loaded but not registered with the provider (%s).').format(t.onu)) :
+			st?.service ? set.info(_('The fibre service is starting (%s).').format(st.service.last || st.service.phase)) :
 			st ? set.info(_('Fibre WAN is not available yet: this is a receive-only monitor. Connect the router to the Internet through a modem or ONT on an Ethernet port, or through the LAN gateway.')) : '',
 			st?.halted ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('The fibre monitor stopped itself: %s').format(st.halt_reason || _('no reason given')) ]) ]) : '',
 			st ? '' : E('div', { 'class': `u-sinfo${up ? '' : ' warn'}` }, [
@@ -318,7 +352,8 @@ return view.extend({
 			validate: (v) => !v || /^[\x20-\x7e]{1,12}$/.test(v) ? null : _('Up to 12 characters.') });
 
 		return E('div', { 'id': 'u-gpon-id' }, set.box(_('GPON Identity Override'), 'shield', [
-			set.info(_('Fibre upstream is not available yet, so these values are only stored. Once this router can register on the fibre network, it uses them instead of its own identity.')),
+			set.info(this.gst?.onu ? _('Used instead of this unit\'s own identity the next time the fibre link registers (the link restarts to apply them).')
+				: _('Fibre upstream is not available yet, so these values are only stored. Once this router can register on the fibre network, it uses them instead of its own identity.')),
 			set.editor({
 				flat: true,
 				form: f,
@@ -381,7 +416,7 @@ return view.extend({
 		if (port) ports.add(port);
 
 		const { form: f, before } = wanform.build(s, {
-			ports, br: br.length > 0, pon: true,
+			ports, br: br.length > 0, pon: true, ponTx: !!this.gst?.onu,
 			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
 			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null
 		});

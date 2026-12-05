@@ -25,6 +25,7 @@ function speedCls(p) {
 function portMap(snap) {
 	const ports = snap.ports.filter((p) => p.role != 'wan');
 	const wan = snap.ports.filter((p) => p.role == 'wan')[0];
+	const fibre = snap.uplink?.kind == 'fibre';
 
 	return E('div', {}, [
 		E('div', { 'class': 'u-pmap', 'role': 'group', 'aria-label': _('Port map') }, ports.map((p) => E('a', {
@@ -33,9 +34,11 @@ function portMap(snap) {
 			'aria-label': `${p.label}: ${p.up ? `${p.speed} Mbps` : _('Disconnected')}`,
 			'data-tip': `${p.label}: ${p.up ? `${p.speed} Mbps ${p.duplex || ''}` : _('Disconnected')}`
 		}, [ String(p.label).replace(/\D+/g, '') || p.label ])).concat([
-			E('span', { 'class': `u-port ${wan ? speedCls(wan) : 'na'}`, 'role': 'img',
-				'aria-label': wan ? _('WAN port') : _('Fibre uplink unavailable'),
-				'data-tip': wan ? `WAN: ${wan.up ? `${wan.speed} Mbps` : _('Disconnected')}` : _('PON / WAN: not available yet') }, [ wan ? 'W' : 'P' ])
+			E('span', { 'class': `u-port ${wan ? speedCls(wan) : fibre ? 'ge' : 'na'}`, 'role': 'img',
+				'aria-label': wan ? _('WAN port') : fibre ? _('Fibre uplink (GPON)') : _('Fibre uplink unavailable'),
+				'data-tip': wan ? `WAN: ${wan.up ? `${wan.speed} Mbps` : _('Disconnected')}` :
+					fibre ? _('Fibre (GPON): Internet uplink, %s').format(snap.uplink.proto == 'pppoe' ? 'PPPoE' : snap.uplink.proto || '') :
+					_('PON / WAN: not available yet') }, [ wan ? 'W' : 'P' ])
 		])),
 		E('div', { 'class': 'u-legend' }, [
 			E('span', {}, [ E('i', { 'class': 'u-port fe' }), 'FE' ]),
@@ -170,7 +173,9 @@ return view.extend({
 			app: b.release ? `${b.release.distribution} ${b.release.version}` : 'OpenWrt',
 			version: b.release ? b.release.description : null,
 			ip: lan ? (lan['ipv4-address'] || [])[0]?.address : null,
-			uplink: gw ? [ gw.via, gw.tech ].filter(Boolean).join(' ') : null,
+			uplink: gw ? [ gw.via, gw.tech ].filter(Boolean).join(' ') :
+				s.uplink?.kind == 'fibre' ? [ _('Fibre (GPON)'), s.uplink.proto == 'pppoe' ? 'PPPoE' : '' ].filter(Boolean).join(' · ') :
+				s.uplink?.kind == 'wan' ? _('WAN') : null,
 			parent: gw ? gw.display : null,
 			ch2: ch(band('2.4 GHz')),
 			ch5: ch(band('5 GHz')),

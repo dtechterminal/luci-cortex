@@ -22,8 +22,9 @@
  * live, latency overlay and the health bar) and the widget cards
  * (cortex/dashw.js). Styles: cortex/dash.css.
  *
- * Live throughput: one batched network.device status read every 2 s
- * while the tab is visible (none while hidden, never two at once). The
+ * Live throughput: the cortex.live server-sent event stream (every 250 ms),
+ * or a network.device status read every 500 ms if it is unavailable; only
+ * while the tab is visible. The
  * source is the uplink's own device: the WAN device, or on a router that
  * reaches the Internet through its LAN, the one LAN port that is up.
  * Those counters come from the hardware (switch MIB, frame-engine GDM),
@@ -35,8 +36,9 @@ const callChanai = rpc.declare({ object: 'cortex.chanai', method: 'status', expe
 const callUpdate = rpc.declare({ object: 'cortex.update', method: 'status', expect: { '': {} } });
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
-const LIVE = 2000, SPAN = 300000;
+const LIVE = 500, STREAM = 250, SPAN = 20000;
 
 function chartEmpty(title, text) {
 	return E('div', { 'class': 'u-cgrid' }, [
@@ -58,9 +60,12 @@ function upLong(s) {
 
 /* the device whose counters stand for Internet traffic (see the header) */
 function uplinkDev(s) {
-	const w = s.wans.filter((i) => i.up)[0];
+	const u = s.uplink;
+	const w = u && u.kind != 'lan' ? u.iface : s.wans.filter((i) => i.up)[0];
 	const up = s.ports.filter((p) => p.up);
 
+	if (u?.kind == 'fibre')
+		return { name: u.device, label: _('Fibre (GPON)'), facing: false };
 	if (w)
 		return { name: w.device || w.l3_device, label: w.interface.toUpperCase(), facing: false };
 	if (s.lan && up.length == 1)
@@ -82,11 +87,14 @@ return view.extend({
 			L.resolveDefault(callChanai(), null), L.resolveDefault(callUpdate(), null), latency.status(),
 			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), ''),
 			L.resolveDefault(uci.load('sqm'), null),
+			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
 	},
 
-	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm ]) {
+	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons ]) {
 		this.snap = snap;
+		this.isp = isp;
+		this.devIcons = devIcons;
 		this.haveSqm = sqm != null;
 		this.snapAt = Date.now();
 		this.chanai = chanai;
@@ -114,7 +122,8 @@ return view.extend({
 		this.ispEl = E('span', {}, [ '' ]);
 		this.console = E('div', { 'class': 'u-dcol' });
 
-		this.speed = speedtest.widget({ onMode: (on) => { this.testing = on; this.draw(); } });
+		/* a speed test borrows the throughput row and its sparkline */
+		this.speed = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; } });
 		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.healthEl = E('div', { 'class': 'u-dhealth', 'hidden': '' });
@@ -203,41 +212,135 @@ return view.extend({
 		}), 30);
 		poll.add(() => this.history(), 60);
 		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
-		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status() ]).then(([ u, l ]) => {
+		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
+			this.isp = isp;
 			this.latSt = l || this.latSt;
 			this.uptime();
 			this.draw();
 		}), 300);
+		this.ispWait();
 
 		return E('div', {}, [ this.slotBox, root ]);
 	},
 
-	/* the 2 s loop: paused while the tab is hidden, one read in flight at most */
+	/*
+	 * Live counters: the cortex.live event stream (uhttpd server-sent events,
+	 * pushed by the router every STREAM ms with its own timestamps), or a LIVE
+	 * ms poll of network.device status when the stream is unavailable (then
+	 * the stream is tried again every 30 s). Neither runs while the tab is
+	 * hidden; a poll never has two reads in flight.
+	 */
 	startLive() {
-		const run = () => {
+		this.runPoll = () => {
 			window.clearTimeout(this.liveTimer);
-			if (this.busy || document.hidden || (this.root.isConnected === false && this.shown))
+			if (this.stream || this.busy || document.hidden || (this.root.isConnected === false && this.shown))
 				return;
 			this.shown ||= this.root.isConnected;
 			this.busy = true;
 			const t0 = Date.now();
 			this.tick().catch(() => {}).finally(() => {
 				this.busy = false;
-				if (!document.hidden)
-					this.liveTimer = window.setTimeout(run, Math.max(500, LIVE - (Date.now() - t0)));
+				if (!document.hidden && !this.stream)
+					this.liveTimer = window.setTimeout(this.runPoll, Math.max(200, LIVE - (Date.now() - t0)));
 			});
 		};
 
 		document.addEventListener('visibilitychange', () => {
 			window.clearTimeout(this.liveTimer);
-			if (!document.hidden) {
-				/* the gap is not one sample: start the rates again */
-				this.last = {};
-				run();
+			/* the gap is not one sample: start the rates again */
+			this.last = {};
+			if (document.hidden)
+				this.stopStream();
+			else {
+				this.openStream();
+				this.glide();
 			}
 		});
-		run();
+		this.openStream();
+		this.glide();
+	},
+
+	stopStream() {
+		const s = this.stream;
+
+		this.stream = null;
+		s?.abort();
+	},
+
+	openStream() {
+		this.stopStream();
+		window.clearTimeout(this.streamTimer);
+		this.last = {};
+		this.tOff = null;
+
+		if (!window.ReadableStream || !window.AbortController || !L.env.sessionid || Date.now() < (this.streamRetry || 0))
+			return this.runPoll();
+
+		const ctl = this.stream = new AbortController();
+
+		fetch(`${L.env.ubuspath || '/ubus/'}subscribe/cortex.live`, {
+			headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: ctl.signal
+		}).then((res) => {
+			if (!res.ok || !/event-stream/.test(res.headers.get('Content-Type') || ''))
+				throw new Error('no event stream');
+
+			const reader = res.body.getReader(), dec = new TextDecoder();
+			let buf = '';
+			const pump = () => reader.read().then(({ done, value }) => {
+				if (done)
+					throw new Error('event stream ended');
+
+				buf += dec.decode(value, { stream: true });
+
+				for (let k; (k = buf.indexOf('\n\n')) >= 0; ) {
+					const ev = buf.slice(0, k);
+					const data = ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5)).join('\n');
+
+					buf = buf.slice(k + 2);
+					if (data && this.stream === ctl) {
+						try { this.feed(JSON.parse(data)); }
+						catch (e) {}
+					}
+				}
+
+				return pump();
+			});
+
+			return pump();
+		}).catch(() => {
+			if (this.stream !== ctl)
+				return;	/* stopped on purpose */
+
+			this.stream = null;
+			this.streamRetry = Date.now() + 30000;
+			this.last = {};
+			this.runPoll();
+			this.streamTimer = window.setTimeout(() => {
+				if (!document.hidden && !this.stream)
+					this.openStream();
+			}, 30000);
+		});
+	},
+
+	/* one pushed sample: { t: router ms, d: { netdev: [ rx_bytes, tx_bytes ] } } */
+	feed(msg) {
+		const cd = this.chartDev(), now = Date.now();
+
+		/* place samples on the browser clock by the router's own spacing:
+		   router time plus the smallest delay seen, so jitter in delivery
+		   does not show as jitter in the chart */
+		if (this.tOff == null || now - msg.t < this.tOff)
+			this.tOff = now - msg.t;
+
+		dom.content(this.uptimeEl, upLong((this.snap.info?.uptime || 0) + (now - this.snapAt) / 1000));
+
+		for (const n of new Set([ this.dev?.name, cd?.name ].filter(Boolean))) {
+			const c = msg?.d?.[n];
+
+			if (Array.isArray(c))
+				this.count(n, +msg.t, c[0], c[1], +msg.t + this.tOff, cd);
+		}
 	},
 
 	chartDev() {
@@ -257,38 +360,97 @@ return view.extend({
 			const now = Date.now();
 
 			names.forEach((n, i) => {
-				const s = res[i]?.statistics, l = this.last[n];
+				const s = res[i]?.statistics;
 
-				if (!s)
-					return;
-
-				this.last[n] = { t: now, rx: s.rx_bytes, tx: s.tx_bytes };
-
-				if (!l || now <= l.t || s.rx_bytes < l.rx || s.tx_bytes < l.tx)
-					return;
-
-				const dt = (now - l.t) / 1000, rx = (s.rx_bytes - l.rx) * 8 / dt, tx = (s.tx_bytes - l.tx) * 8 / dt;
-
-				if (n == this.dev?.name) {
-					this.live = this.dev.facing ? [ tx, rx ] : [ rx, tx ];
-					this.samples = this.samples.filter((p) => p[0] > now - SPAN - LIVE).concat([ [ now, ...this.live ] ]);
-					this.spark(now);
-					dom.content(this.liveEl, this.rate2(this.live));
-				}
-
-				if (n == cd?.name) {
-					this.tail.push([ now, ...(cd.facing ? [ tx, rx ] : [ rx, tx ]) ]);
-					this.drawChart();
-				}
+				if (s)
+					this.count(n, now, s.rx_bytes, s.tx_bytes, now, cd);
 			});
 		});
 	},
 
-	/* the sparkline: the minute averages of the history until the live samples start */
-	spark(now) {
-		const first = this.samples[0]?.[0] ?? Infinity;
+	/* rates from two counter readings `t` ms apart, drawn at browser time `now` */
+	count(n, t, rxb, txb, now, cd) {
+		const l = this.last[n];
 
-		chart.spark(this.sparkEl, (this.seed || []).filter((r) => r[0] < first).concat(this.samples), SPAN, now);
+		this.last[n] = { t, rx: rxb, tx: txb };
+
+		if (!l || t <= l.t || rxb < l.rx || txb < l.tx)
+			return;
+
+		const dt = (t - l.t) / 1000, rx = (rxb - l.rx) * 8 / dt, tx = (txb - l.tx) * 8 / dt;
+
+		if (n == this.dev?.name) {
+			this.live = this.dev.facing ? [ tx, rx ] : [ rx, tx ];
+			this.samples = this.samples.filter((p) => p[0] > now - SPAN - LIVE).concat([ [ now, ...this.live ] ]);
+			if (!this.testing)
+				this.spark();
+			dom.content(this.liveEl, this.rate2(this.live));
+		}
+
+		if (n == cd?.name) {
+			const row = [ now, ...(cd.facing ? [ tx, rx ] : [ rx, tx ]) ];
+
+			this.tail.push(row);
+			this.drawChart();
+		}
+	},
+
+	/* the sparkline: the live samples of the last SPAN, entering on the right */
+	spark() {
+		chart.spark(this.sparkEl, this.samples, SPAN, Date.now(), this.delay());
+	},
+
+	/*
+	 * A speed test in the sparkline, as UniFi draws it: its download and
+	 * upload figures (the average so far, then the result) every 300 ms on
+	 * the same scrolling time line as live throughput. Upload appears when
+	 * its phase starts.
+	 */
+	testMode(on) {
+		this.testing = on;
+		this.testRows = [];
+		window.clearInterval(this.testTimer);
+		if (on)
+			this.testTimer = window.setInterval(() => this.testFeed(), 300);
+		this.draw();
+		if (!on)
+			this.spark();
+	},
+
+	testFeed() {
+		const st = this.testSt || {}, now = Date.now();
+		const avg = (a) => { const x = (a || []).filter((v) => v != null); return x.length ? x.reduce((m, v) => m + v, 0) / x.length : 0; };
+		const down = st.down ?? (st.phase == 'download' || st.phase == 'upload' ? avg(st.live?.down) : 0);
+		const up = st.up ?? (st.phase == 'upload' ? avg(st.live?.up) : null);
+
+		this.testRows = this.testRows.filter((r) => r[0] > now - SPAN - 1000).concat([ [ now, down * 1e6, up == null ? null : up * 1e6 ] ]);
+		chart.spark(this.sparkEl, this.testRows, SPAN, now, this.delay());
+	},
+
+	/* how far the sparkline trails real time: one sample and a margin, so
+	   the newest point is already there when it scrolls into view */
+	delay() {
+		return (this.stream ? STREAM : LIVE) + 150;
+	},
+
+	/* every frame while visible: slide the sparkline */
+	glide() {
+		if (this.glideOn || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+			return;
+
+		this.glideOn = true;
+
+		const frame = () => {
+			if (document.hidden || (this.root.isConnected === false && this.shown)) {
+				this.glideOn = false;
+				return;
+			}
+
+			chart.sparkScroll(this.sparkEl, Date.now());
+			window.requestAnimationFrame(frame);
+		};
+
+		window.requestAnimationFrame(frame);
 	},
 
 	rate2(r) {
@@ -347,6 +509,38 @@ return view.extend({
 		return out.map((o) => o && [ o.na ? o.avg / o.na : null, o.na ? o.min : null, o.na ? o.max : null, o.loss / o.n ]);
 	},
 
+	/* the ISP of the uplink: its logo (by AS number, from static.ui.com) and name */
+	ispTag(isp) {
+		/* kept between redraws so the logo does not reload */
+		const key = `${isp.asn}/${isp.name}`;
+
+		if (this.ispNode?.key == key)
+			return this.ispNode.el;
+
+		const img = E('img', { 'class': 'u-disp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy',
+			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
+
+		/* no logo for this AS: the name alone */
+		img.addEventListener('error', () => img.remove());
+
+		const el = E('span', { 'class': 'u-disp-n' }, [ isp.asn ? img : '', isp.name ]);
+
+		this.ispNode = { key, el };
+		return el;
+	},
+
+	/* the router looks the ISP up in the background on first use: ask
+	   again shortly instead of waiting for the next five-minute poll */
+	ispWait(n = 0) {
+		if (!this.isp?.pending || n >= 6)
+			return;
+
+		window.setTimeout(() => L.resolveDefault(callIsp(), this.isp).then((r) => {
+			this.isp = r;
+			r?.pending ? this.ispWait(n + 1) : this.draw();
+		}), 3000);
+	},
+
 	/* 24 h reachability of the uplink from the latency probes */
 	uptime() {
 		return this.latHist('24h').then((lists) => {
@@ -363,7 +557,8 @@ return view.extend({
 		});
 	},
 
-	/* Top Apps: the bandwidth monitor's totals per protocol and port */
+	/* Top Apps and the Application card: the bandwidth monitor's totals per
+	   protocol and port, download (rx of the local hosts) and upload */
 	loadApps() {
 		return L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'download', '-g', 'proto,port', '-o', '-rx_bytes' ], 'json'), null).then((j) => {
 			if (!j || !Array.isArray(j.columns)) {
@@ -378,19 +573,23 @@ return view.extend({
 				const proto = r[col.proto], port = r[col.port];
 				const name = this.names[`${PROTO[String(proto).toUpperCase()] ?? proto} ${port}`] || [ proto, port || null ].filter(Boolean).join('/');
 
-				by[name] = (by[name] || 0) + (r[col.rx_bytes] || 0) + (r[col.tx_bytes] || 0);
+				const a = by[name] ||= { name, rx: 0, tx: 0 };
+
+				a.rx += r[col.rx_bytes] || 0;
+				a.tx += r[col.tx_bytes] || 0;
 			});
-			this.apps = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([ name, bytes ]) => ({ name, bytes }));
+			this.apps = Object.values(by).map((a) => Object.assign(a, { bytes: a.rx + a.tx })).filter((a) => a.bytes > 0).sort((a, b) => b.bytes - a.bytes);
 		});
 	},
 
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
 	history() {
 		const host = this.snap.board?.hostname;
-		const range = this.range, R = chart.RANGES[range];
+		const range = this.range, R = chart.RANGES[range] ?? {};
 		const source = this.chartDev();
 		const metric = this.metricMenu.value;
 		const request = ++this.historyRequest;
+
 		const lr = this.chartView == 'internet' && { '1h': '1h', '1d': '24h' }[range];
 
 		if (!source || !host) {
@@ -419,11 +618,6 @@ return view.extend({
 			const values = metric == 'peak' ? peak : avg;
 			const latv = this.alignLat(times, lat);
 
-			if (source.name == this.dev?.name && !source.facing == !this.dev.facing) {
-				this.seed = times.map((t, i) => [ t, avg[0][i], avg[1][i] ]).filter((r) => r[1] != null && r[2] != null);
-				this.spark(Date.now());
-			}
-
 			this.drawHealth(latv);
 
 			if (values[0].filter((v) => v != null).length < 5) {
@@ -437,15 +631,19 @@ return view.extend({
 
 			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv },
 				labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) };
-			this.drawChart();
+			/* fade in only a different chart (range, source, metric), not the minute refresh */
+			const key = `${range}/${source.name}/${metric}`;
+
+			this.drawChart(key != this.histKey);
+			this.histKey = key;
 
 			if (this.chartBody.firstChild !== this.chart.node)
 				dom.content(this.chartBody, this.chart.node);
 		});
 	},
 
-	/* the history plus one live point: the 2 s samples since its last row */
-	drawChart() {
+	/* the history plus one live point: the 500 ms samples since its last row */
+	drawChart(fade) {
 		const h = this.hist;
 
 		if (!h)
@@ -456,14 +654,14 @@ return view.extend({
 		this.tail = this.tail.filter((p) => p[0] > end);
 
 		if (!this.tail.length)
-			return this.chart.update(h);
+			return this.chart.update(fade ? Object.assign({ fade }, h) : h);
 
 		const n = this.tail.length, now = this.tail[n - 1][0];
 		const avg = [ 1, 2 ].map((k) => this.tail.reduce((a, p) => a + p[k], 0) / n);
 		const max = [ 1, 2 ].map((k) => Math.max(...this.tail.map((p) => p[k])));
 		const pick = this.metricMenu.value == 'peak' ? max : avg;
 
-		this.chart.update({ times: h.times.concat([ now ]), labels: h.labels,
+		this.chart.update({ fade, times: h.times.concat([ now ]), labels: h.labels,
 			values: [ h.values[0].concat([ pick[0] ]), h.values[1].concat([ pick[1] ]), h.values[2].concat([ null ]) ],
 			detail: { avg: h.detail.avg.map((a, k) => a.concat([ avg[k] ])), peak: h.detail.peak.map((a, k) => a.concat([ max[k] ])), lat: h.detail.lat.concat([ null ]) } });
 	},
@@ -486,10 +684,27 @@ return view.extend({
 		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
 		const ui = s.uplink?.iface;
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
+		/* the uplink's global IPv6: its own address, else its dynamic _6 companion, else the router's
+		   address from the delegated prefix (ISPs that only delegate put none on the WAN) */
+		const ip6 = (() => {
+			const name = ui?.interface;
+			const g = (i) => (i?.['ipv6-address'] || []).map((a) => a.address).filter((a) => !/^(fe80|fd|fc)/i.test(a))[0];
+			const all = s.ifaces || [];
+			const six = all.filter((i) => i.interface == `${name}_6` || i.interface == `${name}6`);
+
+			return g(ui) || six.map(g).filter(Boolean)[0] ||
+				all.filter((i) => i.interface != name).map((i) => (i['ipv6-prefix-assignment'] || []).map((p) => p['local-address']?.address).filter((a) => a && !/^(fd|fc)/i.test(a))[0]).filter(Boolean)[0];
+		})();
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const u = this.upd;
-		const fw = u?.installed?.release ? `${_('Firmware')} ${u.installed.release}` : b.release ? `${b.release.distribution} ${b.release.version}` : _('Firmware');
-		const fwState = { current: _('Up to date'), upgrade: _('Update available'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] || '-';
+		/* Cortex (this firmware's release) and the OpenWrt it is built on */
+		const fwNew = u?.compare == 'upgrade' || (u?.available && u?.compare == 'unknown' && u?.latest?.tag);
+		const fwState = fwNew ? _('Update Available') :
+			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] || '-';
+		const fwTip = u?.latest?.tag ? _('Latest release: %s').format(u.latest.tag) : null;
+		const rel = b.release || {};
+		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
+		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
 		const ai = (name) => (this.chanai?.radios || []).filter((x) => x.name == name)[0];
 		const widths = (r) => {
 			const cur = (/(\d+)$/.exec(r.htmode || '') || [])[1];
@@ -519,21 +734,28 @@ return view.extend({
 					chainItem('monitor-smartphone', online.length, _('Clients online'))
 				]),
 				E('div', {}, cui.kv([
-					[ _('Gateway IP'), s.uplink?.gateway || '-' ],
+					[ _('Gateway IP'), (s.lan?.['ipv4-address'] || [])[0]?.address || '-' ],
 					[ _('System Uptime'), this.uptimeEl ],
-					[ fw, E('a', { 'class': 'u-dfw', 'href': L.url('admin/settings/updates') }, [ fwState ]) ]
+					[ `Cortex ${u?.installed?.release || ''}`.trim(),
+						E('a', { 'class': `u-dfw${fwNew ? ' new' : ''}`, 'href': L.url('admin/settings/updates'), 'data-tip': fwTip }, [ fwState ]) ],
+					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ]
 				])),
 				E('div', { 'class': 'u-dsep' }),
 				E('div', {}, cui.kv([
-					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet') }, [ cui.icon('globe'), ui ? ui.interface.toUpperCase() : _('Internet') ]),
+					/* the ISP (logo and name) in place of the globe and interface, once known */
+					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'),
+						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : ui.interface.toUpperCase()} · AS${+isp.asn}` : null },
+						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (s.uplink.kind == 'fibre' ? _('Fibre') : ui.interface.toUpperCase()) : _('Internet') ]),
 						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), ip4 || '-' ],
+					[ _('IPv6 Address'), ip6 ? E('span', { 'class': 'u-ip6', 'data-tip': ip6 }, [ ip6 ]) : '-' ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
-						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, every 2 seconds, from the hardware counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
+						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the hardware counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
 				])),
-				this.dev ? this.sparkEl : '',
+				this.dev || this.testing ? this.sparkEl : '',
+				this.testing ? this.speed.info : '',
 				this.latency.bar,
 				this.speed.node
 			]),

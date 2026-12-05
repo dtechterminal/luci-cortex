@@ -9,8 +9,9 @@
  * cortex.speedtest), as UniFi has it in the throughput section:
  *
  * - widget(): for the dashboard console. An "ISP Speed Test" button puts
- *   the throughput row into test mode: live ↓/↑ Mbps, a small live line,
- *   the phase and the server, then the result ("Test Again"); after 15 s
+ *   the throughput row into test mode: live ↓/↑ Mbps in the row, the live
+ *   line in the dashboard's sparkline (onLive) and the provider under it
+ *   (info), then the result; after 15 s
  *   it returns to live throughput. When the last test ran and what it
  *   measured is the button's tooltip and description (10.6 shows no
  *   result line in the console; the history is on Settings › Internet).
@@ -72,28 +73,6 @@ function path(r) {
 	return r?.iface ? (r.gateway ? _('%s via %s').format(r.iface, r.gateway) : r.iface) : null;
 }
 
-/* live line: download and upload Mbps per 250 ms sample, both on one scale */
-function spark(live) {
-	const W = 240, H = 48, N = 40;
-	const d = (live?.down || []).filter((v) => v != null), u = (live?.up || []).filter((v) => v != null);
-	const top = Math.max(1, ...d, ...u) * 1.1;
-	const n = Math.max(N, d.length, u.length);
-	const pts = (a) => a.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - 1 - v / top * (H - 2)).toFixed(1)}`).join(' ');
-	const svg = (tag, attrs) => {
-		const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-
-		Object.keys(attrs).forEach((k) => el.setAttribute(k, attrs[k]));
-
-		return el;
-	};
-	const root = svg('svg', { 'viewBox': `0 0 ${W} ${H}`, 'preserveAspectRatio': 'none', 'class': 'u-st-spark', 'aria-hidden': 'true' });
-
-	if (d.length > 1) root.appendChild(svg('polyline', { 'points': pts(d), 'class': 'down' }));
-	if (u.length > 1) root.appendChild(svg('polyline', { 'points': pts(u), 'class': 'up' }));
-
-	return root;
-}
-
 const Widget = baseclass.extend({
 	/* o: { onMode(testing) } */
 	__init__(o) {
@@ -107,10 +86,11 @@ const Widget = baseclass.extend({
 
 		this.values = E('span', { 'class': 'u-st-val' });
 		this.sr = E('span', { 'class': 'u-cx-sr', 'aria-live': 'polite', 'aria-atomic': 'true' });
-		this.panel = E('div', { 'class': 'u-st-panel', 'hidden': '' });
+		/* under the dashboard's sparkline while testing: the provider, or the outcome */
+		this.info = E('div', { 'class': 'u-st-line', 'aria-live': 'off' });
 		this.lastLine = E('span', { 'class': 'u-cx-sr', 'id': 'u-st-last' });
 		this.button = E('button', { 'type': 'button', 'class': 'btn u-st-btn', 'aria-describedby': 'u-st-last', 'click': () => this.press() });
-		this.node = E('div', { 'class': 'u-st', 'hidden': '' }, [ this.panel, this.sr, this.button, this.lastLine ]);
+		this.node = E('div', { 'class': 'u-st', 'hidden': '' }, [ this.sr, this.button, this.lastLine ]);
 	},
 
 	/* resolves once the object answered; the widget stays hidden without it */
@@ -222,39 +202,13 @@ const Widget = baseclass.extend({
 		else if (run && st.mbps != null && Date.now() - this.spoken > 3000)
 			this.say(`${PHASE[st.phase] || ''} ${mbps(st.mbps)}`);
 
-		this.panel.hidden = !this.testing;
-
 		if (this.testing) {
-			let line;
-			const via = path(st) || path(this.last);
+			const prov = st.server ? (st.server.sponsor && st.server.name ? _('%s to %s').format(st.server.sponsor, st.server.name) : server(st.server)) : null;
 
-			if (run)
-				line = [ st.server ? _('Server: %s').format(server(st.server)) : E('span', {}, [ PHASE[st.phase] || PHASE.start, '…' ]),
-					st.latency != null ? E('span', { 'class': 'u-muted' }, [ ` · ${_('Latency')} ${st.latency} ms` ]) : '' ];
-			else if (st.state == 'done')
-				line = [ _('Latency %s ms · Jitter %s ms').format(st.latency ?? '-', st.jitter ?? '-'), ' · ',
-					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.press() }, [ _('Test Again') ]),
-					st.engine || via ? E('details', { 'class': 'u-st-details' }, [
-						E('summary', {}, [ _('Test details') ]),
-						E('div', { 'class': 'u-muted' }, [
-							st.engine ? _('Engine: %s').format(engine(st.engine)) : '',
-							st.engine && via ? ' · ' : '',
-							via ? _('Path: %s').format(via) : ''
-						])
-					]) : '' ];
-			else if (st.state == 'failed')
-				line = [ E('span', { 'class': 'u-bad' }, [ _('Speed Test Failed') ]), st.error ? E('span', { 'class': 'u-muted' }, [ ` · ${st.error}` ]) : '' ];
-			else if (st.state == 'cancelled')
-				line = [ E('span', { 'class': 'u-muted' }, [ _('Cancelled') ]) ];
-
-			dom.content(this.panel, [
-				run && !st.server ? E('div', { 'class': 'u-st-load' }) : '',
-				spark(st.live),
-				E('div', { 'class': 'u-st-progress', 'role': 'progressbar', 'aria-label': _('Speed test progress'),
-					'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round((run ? st.progress || 0 : st.state == 'done' ? 1 : 0) * 100)) },
-					E('i', { 'style': `width:${Math.round((run ? st.progress || 0 : st.state == 'done' ? 1 : 0) * 100)}%` })),
-				E('div', { 'class': 'u-st-line' }, line || '')
-			]);
+			this.o.onLive?.(st);
+			dom.content(this.info, st.state == 'failed' ? [ E('span', { 'class': 'u-bad' }, [ _('Speed Test Failed') ]), st.error ? ` · ${st.error}` : '' ] :
+				st.state == 'cancelled' ? [ _('Cancelled') ] :
+				prov ? [ _('Speed Test Provider: %s').format(prov) ] : [ `${PHASE[st.phase] || PHASE.start}…` ]);
 		}
 
 		dom.content(this.button, run ? [ data.icon('x'), _('Cancel') ] : this.testing ? [ _('Close') ] : [ data.icon('gauge'), _('ISP Speed Test') ]);

@@ -214,7 +214,8 @@ return baseclass.extend({
 	/*
 	 * The editor form of connection s (null: a new one).
 	 * ctx: { ports: Set, br: bool (the port leaves the LAN), up(p), guarded(p),
-	 *        pon: bool (offer the fibre port) }
+	 *        pon: bool (offer the fibre port),
+	 *        ponTx: bool (the transmit-capable ONU driver runs: fibre upstream works) }
 	 */
 	build(s, ctx) {
 		const n = s?.['.name'] || null;
@@ -253,17 +254,18 @@ return baseclass.extend({
 
 		const eth = Array.from(ctx.ports).filter((p) => p != PON);
 		const pon = ctx.pon || r.port == PON;
+		const tx = !!ctx.ponTx;
 
 		f.select('port', _('Port'), r.port, [ [ '', _('Select a port') ], ...eth.map((p) => [ p, ctx.up(p) ? _('%s (link active)').format(data.portLabel(p)) : data.portLabel(p) ]),
-			...(pon ? [ [ PON, _('Fibre (PON), upstream not available yet') ] ] : []) ], {
+			...(pon ? [ [ PON, tx ? _('Fibre (PON)') : _('Fibre (PON), upstream not available yet') ] ] : []) ], {
 			validate: (v, all) => !v ? _('Select the port connected to your modem or ONT.') :
-				v == PON ? (all.ponok ? null : _('Confirm below that this connection stays down for now.')) : all.override ? null : ctx.guarded(v),
+				v == PON ? (tx || all.ponok ? null : _('Confirm below that this connection stays down for now.')) : all.override ? null : ctx.guarded(v),
 			help: ctx.br ? _('Connect your modem or ONT here. This port will stop serving local devices.') : null });
 		f.check('override', _('Access warning'), false, _('I have another way to reach the router. Use this port anyway.'), { show: (v) => v.port != PON && !!ctx.guarded(v.port) });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 			_('Fibre upstream is not available yet. This firmware only receives on the fibre port and keeps the laser off, so nothing is sent to your provider and this connection stays down. It is saved as set here and can come up once a firmware can send on the fibre port. Until then, reach the Internet through an Ethernet port.') ]) ]),
-			{ show: (v) => v.port == PON });
-		f.check('ponok', _('Fibre WAN'), r.port == PON, _('I understand: this connection stays down until fibre upstream works.'), { show: (v) => v.port == PON });
+			{ show: (v) => v.port == PON && !tx });
+		f.check('ponok', _('Fibre WAN'), r.port == PON, _('I understand: this connection stays down until fibre upstream works.'), { show: (v) => v.port == PON && !tx });
 		f.check('tagged', _('VLAN ID'), r.tagged, _('My provider supplied a VLAN ID'));
 		f.input('vlan', '', r.vlan, { show: (v) => v.tagged, placeholder: '1-4094',
 			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') }).ctl.setAttribute('aria-label', _('VLAN ID'));

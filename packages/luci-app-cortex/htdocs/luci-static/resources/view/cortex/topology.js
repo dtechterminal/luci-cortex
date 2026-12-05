@@ -221,6 +221,7 @@ return view.extend({
 			children: ports.concat(radios, loose)
 		};
 
+		const u = s.uplink;
 		const up = gw ? {
 			id: 'gw', glyph: 'd-router', label: gw.display, sub: _('Upstream gateway'),
 			href: L.url('admin/clients') + `#client=${gw.mac}`,
@@ -228,7 +229,14 @@ return view.extend({
 			children: [ self ]
 		} : null;
 
-		return { id: 'net', glyph: 'd-cloud', label: _('Internet'), sub: s.wans.length ? '' : _('via LAN gateway'), children: [ up || self ] };
+		/* a WAN uplink: the router hangs straight off the Internet, over the fibre or the WAN port */
+		if (!up && u && u.kind != 'lan')
+			self.link = [ u.kind == 'fibre' ? _('Fibre (GPON)') : _('WAN'), u.proto == 'pppoe' ? 'PPPoE' : '',
+				u.vlan ? `VLAN ${u.vlan}` : '' ].filter(Boolean).join(' · ');
+
+		return { id: 'net', glyph: 'd-cloud', label: _('Internet'),
+			sub: u?.kind == 'fibre' ? _('via fibre (GPON)') : u?.kind == 'wan' || (!u && s.wans.length) ? '' : _('via LAN gateway'),
+			children: [ up || self ] };
 	},
 
 	/* Show Internet Traffic: the live rate on the switch port the upstream

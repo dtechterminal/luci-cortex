@@ -439,3 +439,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-mem-cache { background: var(--u-n04); }
 .u-mem-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--u-t2); font-size: 12px; }
 .u-mem-key i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--u-n02); vertical-align: -1px; }
+
+/* Internet: ISP cell of the WAN table */
+.u-isp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.u-isp-logo { flex: none; width: 16px; height: 16px; object-fit: contain; }

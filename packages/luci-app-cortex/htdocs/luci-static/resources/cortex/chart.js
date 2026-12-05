@@ -83,6 +83,46 @@ function svgEl(tag, attrs) {
 	return el;
 }
 
+/*
+ * A smooth path through points [[x, y], ...] sorted by x: monotone cubic
+ * interpolation (Fritsch-Carlson / Steffen), so the curve never overshoots
+ * between samples: no dips below zero, no peaks above the real maximum.
+ */
+let sparkSeq = 0;
+
+function smooth(pts) {
+	const n = pts.length, f = (v) => v.toFixed(1);
+
+	if (n < 3)
+		return pts.map((p, j) => `${j ? 'L' : 'M'}${f(p[0])},${f(p[1])}`).join('');
+
+	const m = new Array(n);
+	const sgn = (v) => v < 0 ? -1 : v > 0 ? 1 : 0;
+
+	for (let i = 1; i < n - 1; i++) {
+		const h0 = pts[i][0] - pts[i - 1][0], h1 = pts[i + 1][0] - pts[i][0];
+		const s0 = h0 ? (pts[i][1] - pts[i - 1][1]) / h0 : 0, s1 = h1 ? (pts[i + 1][1] - pts[i][1]) / h1 : 0;
+		const q = (h0 + h1) ? (s0 * h1 + s1 * h0) / (h0 + h1) : 0;
+
+		m[i] = (sgn(s0) + sgn(s1)) * Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(q)) || 0;
+	}
+
+	const end = (a, b, mb) => { const h = pts[b][0] - pts[a][0]; return h ? (3 * (pts[b][1] - pts[a][1]) / h - mb) / 2 : 0; };
+
+	m[0] = end(0, 1, m[1]);
+	m[n - 1] = end(n - 2, n - 1, m[n - 2]);
+
+	let d = `M${f(pts[0][0])},${f(pts[0][1])}`;
+
+	for (let i = 0; i < n - 1; i++) {
+		const [ x0, y0 ] = pts[i], [ x1, y1 ] = pts[i + 1], h = (x1 - x0) / 3;
+
+		d += `C${f(x0 + h)},${f(y0 + h * m[i])},${f(x1 - h)},${f(y1 - h * m[i + 1])},${f(x1)},${f(y1)}`;
+	}
+
+	return d;
+}
+
 const Chart = baseclass.extend({
 	__init__(opts) {
 		this.o = opts;
@@ -138,6 +178,10 @@ const Chart = baseclass.extend({
 
 		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [], detail: d.detail };
 		this.n = Math.max(2, this.d.times.length, ...this.d.values.map((v) => v.length));
+
+		/* a new data set fades in (150 ms). The class must not stay on: every
+		   redraw inserts new paths, and they would all fade in again */
+		this.svg.classList.toggle('u-fade', !!d.fade);
 		this.draw();
 
 		/* keep an open tooltip on its timestamp, if still in range */
@@ -218,7 +262,7 @@ const Chart = baseclass.extend({
 			if (pts.length < 2)
 				return;
 
-			const line = pts.map((p, j) => `${j ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
+			const line = smooth(pts);
 
 			if (s.axis != 'y2')
 				frag.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${line}L${pts[pts.length - 1][0].toFixed(1)},${H - pad}L${pts[0][0].toFixed(1)},${H - pad}Z` }));
@@ -430,18 +474,54 @@ return baseclass.extend({
 
 	/* a live sparkline that scrolls: rows of [time (ms), down, up], the
 	   last `span` ms up to `now`, into an svg with viewBox 0 0 100 48 */
-	spark(el, rows, span, now) {
-		const t0 = now - span, live = rows.filter((r) => r[0] >= t0);
-		const top = Math.max(1, ...live.flatMap((r) => [ r[1], r[2] ]));
-		const px = (t) => ((t - t0) / span * 100).toFixed(2);
+	spark(el, rows, span, now, delay = 0) {
+		const t0 = now - delay - span, live = rows.filter((r) => r[0] >= t0 - span / 20);
+		const top = Math.max(1, ...live.flatMap((r) => [ r[1] || 0, r[2] || 0 ]));
+		const px = (t) => (t - t0) / span * 100;
 
-		dom.content(el, live.length < 2 ? [] : [ 1, 2 ].flatMap((k) => {
-			const pts = live.map((r) => `${px(r[0])},${(47 - r[k] / top * 40).toFixed(1)}`).join('L');
-			const cls = k == 1 ? 'down' : 'up';
+		/* upload behind, download in front, as on UniFi; a null value is no
+		   point (a speed test's upload before it starts) */
+		this.sparkPaint(el, [ 2, 1 ].map((k) => [ k == 1 ? 'down' : 'up', live.filter((r) => r[k] != null).map((r) => [ px(r[0]), 47 - r[k] / top * 40 ]) ]));
+		el.cxSpark.at = now;
+		el.cxSpark.span = span;
+	},
 
-			return [ svgEl('path', { 'class': `u-area ${cls}`, 'd': `M${px(live[0][0])},48L${pts}L${px(live[live.length - 1][0])},48Z` }),
-				svgEl('path', { 'class': `u-line ${cls}`, 'd': `M${pts}`, 'vector-effect': 'non-scaling-stroke' }) ];
-		}));
+	/* the sparkline's paths: [ [ class, [ [x, y], ... ] ], ... ] in its 100 x 48 viewBox,
+	   drawn as steps (each value held until the next sample), as UniFi does */
+	sparkPaint(el, series) {
+		/* filled to the bottom with a gradient per series (made once per
+		   sparkline, outside the group that scrolls) */
+		if (!el.cxGrad) {
+			el.cxGrad = `u-spk${++sparkSeq}`;
+			el.appendChild([ 'down', 'up' ].reduce((defs, cls) => {
+				const g = svgEl('linearGradient', { 'id': `${el.cxGrad}-${cls}`, 'x1': 0, 'y1': 0, 'x2': 0, 'y2': 1 });
+
+				g.appendChild(svgEl('stop', { 'class': `u-spk-s0 ${cls}`, 'offset': 0 }));
+				g.appendChild(svgEl('stop', { 'class': `u-spk-s1 ${cls}`, 'offset': 1 }));
+				defs.appendChild(g);
+				return defs;
+			}, svgEl('defs', {})));
+		}
+
+		const step = (p) => p.map(([ x, y ], j) => j ? `H${x.toFixed(2)}V${y.toFixed(1)}` : `M${x.toFixed(2)},${y.toFixed(1)}`).join('');
+		const paths = series.filter(([ , p ]) => p.length > 1).map(([ cls, p ]) => [ cls, p, step(p) ]);
+		const g = svgEl('g', {});
+
+		/* both areas under both lines */
+		paths.forEach(([ cls, p, line ]) => g.appendChild(svgEl('path', { 'class': `u-area ${cls}`, 'style': `fill:url(#${el.cxGrad}-${cls})`,
+			'd': `${line}L${p[p.length - 1][0].toFixed(2)},48L${p[0][0].toFixed(2)},48Z` })));
+		paths.forEach(([ cls, , line ]) => g.appendChild(svgEl('path', { 'class': `u-line ${cls}`, 'd': line, 'vector-effect': 'non-scaling-stroke' })));
+		el.querySelector(':scope > g')?.remove();
+		el.appendChild(g);
+		el.cxSpark = { g };
+	},
+
+	/* slide a sparkline drawn by spark() left by the time since it was drawn */
+	sparkScroll(el, now) {
+		const s = el.cxSpark, g = s?.g;
+
+		if (g && s.at != null)
+			g.setAttribute('transform', `translate(${(-Math.max(0, now - s.at) / s.span * 100).toFixed(3)},0)`);
 	},
 
 	/* x-axis labels at round times: every `every` seconds */

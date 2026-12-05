@@ -52,8 +52,17 @@ return baseclass.extend({
 		const up = st?.upstream || {};
 		const sent = Object.keys(up).reduce((a, k) => a + (+up[k] || 0), 0);
 
+		const onu = st?.onu;
+
 		return {
-			laser: st?.build == 'rx-only' ? _('Laser: off (receive-only build)') : st?.laser ? _('Laser: %s').format(st.laser) : null,
+			tx: !!onu,
+			registered: onu?.state == 'O5',
+			laser: st?.build == 'rx-only' ? _('Laser: off (receive-only build)') :
+				onu ? (onu.laser ? _('Laser: on (registered with the provider)') : _('Laser: off')) :
+				st?.laser ? _('Laser: %s').format(st.laser) : null,
+			txpower: onu?.tx_power_uw ? `${(10 * Math.log10(onu.tx_power_uw / 1000)).toFixed(1)} dBm` : dash,
+			onuId: onu?.onu_id != null ? String(onu.onu_id) : dash,
+			traffic: onu ? _('OMCI %d in / %d out · data %d in / %d out').format(onu.omci?.rx || 0, onu.omci?.tx || 0, onu.data?.rx || 0, onu.data?.tx || 0) : dash,
 			txdis: st?.tx_disable?.gpio21 == 'asserted' ? _('Asserted (laser held off)') : st?.tx_disable?.gpio21 == 'not-asserted' ? _('Not asserted') : dash,
 			rx: rx == null || rx === 0 ? dash : `${rx.toFixed(1)} dBm${cal}`,
 			los: st?.los === true ? _('No light (LOS)') : st?.los === false ? _('Light detected') : dash,
@@ -64,7 +73,8 @@ return baseclass.extend({
 			loaded: Object.keys(st?.loaded || {}).filter((k) => st.loaded[k]).map((k) => k.toUpperCase()).join(', ') || _('None'),
 			upstream: !st?.upstream ? dash : sent ? _('%d sent (should be 0)').format(sent) : _('None sent'),
 			upBad: sent > 0,
-			short: st ? `${SYNC[st.sync] || st.sync || dash} · ${_('laser off')}` : null
+			short: !st ? null : onu?.state == 'O5' ? _('Registered (O5)') :
+				`${SYNC[st.sync] || st.sync || dash} · ${onu?.laser ? _('laser on') : _('laser off')}`
 		};
 	},
 
@@ -98,14 +108,16 @@ return baseclass.extend({
 				text: _('Builds the laser driver settings from the calibration data, offline (prototype).') },
 			{ state: st ? 'done' : 'next', title: _('Driver package for this firmware'), href: plan,
 				text: _('Build the optics and I2C drivers for the OpenWrt kernel.') },
-			{ state: 'owner', title: _('Read-only optics check on a test firmware'), href: plan,
-				text: _('First access to the optics chip; needs the owner\'s go-ahead.') },
-			{ state: 'owner', title: _('Laser-off check with a power meter'), href: plan,
-				text: _('Proves the laser stays off before anything is connected.') },
-			{ state: 'fibre', title: _('Receive-only test on the fibre'), href: plan,
+			{ state: 'done', title: _('Read-only optics check on a test firmware'), href: plan,
+				text: _('First access to the optics chip.') },
+			{ state: 'done', title: _('Laser-off check'), href: plan,
+				text: _('The laser stays off until the provider\'s equipment grants a burst.') },
+			{ state: 'done', title: _('Receive-only test on the fibre'), href: plan,
 				text: _('Downstream sync with the provider, laser still off.') },
-			{ state: 'fibre', title: _('Registration and Internet over fibre'), href: plan,
-				text: _('Laser on, registration with the provider\'s equipment (PLOAM, OMCI), then traffic.') }
+			{ state: 'done', title: _('Registration and Internet over fibre'), href: plan,
+				text: _('Laser on, registration with the provider\'s equipment (PLOAM, OMCI), then PPPoE traffic.') },
+			{ state: 'next', title: _('Fibre at boot'), href: plan,
+				text: _('Bring the fibre link up automatically at boot, without a time limit on the laser.') }
 		];
 	},
 
