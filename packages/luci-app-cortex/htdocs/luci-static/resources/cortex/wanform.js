@@ -280,10 +280,22 @@ return baseclass.extend({
 			.ctl.setAttribute('aria-label', _('MAC Address'));
 
 		if (this.have.sqm) {
+			/* Smart Queues only helps below the line's real rate: suggest 90%
+			   of the newest speed test, and refuse rates at or above it */
+			const sp = ctx.speed;
+			const nine = (r) => String(Math.floor(r * 0.9));
+			const vQ = (dir) => (v, a) => {
+				const e = vRate(v);
+				if (e || !a.sqm || !sp?.[dir]) return e;
+				return +v >= sp[dir] * 0.97 ? _('At or above the measured %.1f Mbit/s this only lowers your speed; use about %s.').format(sp[dir], nine(sp[dir])) : null;
+			};
 			f.check('sqm', _('Smart Queues'), x.sqm, _('Keep latency low when the line is busy'), { show: man,
-				help: _('Set the rates to about 90% of your measured speeds. Flows the hardware packet engine offloads skip the queue, so with hardware offloading on, only the remaining traffic is shaped.') });
-			f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown, { show: (v) => man(v) && v.sqm, placeholder: '100', validate: vRate });
-			f.input('sqmup', _('Upload (Mbit/s)'), x.sqmup, { show: (v) => man(v) && v.sqm, placeholder: '20', validate: vRate });
+				help: [
+					_('Set the rates to about 90% of your measured speeds. Only worth it when latency rises a lot while the line is busy (a speed test shows it); otherwise it just caps your speed. Flows the hardware packet engine offloads skip the queue, so with hardware offloading on, only the remaining traffic is shaped.'),
+					sp ? E('div', {}, [ _('Last speed test: %.1f / %.1f Mbit/s, so about %s / %s.').format(sp.down, sp.up, nine(sp.down), nine(sp.up)) ]) : ''
+				] });
+			f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown || (sp ? nine(sp.down) : ''), { show: (v) => man(v) && v.sqm, placeholder: sp ? nine(sp.down) : '100', validate: vQ('down') });
+			f.input('sqmup', _('Upload (Mbit/s)'), x.sqmup || (sp ? nine(sp.up) : ''), { show: (v) => man(v) && v.sqm, placeholder: sp ? nine(sp.up) : '20', validate: vQ('up') });
 		}
 
 		if (this.have.upnpd)
