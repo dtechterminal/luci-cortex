@@ -28,7 +28,16 @@ return view.extend({
 		const wan = ifaces.filter((i) => i.interface == 'wan' && i.up)[0];
 
 		this.live = live || {};
-		this.wanIp = wan?.['ipv4-address']?.[0]?.address || '';
+		this.pfx6 = wg.lanPrefix(ifaces);
+		/* behind CGNAT (100.64.0.0/10) or a private WAN address nobody can
+		   reach the IPv4 address: clients connect to the router's IPv6 */
+		const v4 = wan?.['ipv4-address']?.[0]?.address || '';
+		const n = set.ip2n(v4);
+		const unreachable = n != null && ((n >>> 22) == (set.ip2n('100.64.0.0') >>> 22) || (n >>> 24) == 10 ||
+			(n >>> 20) == (set.ip2n('172.16.0.0') >>> 20) || (n >>> 16) == (set.ip2n('192.168.0.0') >>> 16));
+
+		this.wanIp = unreachable && this.pfx6 ? `${this.pfx6}::1` : v4;
+		this.cgnat = unreachable;
 		this.tab = [ 'client', 's2s' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'server';
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
@@ -63,7 +72,7 @@ return view.extend({
 					[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
 					[ _('VPN Type'), () => 'WireGuard' ],
 					[ _('Subnet'), (s) => wg.net(wg.v4(s)) || '-' ],
-					[ _('IPv6 Subnet'), (s) => wg.v6(s) || '-' ],
+					[ _('IPv6 Subnet'), (s) => s.cortex_ip6share == '1' ? (this.pfx6 ? `${this.pfx6}::/64 (${_('LAN')})` : _('LAN /64 (no prefix now)')) : (wg.v6(s) || '-') ],
 					[ _('Port'), (s) => s.listen_port ],
 					[ _('Clients'), (s) => String(wg.peers(s['.name']).length) ]
 				], servers, (s) => this.editServer(s), _('No VPN servers yet.'))
@@ -113,11 +122,14 @@ return view.extend({
 		f.input('addr', _('Gateway IP/Subnet'), s ? wg.v4(s) : wg.freeSubnet(), { placeholder: '192.168.7.1/24',
 			help: _('The router\'s address inside the VPN; clients get addresses from this subnet.'),
 			validate: (v) => set.vCidr(v) || wg.clash(v, name) });
+		f.check('v6', _('IPv6'), s ? s.cortex_ip6share == '1' : true, _('Give clients IPv6 from the LAN\'s /64'), {
+			help: _('Each client gets an address from the LAN\'s IPv6 prefix and reaches the IPv6 Internet; the router answers neighbour discovery for it on the LAN (NDP proxy). Works with an ISP that delegates a single /64.') });
 		f.input('dns', _('DNS Server'), s?.cortex_dns || '', { placeholder: _('The router'),
 			help: _('Given to clients in their configuration.'),
 			validate: (v) => !v || v.split(/[\s,]+/).every((x) => set.IP4.test(x) || /^[0-9a-fA-F:]+$/.test(x)) ? null : _('Enter IP addresses.') });
 		f.input('endpoint', _('Public Address'), s?.cortex_endpoint || '', { placeholder: this.wanIp || 'vpn.example.com',
-			help: _('The address or host name clients connect to. Empty: the current WAN address.'),
+			help: this.cgnat ? _('The WAN\'s IPv4 address is behind the ISP\'s NAT (CGNAT) and cannot be reached from the Internet, so clients connect over IPv6 to the router\'s address. That address changes if the ISP changes the prefix: a Dynamic DNS name is better.')
+				: _('The address or host name clients connect to. Empty: the current WAN address.'),
 			validate: (v) => !v || /^[A-Za-z0-9.:-]+$/.test(v) ? null : _('Enter an address or host name.') });
 
 		const done = (close) => () => { close(); this.draw(); };
@@ -153,6 +165,14 @@ return view.extend({
 				set.put('network', sid, 'listen_port', v.port);
 				if (v.addr != wg.v4(s))
 					set.put('network', sid, 'addresses', [ v.addr ].concat(L.toArray(s?.addresses).filter((a) => a.indexOf(':') >= 0)));
+				set.put('network', sid, 'cortex_ip6share', v.v6 ? '1' : null);
+				/* clients created before IPv6 was on get their id now; addresses follow on Apply */
+				if (v.v6)
+					wg.peers(sid).filter((p) => !p.cortex_v6_id).forEach((p) => {
+						const id = wg.nextV6Id(uci.get('network', sid) || { '.name': sid });
+
+						if (id) set.put('network', p['.name'], 'cortex_v6_id', String(id));
+					});
 				set.put('network', sid, 'cortex_dns', v.dns);
 				set.put('network', sid, 'cortex_endpoint', v.endpoint);
 				set.put('network', sid, 'disabled', enVal(s, v.enabled));
@@ -201,7 +221,7 @@ return view.extend({
 		f.text('', gen);
 		if (p?.private_key)
 			f.text('', E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.showConf(srvName, {
-				priv: p.private_key, address: cur, psk: p.preshared_key, name: p.description }) }, [ _('Show Configuration') ]));
+				priv: p.private_key, address: cur, id6: p.cortex_v6_id, psk: p.preshared_key, name: p.description }) }, [ _('Show Configuration') ]));
 
 		let made = null;
 		const title = p ? (p.description || _('Client')) : _('Create New Client');
@@ -222,15 +242,21 @@ return view.extend({
 					if (!ip)
 						throw new Error(_('The server\'s subnet has no free address.'));
 
+					const s6 = srvOf(srv)?.cortex_ip6share == '1';
+					const id6 = s6 ? wg.nextV6Id(srvOf(srv)) : null;
+					const a6 = wg.v6addr(this.pfx6, id6);
+
 					sid = uci.add('network', `wireguard_${srv}`);
 					uci.set('network', sid, 'public_key', k.pub);
 					/* kept so the configuration can be shown again, as LuCI does */
 					uci.set('network', sid, 'private_key', k.priv);
-					uci.set('network', sid, 'allowed_ips', [ `${ip}/32` ]);
-					made = { srv, priv: k.priv, address: `${ip}/32`, psk: v.psk, name: v.name };
+					uci.set('network', sid, 'allowed_ips', [ `${ip}/32` ].concat(a6 ? [ `${a6}/128` ] : []));
+					if (id6)
+						uci.set('network', sid, 'cortex_v6_id', String(id6));
+					made = { srv, priv: k.priv, address: `${ip}/32`, id6, psk: v.psk, name: v.name };
 				}
 				else if (v.addr && v.addr != cur.replace(/\/32$/, ''))
-					set.put('network', sid, 'allowed_ips', [ `${v.addr}/32` ]);
+					set.put('network', sid, 'allowed_ips', [ `${v.addr}/32` ].concat(L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') >= 0)));
 
 				set.put('network', sid, 'description', v.name);
 				set.put('network', sid, 'preshared_key', v.psk);
@@ -247,9 +273,12 @@ return view.extend({
 		const pub = await wg.pub(s.private_key || '');
 		const host = s.cortex_endpoint || this.wanIp;
 		const gw = wg.v4(s).split('/')[0];
+		const a6 = s.cortex_ip6share == '1' ? wg.v6addr(this.pfx6, c.id6) : '';
+		const gw6 = a6 ? `${this.pfx6}::f:0:0` : '';
 		const node = !pub ? set.info(_('The server\'s public key is not available yet. Apply the changes and open this client again.')) :
 			!host ? set.info(_('Enter the server\'s Public Address first: the WAN has no address now.')) :
-			wg.confNode(wg.conf({ priv: c.priv, address: c.address, dns: s.cortex_dns || gw, pub, psk: c.psk, host, port: s.listen_port }),
+			wg.confNode(wg.conf({ priv: c.priv, address: [ c.address ].concat(a6 ? [ `${a6}/128` ] : []).join(', '),
+				dns: s.cortex_dns || [ gw ].concat(gw6 ? [ gw6 ] : []).join(', '), pub, psk: c.psk, host, port: s.listen_port }),
 				`${(c.name || 'client').replace(/[^\w.-]+/g, '_').slice(0, 32)}.conf`);
 
 		cui.drawer(_('Configuration of %s').format(c.name || _('Client')), () => node);

@@ -34,6 +34,20 @@ function n2ip(n) {
 	return [ n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255 ].join('.');
 }
 
+/* "2001:db8::1" -> "2001:db8:0:0:0:0:0:1" (eight groups), or '' */
+function v6expand(a) {
+	const h = String(a || '').split('::');
+
+	if (h.length > 2) return '';
+
+	const l = h[0] ? h[0].split(':') : [], r = h.length == 2 && h[1] ? h[1].split(':') : [];
+	const fill = h.length == 2 ? 8 - l.length - r.length : 0;
+
+	if (fill < 0 || l.length + fill + r.length != 8) return '';
+
+	return l.concat(Array(fill).fill('0'), r).join(':');
+}
+
 function quiet(p, fb) {
 	return Promise.resolve(p).catch(() => fb);
 }
@@ -273,6 +287,7 @@ return baseclass.extend({
 	Form: Form,
 	IP4: IP4,
 	ip2n: ip2n,
+	v6expand: v6expand,
 	n2ip: n2ip,
 	quiet: quiet,
 

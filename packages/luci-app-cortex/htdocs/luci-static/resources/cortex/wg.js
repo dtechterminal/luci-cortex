@@ -111,6 +111,30 @@ return baseclass.extend({
 			.map((a) => set.ip2n(a.split('/')[0])).filter((n) => n != null);
 	},
 
+	/* IPv6 from the LAN's /64 (cortex-ip6share): the LAN's current global
+	   prefix ("2001:db8:1:2"), from the interface dump, or '' */
+	lanPrefix(ifaces) {
+		const l = (ifaces || []).filter((i) => i.interface == 'lan')[0];
+		const a = (l?.['ipv6-address'] || []).concat(...(l?.['ipv6-prefix-assignment'] || []).map((p) => p['local-address'] ? [ p['local-address'] ] : []))
+			.filter((x) => x.mask == 64 && !/^f[cd]/i.test(x.address))[0];
+
+		return a ? set.v6expand(a.address).split(':').slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':') : '';
+	},
+
+	/* the next free cortex_v6_id of a server's peers */
+	nextV6Id(srv) {
+		const used = this.peers(srv['.name']).map((p) => +p.cortex_v6_id).filter((n) => n > 0);
+
+		for (let n = 1; n < 65536; n++)
+			if (used.indexOf(n) < 0)
+				return n;
+
+		return null;
+	},
+
+	/* a peer's IPv6 address from the LAN prefix: <prefix>::f:0:<id> */
+	v6addr: (pfx, id) => pfx && id ? `${pfx}::f:0:${(+id).toString(16)}` : '',
+
 	nextIp(srv) {
 		const r = range(this.v4(srv));
 		const used = this.used(srv);

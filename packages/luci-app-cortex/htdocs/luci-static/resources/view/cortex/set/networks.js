@@ -289,8 +289,9 @@ return view.extend({
 			validate: (v) => /^(\d+[smhdw]?|infinite)$/.test(v) ? null : _('E.g. 12h, 30m, 7d or infinite.') });
 
 		f.head(_('IPv6'));
-		f.radios('v6', _('Interface Type'), s?.ip6assign ? 'pd' : 'off', [ [ 'off', _('None') ], [ 'pd', _('Prefix Delegation') ], [ 'static', _('Static'), true ] ], {
-			helpPopover: true, help: _('Prefix Delegation assigns part of an IPv6 prefix delegated to this router to the network.') });
+		const v6cur = s?.cortex_ip6share == '1' ? 'share' : s?.ip6assign ? 'pd' : 'off';
+		f.radios('v6', _('Interface Type'), v6cur, [ [ 'off', _('None') ], [ 'pd', _('Prefix Delegation') ] ].concat(n == 'lan' ? [] : [ [ 'share', _('Share LAN /64') ] ]).concat([ [ 'static', _('Static'), true ] ]), {
+			helpPopover: true, help: _('Prefix Delegation assigns part of an IPv6 prefix delegated to this router to the network. Share LAN /64 gives the network addresses from the LAN\'s prefix when the ISP delegates a single /64: the router answers neighbour discovery for the hosts on each side (NDP proxy).') });
 		f.select('v6size', _('IPv6 Prefix Size'), s?.ip6assign || '64', [ 64, 63, 62, 60, 56 ].map((x) => [ String(x), `/${x}` ]), { show: (v) => v.v6 == 'pd' });
 		f.check('ra', _('Router Advertisement'), !d || d.ra == 'server', _('SLAAC'), { show: (v) => v.v6 == 'pd',
 			helpPopover: true, help: _('Advertise the prefix so clients can configure their own IPv6 addresses.') });
@@ -370,7 +371,7 @@ return view.extend({
 			put('network', name, 'device', newVid ? `${br}.${newVid}` : null);
 
 			if (v.fw == 'isolate') {
-				vlan.isolate(vui.io, name, vlan.zoneName(vui.io, name, newVid), { internet: v.inet, v6: v.v6 == 'pd' });
+				vlan.isolate(vui.io, name, vlan.zoneName(vui.io, name, newVid), { internet: v.inet, v6: v.v6 == 'pd' || v.v6 == 'share' });
 			}
 			else {
 				const z = uci.sections('firewall', 'zone').filter((x) => x.name == v.zone)[0];
@@ -400,6 +401,7 @@ return view.extend({
 		put('network', name, 'ipaddr', m[1]);
 		put('network', name, 'netmask', set.bits2mask(bits));
 		put('network', name, 'ip6assign', v.v6 == 'pd' ? v.v6size : null);
+		put('network', name, 'cortex_ip6share', v.v6 == 'share' ? '1' : null);
 
 		if (n) {
 			put('network', name, 'gateway', v.gateway);
@@ -419,7 +421,7 @@ return view.extend({
 		let d = this.dhcpOf(name);
 		let sid = d?.['.name'];
 
-		if (!d && v.dhcp == 'none' && v.v6 != 'pd')
+		if (!d && v.dhcp == 'none' && v.v6 == 'off')
 			return;
 
 		if (!d) {
@@ -454,8 +456,26 @@ return view.extend({
 					chg[66] && v.bootOn && v.bsrv ? [ `66,${v.bsrv}` ] : [], chg[66] && v.bootOn && v.bfile ? [ `67,${v.bfile}` ] : []));
 		}
 
-		put('dhcp', sid, 'ra', v.v6 == 'pd' && v.ra ? 'server' : 'disabled');
+		/* Share LAN /64: RA of the shared prefix, not on-link (hosts send everything
+		   to the router), and odhcpd's NDP relay with the LAN as master */
+		const share = v.v6 == 'share';
+
+		put('dhcp', sid, 'ra', (v.v6 == 'pd' && v.ra) || share ? 'server' : 'disabled');
 		put('dhcp', sid, 'dhcpv6', v.v6 == 'pd' && v.dhcpv6 ? 'server' : 'disabled');
+		put('dhcp', sid, 'ra_slaac', share ? '1' : d?.ra_slaac ?? null);
+		put('dhcp', sid, 'ra_offlink', share ? '1' : null);
+		put('dhcp', sid, 'ndp', share ? 'relay' : (d?.ndp == 'relay' ? null : d?.ndp ?? null));
+
+		/* the LAN is the relay master while any network shares its prefix */
+		const lanD = this.dhcpOf('lan');
+		const others = uci.sections('network', 'interface').some((x) => x['.name'] != name && x['.name'] != 'lan' && x.cortex_ip6share == '1' && x.proto != 'wireguard');
+
+		if (lanD && name != 'lan') {
+			const on = share || others;
+
+			put('dhcp', lanD['.name'], 'master', on ? '1' : null);
+			put('dhcp', lanD['.name'], 'ndp', on ? 'relay' : (lanD.ndp == 'relay' ? null : lanD.ndp ?? null));
+		}
 	},
 
 	remove(n) {
