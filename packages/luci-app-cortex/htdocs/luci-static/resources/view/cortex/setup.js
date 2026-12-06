@@ -196,7 +196,7 @@ return view.extend({
 		this.pendingBefore = pending || 0;
 		/* fibre: the GPON stack is installed, and what the provider set up */
 		this.gst = gst || null;
-		this.fibreOk = !!uci.get('g2425g-fibre', 'main');
+		this.fibreOk = !!(uci.get('g2425g-fibre', 'main') || this.gst?.fibre_service);
 		this.radios = uci.sections('wireless', 'wifi-device').map((d) => Object.assign({}, d, {
 			band: d.band || this.rinfo[d['.name']]?.config?.band || (/^11a/.test(d.hwmode) ? '5g' : '2g')
 		}));
