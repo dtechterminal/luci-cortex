@@ -142,7 +142,7 @@ return baseclass.extend({
 			port: port || '', tagged: !!vid, vlan: vid || '', proto,
 			address: addr || '', netmask: bits ? set.bits2mask(+bits) : '', gateway: s?.gateway || '',
 			user: s?.username || '', pass: s?.password || '',
-			macaddr: s?.macaddr || '', mtu: s?.mtu || '', mtu1500: ppp && s.mtu == '1500',
+			macaddr: this.devSec(s?.device)?.macaddr || s?.macaddr || '', mtu: s?.mtu || '', mtu1500: ppp && s.mtu == '1500',
 			service: s?.service || '', ac: s?.ac || '', hostuniq: s?.host_uniq || '',
 			lcpfail: ka[0] ?? '5', lcpint: ka[1] ?? (ka.length ? '5' : '1'), lcpadaptive: s?.keepalive_adaptive != '0',
 			demand: s?.demand || '', padiattempts: s?.padi_attempts || '', paditimeout: s?.padi_timeout || '', pppdopts: s?.pppd_options || '',
@@ -237,7 +237,8 @@ return baseclass.extend({
 			[ 'hostname', 'vendorid', 'clientid', 'sendopts' ].forEach((k) => { if (ch(k)) putEq(name, k, v[k]); });
 		}
 
-		if (ch('macaddr')) putEq(name, 'macaddr', v.macaddr);
+		if (ch('macaddr') || devCh || uci.get('network', name, 'macaddr') != null)
+			this.devMac(name, oldDev, dev, val('macaddr'));
 
 		/* MTU; "Use 1500 MTU" over PPPoE needs 1508-byte frames on the port */
 		const was1500 = was.proto == 'pppoe' && was.mtu1500;
@@ -366,6 +367,47 @@ return baseclass.extend({
 
 		set.put('network', sid, 'ipaddr', list);
 		set.put('network', sid, 'netmask', null);
+	},
+
+	/* the "config device" section of device d, if any */
+	devSec(d) {
+		return d ? uci.sections('network', 'device').filter((x) => x.name == d)[0] || null : null;
+	},
+
+	/*
+	 * MAC clone. netifd ignores "macaddr" on an interface whose device is a
+	 * VLAN (pon0.4051): it goes on the device's own section, reused or
+	 * created (an 802.1q one for a VLAN). A macaddr left on the interface by
+	 * an older version moves there; a device change takes it along.
+	 */
+	devMac(name, oldDev, dev, mac) {
+		set.put('network', name, 'macaddr', null);
+		const old = oldDev != dev ? this.devSec(oldDev) : null;
+
+		if (old?.macaddr) set.put('network', old['.name'], 'macaddr', null);
+		if (!dev || dev[0] == '@') return;
+
+		const sec = this.devSec(dev);
+
+		if (!mac) {
+			if (sec?.macaddr) set.put('network', sec['.name'], 'macaddr', null);
+			return;
+		}
+
+		let sid = sec?.['.name'];
+
+		if (!sid) {
+			const [ port, vid ] = dev.split('.');
+
+			sid = uci.add('network', 'device');
+			if (vid) {
+				set.put('network', sid, 'type', '8021q');
+				set.put('network', sid, 'ifname', port);
+				set.put('network', sid, 'vid', vid);
+			}
+			set.put('network', sid, 'name', dev);
+		}
+		set.put('network', sid, 'macaddr', String(mac).toLowerCase());
 	},
 
 	/* "mtu 1508" on device d: a "config device" section, reused or created;
