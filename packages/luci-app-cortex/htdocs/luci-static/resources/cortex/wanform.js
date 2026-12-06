@@ -17,9 +17,9 @@
  * the connection's queue (sqm), UPnP (upnpd) and Dynamic DNS services
  * (ddns), each only when its fields changed. The fibre (PON) port is
  * offered next to the Ethernet ports as "pon0", the netdev the GPON
- * datapath will create (notes/research/gpon.md §6); this firmware only
- * receives on it, so a connection there stays down for now and the editor
- * says so. Licensed to the public under the Apache License 2.0.
+ * datapath creates (notes/research/gpon.md §6). A firmware without the
+ * fibre service (g2425g-fibre) cannot bring it up, and the editor says
+ * so. Licensed to the public under the Apache License 2.0.
  */
 
 /* the fibre port's network device (GPON datapath plan) */
@@ -215,7 +215,8 @@ return baseclass.extend({
 	 * The editor form of connection s (null: a new one).
 	 * ctx: { ports: Set, br: bool (the port leaves the LAN), up(p), guarded(p),
 	 *        pon: bool (offer the fibre port),
-	 *        ponTx: bool (the transmit-capable ONU driver runs: fibre upstream works) }
+	 *        ponTx: bool (the fibre service is installed: the fibre link starts
+	 *               once a connection is on pon0) }
 	 */
 	build(s, ctx) {
 		const n = s?.['.name'] || null;
@@ -257,15 +258,15 @@ return baseclass.extend({
 		const tx = !!ctx.ponTx;
 
 		f.select('port', _('Port'), r.port, [ [ '', _('Select a port') ], ...eth.map((p) => [ p, ctx.up(p) ? _('%s (link active)').format(data.portLabel(p)) : data.portLabel(p) ]),
-			...(pon ? [ [ PON, tx ? _('Fibre (PON)') : _('Fibre (PON), upstream not available yet') ] ] : []) ], {
+			...(pon ? [ [ PON, tx ? _('Fibre (PON)') : _('Fibre (PON), no fibre driver installed') ] ] : []) ], {
 			validate: (v, all) => !v ? _('Select the port connected to your modem or ONT.') :
 				v == PON ? (tx || all.ponok ? null : _('Confirm below that this connection stays down for now.')) : all.override ? null : ctx.guarded(v),
 			help: ctx.br ? _('Connect your modem or ONT here. This port will stop serving local devices.') : null });
 		f.check('override', _('Access warning'), false, _('I have another way to reach the router. Use this port anyway.'), { show: (v) => v.port != PON && !!ctx.guarded(v.port) });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
-			_('Fibre upstream is not available yet. This firmware only receives on the fibre port and keeps the laser off, so nothing is sent to your provider and this connection stays down. It is saved as set here and can come up once a firmware can send on the fibre port. Until then, reach the Internet through an Ethernet port.') ]) ]),
+			_('This firmware has no fibre driver installed, so this connection stays down. It is saved as set here and comes up once a firmware with fibre support is installed. Until then, reach the Internet through an Ethernet port.') ]) ]),
 			{ show: (v) => v.port == PON && !tx });
-		f.check('ponok', _('Fibre WAN'), r.port == PON, _('I understand: this connection stays down until fibre upstream works.'), { show: (v) => v.port == PON && !tx });
+		f.check('ponok', _('Fibre WAN'), r.port == PON, _('I understand: this connection stays down until fibre support is installed.'), { show: (v) => v.port == PON && !tx });
 		f.check('tagged', _('VLAN ID'), r.tagged, _('My provider supplied a VLAN ID'));
 		f.input('vlan', '', r.vlan, { show: (v) => v.tagged, placeholder: '1-4094',
 			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') }).ctl.setAttribute('aria-label', _('VLAN ID'));

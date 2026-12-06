@@ -34,7 +34,7 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null).then((g) => set.quiet(uci.load('sqm'), null).then(() => g)),
+			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null).then((g) => set.quiet(uci.load('sqm'), null).then(() => set.quiet(uci.load('g2425g-fibre'), null)).then(() => g)),
 			L.resolveDefault(callIsp(), null) ]);
 	},
 
@@ -460,7 +460,7 @@ return view.extend({
 		if (port) ports.add(port);
 
 		const { form: f, before } = wanform.build(s, {
-			ports, br: br.length > 0, pon: true, ponTx: !!this.gst?.onu,
+			ports, br: br.length > 0, pon: true, ponTx: !!this.gst?.onu || !!uci.get('g2425g-fibre', 'main'),
 			/* the newest speed test, for the Smart Queues rates */
 			speed: (this.hist || []).filter((r) => r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0],
 			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
