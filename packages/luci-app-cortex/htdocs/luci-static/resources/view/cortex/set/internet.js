@@ -364,7 +364,7 @@ return view.extend({
 			st && t.registered ? E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [
 				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (above) or pick Fibre in the setup wizard.') ]) ]) :
 			st && t.tx && /calibrated/.test(st.service?.last ?? '') ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
-				_('The laser stays off: the optics have lost their transmitter calibration (this happens after a power cut). Boot the stock firmware once to load it again, then come back to OpenWrt.') ]) ]) :
+				_('The laser stays off: the optics hold no transmitter calibration, and the router could not load it from this unit\'s factory data (see the system log for "TX calibration"). Booting the stock firmware once loads it; then come back to OpenWrt.') ]) ]) :
 			st && t.tx ? set.info(st.service?.last && st.service.phase != 'up'
 				? _('The ONU driver is loaded but not registered with the provider (%s). Fibre service: %s').format(t.onu, st.service.last)
 				: _('The ONU driver is loaded but not registered with the provider (%s).').format(t.onu)) :
