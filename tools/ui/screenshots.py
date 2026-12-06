@@ -155,22 +155,19 @@ PORT_NO = {'lan1': 1, 'lan2': 2, 'lan3': 3, 'lan4': 4, 'phy0-ap0': 5, 'phy0-ap1'
 LINKS = {'lan1': 1000, 'lan2': 1000, 'lan3': None, 'lan4': 1000}
 NETS = {'lan': ('br-lan', '192.168.1.254', None)}
 
-RELEASE_INSTALLED = 'v2026.12.2'
-RELEASE_LATEST = 'v2026.12.3'
-CHANGELOG = """## What's new in v2026.12.3
+RELEASE_INSTALLED = 'v2026.12.18'
+RELEASE_LATEST = 'v2026.12.19'
+CHANGELOG = """## What's new in v2026.12.19
 
-- cortex-update: Update Available popup and the Firmware › Updates card
-- cortex: identify private clients and let users choose device icons
-- cortex-update: firmware updates from the GitHub releases
-- luci-theme-cortex: 10.6 login composition
-- luci-app-cortex: 10.6 System Backups view
-- luci-app-cortex: 10.6 firewall editors in the drawer
-- luci-app-cortex: 10.6 WiFi page-wide AP settings
-- luci-app-cortex: 10.6 Networks page and editor drawer
-- luci-app-cortex: 10.6 Dashboard console, widget slots and widget drawer
-- mips16: second batch; libmd, uci, rrdtool1 and pjproject go MIPS32
+- **Fibre traffic now goes through the hardware NAT engine, both ways.**
+  IPv4 (with NAT) and IPv6 over PPPoE, uploads and downloads alike. On a
+  50 Mbit/s fibre line only 3-5% of the packets still reach the CPU.
+- Tested on Tata Play Fiber (Nokia OLT, PPPoE on VLAN 4051). Fibre also
+  works on Airtel (reported by a user).
+- After a power cut the fibre comes back by itself: the optics' laser
+  calibration is reloaded at boot.
 
-Changes since v2026.12.2.
+Changes since v2026.12.18.
 
 ## About
 
@@ -556,7 +553,7 @@ def speed_status():
 
 
 def update_status():
-    return {'installed': {'release': RELEASE_INSTALLED, 'flavour': 'release', 'revision': 'r38665+32'},
+    return {'installed': {'release': RELEASE_INSTALLED, 'flavour': 'release', 'revision': 'r38665+51'},
             'latest': {'tag': RELEASE_LATEST, 'name': f'OpenWrt for the Nokia G-2425G {RELEASE_LATEST}',
                        'published': '2026-12-02T06:00:00Z',
                        'html_url': f'https://github.com/dtechterminal/g2425g-openwrt/releases/tag/{RELEASE_LATEST}',
@@ -614,7 +611,7 @@ def client_history(args):
 def board():
     return {'kernel': '6.18.66', 'hostname': 'G-2425G', 'system': 'EcoNet-EN75xx', 'model': 'Nokia G-2425G',
             'board_name': 'nokia,g-2425g', 'rootfs_type': 'squashfs',
-            'release': {'distribution': 'OpenWrt', 'version': 'SNAPSHOT', 'revision': 'r38665+32', 'target': 'econet/en7528',
+            'release': {'distribution': 'OpenWrt', 'version': 'SNAPSHOT', 'revision': 'r38665+51', 'target': 'econet/en7528',
                         'description': f'OpenWrt {RELEASE_INSTALLED}', 'builddate': str(NOW - 2 * DAY)}}
 
 
