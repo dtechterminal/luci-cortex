@@ -681,15 +681,19 @@ return baseclass.extend({
 		try { sessionStorage.setItem('cortex.seen', JSON.stringify(seen)); }
 		catch (e) {}
 
-		/* Physical ports (LAN/WAN), in a stable order */
+		/* Physical ports (LAN/WAN), in a stable order. The board's role is
+		 * the factory default; a port that carries an Internet interface
+		 * (PPPoE, DHCP, ... on the port or a VLAN of it) is a WAN port. */
+		const wanPorts = this.wanPorts(d.netcfg);
 		const ports = (d.ports || []).map((p) => {
 			const dev = d.devices[p.device] || {};
 			const link = dev.link || {};
+			const role = wanPorts.has(p.device) ? 'wan' : p.role;
 
 			return {
 				device: p.device,
-				role: p.role,
-				label: this.portLabel(p.device, p.role),
+				role: role,
+				label: this.portLabel(p.device, role),
 				up: !!link.carrier,
 				speed: link.speed > 0 ? link.speed : null,
 				duplex: link.duplex,
@@ -783,6 +787,33 @@ return baseclass.extend({
 		const a = pick(px), b = pick(px * 2);
 
 		return { src: url(a), srcset: b != a ? `${url(a)} 1x, ${url(b)} 2x` : null };
+	},
+
+	/* Ports an upstream interface sits on: any interface but the LAN and
+	 * loopback with an upstream protocol, on the port itself, a dotted
+	 * VLAN (lan4.100) or an 802.1q device section on the port. */
+	wanPorts(netcfg) {
+		const cfg = netcfg || {};
+		const set = new Set();
+		const devOf = (name) => Object.values(cfg).find((s) => s?.['.type'] == 'device' && s.name == name);
+
+		Object.keys(cfg).forEach((n) => {
+			const s = cfg[n];
+
+			if (s?.['.type'] != 'interface' || n == 'lan' || n == 'loopback' || s.disabled == '1')
+				return;
+			if (![ 'pppoe', 'dhcp', 'dhcpv6', 'static', 'pppoa', 'l2tp', 'pptp' ].includes(s.proto))
+				return;
+
+			let dev = String(s.device || (Array.isArray(s.ifname) ? s.ifname[0] : s.ifname) || '');
+			const vd = devOf(dev);
+			if (vd && /^8021ad|^8021q/.test(vd.type || '') && vd.ifname)
+				dev = String(vd.ifname);
+			if (dev && !/^(br-|@)/.test(dev))
+				set.add(dev.split('.')[0]);
+		});
+
+		return set;
 	},
 
 	portLabel(dev, role) {
