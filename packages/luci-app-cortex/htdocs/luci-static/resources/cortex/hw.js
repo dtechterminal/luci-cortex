@@ -116,8 +116,10 @@ return baseclass.extend({
 				text: _('Downstream sync with the provider, laser still off.') },
 			{ state: 'done', title: _('Registration and Internet over fibre'), href: plan,
 				text: _('Laser on, registration with the provider\'s equipment (PLOAM, OMCI), then PPPoE traffic.') },
-			{ state: 'next', title: _('Fibre at boot'), href: plan,
-				text: _('Bring the fibre link up automatically at boot, without a time limit on the laser.') }
+			{ state: 'done', title: _('Fibre at boot'), href: plan,
+				text: _('The fibre link comes up automatically at boot, without a time limit on the laser.') },
+			{ state: 'next', title: _('Transmitter calibration without the stock firmware'), href: plan,
+				text: _('Today the optics lose their transmitter calibration on a power cut, and only a boot of the stock firmware loads it again.') }
 		];
 	},
 

@@ -340,6 +340,16 @@ return view.extend({
 			f.text(_('Source'), [ _('Factory record in the "ri" flash partition, read-only'), ri.checksum ? '' : ` (${_('checksum mismatch')})` ].join(''),
 				{ help: _('The PLOAM password and the optics calibration stay on the router; they are never shown.') });
 		}
+
+		/* which identity the fibre link registers with now */
+		const idsrc = this.gst?.onu?.identity_source;
+		const ovr = uci.get('g2425g-gpon', 'identity') || {};
+		const ovrSet = !!(ovr.serial || ovr.ploam_password);
+		if (idsrc == 'uci' || idsrc == 'mixed')
+			f.text(_('In Use'), ovr.serial ? _('Override below: serial %s').format(ovr.serial) : _('Override below (this unit\'s own serial, your PLOAM password)'));
+		else if (idsrc == 'ri')
+			f.text(_('In Use'), ovrSet ? E('span', { 'class': 'u-bad' }, [ _('This unit\'s own identity: the override below is saved but not applied yet. Save it again or restart the router.') ])
+				: _('This unit\'s own identity'));
 		else {
 			f.text(_('ONT Identity'), g ? _('This firmware does not expose the "ri" flash partition.') : _('Not available.'));
 		}
