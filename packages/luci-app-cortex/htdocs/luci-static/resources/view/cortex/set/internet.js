@@ -345,12 +345,15 @@ return view.extend({
 		const idsrc = this.gst?.onu?.identity_source;
 		const ovr = uci.get('g2425g-gpon', 'identity') || {};
 		const ovrSet = !!(ovr.serial || ovr.ploam_password);
-		if (idsrc == 'uci' || idsrc == 'mixed')
+		/* the driver's names: ri, uci (serial and password), uci+ri (one of each), none */
+		if (idsrc == 'uci' || idsrc == 'uci+ri' || idsrc == 'mixed')
 			f.text(_('In Use'), ovr.serial ? _('Override below: serial %s').format(ovr.serial) : _('Override below (this unit\'s own serial, your PLOAM password)'));
 		else if (idsrc == 'ri')
 			f.text(_('In Use'), ovrSet ? E('span', { 'class': 'u-bad' }, [ _('This unit\'s own identity: the override below is saved but not applied yet. Save it again or restart the router.') ])
 				: _('This unit\'s own identity'));
-		else {
+		else if (idsrc == 'none')
+			f.text(_('In Use'), E('span', { 'class': 'u-bad' }, [ _('None: no identity is loaded, so the fibre link cannot register. Check the override below.') ]));
+		else if (!ri.readable) {
 			f.text(_('ONT Identity'), g ? _('This firmware does not expose the "ri" flash partition.') : _('Not available.'));
 		}
 
@@ -360,7 +363,11 @@ return view.extend({
 				_('The fibre service is waiting: this unit\'s optics are not the ones the built-in receive setup is for (%s). Put this unit\'s bank6.txt and bank3.txt in /root/gpon-rxinit/.').format(st.service.last || _('no details')) ]) ]) :
 			st && t.registered ? E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [
 				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (above) or pick Fibre in the setup wizard.') ]) ]) :
-			st && t.tx ? set.info(_('The ONU driver is loaded but not registered with the provider (%s).').format(t.onu)) :
+			st && t.tx && /calibrated/.test(st.service?.last ?? '') ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+				_('The laser stays off: the optics have lost their transmitter calibration (this happens after a power cut). Boot the stock firmware once to load it again, then come back to OpenWrt.') ]) ]) :
+			st && t.tx ? set.info(st.service?.last && st.service.phase != 'up'
+				? _('The ONU driver is loaded but not registered with the provider (%s). Fibre service: %s').format(t.onu, st.service.last)
+				: _('The ONU driver is loaded but not registered with the provider (%s).').format(t.onu)) :
 			st?.service ? set.info(_('The fibre service is starting (%s).').format(st.service.last || st.service.phase)) :
 			st ? set.info(_('The fibre service is off. It starts when the WAN is on the fibre port: pick Fibre in the setup wizard, or put the WAN on the fibre port above.')) : '',
 			st?.halted ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('The fibre monitor stopped itself: %s').format(st.halt_reason || _('no reason given')) ]) ]) : '',
