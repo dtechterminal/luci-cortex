@@ -135,7 +135,7 @@ return view.extend({
 		return Promise.all([
 			set.useStyles(),
 			set.quiet(callStatus(), null),
-			Promise.all([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd' ].map(opt)),
+			Promise.all([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd', 'g2425g-fibre', 'g2425g-omci' ].map(opt)),
 			set.quiet(callTimezones(), {}),
 			set.radios(),
 			set.ports(),
@@ -147,7 +147,8 @@ return view.extend({
 			upd.status(),
 			speedtest.schedule(),
 			voice.status(),
-			set.pending()
+			set.pending(),
+			set.quiet(hw.gponStatus(), null)
 		]).then((r) => {
 			/* any radio will do, but one may be down (a wedged chip lists nothing): try each */
 			const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
@@ -162,7 +163,7 @@ return view.extend({
 	 * Everything the steps need, from the load results, without the DOM
 	 * (the smoke test calls this with stub data).
 	 */
-	prepare([ , st, , zones, radios, ports, ifaces, snap, ai, aiSettings, off, us, sched, vs, pending, countries ]) {
+	prepare([ , st, , zones, radios, ports, ifaces, snap, ai, aiSettings, off, us, sched, vs, pending, gst, countries ]) {
 		const sys = uci.sections('system', 'system')[0] || {};
 		const lan = uci.get('network', 'lan');
 		const cidr = lan?.proto == 'static' ? set.cidr(lan) : null;
@@ -193,6 +194,9 @@ return view.extend({
 		this.sched = sched;
 		this.vs = vs;
 		this.pendingBefore = pending || 0;
+		/* fibre: the GPON stack is installed, and what the provider set up */
+		this.gst = gst || null;
+		this.fibreOk = !!uci.get('g2425g-fibre', 'main');
 		this.radios = uci.sections('wireless', 'wifi-device').map((d) => Object.assign({}, d, {
 			band: d.band || this.rinfo[d['.name']]?.config?.band || (/^11a/.test(d.hwmode) ? '5g' : '2g')
 		}));
@@ -425,31 +429,48 @@ return view.extend({
 		};
 
 		const guarded = (p) => p && p !== c.wport && this.snap ? vui.wanGuard(this.snap, p) : null;
-		const ports = new Set(this.portList);
-		if (c.wport) ports.add(c.wport);
+		const isPon = (p) => /^pon\d/.test(p || '');
+		const ports = new Set(this.portList.filter((p) => !isPon(p)));
+		if (c.wport && !isPon(c.wport)) ports.add(c.wport);
 		const portUp = (p) => this.snap?.ports?.find((x) => x.device === p)?.up;
-		const suggestPort = c.wport || Array.from(ports).reverse().filter((p) => !guarded(p))[0] || '';
+		const suggestPort = (!isPon(c.wport) && c.wport) || Array.from(ports).reverse().filter((p) => !guarded(p))[0] || '';
 		const isPort = (v) => v.mode == 'port';
+		const isFibre = (v) => v.mode == 'fibre';
+		const isNet = (v) => isPort(v) || isFibre(v);
+		const plabel = (p) => isPon(p) ? _('Fibre') : data.portLabel(p);
+		/* the provider's Internet service as OMCI set it up (VLAN, type) */
+		const pw = this.gst?.provider_wan || null;
+		const pvid = pw?.vid ? String(pw.vid) : '';
+		const fibreVid = isPon(c.wport) ? c.wvid : pvid;
+		const gs = this.gst;
+		const fibreState = !gs ? _('Unknown') :
+			gs.onu?.state == 'O5' ? _('Registered with your provider') :
+			gs.sync == 'locked' ? _('Signal received, not registered with your provider yet') :
+			gs.service?.phase == 'no-signal' || gs.los ? _('No light: check that the fibre cable is plugged in') :
+			_('Starting (%s)').format(gs.service?.last || gs.service?.phase || gs.onu_state || '-');
 
 		const internet = {
 			id: 'internet', icon: 'cable', label: _('Internet'),
 			title: _('Connect to the Internet'),
 			intro: _('Tell the router how it reaches the Internet. Your provider tells you which type of connection to use; most modems and fibre boxes (ONTs) hand out an address automatically. No provider presets are built in yet, so enter what your provider gave you.'),
 			defaults: () => ({
-				mode: c.wan ? 'port' : (c.lanGw ? 'gw' : 'none'),
-				port: suggestPort, override: false, proto: c.wproto,
+				/* a fresh fibre box: the fibre is the likely Internet */
+				mode: isPon(c.wport) && this.fibreOk ? 'fibre' : c.wan ? 'port' : (c.lanGw ? 'gw' : (this.fibreOk ? 'fibre' : 'none')),
+				port: suggestPort, override: false, proto: c.wan ? c.wproto : (this.fibreOk && pw?.proto) || c.wproto,
 				address: c.waddr, netmask: c.wmask || '255.255.255.0', gateway: c.wgw, dns: c.wdns,
 				user: c.wuser, pass: c.wpass, tagged: !!c.wvid, vlan: c.wvid,
+				ftagged: !!fibreVid, fvlan: fibreVid,
 				gwaddr: c.lanGw, gwdns: c.lanDns, dhcpoff: c.lanGw ? !c.dhcpOn : true
 			}),
 			build: (f, d) => {
 				f.cards('mode', _('How is the router connected?'), d.mode, [
 					[ 'port', _('Ethernet port'), _('A modem, fibre box or another router\'s LAN port is cabled to this router.'), 'ethernet-port' ],
 					[ 'gw', _('Behind another router'), _('This router joins your main router\'s network, like an access point.'), 'router' ],
-					[ 'fibre', _('Fibre (GPON)'), _('Fibre straight into this router. Not available yet.'), 'cable', true ],
+					[ 'fibre', _('Fibre (GPON)'), this.fibreOk ? _('Your provider\'s fibre cable is plugged straight into this router.') : _('Fibre straight into this router. This firmware has no fibre support installed.'), 'cable', !this.fibreOk ],
 					c.wan || c.lanGw ? [ 'none', _('Keep the current connection'), _('Nothing about the Internet connection changes.'), 'circle-check' ] :
 						[ 'none', _('Set it up later'), _('You can connect it later under Settings › Internet.'), 'clock' ]
-				], { help: _('The port you pick for the Internet stops serving local devices. This firmware can watch the fibre signal but cannot connect over fibre yet: use your provider\'s fibre box on an Ethernet port instead.') });
+				], { help: _('The port you pick for the Internet stops serving local devices. With Fibre, this router replaces your provider\'s fibre box (ONT): it registers on the fibre with its own identity, as the stock firmware did.') });
+				f.text(_('Fibre'), fibreState, { show: isFibre });
 
 				f.select('port', _('Internet port'), d.port, [ [ '', _('Select a port') ] ].concat(Array.from(ports, (p) =>
 					[ p, portUp(p) ? _('%s (cable connected)').format(data.portLabel(p)) : data.portLabel(p) ])), {
@@ -461,19 +482,24 @@ return view.extend({
 					[ 'dhcp', _('Automatic (DHCP)'), _('The modem gives the router its address. The most common choice.'), 'wand-sparkles' ],
 					[ 'pppoe', 'PPPoE', _('Your provider gave you a user name and password.'), 'key-round' ],
 					[ 'static', _('Static IP'), _('Your provider gave you a fixed address.'), 'map-pin' ]
-				], { show: isPort });
-				f.input('user', _('PPPoE user name'), d.user, { show: (v) => isPort(v) && v.proto == 'pppoe', validate: (v) => v ? null : _('Enter the user name from your provider.') });
-				f.input('pass', _('PPPoE password'), d.pass, { show: (v) => isPort(v) && v.proto == 'pppoe', password: true, trim: false });
-				f.input('address', _('IP address'), d.address, { show: (v) => isPort(v) && v.proto == 'static', validate: (v) => set.vIp(v, true) });
-				f.input('netmask', _('Subnet mask'), d.netmask, { show: (v) => isPort(v) && v.proto == 'static',
+				], { show: isNet });
+				f.input('user', _('PPPoE user name'), d.user, { show: (v) => isNet(v) && v.proto == 'pppoe', validate: (v) => v ? null : _('Enter the user name from your provider.') });
+				f.input('pass', _('PPPoE password'), d.pass, { show: (v) => isNet(v) && v.proto == 'pppoe', password: true, trim: false });
+				f.input('address', _('IP address'), d.address, { show: (v) => isNet(v) && v.proto == 'static', validate: (v) => set.vIp(v, true) });
+				f.input('netmask', _('Subnet mask'), d.netmask, { show: (v) => isNet(v) && v.proto == 'static',
 					validate: (v) => set.IP4.test(v) && set.mask2bits(v) > 0 && set.bits2mask(set.mask2bits(v)) === v ? null : _('Enter a valid subnet mask, such as 255.255.255.0.') });
-				f.input('gateway', _('Gateway'), d.gateway, { show: (v) => isPort(v) && v.proto == 'static', validate: (v) => set.vIp(v, true) });
-				f.input('dns', _('DNS servers'), d.dns, { show: (v) => isPort(v) && v.proto == 'static', placeholder: '1.1.1.1 8.8.8.8',
+				f.input('gateway', _('Gateway'), d.gateway, { show: (v) => isNet(v) && v.proto == 'static', validate: (v) => set.vIp(v, true) });
+				f.input('dns', _('DNS servers'), d.dns, { show: (v) => isNet(v) && v.proto == 'static', placeholder: '1.1.1.1 8.8.8.8',
 					help: _('Optional. Separate addresses with a space.'),
 					validate: (v) => wan.dnsServers(v).every((ip) => set.IP4.test(ip)) ? null : _('Enter IPv4 addresses.') });
 				f.check('tagged', _('VLAN'), d.tagged, _('My provider gave me a VLAN ID'), { toggle: true, icon: 'tag', show: isPort,
 					help: _('Some fibre providers send the Internet on a numbered VLAN. Leave this off unless your provider gave you a VLAN ID.') });
 				f.input('vlan', _('VLAN ID'), d.vlan, { show: (v) => isPort(v) && v.tagged,
+					validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
+				f.check('ftagged', _('VLAN'), d.ftagged, _('The Internet runs on a VLAN'), { toggle: true, icon: 'tag', show: isFibre,
+					help: pvid ? _('Your provider set up VLAN %s for the Internet over the fibre. Keep it unless your provider told you otherwise.').format(pvid)
+						: _('Most fibre providers carry the Internet on a VLAN. Its ID is on your old fibre box\'s WAN page or comes from your provider.') });
+				f.input('fvlan', _('VLAN ID'), d.fvlan, { show: (v) => isFibre(v) && v.ftagged,
 					validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
 
 				f.input('gwaddr', _('Main router address'), d.gwaddr, { show: (v) => v.mode == 'gw', placeholder: '192.168.1.1',
@@ -486,16 +512,24 @@ return view.extend({
 					show: (v) => v.mode == 'gw', help: _('Two DHCP servers on one network hand out conflicting addresses. Keep this on unless the main router\'s DHCP server is off.') });
 			},
 			stage: (v) => {
-				if (v.mode == 'port') {
+				if (v.mode == 'port' || v.mode == 'fibre') {
 					const n = c.wan?.['.name'] || null;
+					const fib = v.mode == 'fibre';
 
 					wan.save(n, {
-						port: v.port, tagged: v.tagged, vlan: v.vlan, proto: v.proto,
+						port: fib ? 'pon0' : v.port, tagged: fib ? v.ftagged : v.tagged, vlan: fib ? v.fvlan : v.vlan, proto: v.proto,
 						address: v.address, netmask: v.netmask, gateway: v.gateway, user: v.user, pass: v.pass,
 						dnsmode: v.proto == 'static' ? 'auto' : (c.wdns || c.wan?.peerdns == '0' ? 'manual' : 'auto'),
 						dns: v.proto == 'static' ? v.dns : c.wdns,
 						v6: c.wv6, mtu: c.wan?.mtu || '', name: n || wan.freeName()
 					}, this.portList);
+
+					/* fibre: the link comes up at boot (and now) */
+					if (fib) {
+						set.put('g2425g-fibre', 'main', 'enabled', '1');
+						if (uci.get('g2425g-omci', 'main'))
+							set.put('g2425g-omci', 'main', 'enabled', '1');
+					}
 
 					/* a LAN gateway would compete with the new default route */
 					if (c.lanGw) {
@@ -513,13 +547,15 @@ return view.extend({
 				}
 			},
 			review: (v) => {
-				if (v.mode == 'port') {
+				if (v.mode == 'port' || v.mode == 'fibre') {
+					const fib = v.mode == 'fibre';
+					const [ port, tagged, vid ] = fib ? [ 'pon0', v.ftagged, v.fvlan ] : [ v.port, v.tagged, v.vlan ];
 					const what = { dhcp: _('Automatic (DHCP)'), pppoe: 'PPPoE', static: _('Static IP %s').format(v.address) }[v.proto];
-					const line = `${what} · ${data.portLabel(v.port)}${v.tagged ? ` · VLAN ${v.vlan}` : ''}`;
-					const was = c.wan ? `${{ dhcp: _('Automatic (DHCP)'), pppoe: 'PPPoE', static: _('Static IP %s').format(c.waddr) }[c.wproto]} · ${data.portLabel(c.wport)}${c.wvid ? ` · VLAN ${c.wvid}` : ''}` : null;
+					const line = `${what} · ${plabel(port)}${tagged ? ` · VLAN ${vid}` : ''}`;
+					const was = c.wan ? `${{ dhcp: _('Automatic (DHCP)'), pppoe: 'PPPoE', static: _('Static IP %s').format(c.waddr) }[c.wproto]} · ${plabel(c.wport)}${c.wvid ? ` · VLAN ${c.wvid}` : ''}` : null;
 
 					return line == was && v.user == c.wuser && v.pass == c.wpass && v.gateway == c.wgw && v.dns == c.wdns ? [] :
-						[ [ _('Internet'), line ] ].concat(guarded(v.port) ? [ [ _('Warning'), _('This browser is connected through that port and loses access.') ] ] : []);
+						[ [ _('Internet'), line ] ].concat(!fib && guarded(v.port) ? [ [ _('Warning'), _('This browser is connected through that port and loses access.') ] ] : []);
 				}
 
 				if (v.mode == 'gw') {

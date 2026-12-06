@@ -21,8 +21,7 @@
  * fibre (GPON) port: its status, the ONT identity from flash and the
  * bring-up progress (read-only), an owner-typed ONU identity override
  * (/etc/config/g2425g-gpon, staged; never prefilled from the unit's own
- * identity), the fibre port as a WAN port choice (it stays down while
- * the GPON stack is receive-only), flow offloading (fw4 flow_offloading and
+ * identity), the fibre port as a WAN port choice, flow offloading (fw4 flow_offloading and
  * flow_offloading_hw) and the speed test schedule and history
  * (cortex/speedtest.js). Edits are staged as UCI changes. Licensed to the
  * public under the Apache License 2.0.
@@ -350,15 +349,15 @@ return view.extend({
 			st?.service?.phase == 'no-rxinit' ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 				_('The fibre service is waiting: this unit\'s optics are not the ones the built-in receive setup is for (%s). Put this unit\'s bank6.txt and bank3.txt in /root/gpon-rxinit/.').format(st.service.last || _('no details')) ]) ]) :
 			st && t.registered ? E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [
-				_('Registered with the provider (O5). The fibre port carries the Internet connection: select "Fibre (PON)" as the port of the WAN.') ]) ]) :
+				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (above) or pick Fibre in the setup wizard.') ]) ]) :
 			st && t.tx ? set.info(_('The ONU driver is loaded but not registered with the provider (%s).').format(t.onu)) :
 			st?.service ? set.info(_('The fibre service is starting (%s).').format(st.service.last || st.service.phase)) :
-			st ? set.info(_('Fibre WAN is not available yet: this is a receive-only monitor. Connect the router to the Internet through a modem or ONT on an Ethernet port, or through the LAN gateway.')) : '',
+			st ? set.info(_('The fibre service is off. It starts when the WAN is on the fibre port: pick Fibre in the setup wizard, or put the WAN on the fibre port above.')) : '',
 			st?.halted ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('The fibre monitor stopped itself: %s').format(st.halt_reason || _('no reason given')) ]) ]) : '',
 			st ? '' : E('div', { 'class': `u-sinfo${up ? '' : ' warn'}` }, [
 				data.icon(up ? 'info' : 'triangle-alert'),
-				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is still experimental.')
-					: _('Fibre WAN is not supported yet: this firmware has no driver for the fibre port. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
+				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is experimental: it is tested on one provider.')
+					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
 			]),
 			E('details', { 'class': 'u-hw-details' }, [
 				E('summary', {}, [ _('Fibre hardware details') ]),
@@ -373,8 +372,8 @@ return view.extend({
 	 * GPON identity override (/etc/config/g2425g-gpon, package g2425g-gpon):
 	 * what the owner types, staged like any form. The fields are blank by
 	 * default and never filled from the unit's own identity; the PLOAM
-	 * password and the LOID password are password fields. Nothing uses it
-	 * while the GPON stack is receive-only.
+	 * password and the LOID password are password fields. The fibre link
+	 * uses it the next time it registers.
 	 */
 	ponIdentity() {
 		if (!this.gidConf)
@@ -398,7 +397,7 @@ return view.extend({
 
 		return E('div', { 'id': 'u-gpon-id' }, set.box(_('GPON Identity Override'), 'shield', [
 			set.info(this.gst?.onu ? _('Used instead of this unit\'s own identity the next time the fibre link registers (the link restarts to apply them).')
-				: _('Fibre upstream is not available yet, so these values are only stored. Once this router can register on the fibre network, it uses them instead of its own identity.')),
+				: _('The fibre link is not running, so these values are only stored. The next time it registers, it uses them instead of this unit\'s own identity.')),
 			set.editor({
 				flat: true,
 				form: f,

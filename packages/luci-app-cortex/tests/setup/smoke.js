@@ -128,7 +128,7 @@ const upd = { isDev: (st) => st?.installed?.flavour != 'release', status: () => 
 const speedtest = { DAYS: [ 'Sunday', 'Monday' ], schedule: () => null, setSchedule: (o) => { tasks.push([ 'speedtest', o ]); return { ok: true }; } };
 const vlan = { model: () => null, write() {} };
 const vui = { io: {}, label: (n) => n, wanGuard: (snap, p) => p == 'lan1' ? 'This browser uses LAN1.' : null };
-const hw = { offload: () => null };
+const hw = { offload: () => null, gponStatus: () => null };
 
 const set = load('cortex/set.js', { baseclass: Base, dom, uci: uciProxy, ui, rpc, data });
 const cui = { cap: () => null };
@@ -189,6 +189,7 @@ function loadResults(st) {
 		{ enabled: false, interval: 'daily', hours: 6, weekday: 0, time: '03:00' },
 		{ voice: { region: '' }, service: { installed: true, enabled: false, firmware_missing: [] } },
 		0,
+		st.gst || null,
 		[ { iso3166: 'IN', country: 'India' }, { iso3166: 'DE', country: 'Germany' } ] ];
 }
 
@@ -326,6 +327,40 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(sec('network', 'lan').gateway == '192.168.1.1' && JSON.stringify(sec('network', 'lan').dns) == '["192.168.1.1"]', 'gateway mode: LAN gateway and DNS');
 	check(sec('dhcp', 'lan').ignore == '1' && sec('dhcp', 'lan').start == '100', 'gateway mode: DHCP off, the local step leaves it');
 	check(sec('network', 'wan') == null, 'gateway mode: no wan');
+}
+
+/* ---- 3b. fibre (GPON): the provider's VLAN prefilled, the fibre service on ---- */
+{
+	uci = new Uci(Object.assign(JSON.parse(JSON.stringify(FRESH)), {
+		'g2425g-fibre': [ { '.name': 'main', '.type': 'fibre', enabled: '0' } ],
+		'g2425g-omci': [ { '.name': 'main', '.type': 'omci', enabled: '0' } ]
+	}));
+	tasks.length = 0;
+	const w = wizard();
+	const gst = { sync: 'locked', onu: { state: 'O5' }, provider_wan: { provisioned: true, vid: 4051, proto: 'pppoe', omci: true } };
+
+	w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE, gst }));
+	const di = w.steps.find((s) => s.id == 'internet').defaults();
+	check(di.mode == 'fibre' && di.proto == 'pppoe' && di.ftagged === true && di.fvlan == '4051',
+		`fibre: default on a fresh fibre box, PPPoE on VLAN 4051 from OMCI (${di.mode} ${di.proto} ${di.fvlan})`);
+	confirm(w, 'internet', { mode: 'fibre', proto: 'pppoe', user: 'u@isp', pass: 'secret' });
+	w.stamp = '1';
+	w.stageAll();
+	check(sec('network', 'wan')?.proto == 'pppoe' && sec('network', 'wan').device == 'pon0.4051', `fibre: wan is PPPoE on pon0.4051 (${sec('network', 'wan')?.device})`);
+	check(sec('network', 'wan').username == 'u@isp', 'fibre: PPPoE user staged');
+	check(JSON.stringify(sec('network', 'br').ports) == JSON.stringify(FRESH.network.find((x) => x['.name'] == 'br').ports), 'fibre: LAN bridge untouched');
+	check(sec('g2425g-fibre', 'main').enabled == '1' && sec('g2425g-omci', 'main').enabled == '1', 'fibre: fibre and OMCI services on');
+	const rev = Object.fromEntries(w.summary().map((r) => [ r.step.id, r ]));
+	check(rev.internet.lines[0]?.[1] == 'PPPoE · Fibre · VLAN 4051', `fibre: review (${rev.internet.lines[0]?.[1]})`);
+}
+
+/* ---- 3c. no fibre stack: the option stays off, nothing configured stays "none" ---- */
+{
+	uci = new Uci(FRESH);
+	const w = wizard();
+
+	w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE }));
+	check(w.steps.find((s) => s.id == 'internet').defaults().mode == 'none', 'no fibre stack: mode none');
 }
 
 /* ---- 4. re-run on a set-up router, everything kept; dev flavour ---- */
