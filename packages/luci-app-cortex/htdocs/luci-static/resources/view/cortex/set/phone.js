@@ -78,7 +78,7 @@ return view.extend({
 		if (!dtOn)
 			state = _('Off in this firmware: the phone port\'s device-tree nodes are disabled, so no driver can start. The first bring-up step is a firmware built with them enabled.');
 		else if (fwMissing.length && !f.devices.length)
-			state = _('Firmware missing: the voice chip needs %s, which this firmware does not ship. Extract it from the stock firmware with fxs/tools/extract-dxs-firmware.sh and copy it to /lib/firmware/airoha-voice/ (see the README, Phone port).').format(fwMissing.join(', '));
+			state = _('Firmware missing: the voice chip needs %s, which this firmware does not ship. The stock firmware still on this router has it: copy it from there with the button below (read-only, checked against the known stock files).').format(fwMissing.join(', '));
 		else if (f.devices.length)
 			state = _('The phone line device is up (%s). Calls also need Asterisk and a SIP account.').format(f.devices.map((d) => `/dev/${d}`).join(', '));
 		else if (loaded.length)
@@ -96,8 +96,45 @@ return view.extend({
 
 		return [
 			E('div', { 'class': `u-sinfo${f.devices.length ? '' : ' warn'}` }, [ data.icon(f.devices.length ? 'info' : 'triangle-alert'), E('span', {}, [ state ]) ]),
+			dtOn && fwMissing.length && !f.devices.length && this.vs ? this.copyFirmware() : '',
 			fm.node
 		];
+	},
+
+	/* "Copy the phone firmware from this router's stock firmware" */
+	copyFirmware() {
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive' }, [ _('Copy the phone firmware from this router\'s stock firmware') ]);
+		const fail = (t, out) => {
+			dom.content(msg, [ t, ...(out?.length ? [ E('br'), E('small', {}, [ out[out.length - 1] ]) ] : []) ]);
+			msg.className = 'u-ebar-msg u-bad';
+			btn.disabled = false;
+		};
+
+		btn.addEventListener('click', () => {
+			btn.disabled = true;
+			msg.className = 'u-ebar-msg';
+			dom.content(msg, _('Reading the stock firmware…'));
+			voice.copyFirmware().then((r) => {
+				if (!r?.ok)
+					return fail(r?.error || _('The copy failed.'), r?.output);
+
+				dom.content(msg, r.service_restarted ? _('Copied. The phone service is starting.') : _('Copied.'));
+				msg.className = 'u-ebar-msg u-ok';
+
+				return Promise.all([ hw.fxs(), voice.status() ]).then(([ f, vs ]) => {
+					this.f = f;
+					this.vs = vs;
+					this.list();
+				});
+			}, (e) => fail(e.message));
+		});
+
+		return E('div', { 'class': 'u-frow' }, [
+			E('div', { 'class': 'u-flabel' }),
+			E('div', { 'class': 'u-sacts' }, [ btn, msg ]),
+			E('p', { 'class': 'u-muted' }, [ _('The router reads its stock firmware (slot A) without changing it and keeps the two files across firmware updates. Nothing is downloaded.') ])
+		]);
 	},
 
 	handleSave: null,

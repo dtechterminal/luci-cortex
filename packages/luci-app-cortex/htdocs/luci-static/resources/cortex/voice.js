@@ -39,6 +39,8 @@ const callLine = rpc.declare({ object: 'cortex.voice', method: 'set_line', param
 const callInform = rpc.declare({ object: 'cortex.voice', method: 'inform', expect: { '': {} } });
 const callService = rpc.declare({ object: 'cortex.voice', method: 'set_service', params: { enabled: 1 }, expect: { '': {} } });
 const callRevert = rpc.declare({ object: 'uci', method: 'revert', params: [ 'config' ] });
+/* reads the stock slot read-only; a few seconds, well inside the rpc timeout */
+const callCopyFw = rpc.declare({ object: 'cortex.voice', method: 'copy_firmware_from_stock', expect: { '': {} } });
 
 /*
  * The session has write but no read access to g2425g-voice/g2425g-cwmp
@@ -158,6 +160,10 @@ return baseclass.extend({
 	REGIONS: REGIONS,
 	setService: (enabled) => callService({ enabled: !!enabled }),
 	setRegion: (region) => callVoice({ region: region }),
+
+	/* DXS_FW.bin + DXS_BBD_IBB12.bin from this router's stock firmware
+	 * (slot A, read-only, SHA-256 checked); resolves { ok, error, output } */
+	copyFirmware: () => callCopyFw(),
 
 	/* Apply / Discard bar for phone changes staged in this session */
 	bar() {
