@@ -34,7 +34,7 @@ const callAcs = rpc.declare({ object: 'cortex.voice', method: 'set_acs', params:
 	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1, mode: 1 }, expect: { '': {} } });
 const callAccount = rpc.declare({ object: 'cortex.voice', method: 'set_account', params: ACC, expect: { '': {} } });
 const callDelAccount = rpc.declare({ object: 'cortex.voice', method: 'del_account', params: { id: 1 }, expect: { '': {} } });
-const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1 }, expect: { '': {} } });
+const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1, wan_interface: 1 }, expect: { '': {} } });
 const callLine = rpc.declare({ object: 'cortex.voice', method: 'set_line', params: { id: 1, callerid_name: 1, callerid_number: 1, outgoing_account: 1 }, expect: { '': {} } });
 const callInform = rpc.declare({ object: 'cortex.voice', method: 'inform', expect: { '': {} } });
 const callService = rpc.declare({ object: 'cortex.voice', method: 'set_service', params: { enabled: 1 }, expect: { '': {} } });
@@ -370,13 +370,32 @@ return baseclass.extend({
 
 		f.check('enabled', _('Enable'), !!sv.enabled, _('Run the phone service, now and at boot'));
 
+		/* the interface SIP accounts register through: the internet (wan),
+		 * or the provider's separate voice connection (a VLAN interface) */
+		const vo = st.voice || {};
+		const ifs = (vo.interfaces || []).slice();
+
+		if (vo.wan_interface && !ifs.some((i) => i.name == vo.wan_interface))
+			ifs.unshift({ name: vo.wan_interface, missing: true });
+		if (ifs.length)
+			f.select('wan_interface', _('SIP Interface'), vo.wan_interface || 'wan', ifs.map((i) => [ i.name,
+				i.missing ? _('%s (missing)').format(i.name) :
+				`${i.name} (${[ i.proto, i.up ? null : _('down'), i.ipv4 ? 'IPv4' : null, i.ipv6 ? 'IPv6' : null ].filter(Boolean).join(', ')})` ]),
+				{ help: _('Accounts register through this interface: the internet connection, or your provider\'s separate voice connection (for example its VoIP VLAN). IPv6 accounts use its IPv6 address.') });
+
 		const init = f.values();
 
 		return [
 			this.addon(st),
 			E('div', { 'class': `u-sinfo${cls}`, 'data-state': missing.length ? 'firmware' : sv.running ? 'running' : 'stopped' }, [ data.icon(icon), E('span', {}, state) ]),
 			E('details', { 'class': 'u-hw-details' }, [ E('summary', {}, [ _('Phone service controls') ]),
-				...card(f, (v) => v.enabled == init.enabled ? 0 : callService({ enabled: v.enabled }).then(check(f)).then(() => 1)) ])
+				...card(f, (v) => {
+					const n = (v.enabled != init.enabled ? 1 : 0) + (v.wan_interface != null && v.wan_interface != init.wan_interface ? 1 : 0);
+
+					return Promise.resolve(v.wan_interface != null && v.wan_interface != init.wan_interface ? callVoice({ wan_interface: v.wan_interface }).then(check(f)) : null)
+						.then(() => v.enabled != init.enabled ? callService({ enabled: v.enabled }).then(check(f)) : null)
+						.then(() => n);
+				}) ])
 		];
 	},
 

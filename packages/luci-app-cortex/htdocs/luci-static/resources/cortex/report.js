@@ -11,7 +11,11 @@
  * logs (package cortex-report, rpcd object cortex.report), the browser
  * downloads it, and a new GitHub issue opens with a short summary filled
  * in; the user drags the downloaded file into the issue. GitHub cannot take
- * a file through the new-issue link, hence the two steps.
+ * a file through the new-issue link, hence the two steps. Browsers only let
+ * a click open a tab, so the click that starts the report opens the GitHub
+ * tab at once (a "making the report" note); when the report is ready this
+ * tab downloads it and the waiting tab goes to the new issue. Blocked or
+ * closed: the dialog's buttons do both by hand.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -73,9 +77,32 @@ return baseclass.extend({
 			[ data.icon('triangle-alert'), E('span', {}, [ label || _('Report an issue') ]) ]);
 	},
 
+	/* in a click: a tab for the GitHub issue, kept until the report is ready */
+	openTab() {
+		this.dropTab();
+
+		const t = window.open('', '_blank');
+
+		if (!t) return;
+		try {
+			t.opener = null;
+			t.document.title = _('Report an issue');
+			t.document.body.style.font = '16px system-ui, sans-serif';
+			t.document.body.style.margin = '3rem';
+			t.document.body.textContent = _('The router is making the report. This tab opens the GitHub issue when it is ready (about a minute).');
+		}
+		catch (e) {}
+		this.tab = t;
+	},
+
+	dropTab() {
+		try { if (this.tab && !this.tab.closed) this.tab.close(); } catch (e) {}
+		this.tab = null;
+	},
+
 	open(opener) {
 		const body = E('div', { 'class': 'u-report' });
-		const close = () => { this.stop = true; ui.hideModal(); opener?.focus?.(); };
+		const close = () => { this.stop = true; this.dropTab(); ui.hideModal(); opener?.focus?.(); };
 
 		this.stop = false;
 		ui.showModal(_('Report an issue'), [ body ]);
@@ -90,6 +117,7 @@ return baseclass.extend({
 		const trace = E('input', { 'type': 'checkbox' });
 		const make = E('button', { 'type': 'button', 'class': 'btn cbi-button-action important', 'click': () => {
 			make.disabled = true;
+			this.openTab();
 			callGenerate(trace.checked).then((r) => {
 				if (r?.ok === false) throw new Error(r.error || _('The router could not start the report.'));
 				this.wait(body, close);
@@ -102,7 +130,7 @@ return baseclass.extend({
 			E('label', { 'class': 'u-fcheck' }, [ trace, E('span', {}, [
 				_('Include a 10-second phone (SIP) trace'), ' ', E('span', { 'class': 'u-muted' }, [ _('for phone problems: the phone line registers again once') ]) ]) ]),
 			st.ready ? E('p', { 'class': 'u-muted' }, [ _('A report from %s is ready.').format(new Date(st.time * 1000).toLocaleString()), ' ',
-				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.done(body, close, st) }, [ _('Use it') ]) ]) : '',
+				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { this.openTab(); this.done(body, close, st, true); } }, [ _('Use it') ]) ]) : '',
 			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': close }, [ _('Cancel') ]), make ])
 		]);
 	},
@@ -113,6 +141,7 @@ return baseclass.extend({
 
 		dom.content(body, [
 			E('p', { 'class': 'spinning' }, [ _('Making the report: '), phase ]),
+			this.tab ? E('p', { 'class': 'u-muted' }, [ _('The GitHub issue opens in the new tab when the report is ready.') ]) : '',
 			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': close }, [ _('Close') ]) ])
 		]);
 
@@ -124,7 +153,7 @@ return baseclass.extend({
 					dom.content(phase, PHASES[st.phase] || st.phase || '…');
 					return window.setTimeout(poll, 2000);
 				}
-				if (st.ready) return this.done(body, close, st);
+				if (st.ready) return this.done(body, close, st, true);
 				this.fail(body, close, st.detail || _('The report did not finish.'));
 			});
 		};
@@ -144,10 +173,26 @@ return baseclass.extend({
 		});
 	},
 
-	done(body, close, st) {
+	/* auto: the report just finished (or "Use it"): download it and send
+	 * the waiting tab to the new issue */
+	done(body, close, st, auto) {
 		const msg = E('p', { 'class': 'u-muted', 'role': 'status' });
-		const dl = () => this.download(st).then(() => dom.content(msg, _('Downloaded. Attach that file to the issue.')))
-			.catch((e) => dom.content(msg, _('Download failed: %s').format(e.message)));
+		const dl = () => this.download(st).then(() => (dom.content(msg, _('Downloaded. Attach that file to the issue.')), true))
+			.catch((e) => (dom.content(msg, _('Download failed: %s').format(e.message)), false));
+
+		if (auto) {
+			const t = this.tab;
+
+			this.tab = null;
+			dl().then((ok) => {
+				if (t && !t.closed) {
+					t.location.href = issueUrl(st);
+					if (ok) dom.content(msg, _('The report was downloaded and the GitHub issue opened in a new tab: describe the problem there and drag the file into it.'));
+				}
+				else if (ok)
+					dom.content(msg, _('The report was downloaded. Your browser did not open the GitHub tab: use Open GitHub issue.'));
+			});
+		}
 
 		dom.content(body, [
 			E('p', {}, [ _('The report is ready (%d KB). Hidden: %s.').format(Math.round((st.size || 0) / 1024), hidden(st.counts)) ]),
@@ -167,6 +212,7 @@ return baseclass.extend({
 	},
 
 	fail(body, close, text) {
+		this.dropTab();
 		dom.content(body, [
 			E('p', { 'class': 'alert-message warning' }, [ text ]),
 			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': close }, [ _('Close') ]) ])
