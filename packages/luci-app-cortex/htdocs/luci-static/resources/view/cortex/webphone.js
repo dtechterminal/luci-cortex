@@ -53,6 +53,14 @@ return view.extend({
 			return this.root;
 		}
 
+		/* browsers only give a page the microphone over https (Android
+		 * Chrome has no way around it): on plain http every call would end
+		 * before it starts, so send the user to the https page instead */
+		if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+			dom.content(this.root, this.insecure());
+			return this.root;
+		}
+
 		this.build();
 		this.connect();
 
@@ -71,6 +79,25 @@ return view.extend({
 				E('a', { 'class': 'btn cbi-button-action', 'href': L.url('admin/settings/hardware/phone') }, [ _('Open Phone settings') ])
 			]) ])
 		], null, 'wp-off');
+	},
+
+	/* the page is on plain http: the microphone is blocked, so offer this
+	 * same page over https (the router's own certificate, port 443) */
+	insecure() {
+		const u = new URL(window.location.href);
+
+		u.protocol = 'https:';
+		u.port = '';
+
+		return set.box(_('Web Phone'), 'phone-call', [
+			E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+				_('This page was opened over plain http, and browsers only allow the microphone on secure (https) pages, so calls cannot work here.'), ' ',
+				_('Open the secure page instead. The browser warns once about the router\'s own certificate: accept it, then sign in again.')
+			]) ]),
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [
+				E('a', { 'class': 'btn cbi-button-action', 'href': u.href }, [ _('Open over https') ])
+			]) ])
+		], null, 'wp-http');
 	},
 
 	build() {
