@@ -18,6 +18,7 @@
 				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
 				"cortex.brand": [ "logo" ],
 				"cortex.health": [ "status" ],
+				"cortex.wan": [ "certs" ],
 				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
 				"luci.upnp": [ "get_status" ]
 			},
@@ -42,7 +43,7 @@
 				"/usr/share/ddns/custom/*": [ "read" ],
 				"/usr/share/ddns/list": [ "read" ]
 			},
-			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear" ],
+			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd" ],
 			"cgi-io": [ "exec" ]
 		},
 		"write": {
@@ -52,10 +53,11 @@
 				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings" ],
 				"cortex.isp": [ "set_settings" ],
 				"cortex.brand": [ "logo_set", "logo_remove" ],
+				"cortex.wan": [ "mtu_probe", "acme_eab", "acme_renew", "cert_export", "cert_import", "upstream6" ],
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ]
 			},
-			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear" ]
+			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd" ]
 		}
 	},
 	"luci-app-cortex-setup": {

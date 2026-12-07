@@ -31,6 +31,9 @@ const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DH
 const EDITABLE = [ 'dhcp', 'static', 'pppoe' ];
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
+/* lets Internet IPv6 through an OpenWrt router in front, to this one only */
+const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
+
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
@@ -169,6 +172,8 @@ return view.extend({
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
 			this.fibre(),
 			this.ponIdentity(),
+			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
+			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
 				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
@@ -216,6 +221,123 @@ return view.extend({
 			fold,
 			adv
 		]);
+	},
+
+	/*
+	 * WAN Access: the web interface (HTTPS, port 443) reachable from the
+	 * Internet, separately over IPv4 and IPv6: firewall rules cortex_wan_web4 /
+	 * cortex_wan_web6 (src wan, tcp 443, ACCEPT, family ipv4 / ipv6). Plain
+	 * HTTP and the web terminal stay LAN-only.
+	 */
+	/*
+	 * A 4G/5G modem or router in front with its own firewall drops Internet
+	 * IPv6 to this router, so the Dynamic DNS name does not answer even with
+	 * WAN Access on. For an OpenWrt one, this signs in over SSH once and
+	 * adds a rule there that lets IPv6 through to this router only (found
+	 * by its MAC address, so it follows a new address). The password is
+	 * used for that one call and never stored.
+	 */
+	upstream6() {
+		const f = new set.Form();
+		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status', 'style': 'margin-top:8px' });
+		const say = (nodes, bad) => { msg.style.color = bad ? 'var(--u-red)' : ''; dom.content(msg, nodes); };
+		const gw = (uci.get('network', 'wan', 'gateway')) || '';
+
+		f.input('host', _('Router Address'), gw, { placeholder: '192.168.1.1',
+			help: _('The LAN address of the modem or router this one is connected to (its web page address).') });
+		f.input('user', _('SSH User'), 'root', {});
+		f.input('pass', _('SSH Password'), '', { password: true,
+			help: _('Used once to sign in, never stored. Works with OpenWrt (22.03 or newer) on the router in front; other modems are not supported yet.') });
+
+		/* the gateway from the live WAN status when the WAN uses DHCP */
+		set.ifaces().then((l) => {
+			const s = (l || []).find((x) => x.interface == 'wan');
+			const nh = (s?.route || []).find((r) => r.target == '0.0.0.0' && r.nexthop)?.nexthop;
+			const el = [ ...f.node.querySelectorAll('input') ].find((i) => i.getAttribute('aria-label') == _('Router Address'));
+			if (nh && el && !el.value) el.value = nh;
+		});
+
+		const show = (r) => {
+			if (!r?.ok) return say([ r?.error || _('No answer.') ], true);
+			if (r.kind == 'openwrt-fw3') return say([ _('This OpenWrt is older than 22.03 (firewall3): not supported yet.') ], true);
+			if (r.kind != 'openwrt') return say([ _('This router does not run OpenWrt: not supported yet. Allow incoming IPv6 to this router (or its port 443) in its own settings.') ], true);
+			const fp = r.fingerprint ? E('div', { 'class': 'u-muted' }, [ _('SSH key of the router in front: %s').format(r.fingerprint) ]) : '';
+			if (!r.installed) return say([ _('Not set up on the router in front.'), fp ]);
+			say([ _('Set up: Internet IPv6 reaches this router through the router in front (zone %s).').format(r.zone || '-'),
+				(r.allowed || []).length ? E('div', {}, [ _('Allowed now: %s').format(r.allowed.join(', ')) ]) : '', fp ]);
+		};
+		const run = (action) => async (ev) => {
+			const v = f.values();
+			if (!v.host || !v.pass) return say([ _('Enter the router address and the SSH password.') ], true);
+			if (action == 'remove' && !confirm(_('Remove the IPv6 rule from the router in front?'))) return;
+			ev.target.disabled = true;
+			say([ action == 'install' ? _('Signing in and setting up…') : action == 'remove' ? _('Removing…') : _('Checking…') ]);
+			try {
+				show(await callUpstream6(action, v.host.trim(), (v.user || 'root').trim(), v.pass));
+			} catch (e) {
+				say([ e.message || String(e) ], true);
+			} finally { ev.target.disabled = false; }
+		};
+		const b = (label, action, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': run(action) }, [ label ]);
+
+		return [
+			E('p', { 'class': 'u-muted', 'style': 'margin:0 0 12px' }, [
+				_('If this router is behind a 4G/5G modem or another router, that one\'s firewall usually blocks IPv6 from the Internet, so Dynamic DNS and WAN Access over IPv6 do not answer. For an OpenWrt modem this adds a rule there that lets IPv6 through to this router only. It keeps working when this router gets a new address, and survives firmware updates of the router in front, but not its factory reset.') ]),
+			f.node,
+			E('div', { 'class': 'u-slinks' }, [ b(_('Set Up'), 'install', 'cbi-button-positive important'), b(_('Check'), 'status'), b(_('Remove'), 'remove', 'cbi-button-negative') ]),
+			msg
+		];
+	},
+
+	wanAccess() {
+		const rid = { 4: 'cortex_wan_web4', 6: 'cortex_wan_web6' };
+		const on = (v) => { const r = uci.get('firewall', rid[v]); return !!r && r.enabled != '0'; };
+		const nopw = !!document.querySelector('#maincontent .u-banner');
+		const f = new set.Form();
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
+
+		f.check('v4', _('IPv4'), on(4), _('Allow the web interface and terminal from the Internet over IPv4'), {
+			help: _('Reachable at https://<WAN IPv4 address>. Works only with a public IPv4 address (not behind CGNAT or another router without a port forward).') });
+		f.check('v6', _('IPv6'), on(6), _('Allow the web interface and terminal from the Internet over IPv6'), {
+			help: _('Reachable at https://[<router IPv6 address>] or a Dynamic DNS name with an AAAA record.') });
+
+		btn.addEventListener('click', () => {
+			const v = f.values();
+			msg.className = 'u-ebar-msg';
+			if (v.v4 == on(4) && v.v6 == on(6)) { dom.content(msg, _('Nothing changed.')); return; }
+
+			[ 4, 6 ].forEach((n) => {
+				const want = v[`v${n}`], sid = rid[n];
+				if (!want) { if (uci.get('firewall', sid)) uci.remove('firewall', sid); return; }
+				if (!uci.get('firewall', sid)) uci.add('firewall', 'rule', sid);
+				set.put('firewall', sid, 'name', `Allow-Cortex-Web-WAN-IPv${n}`);
+				set.put('firewall', sid, 'src', 'wan');
+				set.put('firewall', sid, 'proto', 'tcp');
+				/* the web interface and the web terminal (ttyd) */
+				set.put('firewall', sid, 'dest_port', '443 7681');
+				set.put('firewall', sid, 'family', `ipv${n}`);
+				set.put('firewall', sid, 'target', 'ACCEPT');
+				set.put('firewall', sid, 'enabled', null);
+			});
+
+			btn.disabled = true;
+			uci.save().then(() => ui.changes.init()).then(() => {
+				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
+				msg.className = 'u-ebar-msg u-ok';
+			}, (e) => {
+				dom.content(msg, e.message);
+				msg.className = 'u-ebar-msg u-bad';
+			}).finally(() => { btn.disabled = false; });
+		});
+		f.refresh();
+
+		return [
+			nopw ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('No administrator password is set: anyone could sign in from the Internet. Set one (Settings › Management) before allowing WAN access.') ]) ]) : '',
+			set.info(_('Only the HTTPS web page (port 443) is opened. Use a strong password; for regular remote use, Tailscale is safer.')),
+			f.node,
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
+		];
 	},
 
 	/*
