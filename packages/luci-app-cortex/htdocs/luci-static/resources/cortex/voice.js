@@ -41,6 +41,8 @@ const callService = rpc.declare({ object: 'cortex.voice', method: 'set_service',
 const callRevert = rpc.declare({ object: 'uci', method: 'revert', params: [ 'config' ] });
 /* reads the stock slot read-only; a few seconds, well inside the rpc timeout */
 const callCopyFw = rpc.declare({ object: 'cortex.voice', method: 'copy_firmware_from_stock', expect: { '': {} } });
+/* starts the add-on download + install in the background; status.addon tracks it */
+const callAddon = rpc.declare({ object: 'cortex.voice', method: 'install_addon', expect: { '': {} } });
 
 /*
  * The session has write but no read access to g2425g-voice/g2425g-cwmp
@@ -289,6 +291,61 @@ return baseclass.extend({
 		lock();
 	},
 
+	/* the voice add-on: release images carry no Asterisk, and a firmware
+	   update removes an installed add-on, so this shows whenever it is missing */
+	addon(st) {
+		const ad = st.addon;
+
+		if (!ad?.available || !ad.needed)
+			return '';
+
+		const PHASE = { starting: _('Starting…'), downloading: _('Downloading…'), verifying: _('Checking the download…'),
+			installing: _('Installing…'), restarting: _('Starting the phone service…') };
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive' }, [ _('Install voice add-on (about 7 MB)') ]);
+		/* true while the installer runs */
+		const show = (a) => {
+			if (a.busy && PHASE[a.state]) {
+				btn.disabled = true;
+				msg.className = 'u-ebar-msg';
+				dom.content(msg, [ PHASE[a.state], a.detail ? ` ${a.detail}` : '' ]);
+				return true;
+			}
+			btn.disabled = false;
+			if (a.state == 'error') {
+				msg.className = 'u-ebar-msg u-bad';
+				dom.content(msg, _('The add-on was not installed: %s').format(a.detail || _('unknown error')));
+			}
+			return false;
+		};
+		const poll = () => callStatus().then((s) => {
+			if (show(s.addon || {}))
+				return window.setTimeout(poll, 2000);
+			if (!s.addon?.needed)
+				window.location.reload();
+		}, () => window.setTimeout(poll, 4000));
+
+		btn.addEventListener('click', () => {
+			btn.disabled = true;
+			msg.className = 'u-ebar-msg';
+			dom.content(msg, PHASE.starting);
+			callAddon().then((r) => {
+				if (r?.error)
+					return show({ state: 'error', detail: r.error });
+				window.setTimeout(poll, 1000);
+			}, (e) => show({ state: 'error', detail: e.message }));
+		});
+
+		if (show(ad))
+			window.setTimeout(poll, 2000);
+
+		return E('div', { 'class': 'u-sinfo warn', 'data-state': 'addon' }, [ data.icon('download'), E('div', {}, [
+			E('strong', {}, [ _('Calls need the voice add-on.') ]), ' ',
+			_('Asterisk, the phone software, is not part of the firmware image. The router downloads the add-on of this release from GitHub, checks it and installs it. A firmware update removes it: install it again afterwards.'),
+			E('div', { 'class': 'u-sacts' }, [ btn, msg ])
+		]) ]);
+	},
+
 	/* the g2425g-voice service: state line and the Enable switch (staged like the rest) */
 	service(st) {
 		const sv = st.service;
@@ -316,6 +373,7 @@ return baseclass.extend({
 		const init = f.values();
 
 		return [
+			this.addon(st),
 			E('div', { 'class': `u-sinfo${cls}`, 'data-state': missing.length ? 'firmware' : sv.running ? 'running' : 'stopped' }, [ data.icon(icon), E('span', {}, state) ]),
 			E('details', { 'class': 'u-hw-details' }, [ E('summary', {}, [ _('Phone service controls') ]),
 				...card(f, (v) => v.enabled == init.enabled ? 0 : callService({ enabled: v.enabled }).then(check(f)).then(() => 1)) ])
