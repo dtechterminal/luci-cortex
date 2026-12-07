@@ -25,7 +25,7 @@
  */
 
 const ACC = { id: 1, enabled: 1, registrar: 1, registrar_port: 1, proxy: 1, proxy_port: 1, outbound_proxy: 1, outbound_proxy_port: 1, domain: 1,
-	user: 1, auth_user: 1, password: 1, clear_password: 1, display_name: 1, transport: 1, expiry: 1, codec: 1, dtmf_mode: 1, line: 1,
+	user: 1, auth_user: 1, password: 1, clear_password: 1, display_name: 1, transport: 1, ip_version: 1, expiry: 1, codec: 1, dtmf_mode: 1, line: 1,
 	source: 1, sources: 1, keep_source: 1 };
 
 const callStatus = rpc.declare({ object: 'cortex.voice', method: 'status', expect: { '': {} } });
@@ -207,7 +207,7 @@ return baseclass.extend({
 		const src0 = a?.source || 'manual';
 		const own = (k, v) => !a || v.source == 'manual' || (a.sources?.[k] || src0) == 'manual';
 		const lockable = [ 'enabled', 'registrar', 'registrar_port', 'proxy', 'proxy_port', 'outbound_proxy', 'outbound_proxy_port', 'domain',
-			'user', 'auth_user', 'password', 'display_name', 'transport', 'expiry', 'codec', 'dtmf_mode' ];
+			'user', 'auth_user', 'password', 'display_name', 'transport', 'ip_version', 'expiry', 'codec', 'dtmf_mode' ];
 		const f = new set.Form(() => lock());
 		const lock = () => {
 			const v = f.values();
@@ -248,6 +248,8 @@ return baseclass.extend({
 		f.input('outbound_proxy', _('Outbound Proxy'), a?.outbound_proxy || '', { adv: true });
 		f.input('outbound_proxy_port', _('Outbound Proxy Port'), a?.outbound_proxy_port || '', { adv: true, placeholder: '5060', validate: port });
 		f.input('domain', _('Domain'), a?.domain || '', { adv: true, placeholder: _('Same as Registrar') });
+		f.radios('ip_version', _('IP Version'), a?.ip_version || 'auto', [ [ 'auto', _('Automatic') ], [ '4', 'IPv4' ], [ '6', 'IPv6' ] ], { adv: true,
+			help: _('Automatic uses IPv6 when the registrar (or outbound proxy) is an IPv6 address or a name with only IPv6 addresses.') });
 		f.input('expiry', _('Registration Expiry'), a?.expiry || '3600', { adv: true, placeholder: '3600', helpPopover: true, help: _('Seconds.'),
 			validate: (v) => !v || /^\d+$/.test(v) ? null : _('Seconds, e.g. 3600.') });
 
