@@ -1,0 +1,23 @@
+#!/bin/sh
+# USB internet devices (Android/iPhone tethering, LTE/5G dongles, pocket
+# routers) get the fixed name "usbwan", which network.usb uses. Only the
+# first one is renamed; another one keeps its kernel name.
+
+[ "$ACTION" = add ] || exit 0
+[ -n "$INTERFACE" ] || exit 0
+[ "$INTERFACE" = usbwan ] && exit 0
+[ -e /sys/class/net/usbwan ] && exit 0
+
+dev=$(readlink -f "/sys/class/net/$INTERFACE/device" 2>/dev/null) || exit 0
+case "$dev" in */usb*) ;; *) exit 0 ;; esac
+drv=$(basename "$(readlink -f "/sys/class/net/$INTERFACE/device/driver")" 2>/dev/null)
+case "$drv" in
+	rndis_host|cdc_ether|cdc_ncm|huawei_cdc_ncm|ipheth|cdc_eem|cdc_subset) ;;
+	*) exit 0 ;;
+esac
+
+ip link set "$INTERFACE" down 2>/dev/null
+if ip link set "$INTERFACE" name usbwan; then
+	logger -t cortex-multiwan "USB internet device $INTERFACE ($drv) is now usbwan"
+	ip link set usbwan up
+fi

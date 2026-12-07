@@ -1,0 +1,28 @@
+#!/bin/sh
+# First boot (and upgrades from images without it): the "usb" WAN on the
+# usbwan device (named by the net hotplug script), in the wan firewall
+# zone, after the fibre WAN by metric, plus its IPv6 side.
+
+uci -q get network.usb >/dev/null || {
+	uci batch <<-'EOI'
+		set network.usb=interface
+		set network.usb.proto='dhcp'
+		set network.usb.device='usbwan'
+		set network.usb.metric='20'
+		set network.usb6=interface
+		set network.usb6.proto='dhcpv6'
+		set network.usb6.device='@usb'
+		set network.usb6.reqprefix='no'
+		set network.usb6.metric='20'
+	EOI
+	z=$(uci show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -1)
+	[ -n "$z" ] && {
+		uci -q del_list firewall.$z.network='usb'
+		uci -q del_list firewall.$z.network='usb6'
+		uci add_list firewall.$z.network='usb'
+		uci add_list firewall.$z.network='usb6'
+	}
+	uci commit network
+	uci commit firewall
+}
+exit 0

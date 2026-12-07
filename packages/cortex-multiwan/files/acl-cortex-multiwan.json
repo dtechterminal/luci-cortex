@@ -1,0 +1,17 @@
+{
+	"cortex-multiwan": {
+		"description": "Grant access to the WAN failover / load balancing settings and status",
+		"read": {
+			"ubus": {
+				"cortex.multiwan": [ "status" ]
+			},
+			"uci": [ "cortex-multiwan" ]
+		},
+		"write": {
+			"ubus": {
+				"cortex.multiwan": [ "set" ]
+			},
+			"uci": [ "cortex-multiwan" ]
+		}
+	}
+}
