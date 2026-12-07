@@ -1022,3 +1022,6 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-bk + .u-sinfo { max-width: 768px; }
 /* client list: IPv6 column, long addresses cut at the end */
 .u-c-ip6 { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Tailscale: the two ways to bind */
+.u-ts-opt { margin: 20px 0 4px; font-size: 13px; font-weight: 600; color: var(--u-t1); }
+.u-ts-url { align-self: center; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
