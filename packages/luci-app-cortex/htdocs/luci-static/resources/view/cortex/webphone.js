@@ -103,17 +103,18 @@ return view.extend({
 			this.login.line_extension ? ' ' + _('Dial %s to ring the phone port.').format(this.login.line_extension) : ''
 		]) : '';
 
-		dom.content(this.root, [
-			set.box(_('Web Phone'), 'phone-call', [
-				this.elBanner,
-				E('div', { 'class': 'u-wp-head' }, [ this.elDot, this.elStatus ]),
-				E('div', { 'class': 'u-wp-screen' }, [ this.elPeer, this.elSub, this.elInput ]),
-				pad,
-				this.elActions,
-				num,
-				audio
-			], null, 'wp-dialer')
-		]);
+		const box = set.box(_('Web Phone'), 'phone-call', [
+			this.elBanner,
+			E('div', { 'class': 'u-wp-head' }, [ this.elDot, this.elStatus ]),
+			E('div', { 'class': 'u-wp-screen' }, [ this.elPeer, this.elSub, this.elInput ]),
+			pad,
+			this.elActions,
+			num,
+			audio
+		], null, 'wp-dialer');
+
+		box.classList.add('u-wp-dialer');
+		dom.content(this.root, box);
 
 		this.showIdle();
 	},
