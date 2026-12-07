@@ -16,8 +16,8 @@
 // answer in /tmp/cortex/isp.json is missing, older than a day or belongs to
 // another uplink (default gateway and device), status starts
 // /usr/libexec/cortex-isp in the background (one at a time, at most one
-// attempt per 10 minutes) and returns what it has; the dashboard asks again
-// later. That asks Cloudflare once, from the router; see cortex-isp. Off:
+// attempt per 10 minutes for the same uplink; a new uplink is looked up at
+// once) and returns what it has; the dashboard asks again later. That asks Cloudflare once, from the router; see cortex-isp. Off:
 // nothing is fetched and the cache is removed.
 //
 // Licensed to the public under the Apache License 2.0.
@@ -72,9 +72,13 @@ const methods = {
 			const stale = !c || c.key != key || time() - (c.time ?? 0) > MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > RETRY);
 			const tried = stat(TRY);
 
-			if (key && stale && !pending && (!tried || time() - tried.mtime > RETRY)) {
+			/* the attempt file names the uplink it was for: the 10 minutes
+			 * only hold back a retry for the same uplink. After a reboot
+			 * the first lookup can run before the WAN is up (through
+			 * another gateway); the WAN coming up must not wait. */
+			if (key && stale && !pending && (!tried || time() - tried.mtime > RETRY || readfile(TRY) != key)) {
 				mkdir(DIR);
-				writefile(TRY, '');
+				writefile(TRY, key);
 				writefile(RUN, '');
 				system(`/usr/libexec/cortex-isp '${replace(key, /[^A-Za-z0-9._\/-]/g, '')}' >/dev/null 2>&1 &`);
 				pending = true;
@@ -127,9 +131,9 @@ const methods = {
 				let pending = rs != null && time() - rs.mtime < 60;
 				const stale = !c || c.key != key || time() - (c.time ?? 0) > MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > RETRY);
 
-				if (stale && !pending && (!tried || time() - tried.mtime > RETRY)) {
+				if (stale && !pending && (!tried || time() - tried.mtime > RETRY || readfile(att) != key)) {
 					mkdir(DIR);
-					writefile(att, '');
+					writefile(att, key);
 					writefile(run, '');
 					system(`/usr/libexec/cortex-isp '${replace(key, /[^A-Za-z0-9._\/:-]/g, '')}' '${dev}' ${v4 ? 4 : 6} >/dev/null 2>&1 &`);
 					pending = true;
