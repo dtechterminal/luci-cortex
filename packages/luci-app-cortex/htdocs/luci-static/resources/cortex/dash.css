@@ -196,6 +196,11 @@
 .u-dqos-i .cx-icon { width: 20px; height: 20px; }
 .u-dqos-i.off { color: var(--u-t4); }
 .u-ip6 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; display: inline-block; vertical-align: bottom; }
+/* an address with an SSL certificate: the padlock before it (DDNS name as the tip) */
+.u-addr { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.u-addr .u-ip6 { min-width: 0; }
+.u-ssl { display: inline-flex; flex: none; color: var(--u-green); }
+.u-ssl svg { width: 14px; height: 14px; }
 
 /* ISP panel (dashboard ispPanel): SLA target status dot, a gap between targets */
 .u-sla-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--u-green); vertical-align: 1px; }

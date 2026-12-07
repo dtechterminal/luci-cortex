@@ -377,7 +377,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--u-blue); }
 
 /* dashboard */
-.u-dash { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 12px; align-items: start; }
+.u-dash { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; align-items: start; }
 .u-dcol, .u-dmain { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .u-dcol { gap: 8px; }
 .u-console { padding: 12px; }
@@ -1020,3 +1020,5 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-bk-act, button.u-link.u-bk-act { display: inline-flex; align-items: center; gap: 8px; height: 24px; }
 .u-bk-act .cx-icon { width: 20px; height: 20px; }
 .u-bk + .u-sinfo { max-width: 768px; }
+/* WAN editor: Detect MTU */
+.u-mtudet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
