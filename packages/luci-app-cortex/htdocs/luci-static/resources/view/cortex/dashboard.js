@@ -703,8 +703,11 @@ return view.extend({
 		/* Cortex (this firmware's release) and the OpenWrt it is built on */
 		const fwNew = u?.compare == 'upgrade' || (u?.available && u?.compare == 'unknown' && u?.latest?.tag);
 		const fwState = fwNew ? _('Update Available') :
-			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] || '-';
-		const fwTip = u?.latest?.tag ? _('Latest release: %s').format(u.latest.tag) : null;
+			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] ||
+			/* checked, and GitHub has no release to offer: nothing newer to install */
+			(!u?.latest && u?.last_check ? _('Up to date') : u?.error ? _('Could not check') : _('Not checked yet'));
+		const fwTip = u?.latest?.tag ? _('Latest release: %s').format(u.latest.tag) :
+			!u?.latest && u?.last_check ? _('No newer release is published.') : u?.error || null;
 		const rel = b.release || {};
 		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
