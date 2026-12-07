@@ -411,6 +411,8 @@ return view.extend({
 		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
 			E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
 				E('input', { 'type': 'radio', 'name': name, 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ])));
+		const check = (on_, tip, text) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
+			E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on_ ? '' : null }), text ? E('span', {}, [ text ]) : '' ]);
 		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
 		const speeds = E('div', { 'class': 'u-wf-speeds' }, devs.map((d) => {
 			const cur = (/(\d+)$/.exec(d.htmode || '') || [])[1];
@@ -434,14 +436,6 @@ return view.extend({
 					/* the DFS and 160 MHz explanation is in the Channel Plan notes above */
 					check(c.dfs.available, `${c.dfs.text} ${c.w160.text}`, dfs.length > 1 ? `${_('Extended 5 GHz Spectrum (DFS)')} · ${d['.name']}` : _('Extended 5 GHz Spectrum (DFS)'))
 				]))
-			])),
-			row(_('Wireless Meshing'), check(false, na(_('Wireless meshing')))),
-			row(_('Mesh Monitor'), radio('wf-mesh', [ [ 'gw', _('Gateway') ], [ 'ip', _('Custom IP') ] ], 'gw', na(_('Wireless meshing')))),
-			row(_('Auto-Link'), check(false, na(_('Automatic AP linking')))),
-			row(_('Companion App Support'), check(false, na(_('Companion app support')))),
-			row(_('WiFi Speed Limit'), E('div', { 'class': 'u-wf-sl' }, [
-				set.table([ [ _('Name'), (r) => r[0] ], [ _('Download'), (r) => r[1] ], [ _('Upload'), (r) => r[2] ] ], [ [ _('Default'), _('Unlimited'), _('Unlimited') ] ]),
-				E('div', { 'class': 'u-slinks' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '', 'data-tip': na(_('Per-WiFi speed limiting')) }, [ _('Create New') ]) ])
 			]))
 		]);
 	},
