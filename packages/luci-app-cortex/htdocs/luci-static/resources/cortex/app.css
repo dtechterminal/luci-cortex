@@ -1020,3 +1020,5 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-bk-act, button.u-link.u-bk-act { display: inline-flex; align-items: center; gap: 8px; height: 24px; }
 .u-bk-act .cx-icon { width: 20px; height: 20px; }
 .u-bk + .u-sinfo { max-width: 768px; }
+/* client list: IPv6 column, long addresses cut at the end */
+.u-c-ip6 { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

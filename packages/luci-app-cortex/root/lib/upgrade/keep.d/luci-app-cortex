@@ -1,3 +1,4 @@
 /www/luci-static/cortex-custom/
 # setup wizard state (cortex.setup.done), so an upgrade never reopens it
 /etc/config/cortex
+/etc/cortex/health.log

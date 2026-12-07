@@ -34,7 +34,10 @@ const callWirelessNetifd = rpc.declare({ object: 'network.wireless', method: 'st
 const callIwinfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
-const callPorts = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
+const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
+/* the built-in ports in name order everywhere (eth0 before eth1, lan2 before lan10) */
+const callPorts = () => callPortsRaw().then((l) => (Array.isArray(l) ? l : []).slice().sort((a, b) =>
+	String(a?.device ?? "").localeCompare(String(b?.device ?? ""), undefined, { numeric: true })));
 const callAssoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: [ 'device' ], expect: { 'results': [] } });
 const callList = rpc.declare({ object: 'file', method: 'list', params: [ 'path' ], expect: { 'entries': [] } });
 const callUci = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], expect: { 'values': {} } });
@@ -43,7 +46,7 @@ const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'comman
 
 /* Client identification (package cortex-clientid), when installed. */
 const callIdent = rpc.declare({ object: 'cortex.clientid', method: 'list', expect: { '': {} } });
-const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note' ] });
+const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note', 'vendor', 'model' ] });
 const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
 const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
 const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_settings', expect: { '': {} } });
@@ -501,6 +504,12 @@ return baseclass.extend({
 				fallback: cands.slice(1).map((x) => x.iface.interface) };
 		}
 
+		/* the IPv4 subnets of the WAN interfaces: [ network, prefix length ] */
+		const ip4n = (a) => String(a).split('.').reduce((n, o) => n * 256 + (+o), 0);
+		const inNet = (a, net, bits) => bits > 0 && Math.floor(ip4n(a) / 2 ** (32 - bits)) == Math.floor(net / 2 ** (32 - bits));
+		const wanNets = wans.flatMap((i) => (i['ipv4-address'] || []).map((x) => [ ip4n(x.address), +x.mask ]))
+			.filter(([ , bits ]) => bits >= 8 && bits < 32);
+
 		const touch = (mac) => {
 			mac = upper(mac);
 
@@ -646,7 +655,14 @@ return baseclass.extend({
 			if (c.llonly)
 				hidden.push(c);
 
-			return !c.llonly;
+			/* Clients are the LAN's: hosts seen only on a WAN (the upstream
+			 * gateway, other devices of the network the WAN is plugged into)
+			 * are not listed. A wired host counts as WAN-side when every
+			 * IPv4 address it has lies in a WAN interface's subnet. */
+			const wanSide = !c.wireless && !c.lease && c.ipaddrs.length > 0 &&
+				c.ipaddrs.every((a) => wanNets.some(([ net, bits ]) => inNet(a, net, bits)));
+
+			return !c.llonly && !wanSide;
 		}).sort((a, b) => (b.gateway - a.gateway) || (b.online - a.online) ||
 			String(a.display).localeCompare(String(b.display), undefined, { numeric: true }));
 
@@ -725,15 +741,19 @@ return baseclass.extend({
 	classes: [ 'phone', 'tablet', 'laptop', 'desktop', 'tv', 'streaming', 'speaker', 'console', 'printer', 'camera', 'iot', 'watch', 'server', 'network' ],
 	classGlyph: (cls) => CLASS_GLYPH[cls] || 'generic',
 
-	/* A note (string, '' clears it) is kept across updates that omit it. */
-	setAlias(mac, name, alias, note) {
+	/* A note, vendor and model (strings, '' clears them) are kept across
+	   updates that omit them; vendor and model left undefined keep the
+	   alias's own. */
+	setAlias(mac, name, alias, note, vendor, model) {
 		const n = String(name || '').trim();
+		const v = vendor === undefined ? alias?.vendor : vendor;
+		const m = model === undefined ? alias?.model : model;
 
-		if (!n && !alias?.icon && !alias?.class && !note)
-			return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '');
+		if (!n && !alias?.icon && !alias?.class && !note && !v && !m)
+			return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '', '', '');
 
 		/* undefined keys are left out of the request */
-		return callIdentSet(mac, n || undefined, alias?.icon || undefined, alias?.class || undefined, note);
+		return callIdentSet(mac, n || undefined, alias?.icon || undefined, alias?.class || undefined, note, vendor, model);
 	},
 
 	refreshIdent: (mac) => quiet(callIdentRefresh(mac), null),

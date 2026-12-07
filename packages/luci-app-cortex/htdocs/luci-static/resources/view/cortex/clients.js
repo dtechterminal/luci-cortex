@@ -17,6 +17,11 @@
 
 const EXP_TIP = _('Estimate, not a measurement: wired clients are rated by their port link, Wi-Fi clients by signal strength.');
 
+function ip6Of(c) {
+	const l = (c.ip6addrs || []).filter(Boolean);
+	return l.find((a) => /^[23]/.test(a)) || l.find((a) => /^f[cd]/i.test(a)) || l[0] || null;
+}
+
 function ipKey(ip) {
 	const m = String(ip || '').match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
 
@@ -111,7 +116,10 @@ return view.extend({
 			{ key: 'experience', w: 104, title: _('Experience'), tip: EXP_TIP, render: (c) => c.experience ? E('span', { 'class': expTone(c.experience) }, [ c.experience ]) : null },
 			{ key: 'tech', w: 102, title: _('Technology'), render: (c) => c.tech ? E('span', { 'class': c.wireless ? '' : 'u-ok' }, [ c.tech ]) : null },
 			{ key: 'channel', w: 130, title: _('Channel'), value: (c) => c.wireless ? c.wireless.iface.radio.channel : null },
-			{ key: 'ip', w: 98, title: _('IP Address'), value: (c) => ipKey(c.ip), render: (c) => c.ip || null },
+			{ key: 'ip', w: 98, title: _('IPv4 Address'), value: (c) => ipKey(c.ipaddrs?.[0] || ''), render: (c) => c.ipaddrs?.[0] || null },
+			/* the first global IPv6 address (ULA, then link-local, if none) */
+			{ key: 'ip6', w: 160, title: _('IPv6 Address'), hidden: true, cls: 'u-mono u-c-ip6',
+				value: (c) => ip6Of(c), render: (c) => ip6Of(c) ? E('span', { 'data-tip': (c.ip6addrs || []).join('\n') }, [ ip6Of(c) ]) : null },
 			{ key: 'mac', title: _('MAC Address'), hidden: true, cls: 'u-mono' },
 			{ key: 'activity', w: 98, title: _('Activity'), phone: true, render: (c) => rate(c.activity, '') },
 			{ key: 'down', w: 98, title: _('Download'), render: (c) => rate(c.down, 'u-down', '↓') },
@@ -342,11 +350,12 @@ return view.extend({
 					action: cui.cardAction('eye', _('Open Observability'), () => { this.panel.active = 'insights'; this.panel.draw(); })
 				}),
 				...cui.kv([
-					[ _('IP Address'), addrs(c.ipaddrs) || _('Unknown') ],
+					[ _('IPv4 Address'), addrs(c.ipaddrs) || _('Unknown') ],
 					[ _('Network'), c.network ],
 					[ _('Period Activity'), usage ],
 					[ _('Device'), c.dev?.name ],
-					[ _('Manufacturer'), c.vendor ]
+					[ _('Manufacturer'), c.vendor ],
+					[ _('Model'), c.model ]
 				])
 			]),
 			cui.section(_('Details'), cui.kv([
@@ -590,6 +599,13 @@ return view.extend({
 		const nameIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': alias ? c.name : '',
 			'placeholder': c.display, 'aria-label': _('Name (Alias)') });
 		const noteIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 256, 'value': c.ident?.note || '', 'aria-label': _('Note') });
+		/* typed in when detection finds none; the detected value is the
+		   placeholder, and what is typed wins over it */
+		const detVendor = legacy?.vendor ? '' : (c.vendor || ''), detModel = legacy?.model ? '' : (c.model || c.dev?.name || '');
+		const vendorIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': legacy?.vendor || '',
+			'placeholder': detVendor || _('Not detected'), 'aria-label': _('Vendor') });
+		const modelIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': legacy?.model || '',
+			'placeholder': detModel || _('Not detected'), 'aria-label': _('Model') });
 		this.idMsg = null;
 
 		const done = (text) => () => {
@@ -603,11 +619,15 @@ return view.extend({
 			E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
 			nameIn,
 			...groups,
+			E('label', { 'class': 'u-flabel' }, [ _('Vendor') ]),
+			vendorIn,
+			E('label', { 'class': 'u-flabel' }, [ _('Model') ]),
+			modelIn,
 			E('label', { 'class': 'u-flabel' }, [ _('Note') ]),
 			noteIn,
 			E('div', { 'class': 'u-acts-row u-mt8' }, [
 				E('button', { 'class': 'btn cbi-button-positive', 'click': () =>
-					data.setAlias(c.mac, nameIn.value, legacy, noteIn.value.trim()).then(done(_('Saved.')), fail) }, [ _('Save') ]),
+					data.setAlias(c.mac, nameIn.value, legacy, noteIn.value.trim(), vendorIn.value.trim(), modelIn.value.trim()).then(done(_('Saved.')), fail) }, [ _('Save') ]),
 				alias ? E('button', { 'class': 'btn', 'click': () =>
 					data.setAlias(c.mac, '', legacy, noteIn.value.trim()).then(done(_('Detected name restored.')), fail) }, [ _('Use detected') ]) : ''
 			]),
