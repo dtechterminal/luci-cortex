@@ -2,6 +2,7 @@
 'require view';
 'require dom';
 'require uci';
+'require rpc';
 'require cortex.set as set';
 'require cortex.data as data';
 'require cortex.vlan as vlan';
@@ -27,9 +28,15 @@ function label(n) {
 	return n.length <= 4 ? n.toUpperCase() : n;
 }
 
+/* addresses of every device: netifd does not know the ones tailscaled sets */
+const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
+
+/* the address ranges Tailscale gives every tailnet */
+const TAILNET4 = '100.64.0.0/10', TAILNET6 = 'fd7a:115c:a1e0::/48';
+
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(), L.resolveDefault(callDevices(), {}) ]);
 	},
 
 	/* uplinks with a delegated prefix: [ { name, label, prefix, len } ] (netifd's
@@ -42,7 +49,8 @@ return view.extend({
 		});
 	},
 
-	render([ , , ifaces, leases ]) {
+	render([ , , ifaces, leases, devs ]) {
+		this.devs = devs || {};
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.leases = leases.dhcp_leases || [];
@@ -96,6 +104,18 @@ return view.extend({
 		return { ip: m[1], bits, net, cidr: `${set.n2ip(net)}/${bits}` };
 	},
 
+	/* a Tailscale network: the tailnet's range, with this router's own
+	   address in it as the tip (tailscaled sets it, so it comes from the
+	   device, not from netifd) */
+	tail(s, fam) {
+		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
+
+		if (!/^tailscale/.test(dev || '')) return null;
+		const a = ((this.devs[dev] || {})[fam == 4 ? 'ipaddrs' : 'ip6addrs'] || []).map((x) => x.address).filter((x) => !/^fe80:/i.test(x))[0];
+
+		return E('span', { 'data-tip': a ? _('This router: %s').format(a) : null }, [ fam == 4 ? TAILNET4 : TAILNET6 ]);
+	},
+
 	pool(s, d) {
 		const sb = this.sub(s);
 
@@ -120,8 +140,8 @@ return view.extend({
 				/* UniFi shows the VLAN ID column once a second VLAN exists */
 				vids ? [ _('VLAN ID'), (s) => { const v = vm.vidOfNet(s['.name']); return v != null ? E('span', { 'class': 'u-vid' }, [ String(v) ]) : null; }, 'u-nwc-v' ] : null,
 				[ _('Router'), () => host, 'u-nwc-r' ],
-				[ _('Subnet'), (s) => this.sub(s)?.cidr, 'u-nwc-s' ],
-				[ _('IPv6 Subnet'), (s) => { const p = (this.live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : null; }, 'u-nwc-6' ],
+				[ _('Subnet'), (s) => this.sub(s)?.cidr || this.tail(s, 4), 'u-nwc-s' ],
+				[ _('IPv6 Subnet'), (s) => { const p = (this.live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : this.tail(s, 6); }, 'u-nwc-6' ],
 				[ _('DHCP'), (s) => { const d = this.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); }, 'u-nwc-d' ],
 				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; }, 'u-nwc-l' ],
 				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
