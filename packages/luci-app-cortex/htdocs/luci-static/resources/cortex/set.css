@@ -449,3 +449,13 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-doh-list .u-tbl td { vertical-align: top; }
 .u-doh-list .u-muted { font-size: 12px; word-break: break-all; }
 .u-doh-add { margin-top: 12px; }
+
+/* Report an issue (cortex/report.js) */
+.u-report { max-width: 40rem; }
+.u-report .u-fcheck { display: flex; align-items: flex-start; gap: .5rem; margin: .75rem 0; }
+.u-report .u-fcheck input { flex: none; margin-top: .2rem; }
+.u-report ol { margin: .5rem 0 .75rem 1.25rem; }
+.u-report-sum { max-height: 12rem; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: .75rem;
+	padding: .5rem .75rem; border-radius: 6px; background: rgba(127, 127, 127, .08); }
+.u-report .button-row { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+.u-report .button-row .btn .cx-icon { width: 14px; height: 14px; vertical-align: -2px; }

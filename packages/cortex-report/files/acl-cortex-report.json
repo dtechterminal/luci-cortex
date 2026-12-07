@@ -1,0 +1,18 @@
+{
+	"cortex-report": {
+		"description": "Grant access to the issue report (make it, read its state, download it)",
+		"read": {
+			"ubus": {
+				"cortex.report": [ "status" ]
+			},
+			"file": {
+				"/tmp/cortex-report/report.txt": [ "read" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"cortex.report": [ "generate", "clear" ]
+			}
+		}
+	}
+}

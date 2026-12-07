@@ -10,13 +10,15 @@
 'require cortex.update as upd';
 'require cortex.brand as brand';
 'require cortex.voice as voice';
+'require cortex.report as report';
 
 /*
  * Settings > Management (11.1 layout): memory, one staged form (name, time
  * zone, country, language, NTP, SSH), backups, Advanced, TR-069 (the
  * provider's management server: what the router takes from it and the
  * record of what it pushed, cortex/voice.js) and Controls (slots, setup
- * wizard, restart). Firmware updates: Settings › Updates.
+ * wizard, a redacted issue report (cortex/report.js), restart). Firmware
+ * updates: Settings › Updates.
  * Old System links (#password, #backups, ...) land on their section.
  * Licensed to the public under the Apache License 2.0.
  */
@@ -46,10 +48,10 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
 			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
-			set.quiet(callIsp(), {}) ]);
+			set.quiet(callIsp(), {}), report.available() ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp ]) {
+	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport ]) {
 		/* System › Firmware moved to Updates; a trial boot keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
 			location.replace(L.url('admin/settings/updates'));
@@ -57,6 +59,7 @@ return view.extend({
 		}
 
 		this.zones = zones || {};
+		this.canReport = canReport;
 		this.devIcons = devIcons;
 		this.ispOn = isp?.enabled !== false;
 		this.slot = st;
@@ -334,6 +337,8 @@ return view.extend({
 			this.slot ? set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) : '',
 			this.row(_('Firmware'), this.link(null, _('Updates') + ' ›', { href: L.url('admin/settings/updates') })),
 			this.row(_('Setup'), this.link('list-checks', _('Run setup again'), { href: L.url('admin/setup') })),
+			this.canReport ? this.row(_('Support'), E('div', { 'class': 'u-bk-col' }, [ report.button(),
+				E('p', { 'class': 'u-fhelp' }, [ _('Makes a report of the router\'s status and logs with private details hidden, and opens a GitHub issue for it.') ]) ])) : '',
 			this.row(_('Restart'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reboot }, [ data.icon('power'), ' ', _('Restart') ]))
 		];
 	},

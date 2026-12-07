@@ -1,0 +1,307 @@
+#!/usr/bin/ucode -S
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// /usr/libexec/cortex-report collect [--sip-trace] [--out DIR]
+//
+// Writes a redacted report of the whole router to DIR/report.txt (default
+// /tmp/cortex-report) for a GitHub issue: firmware and boot slots, memory,
+// processes, every interface, routes and rules, the firewall, Wi-Fi, the
+// SSH (dropbear, host keys, authorized-key types, firewall), the
+// hardware NAT, the fibre (ONU, optics, OMCI), the phone (service, Asterisk,
+// generated SIP config, optionally a 10-second SIP trace), TR-069, the
+// Cortex services, the installed packages, all UCI settings (sensitive
+// options masked), the system log, the kernel log and the previous boot's
+// kernel log (pstore). cortex.report (lib) redacts it all; see there.
+//
+// Progress: DIR/state.json { state: collecting|done|error, phase, time,
+// size, counts }. Only read-only commands run; the SIP trace asks Asterisk
+// to send REGISTER again, nothing else changes.
+'use strict';
+
+import * as fs from 'fs';
+import { access } from 'fs';
+import { cursor } from 'uci';
+import * as ubusmod from 'ubus';
+import * as rep from 'cortex.report';
+
+const MAX = 900 * 1024;
+
+let out_dir = '/tmp/cortex-report';
+let sip_trace = false;
+let cmd = ARGV[0];
+
+for (let i = 1; i < length(ARGV); i++) {
+	if (ARGV[i] == '--sip-trace') sip_trace = true;
+	else if (ARGV[i] == '--out' && i + 1 < length(ARGV)) out_dir = ARGV[++i];
+}
+
+if (cmd != 'collect') {
+	warn('usage: cortex-report collect [--sip-trace] [--out DIR]\n');
+	exit(1);
+}
+
+fs.mkdir(out_dir, 0700);
+
+function state(st, extra) {
+	let s = { state: st, time: time(), ...(extra ?? {}) };
+
+	fs.writefile(`${out_dir}/state.json.tmp`, sprintf('%J\n', s));
+	fs.rename(`${out_dir}/state.json.tmp`, `${out_dir}/state.json`);
+}
+
+let conn = ubusmod.connect();
+let parts = [];
+let sum = [];
+
+function phase(p) { state('collecting', { phase: p }); }
+
+function section(title, body) {
+	push(parts, `\n===== ${title} =====\n${trim(body ?? '') == '' ? '(empty)' : rtrim(body)}\n`);
+}
+
+/* a shell command, at most 20 s, stdout and stderr */
+function run(c) {
+	let p = fs.popen(`timeout 20 sh -c '${replace(c, "'", "'\\''")}' 2>&1`, 'r');
+
+	if (!p) return '(could not run)';
+
+	let t = p.read('all') ?? '';
+
+	p.close();
+	return t;
+}
+
+function call(obj, method, args) {
+	let r = conn?.call(obj, method, args ?? {});
+
+	return (r == null) ? `(no answer: ${conn?.error() ?? 'no ubus'})` : sprintf('%.J', r);
+}
+
+function file(path) {
+	let t = fs.readfile(path);
+
+	return t ?? '(missing)';
+}
+
+function files(glob_dir, pattern) {
+	let o = '';
+
+	for (let n in sort(fs.lsdir(glob_dir) ?? [])) {
+		if (pattern && !match(n, pattern)) continue;
+
+		let p = `${glob_dir}/${n}`;
+
+		if (fs.stat(p)?.type != 'file') continue;
+		o += `--- ${p}\n${rtrim(fs.readfile(p) ?? '')}\n`;
+	}
+	return o;
+}
+
+state('collecting', { phase: 'start' });
+
+function main() {
+
+	/* ---- secrets first: every value that must not leave the router ---- */
+	let c = cursor();
+	let configs = filter(sort(fs.lsdir('/etc/config') ?? []), (n) => match(n, /^[A-Za-z0-9_.-]+$/));
+	let secrets = rep.uci_secrets(c, configs);
+
+	let ser = conn?.call('cortex.hw', 'gpon_serial', {});
+	if (ser?.serial) push(secrets, [ ser.serial, 'gpon-serial' ]);
+
+	for (let l in split(fs.readfile('/tmp/dhcp.leases') ?? '', '\n')) {
+		let f = split(trim(l), /[ \t]+/);
+
+		if (length(f) >= 4 && f[3] != '*') push(secrets, [ f[3], 'name' ]);
+	}
+
+	let cl = conn?.call('cortex.clientid', 'list', {});
+	/* clients: { MAC: { name, fqdn, alias, dev_name, note, ... } } */
+	for (let mac, d in (type(cl?.clients) == 'object' ? cl.clients : {}))
+		for (let k in [ 'name', 'fqdn', 'alias', 'dev_name', 'note' ])
+			if (type(d?.[k]) == 'string') {
+				push(secrets, [ d[k], 'name' ]);
+				/* "host.lan": the bare host name too */
+				if (k == 'fqdn' && index(d[k], '.') > 0) push(secrets, [ split(d[k], '.')[0], 'name' ]);
+			}
+
+	let red = rep.redactor(secrets);
+
+	/* ---- the report ---- */
+	let rel = file('/etc/g2425g-release');
+	let board = conn?.call('system', 'board', {});
+
+	phase('system');
+	section('report', `made ${trim(run('date -u'))} by /usr/libexec/cortex-report${sip_trace ? ' (with a SIP trace)' : ''}\n` +
+		`${trim(rel)}\nmodel ${board?.model ?? '?'}, kernel ${board?.kernel ?? '?'}, ${board?.release?.description ?? ''} ${board?.release?.revision ?? ''}`);
+	push(sum, `Firmware: ${join(' ', map(filter(split(trim(rel), '\n'), (l) => match(l, /^(RELEASE|BUILD|COMMIT|DATE)=/)), (l) => replace(l, /['"]/g, ''))) || trim(rel)}`);
+	push(sum, `Model: ${board?.model ?? '?'}, kernel ${board?.kernel ?? '?'}`);
+	let up = trim(run('uptime'));
+	push(sum, `Uptime: ${up}`);
+	section('uptime and load', up + '\n' + run('cat /proc/loadavg'));
+	section('memory', run('free; cat /proc/meminfo | head -n 20'));
+	section('storage', run('df -k; cat /proc/mtd; ubinfo -a 2>/dev/null | grep -E "Volume ID|Name:|Size:|State:"'));
+	section('boot slots', call('g2425g.slot', 'status'));
+	section('setup', call('cortex.setup', 'status'));
+	section('firmware updates', call('cortex.update', 'status'));
+	section('processes', run('ps w'));
+	/* enabled = a start link in /etc/rc.d (init scripts are never run) */
+	section('services (enabled at boot)', run('ls /etc/rc.d'));
+	section('services (procd)', call('service', 'list'));
+
+	phase('network');
+	let ifd = conn?.call('network.interface', 'dump', {});
+	section('interfaces (netifd)', ifd ? sprintf('%.J', ifd) : '(no answer)');
+	push(sum, 'Interfaces: ' + join(', ', map(ifd?.interface ?? [], (i) =>
+		`${i.interface} ${i.up ? 'up' : 'down'} (${i.proto}${length(i.errors) ? ', error ' + join('/', map(i.errors, (e) => e.code)) : ''})`)));
+	section('devices (netifd)', call('network.device', 'status'));
+	section('addresses', run('ip -4 addr; ip -6 addr'));
+	section('links', run('ip -s link'));
+	section('routes', run('ip -4 route show table all; echo; ip -6 route show table all'));
+	section('rules', run('ip -4 rule; ip -6 rule'));
+	section('neighbours', run('ip neigh'));
+	section('bridges', run('brctl show'));
+	section('ports', run('for p in lan1 lan2 lan3 lan4 wan eth0 pon0; do [ -e /sys/class/net/$p ] || continue; echo "--- $p"; ethtool $p 2>&1 | grep -E "Speed|Duplex|Link detected|Auto-negotiation"; done'));
+	section('conntrack', run('cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max'));
+	section('firewall (nftables)', run('nft list ruleset'));
+	phase('ssh');
+	/* SSH: is dropbear running and listening, which host keys (their age
+	 * shows a re-generated key: "host identification has changed"), how
+	 * many authorized keys of which type (never the keys or their comments),
+	 * is a root password set (never the hash), the firewall's port-22 rules
+	 * and dropbear's recent log lines */
+	let ssh = run(`echo "dropbear pids: $(pidof dropbear || echo none)"
+for p in $(uci -q show dropbear | sed -n "s/^dropbear\\.[^.]*\\.Port='\\{0,1\\}\\([0-9]*\\).*/\\1/p" | sort -u) 22; do echo "$p"; done | sort -u | while read p; do
+	echo "listening on port $p:"; netstat -ltn 2>/dev/null | awk -v p=":$p" '$4 ~ p"$" { print "  " $1 " " $4 }'
+done
+for f in /etc/dropbear/dropbear_*_host_key; do [ -f "$f" ] && echo "host key \${f##*/} made $(date -r "$f" "+%F %T")"; done
+if [ -s /etc/dropbear/authorized_keys ]; then echo "authorized keys:"; awk '/^[^#]/ { print "  " $1 }' /etc/dropbear/authorized_keys | sort | uniq -c; else echo "authorized keys: none"; fi
+awk -F: '$1 == "root" { print "root_login: has_password=" ($2 == "" ? "no" : ($2 ~ /^[!*]/ ? "locked" : "yes")) }' /etc/shadow
+ls /lib/preinit 2>/dev/null | grep -i -E "ssh|dropbear" | sed "s/^/preinit: /"
+echo "firewall rules for SSH:"; nft list ruleset 2>/dev/null | grep -n -E "dport (22|ssh)|dport \\{[^}]*(22|ssh)" | sed "s/^/  /"
+echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -n 60`);
+	section('SSH', ssh);
+	let sl = (re) => { let m = match(ssh, re); return m ? m[1] : null; };
+	push(sum, `SSH: ${match(ssh, /dropbear pids: none/) ? 'dropbear NOT running' : 'dropbear running'}, ` +
+		`${match(ssh, /listening on port [0-9]+:\n  tcp/) ? 'listening' : 'NOT listening'}, root has_password=${sl(/root_login: has_password=([a-z]+)/) ?? '?'}, ` +
+		`${match(ssh, /authorized keys: none/) ? 'no authorized keys' : 'authorized keys present'}`);
+	section('DNS', run('cat /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null; cat /etc/resolv.conf'));
+
+	phase('wifi');
+	section('wireless (netifd)', call('network.wireless', 'status'));
+	section('iwinfo', run('iwinfo; for i in $(iwinfo | sed -n "s/^\\([^ ]*\\) .*ESSID.*/\\1/p"); do echo "--- $i stations: $(iwinfo $i assoclist 2>/dev/null | grep -c dBm)"; done'));
+	section('channel AI', call('cortex.chanai', 'status'));
+
+	phase('offload');
+	section('hardware NAT (econet-eth parameters)', run('cd /sys/module/econet_eth/parameters 2>/dev/null && for f in *; do printf "%s=%s\\n" "$f" "$(cat $f 2>/dev/null)"; done'));
+	section('hardware NAT (state)', call('cortex.hw', 'offload') + '\n' +
+		run('for f in /etc/econet-ppe /etc/econet-eth.opts /tmp/g2425g-eth.loaded; do [ -e $f ] && { echo "--- $f"; cat $f; }; done'));
+
+	phase('fibre');
+	section('fibre (cortex.gpon)', call('cortex.gpon', 'status'));
+	section('fibre (cortex.hw)', call('cortex.hw', 'gpon'));
+	let onu = run('g2425g-gpon-onu status');
+	section('fibre (ONU and optics)', onu);
+	let ost = match(onu, /(^|\n)state=([^\n]*)/), rx = match(onu, /(^|\n)rx_power_nw=([^\n]*)/);
+	push(sum, `Fibre: ${ost ? ost[2] : 'no ONU status'}${rx ? `, rx ${rx[2]} nW` : ''}`);
+	section('fibre (service)', files('/var/run/g2425g-fibre', /^(phase|last)$/));
+	section('fibre (OMCI)', files('/var/run/g2425g-omci', /\.json$|^wan$/));
+
+	phase('phone');
+	section('phone (cortex.voice)', call('cortex.voice', 'status'));
+	section('phone (FXS)', run('/etc/init.d/g2425g-fxs info; cat /var/run/g2425g-fxs.state 2>/dev/null'));
+	section('phone (service state)', files('/var/run/g2425g-voice', /\.json$/));
+
+	let ast = (run('pidof asterisk') != '');
+
+	if (ast) {
+		section('asterisk', run("for c in 'core show version' 'core show uptime' 'pjsip show transports' 'pjsip show registrations' " +
+			"'pjsip show endpoints' 'pjsip show contacts' 'pjsip show aors' 'core show channels' 'module show like en75'; do " +
+			"echo \"--- $c\"; asterisk -rx \"$c\"; done"));
+		/* the generated config: passwords never leave (and the redactor knows them) */
+		let gen = '';
+		for (let n in [ 'pjsip.conf', 'rtp.conf', 'extensions.conf', 'en75xx.conf', 'modules.conf' ]) {
+			let t = fs.readfile(`/var/etc/g2425g-voice/asterisk/${n}`);
+
+			if (t == null) continue;
+			t = join('\n', map(split(t, '\n'), (l) => match(l, /^[ \t]*(password|md5_cred|secret)[ \t]*=/) ? replace(l, /=.*$/, '=<redacted>') : l));
+			gen += `--- ${n}\n${t}\n`;
+		}
+		section('phone (generated Asterisk config)', gen);
+	}
+	else
+		section('asterisk', 'not running');
+
+	push(sum, ast ? `Phone: Asterisk running; ${join('; ', filter(map(split(run("asterisk -rx 'pjsip show registrations'"), '\n'),
+		(l) => match(l, /(Registered|Unregistered|Rejected|Failed|Stopped)/) && !match(l, /Objects found|^ *<|^ *=/) ? trim(replace(l, /  +/g, ' ')) : null), length)) || 'no registrations'}` :
+		(access('/usr/sbin/asterisk') ? 'Phone: Asterisk installed, not running' : 'Phone: no Asterisk (voice add-on not installed)'));
+
+	if (ast && sip_trace) {
+		phase('sip-trace');
+
+		let t = '/var/log/asterisk/cortex-siptrace';
+
+		fs.unlink(t);
+		run("asterisk -rx 'logger add channel cortex-siptrace verbose,notice,warning,error'; asterisk -rx 'core set verbose 3'; " +
+			"asterisk -rx 'pjsip set logger on'; asterisk -rx 'pjsip send register *all'");
+		sleep(10000);
+		run("asterisk -rx 'pjsip set logger off'; asterisk -rx 'logger remove channel cortex-siptrace'; asterisk -rx 'core set verbose 0'");
+		section('phone (SIP trace, 10 s after re-registering)', fs.readfile(t) ?? '(no trace)');
+		fs.unlink(t);
+		section('asterisk registrations after the trace', run("asterisk -rx 'pjsip show registrations'"));
+	}
+
+	section('asterisk log', run('tail -n 300 /var/log/asterisk/messages.log 2>/dev/null; tail -n 300 /var/log/asterisk/messages 2>/dev/null'));
+
+	phase('tr069');
+	section('TR-069', run('/etc/init.d/g2425g-cwmp show') + files('/var/run/g2425g-cwmp', /\.json$/));
+
+	phase('cortex');
+	section('latency', call('cortex.latency', 'status'));
+	section('speed test', call('cortex.speedtest', 'status'));
+	section('packages', run('apk info -v 2>/dev/null | sort'));
+
+	phase('settings');
+	section('settings (UCI, sensitive values masked)', rep.uci_dump(c, configs));
+
+	phase('logs');
+	section('kernel log (this boot)', run('dmesg'));
+	section('kernel log (previous boot, pstore)', files('/sys/fs/pstore', null));
+	section('system log', run('logread'));
+
+	conn?.disconnect();
+
+	/* ---- redact, cap, write ---- */
+	phase('redacting');
+
+	let text = red.text(join('', parts));
+
+	if (length(text) > MAX) {
+		/* keep the start (status) and the newest end of the system log */
+		text = substr(text, 0, MAX - 200 * 1024) + '\n\n[... cut: the report was too long ...]\n\n' + substr(text, -(200 * 1024 - 100));
+	}
+
+	let hdr = 'G-2425G OpenWrt issue report. Made by the router and redacted before you saw it:\n' +
+		'addresses, MAC addresses, phone numbers, user names, passwords, Wi-Fi names, serials\n' +
+		'and device names are replaced by tokens like <v4-1>. Read it before you share it.\n' +
+		`Hidden: ${join(', ', map(sort(keys(red.counts)), (k) => `${k} ${red.counts[k]}`)) || 'nothing'}\n`;
+
+	let summary = red.text(join('\n', sum)) + '\n' +
+		`Hidden in the report: ${join(', ', map(sort(keys(red.counts)), (k) => `${k} ${red.counts[k]}`)) || 'nothing'}\n`;
+
+	fs.writefile(`${out_dir}/summary.txt`, summary);
+	fs.writefile(`${out_dir}/report.txt.tmp`, hdr + '\n===== summary =====\n' + summary + text);
+	fs.chmod(`${out_dir}/report.txt.tmp`, 0600);
+	fs.rename(`${out_dir}/report.txt.tmp`, `${out_dir}/report.txt`);
+
+	state('done', { size: length(hdr + summary + text), counts: red.counts, sip_trace });
+}
+
+try {
+	main();
+}
+catch (e) {
+	conn?.disconnect();
+	state('error', { detail: substr(`${e.message ?? e}`, 0, 200) });
+	exit(1);
+}
