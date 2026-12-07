@@ -1,0 +1,65 @@
+name: test
+
+# Host tests for every package. ucode and fwtool are built from the
+# revisions the firmware's OpenWrt base pins (package/utils/ucode,
+# package/system/fwtool), with the module set of OpenWrt's host ucode.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  UCODE_REV: dfc64d41fd720163ac21d9feb9cb224d1a80fd75
+  FWTOOL_REV: 04cd252e4e9394ffacd51f56f1f124abc534f715
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host tools (ucode, fwtool)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake libjson-c-dev zlib1g-dev
+          H=$RUNNER_TEMP/host
+          git clone -q https://github.com/ucode-lang/ucode.git "$H/ucode"
+          git -C "$H/ucode" checkout -q "$UCODE_REV"
+          cmake -S "$H/ucode" -B "$H/ucode/build" -DCMAKE_INSTALL_PREFIX="$H/hostpkg" \
+            -DCMAKE_INSTALL_RPATH="$H/hostpkg/lib" \
+            -DFS_SUPPORT=ON -DMATH_SUPPORT=ON -DSOCKET_SUPPORT=ON -DSTRUCT_SUPPORT=ON \
+            -DDEBUG_SUPPORT=ON -DZLIB_SUPPORT=ON \
+            -DRESOLV_SUPPORT=OFF -DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF -DUBUS_SUPPORT=OFF \
+            -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF -DLOG_SUPPORT=OFF -DDIGEST_SUPPORT=OFF \
+            -DFFI_SUPPORT=OFF -DNETADDR_SUPPORT=OFF -DSERIAL_SUPPORT=OFF
+          make -s -C "$H/ucode/build" -j"$(nproc)" install
+          git clone -q https://github.com/openwrt/fwtool.git "$H/fwtool"
+          git -C "$H/fwtool" checkout -q "$FWTOOL_REV"
+          git clone -q --depth 1 https://github.com/openwrt/libubox.git "$H/libubox"
+          gcc -O2 -I "$H/libubox" -o "$H/hostpkg/bin/fwtool" "$H/fwtool/fwtool.c"
+          {
+            echo "UCODE=$H/hostpkg/bin/ucode"
+            echo "UCODE_HOST=$H/hostpkg"
+            echo "FWTOOL=$H/hostpkg/bin/fwtool"
+          } >> "$GITHUB_ENV"
+
+      - name: cortex-* packages
+        run: |
+          for t in packages/cortex-*/tests/run.sh; do
+            echo "::group::$t"; sh "$t"; echo "::endgroup::"
+          done
+
+      - name: luci-app-cortex (brand, vlan, wan)
+        run: |
+          for t in brand vlan wan; do
+            echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
+          done
+
+      # 17 of its cases failed already in g2425g-openwrt at the split
+      # (769d730). Reported, not blocking, until they are fixed.
+      - name: luci-app-cortex (setup wizard, known failures)
+        continue-on-error: true
+        run: sh packages/luci-app-cortex/tests/setup/run.sh

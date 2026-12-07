@@ -1,0 +1,3 @@
+# a local OpenWrt tree the tests can use for host ucode
+/openwrt
+__pycache__/
