@@ -8,7 +8,7 @@
 
 /*
  * Settings > Phone: the phone service (state, Enable), SIP accounts, the
- * line, the web phone and TR-069 provisioning (cortex.voice, see
+ * line, the web phone, the call log and TR-069 provisioning (cortex.voice, see
  * cortex/voice.js), then
  * the analog phone port (FXS): what the g2425g-fxs package reports
  * (bring-up stage, device-tree nodes, firmware files, loaded modules) and
@@ -60,6 +60,7 @@ return view.extend({
 			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
 			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',
 			vs?.webphone ? set.box(_('Web Phone'), 'phone-call', voice.webphone(vs), null, 'phone-web') : '',
+			vs?.call_log ? set.box(_('Call Log'), 'history', voice.callLog(vs), null, 'phone-calls') : '',
 			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : '',
 			set.box(_('Bring-up'), 'list-filter', [
 				E('p', { 'class': 'u-muted' }, [ _('How the phone port was brought up on this router, stage by stage. Each driver stage writes chip registers and is run over SSH.') ]),

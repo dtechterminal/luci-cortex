@@ -28,7 +28,7 @@ radio-tower users-round binoculars history download upload hand
 mouse-pointer-2 locate-fixed archive calendar-days
 arrow-down-up file
 wand-sparkles key-round map-pin split square-terminal tag sparkles zap tv
-phone-call
+phone-call phone-incoming phone-outgoing phone-missed
 video
 gamepad-2
 monitor-check list box route hard-drive-download

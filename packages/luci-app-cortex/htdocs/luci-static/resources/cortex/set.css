@@ -515,3 +515,9 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-nas-use { display: flex; flex-direction: column; gap: .25rem; min-width: 9rem; }
 .u-nas-bar { height: 6px; border-radius: 3px; background: rgba(127,127,127,.2); overflow: hidden; }
 .u-nas-bar > span { display: block; height: 100%; background: var(--u-blue, #37f); }
+
+/* Settings > Phone > Call Log */
+.u-calls > .u-cap { margin-bottom: 8px; }
+.u-call { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.u-call .cx-icon { width: 16px; height: 16px; }
+.u-call.u-bad { color: var(--u-red); }

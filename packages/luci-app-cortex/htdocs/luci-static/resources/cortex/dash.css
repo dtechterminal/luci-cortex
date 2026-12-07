@@ -211,3 +211,15 @@
 .u-sla-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--u-green); vertical-align: 1px; }
 .u-sla-dot.off { background: var(--u-red); }
 .u-sla + .u-sla { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--u-div); }
+
+/* Phone Calls widget: the newest calls, missed ones in red */
+.u-dcallsw .u-widget-h a { display: inline-flex; align-items: center; gap: 6px; }
+.u-dcallsw .u-widget-h .cx-icon { width: 16px; height: 16px; color: var(--u-t2); }
+.u-dcalls { display: flex; flex-direction: column; }
+.u-dcall { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--u-n02); font-size: 12px; line-height: 16px; }
+.u-dcall:first-child { border-top: 0; }
+.u-dcall > .cx-icon { width: 16px; height: 16px; color: var(--u-t2); }
+.u-dcall.missed > .cx-icon, .u-dcall.missed .u-dcall-n { color: var(--u-red); }
+.u-dcall-n { min-width: 0; overflow: hidden; color: var(--u-t1); text-overflow: ellipsis; white-space: nowrap; }
+.u-dcall-n small { margin-left: 6px; color: var(--u-t3); font-size: 11px; }
+.u-dcall-d, .u-dcall-t { color: var(--u-t3); white-space: nowrap; font-variant-numeric: tabular-nums; }

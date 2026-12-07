@@ -5,6 +5,7 @@
 'require ui';
 'require cortex.data as data';
 'require cortex.set as set';
+'require cortex.ui as cui';
 
 /*
  * Phone settings cards for Settings > Phone, on the rpcd object
@@ -15,7 +16,8 @@
  * the TR-069 card of Settings > Management (management(), record()): on/off,
  * what the router takes from the ISP, the ACS and the record of what the
  * ISP pushed, and the web phone (webphone(): the browser phone of the Web
- * Phone page, a WebRTC extension of the router's Asterisk).
+ * Phone page, a WebRTC extension of the router's Asterisk), and the call
+ * log (calls(): the router's record of calls, newest first).
  *
  * Writes are staged in this browser's rpcd session, like LuCI form changes,
  * and applied with Save & Apply (rollback-protected). The API validates on
@@ -35,7 +37,11 @@ const callAcs = rpc.declare({ object: 'cortex.voice', method: 'set_acs', params:
 	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1, mode: 1 }, expect: { '': {} } });
 const callAccount = rpc.declare({ object: 'cortex.voice', method: 'set_account', params: ACC, expect: { '': {} } });
 const callDelAccount = rpc.declare({ object: 'cortex.voice', method: 'del_account', params: { id: 1 }, expect: { '': {} } });
-const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1, wan_interface: 1 }, expect: { '': {} } });
+const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1, wan_interface: 1, call_log: 1, call_log_keep: 1 }, expect: { '': {} } });
+/* the call log: calls newest first; seen marks the missed ones as seen; clear deletes it */
+const callCalls = rpc.declare({ object: 'cortex.voice', method: 'call_log', params: { limit: 1 }, expect: { '': {} } });
+const callCallsSeen = rpc.declare({ object: 'cortex.voice', method: 'call_log_seen', expect: { '': {} } });
+const callCallsClear = rpc.declare({ object: 'cortex.voice', method: 'clear_call_log', expect: { '': {} } });
 const callLine = rpc.declare({ object: 'cortex.voice', method: 'set_line', params: { id: 1, callerid_name: 1, callerid_number: 1, outgoing_account: 1 }, expect: { '': {} } });
 const callInform = rpc.declare({ object: 'cortex.voice', method: 'inform', expect: { '': {} } });
 const callService = rpc.declare({ object: 'cortex.voice', method: 'set_service', params: { enabled: 1 }, expect: { '': {} } });
@@ -83,6 +89,10 @@ const ACTIONS = { applied: _('Applied'), recorded: _('Recorded, not applied'), i
 const KEEP = _('Set; leave empty to keep');
 
 const FWDOC = 'https://github.com/dtechterminal/g2425g-openwrt#phone-port-fxs';
+
+/* call log: which phone, what happened */
+const PHONES = { line0: _('Phone port'), webphone: _('Web Phone'), softphone: _('LAN softphone') };
+const OUTCOME = { busy: _('Busy'), 'no-answer': _('No answer'), failed: _('Failed'), congestion: _('Network busy') };
 
 const same = (a, b) => JSON.stringify(a ?? '') == JSON.stringify(b ?? '');
 const num = (v) => v === '' || v == null ? undefined : +v;
@@ -485,6 +495,148 @@ return baseclass.extend({
 				.then(() => n ? callLine(line).then(check(f)) : null)
 				.then(() => n + (v.region != init.region ? 1 : 0));
 		});
+	},
+
+	/* { calls, missed, seen, enabled, ... } or null (no call log on the router) */
+	calls: (limit) => set.quiet(callCalls({ limit: limit || 200 }), null).then((r) => r?.ok ? r : null),
+	callsSeen: () => callCallsSeen(),
+
+	/* one call: [ icon, text ] for its direction and outcome */
+	callKind(c) {
+		if (c.direction == 'in')
+			return c.answered ? [ 'phone-incoming', _('Incoming') ] : [ 'phone-missed', _('Missed') ];
+		if (c.direction == 'internal')
+			return [ 'phone', _('Internal') ];
+
+		return [ 'phone-outgoing', c.answered ? _('Outgoing') : `${_('Outgoing')} · ${OUTCOME[c.status] || c.status}` ];
+	},
+
+	fmtCallTime(s) {
+		s = Math.max(0, Math.floor(+s || 0));
+		const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+
+		return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+	},
+
+	/*
+	 * Call log: calls on the phone port, the web phone and the LAN
+	 * softphone, newest first (the router keeps the last 200 or so). Missed
+	 * calls newer than the last visit are marked New, then marked seen on
+	 * the router (onseen() is told). Export saves the list as CSV; Clear
+	 * deletes it on the router (memory and flash copy).
+	 */
+	callLog(st, onseen) {
+		const cl = st.call_log || {};
+		const node = E('div', { 'class': 'u-calls' });
+		const acc = (id) => {
+			const a = (st.accounts || []).filter((x) => x.id == id)[0];
+
+			return id ? (a ? a.display_name || a.user || a.id : id) : '-';
+		};
+		const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+		const seen0 = cl.seen || 0;
+		let show = 'all', list = [];
+
+		const csv = () => {
+			const q = (v) => /[",\n]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? '');
+			const rows = [ [ 'time', 'direction', 'status', 'number', 'name', 'duration_s', 'account', 'phone' ] ].concat(list.map((c) => [
+				new Date(c.time * 1000).toISOString(), c.direction, c.status, c.number, c.name, c.duration, c.account || '', c.device || '' ]));
+			const url = URL.createObjectURL(new Blob([ rows.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n' ], { type: 'text/csv' }));
+			const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+			const a = E('a', { 'href': url, 'download': `call-log-${day}.csv` });
+
+			document.body.appendChild(a);
+			a.click();
+			a.remove();
+			window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+		};
+
+		const clear = () => ui.showModal(_('Clear Call Log'), [
+			E('p', {}, [ _('Delete every call in the log, on the router and in its saved copy? This cannot be undone.') ]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
+					ui.hideModal();
+					callCallsClear().then(() => load(), (e) => ui.addNotification(null, E('p', {}, [ e.message ]), 'danger'));
+				} }, [ _('Clear') ])
+			])
+		]);
+
+		const draw = () => {
+			const rows = list.filter((c) => show == 'all' || (show == 'missed' ? c.status == 'missed' : c.direction == show));
+			const fresh = list.filter((c) => c.status == 'missed' && c.time > seen0).length;
+
+			dom.content(node, [
+				fresh ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('phone-missed'), E('span', {}, [ fresh == 1 ? _('1 missed call since your last visit.') :
+					_('%d missed calls since your last visit.').format(fresh) ]) ]) : '',
+				list.length ? cui.cap([ { id: 'all', label: _('All') }, { id: 'missed', label: _('Missed') }, { id: 'in', label: _('Incoming') }, { id: 'out', label: _('Outgoing') } ],
+					show, (id) => { show = id; draw(); }) : '',
+				set.table([
+					[ _('Call'), (c) => {
+						const [ icon, text ] = this.callKind(c);
+
+						return E('span', { 'class': `u-call${c.status == 'missed' ? ' u-bad' : ''}` }, [ data.icon(icon), text,
+							c.status == 'missed' && c.time > seen0 ? set.chip(_('New'), 'bad') : '' ]);
+					} ],
+					[ _('Number'), (c) => E('span', { 'class': 'u-two' }, [ E('strong', { 'class': 'u-mono' }, [ c.number || _('Unknown') ]), c.name ? E('small', {}, [ c.name ]) : '' ]) ],
+					[ _('Time'), (c) => E('span', { 'title': new Date(c.time * 1000).toLocaleString() }, [ when(c.time) ]) ],
+					[ _('Duration'), (c) => c.answered ? this.fmtCallTime(c.duration) : '-' ],
+					[ _('Account'), (c) => acc(c.account) ],
+					[ _('Phone'), (c) => c.device ? PHONES[c.device] || c.device : '-' ]
+				], rows, null, list.length ? _('No calls of this kind.') : _('No calls yet.')),
+				set.links([
+					[ _('Refresh'), () => load() ],
+					list.length ? [ _('Export CSV'), csv ] : null,
+					list.length ? [ _('Clear Log'), clear ] : null
+				])
+			]);
+		};
+
+		const load = () => set.quiet(callCalls({ limit: 200 }), null).then((r) => {
+			if (!r?.ok) {
+				dom.content(node, set.info(r?.error || _('The call log is not available.')));
+				return;
+			}
+			list = r.calls || [];
+			draw();
+			if (r.missed > 0)
+				callCallsSeen().then(() => onseen?.(), () => null);
+		});
+
+		/* call_log settings, staged and applied like the rest of the page */
+		const f = new set.Form();
+
+		f.check('call_log', _('Call Log'), cl.enabled !== false, _('Keep a record of calls'));
+		f.check('call_log_keep', _('Keep After Restart'), cl.keep !== false, _('Also save it on the router\'s flash (at most hourly, only when a call came in or went out)'),
+			{ show: (v) => v.call_log });
+
+		const init = f.values();
+		const settings = E('details', { 'class': 'u-hw-details' }, [ E('summary', {}, [ _('Call log settings') ]), ...card(f, (v) => {
+			const req = {};
+
+			if (v.call_log != init.call_log) req.call_log = !!v.call_log;
+			if (v.call_log && v.call_log_keep != init.call_log_keep) req.call_log_keep = !!v.call_log_keep;
+
+			const n = Object.keys(req).length;
+
+			return n ? callVoice(req).then(check(f)).then(() => n) : 0;
+		}) ]);
+
+		if (cl.enabled === false)
+			dom.content(node, set.info(_('The call log is off: calls are not recorded. Turning it off deleted what was recorded.')));
+		else {
+			dom.content(node, E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]));
+			load();
+		}
+
+		return [
+			cl.enabled !== false && cl.available === false && st.voice?.asterisk?.installed ?
+				E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+					_('The installed voice add-on cannot record calls (it is older than the call log). Install the voice add-on of this release again to record them.') ]) ]) : '',
+			node,
+			E('p', { 'class': 'u-muted' }, [ _('Calls on the phone port, the Web Phone and the LAN softphone. Only this router keeps the log; it is not sent anywhere.') ]),
+			settings
+		];
 	},
 
 	/*

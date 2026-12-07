@@ -40,6 +40,8 @@ const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expe
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+/* the phone's newest calls for the Phone Calls widget (absent without g2425g-voice) */
+const callCalls = rpc.declare({ object: 'cortex.voice', method: 'call_log', params: { limit: 1 }, expect: { '': {} } });
 /* SSL certificates of the Dynamic DNS names (Settings › Internet) */
 const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
@@ -95,6 +97,21 @@ return view.extend({
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
 			L.resolveDefault(uci.load('ddns').then(() => callCerts()), []),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
+	},
+
+	/* the Phone Calls widget's data, only while it is shown; redraws on a change */
+	loadCalls() {
+		if (!dashw.layout().includes('calls'))
+			return Promise.resolve();
+
+		return L.resolveDefault(callCalls({ limit: 5 }), null).then((r) => {
+			const c = r?.ok && r.enabled ? { calls: r.calls || [], missed: r.missed || 0 } : null;
+
+			if (JSON.stringify(c) == JSON.stringify(this.calls ?? null))
+				return;
+			this.calls = c;
+			dashw.draw(this);
+		});
 	},
 
 	/* DDNS names with an issued SSL certificate (Settings › Internet ›
@@ -226,6 +243,7 @@ return view.extend({
 		this.history();
 		this.uptime();
 		this.loadApps().then(() => dashw.draw(this));
+		this.loadCalls();
 		this.startLive();
 
 		data.poll(() => Promise.all([ data.load(true), this.chanai && dashw.layout().includes('channels') ? L.resolveDefault(callChanai(), this.chanai) : this.chanai ]).then(([ s, c ]) => {
@@ -240,6 +258,7 @@ return view.extend({
 		}), 30);
 		poll.add(() => this.history(), 60);
 		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
+		poll.add(() => this.loadCalls(), 60);
 		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
 			this.isp = isp;
