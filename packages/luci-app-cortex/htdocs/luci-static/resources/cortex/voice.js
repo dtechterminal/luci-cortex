@@ -70,7 +70,7 @@ const pending = {
 	onchange: null
 };
 
-const CODECS = [ [ 'ulaw', 'G.711 µ-law' ], [ 'alaw', 'G.711 A-law' ], [ 'g722', 'G.722' ], [ 'g729', 'G.729' ], [ 'g726', 'G.726' ], [ 'gsm', 'GSM' ], [ 'ilbc', 'iLBC' ], [ 'opus', 'Opus' ] ];
+const CODECS = [ [ 'ulaw', 'G.711 µ-law' ], [ 'alaw', 'G.711 A-law' ], [ 'evs', 'EVS (HD+)' ], [ 'amr', 'AMR-NB' ], [ 'g722', 'G.722' ], [ 'g729', 'G.729' ], [ 'g726', 'G.726' ], [ 'gsm', 'GSM' ], [ 'ilbc', 'iLBC' ], [ 'opus', 'Opus' ] ];
 const DTMF = [ [ 'rfc4733', _('RFC 4733 (RTP events)') ], [ 'inband', _('In-band audio') ], [ 'info', _('SIP INFO') ], [ 'auto', _('Automatic') ] ];
 const REGIONS = { at: 'Austria', au: 'Australia', be: 'Belgium', bg: 'Bulgaria', br: 'Brazil', ch: 'Switzerland', cl: 'Chile', cn: 'China', cz: 'Czechia',
 	de: 'Germany', dk: 'Denmark', ee: 'Estonia', es: 'Spain', fi: 'Finland', fr: 'France', gr: 'Greece', hu: 'Hungary', il: 'Israel', in: 'India', it: 'Italy',
@@ -257,7 +257,7 @@ return baseclass.extend({
 
 		f.input('display_name', _('Display Name'), a?.display_name || '');
 		f.radios('transport', _('Transport'), a?.transport || 'udp', [ [ 'udp', 'UDP' ], [ 'tcp', 'TCP' ], [ 'tls', 'TLS' ] ]);
-		f.multi('codec', _('Codecs'), a?.codec || [ 'alaw', 'ulaw' ], CODECS, { help: _('In order of preference: µ-law and A-law work with every provider.'),
+		f.multi('codec', _('Codecs'), a?.codec || [ 'alaw', 'ulaw' ], CODECS, { help: _('In order of preference: µ-law and A-law work with every provider. EVS and AMR-NB are the VoLTE/IMS codecs; EVS gives HD voice.'),
 			validate: (v) => v.length ? null : _('Pick at least one codec.') });
 		f.select('dtmf_mode', _('DTMF'), a?.dtmf_mode || 'rfc4733', DTMF);
 		f.fold(_('Advanced'));
