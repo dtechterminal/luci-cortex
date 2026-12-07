@@ -79,7 +79,7 @@ const CATS = { voice: _('VoIP'), wan: _('Internet (WAN)'), iptv: _('IPTV'), wifi
 	mgmt: _('Management server'), security: _('Passwords and accounts'), time: _('Time'), device: _('Device'), routing: _('Routing'), qos: _('QoS'),
 	ddns: _('Dynamic DNS'), diagnostics: _('Diagnostics'), firmware: _('Firmware'), config: _('Configuration file'), other: _('Other') };
 const ACTIONS = { applied: _('Applied'), recorded: _('Recorded, not applied'), ignored: _('Ignored'), kept: _('Kept (set by hand)'), invalid: _('Invalid value'),
-	refused: _('Refused'), note: _('Note'), fetched: _('Fetched'), failed: _('Failed'), 'rolled back': _('Rolled back') };
+	refused: _('Refused'), faked: _('Answered as done, not done'), note: _('Note'), fetched: _('Fetched'), failed: _('Failed'), 'rolled back': _('Rolled back') };
 const KEEP = _('Set; leave empty to keep');
 
 const FWDOC = 'https://github.com/dtechterminal/g2425g-openwrt#phone-port-fxs';
@@ -449,7 +449,9 @@ return baseclass.extend({
 				const req = {};
 
 				[ 'extension', 'line_extension', 'port' ].forEach((k) => { if (!same(v[k], init[k])) req[k] = v[k]; });
-				if (v.enabled != init.enabled) req.enabled = v.enabled ? '1' : '0';
+				/* a boolean: rpcd rejects a call whose argument type differs
+				 * from the method's (set_webphone declares enabled: false) */
+				if (v.enabled != init.enabled) req.enabled = !!v.enabled;
 				if (v.regenerate_password) req.regenerate_password = true;
 
 				const n = Object.keys(req).length;
@@ -500,12 +502,12 @@ return baseclass.extend({
 		f.check('enabled', _('TR-069 (CWMP)'), mode0 != 'off', _('Let your provider\'s management server (ACS) set up this router'), { toggle: true,
 			help: _('Off: nothing runs and nothing listens. Settings already taken from the provider stay as they are.') });
 		f.select('policy', _('Take From the Provider'), mode0 == 'off' ? 'provision' : mode0, POLICIES, { show: on,
-			help: _('Recommended: the phone (SIP) accounts, the Internet connection (PPPoE or DHCP, VLAN and priority) and IPTV (multicast VLAN, IGMP proxy) are applied. Everything else the provider sends is recorded below and not applied, and the provider is told it was accepted.') });
+			help: _('Recommended: the phone (SIP) accounts, the Internet connection (PPPoE or DHCP, VLAN and priority), IPTV (multicast VLAN, IGMP proxy) and the provider\'s own management login are applied, its ping and traceroute tests run, and it can read the fibre\'s health. A reboot, factory reset or firmware update is answered as done and not done. Everything else the provider sends (passwords, WiFi, port forwards) is recorded below and not applied, and the provider is told it was accepted.') });
 		f.check('apply_all', _('Apply All ISP-Pushed Settings'), !!c.apply_all, _('Also apply the other settings that exist on this router'), {
 			show: (v) => on(v) && v.policy == 'provision',
-			help: _('Off by default. On: WiFi names and passwords, NTP servers and the management server settings the provider sends are applied too. Settings without an equivalent here (passwords of the provider\'s own web interface, port forwards, LAN) stay recorded only.') });
+			help: _('Off by default. On: WiFi names and passwords and NTP servers the provider sends are applied too. Settings without an equivalent here (passwords of the provider\'s own web interface, port forwards, LAN) stay recorded only.') });
 		f.text(_('Firmware Updates From the ISP'), E('span', {}, [ data.icon('lock'), ' ', _('Always ignored') ]), {
-			help: _('A firmware download from the provider is recorded and never downloaded or installed, whatever the settings above say. The provider is told the request was denied.') });
+			help: _('A firmware update from the provider is recorded and never downloaded or installed, whatever the settings above say. In the recommended mode the provider is told it was installed; the same push again within 6 hours is answered as denied, so its update campaign cannot loop.') });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 			_('Everything lets your provider change any setting, reboot or reset this router.') ]) ]), { show: (v) => on(v) && v.policy == 'full' });
 
