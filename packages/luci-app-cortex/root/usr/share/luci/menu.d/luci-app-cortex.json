@@ -187,6 +187,19 @@
 			"acl": [ "luci-app-cortex" ]
 		}
 	},
+	"admin/settings/storage": {
+		"title": "Storage",
+		"order": 8,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/storage"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex", "cortex-nas" ],
+			"fs": { "/usr/sbin/cortex-nas": "executable" }
+		}
+	},
+
 	"admin/settings/policy": {
 		"title": "Policy Engine",
 		"order": 10,

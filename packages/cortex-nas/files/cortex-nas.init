@@ -1,0 +1,24 @@
+#!/bin/sh /etc/rc.common
+# USB disk sharing (cortex-nas): at boot, share what fstools mounted, and
+# again whenever the settings change. ksmbd's own init stays disabled;
+# cortex-nas starts and stops it.
+
+START=99
+STOP=05
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/cortex-nas sync
+}
+
+stop_service() {
+	/etc/init.d/ksmbd stop >/dev/null 2>&1
+}
+
+reload_service() {
+	/usr/sbin/cortex-nas sync
+}
+
+service_triggers() {
+	procd_add_reload_trigger "cortex-nas"
+}

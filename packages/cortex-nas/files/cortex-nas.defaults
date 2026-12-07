@@ -1,0 +1,19 @@
+#!/bin/sh
+# Mount any USB disk (not only ones listed in fstab), let cortex-nas run
+# ksmbd, and give the share account a random password once.
+
+[ -f /etc/config/fstab ] || block detect > /etc/config/fstab 2>/dev/null
+uci -q get fstab.@global[0] >/dev/null || uci add fstab global >/dev/null
+uci set fstab.@global[0].anon_mount='1'
+uci set fstab.@global[0].auto_mount='1'
+uci set fstab.@global[0].check_fs='0'
+uci commit fstab
+
+/etc/init.d/ksmbd disable 2>/dev/null
+
+[ -n "$(uci -q get cortex-nas.main.password)" ] || {
+	pw=$(hexdump -n 6 -e '6/1 "%02x"' /dev/urandom)
+	uci set cortex-nas.main.password="$pw"
+	uci commit cortex-nas
+}
+exit 0

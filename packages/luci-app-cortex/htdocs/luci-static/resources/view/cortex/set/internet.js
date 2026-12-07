@@ -11,6 +11,7 @@
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
 'require cortex.chart as chart';
+'require cortex.multiwan as multiwan';
 'require cortex.ui as cui';
 'require ui';
 'require rpc';
@@ -23,7 +24,8 @@
  * (/etc/config/g2425g-gpon, staged; never prefilled from the unit's own
  * identity), the fibre port as a WAN port choice, flow offloading (fw4 flow_offloading and
  * flow_offloading_hw) and the speed test schedule and history
- * (cortex/speedtest.js). Edits are staged as UCI changes. Licensed to the
+ * (cortex/speedtest.js), and the WAN Mode (failover / load balance,
+ * cortex/multiwan.js, saved at once). Edits are staged as UCI changes. Licensed to the
  * public under the Apache License 2.0.
  */
 
@@ -38,11 +40,12 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null).then((g) => set.quiet(uci.load('sqm'), null).then(() => set.quiet(uci.load('g2425g-fibre'), null)).then(() => g)),
-			L.resolveDefault(callIsp(), null) ]);
+			L.resolveDefault(callIsp(), null), multiwan.status() ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp, mwan ]) {
 		this.isp = isp;
+		this.mwan = mwan;
 		const fibre = location.hash == '#fibre';
 		const speed = location.hash == '#speedtest';
 		const accel = location.hash == '#offload';
@@ -201,6 +204,9 @@ return view.extend({
 
 		dom.content(this.root, [
 			set.box(null, null, set.table(cols, wans, (s) => this.edit(s)), [ [ _('Create New'), () => this.edit(null) ] ]),
+			/* failover / load balance (package cortex-multiwan) */
+			this.mwan ? E('div', { 'id': 'u-multiwan' }, set.box(_('WAN Mode'), 'split', multiwan.settings(set, this.mwan,
+				() => multiwan.status().then((m) => { this.mwan = m; this.list(); })), null, 'internet-multiwan')) : '',
 			E('div', { 'class': 'u-it-ports' }, [
 				set.table([
 					[ _('Port'), (p) => p.label ],

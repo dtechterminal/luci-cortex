@@ -1,0 +1,15 @@
+{
+	"cortex-nas": {
+		"description": "Grant access to USB storage sharing (disks, settings, eject)",
+		"read": {
+			"ubus": {
+				"cortex.nas": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"cortex.nas": [ "set", "eject" ]
+			}
+		}
+	}
+}

@@ -1,0 +1,6 @@
+#!/bin/sh
+# After fstools' 10-mount has mounted or unmounted a USB partition, update
+# the shares (in the background: hotplug must not wait for ksmbd).
+case "$DEVNAME" in sd*) ;; *) exit 0 ;; esac
+case "$ACTION" in add|remove) ;; *) exit 0 ;; esac
+( sleep 2; /usr/sbin/cortex-nas sync ) >/dev/null 2>&1 &

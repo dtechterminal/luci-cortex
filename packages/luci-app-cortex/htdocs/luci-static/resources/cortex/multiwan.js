@@ -1,0 +1,133 @@
+'use strict';
+'require baseclass';
+'require dom';
+'require rpc';
+'require cortex.data as data';
+
+/*
+ * Settings > Internet > WAN Mode (package cortex-multiwan), as in UniFi:
+ * Failover (the first healthy WAN in priority order carries the traffic)
+ * or Load Balance (new connections spread over the healthy WANs by
+ * weight), with the health of each WAN from pings through it. Saved at
+ * once with cortex.multiwan set: it only moves Internet traffic between
+ * WANs and never touches the LAN. Licensed to the public under the Apache
+ * License 2.0.
+ */
+
+const callStatus = rpc.declare({ object: 'cortex.multiwan', method: 'status', expect: { '': {} } });
+const callSet = rpc.declare({ object: 'cortex.multiwan', method: 'set', params: [ 'mode', 'targets', 'interval', 'wans' ], expect: { '': {} } });
+
+const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+
+return baseclass.extend({
+	status: () => Promise.resolve(callStatus()).catch(() => null),
+
+	/* set: the cortex.set module; st: status(); reload(): called after a save */
+	settings(set, st, reload) {
+		const wans = st.wans.map((w) => Object.assign({}, w));
+		const root = E('div', {});
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		let mode = st.mode;
+
+		const health = (w) => {
+			if (!w.exists) return set.chip(_('No such WAN'), 'off');
+			if (!w.enabled) return set.chip(_('Not used'), 'off');
+			if (!w.up) return set.status(false, _('Down'));
+			if (w.healthy === false) return set.status(false, _('No Internet'));
+			return set.status(true, w.rtt != null ? _('Healthy · %s ms').format(Math.round(w.rtt)) : _('Up'));
+		};
+
+		const draw = () => {
+			const rows = wans.map((w, i) => {
+				const up = E('button', { 'type': 'button', 'class': 'btn cbi-button', 'title': _('Higher priority'), 'disabled': i == 0 ? '' : null,
+					'click': () => { wans.splice(i - 1, 0, wans.splice(i, 1)[0]); draw(); } }, [ data.icon('arrow-up') ]);
+				const down = E('button', { 'type': 'button', 'class': 'btn cbi-button', 'title': _('Lower priority'), 'disabled': i == wans.length - 1 ? '' : null,
+					'click': () => { wans.splice(i + 1, 0, wans.splice(i, 1)[0]); draw(); } }, [ data.icon('arrow-down') ]);
+				const weight = E('input', { 'type': 'number', 'min': 0, 'max': 100, 'class': 'cbi-input-text', 'style': 'width:5em', 'value': w.weight,
+					'aria-label': _('Weight'), 'input': (ev) => { w.weight = +ev.target.value; } });
+				const on = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': w.enabled ? '' : null, 'aria-label': _('Use'),
+					'change': (ev) => { w.enabled = ev.target.checked; } });
+				const del = E('button', { 'type': 'button', 'class': 'btn cbi-button', 'title': _('Remove'),
+					'click': () => { wans.splice(i, 1); draw(); } }, [ data.icon('trash-2') ]);
+
+				return { w, i, up, down, weight, on, del };
+			});
+
+			const table = set.table([
+				[ _('Priority'), (r) => String(r.i + 1) ],
+				[ _('WAN'), (r) => E('strong', {}, [ r.w.name.toUpperCase() ]) ],
+				[ _('Status'), (r) => health(r.w) ],
+				[ _('Traffic'), (r) => st.steering && r.w.share ? `${r.w.share}%` : (st.active == r.w.name && st.running ? _('All') : '-') ],
+				mode == 'balance' ? [ _('Weight'), (r) => r.weight ] : null,
+				[ _('Use'), (r) => r.on ],
+				[ '', (r) => E('span', { 'style': 'display:inline-flex;gap:4px;white-space:nowrap' }, [ r.up, r.down, r.del ]), 'u-tr' ]
+			].filter(Boolean), rows, null, _('No WAN is a member yet.'));
+
+			const extra = st.candidates.filter((n) => !wans.some((w) => w.name == n));
+			const add = extra.length ? E('select', { 'class': 'cbi-input-select', 'aria-label': _('Add a WAN'), 'change': (ev) => {
+				if (!ev.target.value) return;
+				wans.push({ name: ev.target.value, weight: 50, enabled: true, exists: true, up: false, healthy: null });
+				draw();
+			} }, [ E('option', { 'value': '' }, [ _('Add a WAN…') ]) ].concat(extra.map((n) => E('option', { 'value': n }, [ n.toUpperCase() ])))) : '';
+
+			dom.content(rows_box, [ table, add ]);
+		};
+
+		const modeSel = E('select', { 'class': 'cbi-input-select', 'aria-label': _('WAN Mode'), 'change': (ev) => { mode = ev.target.value; draw(); } },
+			[ [ 'failover', _('Failover Only') ], [ 'balance', _('Load Balance') ], [ 'off', _('Off (primary WAN only)') ] ].map(([ v, t ]) =>
+				E('option', { 'value': v, 'selected': v == mode ? '' : null }, [ t ])));
+		const targets = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': st.targets.join(', '), 'aria-label': _('Health Check Targets') });
+		const interval = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Check Every') },
+			[ 5, 10, 20, 30, 60 ].map((s) => E('option', { 'value': s, 'selected': s == st.interval ? '' : null }, [ _('%d seconds').format(s) ])));
+		const rows_box = E('div', {});
+		const row = (label, ctl, help) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]),
+			E('div', { 'class': 'u-fctl' }, [ ctl, help ? E('div', { 'class': 'u-fhelp' }, [ help ]) : '' ]) ]);
+
+		let state;
+
+		if (!st.running)
+			state = [ 'triangle-alert', _('The WAN monitor is not running.') ];
+		else if (st.mode == 'off')
+			state = [ 'info', _('Off. Traffic uses the WAN with the lowest metric; no failover.') ];
+		else if (!st.steering)
+			state = [ 'info', _('Waiting for a second WAN. With only one WAN up, the router routes as usual. Plug a phone (USB tethering) or a 4G/5G dongle into the USB port to add the USB WAN.') ];
+		else
+			state = [ 'circle-check', st.mode == 'failover' ? _('Traffic goes through %s; the next healthy WAN takes over if it fails.').format(String(st.active).toUpperCase())
+				: _('New connections are spread over the healthy WANs by weight.') ];
+
+		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': (ev) => {
+			const t = targets.value.split(/[\s,]+/).filter(Boolean);
+
+			if (!t.length || t.length > 4 || t.some((x) => !IP4.test(x))) {
+				dom.content(msg, _('Enter 1 to 4 IPv4 addresses to ping.'));
+				msg.className = 'u-ebar-msg u-bad';
+				return;
+			}
+			ev.currentTarget.disabled = true;
+			callSet(mode, t, +interval.value, wans.map((w) => ({ name: w.name, weight: Math.max(0, Math.min(100, +w.weight || 0)), enabled: !!w.enabled })))
+				.then((r) => {
+					if (!r?.ok) throw new Error(r?.error || _('Saving failed'));
+					return reload();
+				}).catch((e) => {
+					save.disabled = false;
+					dom.content(msg, e.message);
+					msg.className = 'u-ebar-msg u-bad';
+				});
+		} }, [ _('Save') ]);
+
+		draw();
+
+		dom.content(root, [
+			E('div', { 'class': 'u-sinfo' }, [ data.icon(state[0]), E('span', {}, [ state[1] ]) ]),
+			E('div', { 'class': 'u-form' }, [
+				row(_('WAN Mode'), modeSel, _('Failover: one WAN at a time, by priority. Load Balance: new connections are shared by weight; a connection stays on its WAN. IPv4 only; IPv6 follows the WAN metrics.')),
+				row(_('WANs'), rows_box),
+				row(_('Health Check Targets'), targets, _('Pinged through every WAN. A WAN that answers none of them 3 times in a row is taken out until it answers again.')),
+				row(_('Check Every'), interval),
+				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ save, msg ]) ])
+			])
+		]);
+
+		return root;
+	}
+});

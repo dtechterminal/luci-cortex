@@ -510,3 +510,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-wp .u-wp-small.on { background: var(--u-red, #e24); border-color: transparent; color: #fff; }
 .u-wp-ext { margin-top: 1rem; font-size: .8rem; color: var(--u-muted, #888); text-align: center; }
 .u-wp.ringing .u-wp-peer { color: var(--u-green, #2fa252); }
+
+/* Settings > Storage: disk space bar */
+.u-nas-use { display: flex; flex-direction: column; gap: .25rem; min-width: 9rem; }
+.u-nas-bar { height: 6px; border-radius: 3px; background: rgba(127,127,127,.2); overflow: hidden; }
+.u-nas-bar > span { display: block; height: 100%; background: var(--u-blue, #37f); }
