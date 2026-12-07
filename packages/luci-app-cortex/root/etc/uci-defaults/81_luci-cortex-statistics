@@ -11,10 +11,13 @@
 uci -q get luci_statistics.collectd >/dev/null || exit 0
 
 # uplinks that only exist at runtime: PPPoE (pppoe-wan), the fibre ONU
-# netdev and its VLANs (pon0, pon0.4051) and WireGuard. Added once to a
+# netdev and its VLANs (pon0, pon0.4051), WireGuard, the USB internet
+# backup (usbwan) and VLANs on the ports (a provider's voice VLAN, lan1.660),
+# so Peak Util. has history for every WAN. [.] rather than \. (collectd's
+# config strings). Added once to a
 # list this script wrote earlier (marker cortex_defaults set, no uplink
 # pattern yet), so a fibre uplink gets its history after an upgrade too.
-UPLINKS='/^(pppoe-|pon[0-9]|wg)/'
+UPLINKS='/^(pppoe-|pon[0-9]|wg|usbwan|(lan|wan|eth)[0-9]*[.][0-9])/'
 
 # MIN/MAX archives next to AVERAGE: the dashboard's "Peak throughput"
 # reads MAX, which RRASingle=1 (the OpenWrt default) never writes. About

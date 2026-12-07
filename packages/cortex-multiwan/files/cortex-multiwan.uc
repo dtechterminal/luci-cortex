@@ -9,9 +9,10 @@
 // Every round: read the member WANs from netifd, ping the targets through
 // each one that is up (bound to its device, so the probe always leaves
 // through that WAN), update their health, decide, and apply only what
-// changed. Connections of a WAN that turned unhealthy are dropped from
-// conntrack (when the conntrack tool is installed) so they reconnect
-// through another WAN. Status: /tmp/cortex-multiwan/status.json.
+// changed. When the WANs that carry traffic change (failover, fail-back,
+// a WAN going down or coming up), the connections of the ones that no
+// longer do are dropped (kernel conntrack flush by address), so they
+// reconnect through the WAN in use. Status: /tmp/cortex-multiwan/status.json.
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -169,27 +170,45 @@ function apply(decision, members) {
 	return true;
 }
 
-/* drops the conntrack entries of WANs that stopped carrying traffic, so
- * their connections are re-made through a working WAN */
-function flush_conntrack(marks) {
-	if (!length(marks) || !fs.access('/usr/sbin/conntrack', 'x'))
-		return;
-	for (let m in marks)
-		run(`conntrack -D -f ipv4 --mark ${sprintf('0x%08x', m)}/${sprintf('0x%08x', mw.MARK_MASK)}`);
+/* drops the connections of a WAN address (the kernel's conntrack flush,
+ * OpenWrt patch 600-netfilter_conntrack_flush): they are re-made through
+ * the WAN that carries traffic now. One write without a newline: the
+ * kernel treats each write() on its own, and one with no address in it
+ * (a lone newline, which busybox printf sends separately) flushes EVERY
+ * connection. */
+function flush_conntrack(addrs) {
+	for (let a in addrs) {
+		if (!mw.valid_target(a))
+			continue;
+
+		const f = fs.open('/proc/net/nf_conntrack', 'w');
+
+		if (!f)
+			return;
+		f.write(a);
+		f.close();
+	}
 }
 
 /* ---- one round ---- */
 
 let health = {};
 let last = null;
+let carried = [];
+/* the last IPv4 address of each WAN: a WAN that just went down has none in
+ * netifd any more, but its connections still carry it */
+const addrs = {};
 
 function round_once() {
 	const cfg = load_config();
 	const ifs = dump();
 	const links = {};
 
-	for (let w in cfg.wans)
+	for (let w in cfg.wans) {
 		links[w.name] = mw.link_of(ifs[w.name]);
+		if (links[w.name].address)
+			addrs[w.name] = links[w.name].address;
+	}
 
 	const up = filter(cfg.wans, (w) => w.enabled && links[w.name].up);
 	const res = (cfg.mode != 'off' && length(up) >= 2) ? probe(cfg, map(up, (w) => links[w.name].device)) : {};
@@ -208,16 +227,20 @@ function round_once() {
 	const members = map(up, (w) => ({ ...w, link: links[w.name] }));
 	const changed = apply(decision, members);
 
-	/* WANs that carried traffic before and no longer do */
-	if (last?.steer) {
-		const now = map(decision.shares, (s) => s.mark);
-		const gone = filter(map(last.shares, (s) => s.mark), (m) => !(m in now));
+	/* WANs that carried traffic before and no longer do, steering or not
+	 * (an outage of the main WAN leaves one WAN up: no steering; its
+	 * return starts steering again). Mode off: the router routes alone. */
+	const now = mw.carriers(decision);
 
-		if (length(gone)) {
-			flush_conntrack(gone);
-			log(`traffic moved: ${join(', ', map(last.shares, (s) => s.name))} -> ${join(', ', map(decision.shares, (s) => s.name)) || 'none'}`);
-		}
+	if (!DRY && cfg.mode != 'off' && length(carried) && sprintf('%J', now) != sprintf('%J', carried)) {
+		const gone = mw.flush_addresses(carried, now, addrs);
+
+		flush_conntrack(gone);
+		log(`traffic moved: ${join(', ', carried)} -> ${join(', ', now) || 'none'}` +
+			(length(gone) ? ` (connections through ${join(', ', gone)} restarted)` : ''));
 	}
+	if (!DRY)
+		carried = now;
 	if (changed && decision.steer != !!last?.steer)
 		log(decision.steer ? `steering ${cfg.mode} over ${join(', ', map(up, (w) => w.name))}` : 'fewer than two WANs up: not steering');
 	last = decision;

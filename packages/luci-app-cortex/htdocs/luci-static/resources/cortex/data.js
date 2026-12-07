@@ -840,6 +840,8 @@ return baseclass.extend({
 		const m = String(dev || '').match(/^(lan|wan|eth|port)(\d+)$/i);
 
 		if (m && /^lan$/i.test(m[1])) return `${_('Port')} ${m[2]}`;
+		/* the USB internet backup (cortex-multiwan names it usbwan) */
+		if (/^usbwan/.test(dev)) return _('USB');
 		if (/^wan/i.test(dev) || role == 'wan') return _('WAN');
 
 		return dev;

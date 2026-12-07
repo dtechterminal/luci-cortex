@@ -12,13 +12,17 @@
 // dropped here and never stored. Started in the background by the rpcd
 // object cortex.isp, never more than once at a time.
 //
-// usage: cortex-isp <key>    (key: what the result belongs to, see cortex-isp.uc)
+// usage: cortex-isp <key> [<device> 4|6]
+//   key: what the result belongs to (see cortex-isp.uc). With a device: ask
+//   through that WAN (curl --interface, IPv4 or IPv6) and write
+//   /tmp/cortex/isp-<device>.json instead, for the other WANs' rows on
+//   Settings > Internet (needs curl; without it the answer is an error).
 //
 // Licensed to the public under the Apache License 2.0.
 
 'use strict';
 
-import { popen, open, writefile, rename, mkdir, unlink } from 'fs';
+import { popen, open, writefile, rename, mkdir, unlink, access } from 'fs';
 
 const DIR = '/tmp/cortex', OUT = `${DIR}/isp.json`;
 const URL = 'https://speed.cloudflare.com/meta', NAMES = '/usr/share/cortex/asn-names.tsv';
@@ -59,7 +63,13 @@ function known_name(asn) {
 
 mkdir(DIR);
 
-const p = popen(`uclient-fetch -q -T 10 -U 'cortex-isp' --header='Referer: https://speed.cloudflare.com/' -O - '${URL}' 2>/dev/null`, 'r');
+const DEV = match(ARGV[1] ?? '', /^[A-Za-z0-9._-]{1,15}$/) ? ARGV[1] : null;
+const FAM = ARGV[2] == '6' ? '6' : '4';
+const out = DEV ? `${DIR}/isp-${DEV}.json` : OUT;
+const marker = DEV ? `${DIR}/isp-${DEV}.running` : `${DIR}/isp.running`;
+const cmd = !DEV ? `uclient-fetch -q -T 10 -U 'cortex-isp' --header='Referer: https://speed.cloudflare.com/' -O - '${URL}'` :
+	access('/usr/bin/curl', 'x') ? `curl -s -m 10 -${FAM} --interface '${DEV}' -A 'cortex-isp' -H 'Referer: https://speed.cloudflare.com/' '${URL}'` : null;
+const p = cmd ? popen(`${cmd} 2>/dev/null`, 'r') : null;
 const body = p?.read('all');
 
 p?.close();
@@ -72,8 +82,8 @@ catch (e) { d = null; }
 const asn = +(d?.asn ?? 0);
 const res = asn > 0
 	? { asn, name: known_name(asn) ?? short_name(d.asOrganization), org: d.asOrganization ?? null, country: d.country ?? null, time: time(), key: ARGV[0] ?? null, error: null }
-	: { asn: null, name: null, org: null, country: null, time: time(), key: ARGV[0] ?? null, error: body == null ? 'no answer' : 'no AS number in the answer' };
+	: { asn: null, name: null, org: null, country: null, time: time(), key: ARGV[0] ?? null, error: !cmd ? 'curl is not installed' : !length(body) ? 'no answer' : 'no AS number in the answer' };
 
-writefile(`${OUT}.tmp`, sprintf('%J\n', res));
-rename(`${OUT}.tmp`, OUT);
-unlink(`${DIR}/isp.running`);
+writefile(`${out}.tmp`, sprintf('%J\n', res));
+rename(`${out}.tmp`, out);
+unlink(marker);

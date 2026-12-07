@@ -3,6 +3,13 @@
 // browser loads from static.ui.com).
 //
 //   status                         -> { enabled, asn, name, country, time, error, pending }
+//   wans { interfaces: [ name ] }  -> { enabled, wans: { <interface>: { asn, name, error, pending } } }
+//                                     the other WANs (not the uplink): each of
+//                                     the listed interfaces (the WAN rows)
+//                                     that is up with a default route of its
+//                                     own, looked up through its device (curl
+//                                     --interface; IPv6 when it has no IPv4),
+//                                     cached in /tmp/cortex/isp-<device>.json
 //   set_settings { enabled: bool } -> { enabled }
 //
 // "ISP lookup" (uci cortex.ui.isp_lookup, on unless "0"): when the cached
@@ -16,8 +23,9 @@
 // Licensed to the public under the Apache License 2.0.
 'use strict';
 
-import { readfile, stat, unlink, writefile, mkdir } from 'fs';
+import { readfile, stat, unlink, writefile, mkdir, lsdir } from 'fs';
 import { cursor } from 'uci';
+import { connect } from 'ubus';
 
 const DIR = '/tmp/cortex', CACHE = `${DIR}/isp.json`, RUN = `${DIR}/isp.running`, TRY = `${DIR}/isp.attempt`;
 const MAX_AGE = 86400, RETRY = 600;
@@ -79,6 +87,63 @@ const methods = {
 		}
 	},
 
+	wans: {
+		args: { interfaces: [] },
+		call: function(req) {
+			const want = filter(req.args?.interfaces ?? [], (n) => type(n) == 'string');
+
+			if (!enabled())
+				return { enabled: false, wans: {} };
+
+			const u = connect();
+			let d = u?.call('network.interface', 'dump')?.interface ?? [];
+
+			u?.disconnect();
+
+			const uplink = split(uplink_key() ?? '', '/')[0];
+			const out = {}, seen = {};
+
+			/* one lookup per device (usb and usb6 share usbwan): IPv4 first */
+			d = sort([ ...d ], (a, b) => (length(b['ipv4-address'] ?? []) > 0) - (length(a['ipv4-address'] ?? []) > 0));
+
+			for (let i in d) {
+				const dev = i.l3_device ?? i.device;
+				const routes = i.route ?? [];
+				const v4 = filter(routes, (r) => r.target == '0.0.0.0' && +r.mask == 0)[0] && i['ipv4-address']?.[0]?.address;
+				const v6 = filter(routes, (r) => r.target == '::' && +r.mask == 0)[0] &&
+					filter(i['ipv6-address'] ?? [], (a) => !match(a.address, /^fe80:/i))[0]?.address;
+
+				if (!(i.interface in want) || !i.up || !dev || dev == uplink || seen[dev] || !match(dev, /^[A-Za-z0-9._-]{1,15}$/) || (!v4 && !v6))
+					continue;
+				seen[dev] = true;
+
+				const key = `${dev}/${v4 || v6}`, file = `${DIR}/isp-${dev}.json`, run = `${DIR}/isp-${dev}.running`, att = `${DIR}/isp-${dev}.attempt`;
+				let c = null;
+
+				try { c = json(readfile(file) ?? 'null'); }
+				catch (e) { c = null; }
+
+				const rs = stat(run), tried = stat(att);
+				let pending = rs != null && time() - rs.mtime < 60;
+				const stale = !c || c.key != key || time() - (c.time ?? 0) > MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > RETRY);
+
+				if (stale && !pending && (!tried || time() - tried.mtime > RETRY)) {
+					mkdir(DIR);
+					writefile(att, '');
+					writefile(run, '');
+					system(`/usr/libexec/cortex-isp '${replace(key, /[^A-Za-z0-9._\/:-]/g, '')}' '${dev}' ${v4 ? 4 : 6} >/dev/null 2>&1 &`);
+					pending = true;
+				}
+
+				const ok = c && c.key == key;
+
+				out[i.interface] = { asn: ok ? c.asn : null, name: ok ? c.name : null, error: ok ? c.error : null, pending };
+			}
+
+			return { enabled: true, wans: out };
+		}
+	},
+
 	set_settings: {
 		args: { enabled: true },
 		call: function(req) {
@@ -93,6 +158,9 @@ const methods = {
 			if (!on) {
 				unlink(CACHE);
 				unlink(TRY);
+				for (let f in lsdir(DIR) ?? [])
+					if (match(f, /^isp-.*\.(json|attempt)$/))
+						unlink(`${DIR}/${f}`);
 			}
 
 			return { enabled: on };

@@ -327,6 +327,38 @@ export function routing(decision, members) {
 	return { routes, rules };
 }
 
+/*
+ * The WANs that carry new IPv4 connections after a decision: the shares
+ * when steering, else the one the main table uses (the first member up by
+ * priority; with fewer than two WANs up that is the only one).
+ */
+export function carriers(decision) {
+	if (!decision)
+		return [];
+	if (decision.steer)
+		return map(decision.shares, (s) => s.name);
+	return decision.active ? [ decision.active ] : [];
+}
+
+/*
+ * The addresses whose connections to drop after a round: those of the WANs
+ * that carried traffic before (prev, a carriers() list) and no longer do
+ * (now), from addrs { name: last IPv4 address it had }. Their connections
+ * are re-made through the WAN that carries traffic now: without that, a
+ * connection made through the backup during an outage (a persistent ping,
+ * a download; offloaded flows keep their path) stays on it after the main
+ * WAN is back. Only valid addresses: the kernel's flush (writing to
+ * /proc/net/nf_conntrack) drops EVERY connection when given no address.
+ */
+export function flush_addresses(prev, now, addrs) {
+	const out = [];
+
+	for (let n in prev ?? [])
+		if (!(n in (now ?? [])) && valid_ip4(addrs?.[n]) && !(addrs[n] in out))
+			push(out, addrs[n]);
+	return out;
+}
+
 /* parses busybox/iputils ping output: { ok, rtt } */
 export function parse_ping(text) {
 	const m = match(text ?? '', /min\/avg\/max[^=]*= *[0-9.]+\/([0-9.]+)\//);

@@ -134,6 +134,8 @@ function regText(r) {
 	if (r == null) return [ false, _('Unknown (phone service not running)') ];
 	if (r.state == 'registered') return [ true, r.server ? _('Registered with %s').format(r.server) : _('Registered') ];
 	if (r.state == 'none') return [ false, _('Not registered') ];
+	/* g2425g.voice reachable(): registered, but the server stopped answering */
+	if (r.state == 'unreachable') return [ false, r.server ? _('Not registered: %s does not answer').format(r.server) : _('Not registered: the server does not answer') ];
 
 	return [ false, r.state.charAt(0).toUpperCase() + r.state.slice(1) ];
 }

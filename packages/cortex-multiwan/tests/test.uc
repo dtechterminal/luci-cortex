@@ -90,5 +90,27 @@ eq('nft teardown only', mw.nft_script({ steer: false }, []), 'table inet cortex_
 eq('ping busybox', mw.parse_ping('1 packets transmitted, 1 packets received, 0% packet loss\nround-trip min/avg/max = 4.123/4.123/4.123 ms'), { ok: true, rtt: 4.123 });
 eq('ping fail', mw.parse_ping('1 packets transmitted, 0 packets received, 100% packet loss'), { ok: false, rtt: null });
 
+/* carriers and the fail-back flush */
+eq('carriers steer', mw.carriers({ steer: true, active: 'wan', shares: [ { name: 'wan' }, { name: 'usb' } ] }), [ 'wan', 'usb' ]);
+eq('carriers single', mw.carriers({ steer: false, active: 'usb', shares: [] }), [ 'usb' ]);
+eq('carriers none', mw.carriers({ steer: false, active: null, shares: [] }), []);
+const ad = { wan: '100.64.1.2', usb: '192.168.42.20', bad: '' };
+/* outage: wan down, usb alone (not steering) */
+eq('flush outage', mw.flush_addresses([ 'wan' ], [ 'usb' ], ad), [ '100.64.1.2' ]);
+/* fail-back: the backup stops carrying, its connections move back */
+eq('flush failback', mw.flush_addresses([ 'usb' ], [ 'wan' ], ad), [ '192.168.42.20' ]);
+eq('flush same', mw.flush_addresses([ 'wan', 'usb' ], [ 'usb', 'wan' ], ad), []);
+/* never an empty or invalid address: the kernel would flush everything */
+eq('flush no address', mw.flush_addresses([ 'bad', 'lte' ], [], ad), []);
+eq('flush null', mw.flush_addresses(null, null, null), []);
+/* the whole fail-back through decide(): usb carried during the outage */
+{
+	const c = mw.parse_config({ m: { '.type': 'settings', mode: 'failover' }, wan: { '.type': 'wan', '.index': 1 }, usb: { '.type': 'wan', '.index': 2 } });
+	const during = mw.decide(c, { wan: { up: false }, usb: links.usb }, {});
+	const back = mw.decide(c, { wan: links.wan, usb: links.usb }, { wan: { healthy: true }, usb: { healthy: true } });
+
+	eq('failback flow', mw.flush_addresses(mw.carriers(during), mw.carriers(back), ad), [ '192.168.42.20' ]);
+}
+
 print(`${n - fails}/${n} passed\n`);
 if (fails) exit(1);
