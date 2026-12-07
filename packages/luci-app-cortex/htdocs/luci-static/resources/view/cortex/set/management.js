@@ -254,7 +254,7 @@ return view.extend({
 
 	/* password (applied at once through rpcd, like LuCI's own page), appearance, logo */
 	advanced() {
-		const nopw = !!document.querySelector('#maincontent .u-banner');
+		const nopw = !!document.getElementById('u-nopw');
 		const pf = new set.Form();
 		const pmsg = E('div', { 'class': 'u-acts-msg', 'role': 'status' });
 		const leds = uci.sections('system', 'led').length;

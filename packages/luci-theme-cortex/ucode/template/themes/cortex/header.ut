@@ -334,8 +334,11 @@
 			<div id="indicators"></div>
 			{#- no root password: a link in the top bar instead of a banner over
 			    every page (the setup wizard asks for the password itself) -#}
-			{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && p1 != 'setup'):
-				let pwurl = dispatcher.lookup("admin/settings/system") ? url("admin/settings/system") + '#password' :
+			{#- #u-nopw: the pages' one signal that no password is set (Management,
+			    Internet > WAN Access); not tied to the link, which needs a URL -#}
+			{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && p1 != 'setup'): %}
+			<span id="u-nopw" hidden></span>
+			{% let pwurl = dispatcher.lookup("admin/settings/system") ? url("admin/settings/system") + '#password' :
 					dispatcher.lookup("admin/system/admin") ? url("admin/system/admin") : null;
 				if (pwurl): %}
 			<a class="u-iconbtn u-setpw" href="{{ pwurl }}"

@@ -292,20 +292,26 @@ return view.extend({
 	wanAccess() {
 		const rid = { 4: 'cortex_wan_web4', 6: 'cortex_wan_web6' };
 		const on = (v) => { const r = uci.get('firewall', rid[v]); return !!r && r.enabled != '0'; };
-		const nopw = !!document.querySelector('#maincontent .u-banner');
+		const nopw = !!document.getElementById('u-nopw');
 		const f = new set.Form();
 		const msg = E('span', { 'class': 'u-ebar-msg' });
 		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
 
-		f.check('v4', _('IPv4'), on(4), _('Allow the web interface and terminal from the Internet over IPv4'), {
+		f.check('v4', _('IPv4'), on(4), _('Allow the web interface from the Internet over IPv4'), {
 			help: _('Reachable at https://<WAN IPv4 address>. Works only with a public IPv4 address (not behind CGNAT or another router without a port forward).') });
-		f.check('v6', _('IPv6'), on(6), _('Allow the web interface and terminal from the Internet over IPv6'), {
+		f.check('v6', _('IPv6'), on(6), _('Allow the web interface from the Internet over IPv6'), {
 			help: _('Reachable at https://[<router IPv6 address>] or a Dynamic DNS name with an AAAA record.') });
 
 		btn.addEventListener('click', () => {
 			const v = f.values();
 			msg.className = 'u-ebar-msg';
 			if (v.v4 == on(4) && v.v6 == on(6)) { dom.content(msg, _('Nothing changed.')); return; }
+			/* never open the router to the Internet without a password */
+			if (nopw && ((v.v4 && !on(4)) || (v.v6 && !on(6)))) {
+				dom.content(msg, _('Set an administrator password first (Settings › Management).'));
+				msg.className = 'u-ebar-msg u-bad';
+				return;
+			}
 
 			[ 4, 6 ].forEach((n) => {
 				const want = v[`v${n}`], sid = rid[n];
@@ -314,8 +320,9 @@ return view.extend({
 				set.put('firewall', sid, 'name', `Allow-Cortex-Web-WAN-IPv${n}`);
 				set.put('firewall', sid, 'src', 'wan');
 				set.put('firewall', sid, 'proto', 'tcp');
-				/* the web interface and the web terminal (ttyd) */
-				set.put('firewall', sid, 'dest_port', '443 7681');
+				/* the HTTPS web interface only: never the web terminal (ttyd,
+				   7681), a root login prompt */
+				set.put('firewall', sid, 'dest_port', '443');
 				set.put('firewall', sid, 'family', `ipv${n}`);
 				set.put('firewall', sid, 'target', 'ACCEPT');
 				set.put('firewall', sid, 'enabled', null);
@@ -333,7 +340,7 @@ return view.extend({
 		f.refresh();
 
 		return [
-			nopw ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('No administrator password is set: anyone could sign in from the Internet. Set one (Settings › Management) before allowing WAN access.') ]) ]) : '',
+			nopw ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('No administrator password is set: anyone could sign in from the Internet. WAN access can be turned on once one is set (Settings › Management).') ]) ]) : '',
 			set.info(_('Only the HTTPS web page (port 443) is opened. Use a strong password; for regular remote use, Tailscale is safer.')),
 			f.node,
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
