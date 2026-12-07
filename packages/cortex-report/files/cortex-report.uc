@@ -154,6 +154,18 @@ function main() {
 	section('interfaces (netifd)', ifd ? sprintf('%.J', ifd) : '(no answer)');
 	push(sum, 'Interfaces: ' + join(', ', map(ifd?.interface ?? [], (i) =>
 		`${i.interface} ${i.up ? 'up' : 'down'} (${i.proto}${length(i.errors) ? ', error ' + join('/', map(i.errors, (e) => e.code)) : ''})`)));
+	/* how each connection's IPv6 is set up: on the interface itself (static
+	 * ip6addr, as LuCI writes it), a "<name>6" companion, or PPPoE's own */
+	push(sum, 'IPv6 setup: ' + join(', ', filter(map(c.get_all('network') ? keys(c.get_all('network')) : [], (n) => {
+		let s = c.get_all('network', n);
+
+		if (s?.['.type'] != 'interface' || n == 'loopback' || match(s.proto ?? '', /^(dhcpv6)$/) || (match(s.device ?? '', /^@/) && s.proto != 'pppoe'))
+			return null;
+		let comp = c.get_all('network', `${n}6`);
+		let how = length(s.ip6addr) ? 'static on the interface' : comp?.['.type'] == 'interface' ? `companion ${n}6 (${comp.proto ?? '?'})` :
+			s.proto == 'pppoe' ? (s.ipv6 == '0' ? 'off' : `ppp ipv6=${s.ipv6 ?? 'auto'}`) : s.proto == 'static' && length(s.ip6prefix) ? 'routed prefix only' : 'none';
+		return `${n} ${s.proto ?? '?'}: ${how}`;
+	}), length)));
 	section('devices (netifd)', call('network.device', 'status'));
 	section('addresses', run('ip -4 addr; ip -6 addr'));
 	section('links', run('ip -s link'));
@@ -235,6 +247,14 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 	push(sum, ast ? `Phone: Asterisk running; ${join('; ', filter(map(split(run("asterisk -rx 'pjsip show registrations'"), '\n'),
 		(l) => match(l, /(Registered|Unregistered|Rejected|Failed|Stopped)/) && !match(l, /Objects found|^ *<|^ *=/) ? trim(replace(l, /  +/g, ' ')) : null), length)) || 'no registrations'}` :
 		(access('/usr/sbin/asterisk') ? 'Phone: Asterisk installed, not running' : 'Phone: no Asterisk (voice add-on not installed)'));
+	{
+		let vs = conn?.call('cortex.voice', 'status', {});
+		let wp = vs?.webphone;
+
+		if (wp)
+			push(sum, `Web phone: ${wp.enabled ? 'enabled' : 'off'}, ${wp.active ? 'active' : 'not active'}, port ${wp.port}, SRTP ${wp.srtp ? 'yes' : 'no'}` +
+				`, SIP interface ${vs?.voice?.wan_interface ?? 'wan'}`);
+	}
 
 	if (ast && sip_trace) {
 		phase('sip-trace');

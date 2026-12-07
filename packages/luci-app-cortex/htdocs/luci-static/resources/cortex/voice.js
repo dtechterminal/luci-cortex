@@ -14,7 +14,8 @@
  * phone service itself (g2425g-voice: state and the Enable switch), and
  * the TR-069 card of Settings > Management (management(), record()): on/off,
  * what the router takes from the ISP, the ACS and the record of what the
- * ISP pushed.
+ * ISP pushed, and the web phone (webphone(): the browser phone of the Web
+ * Phone page, a WebRTC extension of the router's Asterisk).
  *
  * Writes are staged in this browser's rpcd session, like LuCI form changes,
  * and applied with Save & Apply (rollback-protected). The API validates on
@@ -38,6 +39,10 @@ const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', par
 const callLine = rpc.declare({ object: 'cortex.voice', method: 'set_line', params: { id: 1, callerid_name: 1, callerid_number: 1, outgoing_account: 1 }, expect: { '': {} } });
 const callInform = rpc.declare({ object: 'cortex.voice', method: 'inform', expect: { '': {} } });
 const callService = rpc.declare({ object: 'cortex.voice', method: 'set_service', params: { enabled: 1 }, expect: { '': {} } });
+const callWebphone = rpc.declare({ object: 'cortex.voice', method: 'set_webphone', params: { enabled: 1, extension: 1, line_extension: 1, port: 1, regenerate_password: 1 },
+	expect: { '': {} } });
+/* the web phone's own SIP credentials, for the Web Phone page */
+const callWebLogin = rpc.declare({ object: 'cortex.voice', method: 'webphone_login', expect: { '': {} } });
 const callRevert = rpc.declare({ object: 'uci', method: 'revert', params: [ 'config' ] });
 /* reads the stock slot read-only; a few seconds, well inside the rpc timeout */
 const callCopyFw = rpc.declare({ object: 'cortex.voice', method: 'copy_firmware_from_stock', expect: { '': {} } });
@@ -396,6 +401,61 @@ return baseclass.extend({
 						.then(() => v.enabled != init.enabled ? callService({ enabled: v.enabled }).then(check(f)) : null)
 						.then(() => n);
 				}) ])
+		];
+	},
+
+	/* the Web Phone page's login: { ok, username, password, host, port,
+	 * extension, line_extension } or { ok: false, error } */
+	webLogin: () => callWebLogin(),
+
+	/*
+	 * Web phone: browsers on the LAN as a phone extension (the Web Phone
+	 * page). Asterisk serves it over a secure websocket on the LAN address
+	 * with the web interface's certificate; media is DTLS-SRTP, so the
+	 * voice add-on must have res_srtp.
+	 */
+	webphone(st) {
+		const wp = st.webphone || {};
+		const f = new set.Form();
+		const ext = (v) => /^[0-9]{2,6}$/.test(v || '') ? null : _('Use 2 to 6 digits.');
+		let state, icon = 'info', cls = '';
+
+		if (!wp.srtp) {
+			state = _('The installed voice add-on has no secure media (SRTP), which browsers require. Install the voice add-on of this firmware\'s release to use the web phone.');
+			icon = 'triangle-alert'; cls = ' warn';
+		}
+		else if (wp.active)
+			state = [ _('On. Open the Web Phone page on any computer on your network to make and take calls.'), ' ',
+				E('a', { 'href': L.url('admin/webphone') }, [ _('Open the Web Phone') ]) ];
+		else if (wp.enabled)
+			state = st.service?.running ? _('Enabled, but the phone service has not started it yet. Apply any staged change, or restart the phone service.')
+				: _('Enabled. It starts with the phone service.');
+		else
+			state = _('Off. When on, a browser on your network becomes a phone: calls out through your SIP account, and it rings with the phone port.');
+
+		f.check('enabled', _('Enable'), !!wp.enabled, _('Let browsers on the LAN use the phone service'));
+		f.input('extension', _('Web Phone Number'), wp.extension || '101', { validate: ext, help: _('The extension the web phone has on the router. Dial it from the phone port to ring every open Web Phone page.') });
+		f.input('line_extension', _('Phone Port Number'), wp.line_extension || '200', { validate: ext, help: _('Dial this from the web phone to ring the phone port.') });
+		f.input('port', _('Secure Port'), String(wp.port || 8089), { validate: (v) => /^[0-9]{1,5}$/.test(v) && +v >= 1024 && +v <= 65535 ? null : _('Enter a port from 1024 to 65535.'),
+			help: _('The web phone connects to this port on the router (HTTPS, with the web interface\'s certificate).') });
+		if (wp.password_set)
+			f.check('regenerate_password', _('Password'), false, _('Make a new one (open Web Phone pages reconnect)'));
+
+		const init = f.values();
+
+		return [
+			E('div', { 'class': `u-sinfo${cls}` }, [ data.icon(icon), E('span', {}, [].concat(state)) ]),
+			...card(f, (v) => {
+				const req = {};
+
+				[ 'extension', 'line_extension', 'port' ].forEach((k) => { if (!same(v[k], init[k])) req[k] = v[k]; });
+				if (v.enabled != init.enabled) req.enabled = v.enabled ? '1' : '0';
+				if (v.regenerate_password) req.regenerate_password = true;
+
+				const n = Object.keys(req).length;
+
+				return n ? callWebphone(req).then(check(f)).then(() => n) : 0;
+			})
 		];
 	},
 

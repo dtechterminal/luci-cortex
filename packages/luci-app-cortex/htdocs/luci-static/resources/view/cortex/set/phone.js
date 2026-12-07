@@ -8,7 +8,8 @@
 
 /*
  * Settings > Phone: the phone service (state, Enable), SIP accounts, the
- * line and TR-069 provisioning (cortex.voice, see cortex/voice.js), then
+ * line, the web phone and TR-069 provisioning (cortex.voice, see
+ * cortex/voice.js), then
  * the analog phone port (FXS): what the g2425g-fxs package reports
  * (bring-up stage, device-tree nodes, firmware files, loaded modules) and
  * the bring-up checklist, read-only. Licensed to the public under the
@@ -58,6 +59,7 @@ return view.extend({
 			vs?.service?.installed ? set.box(_('Phone Service'), 'power', voice.service(vs), null, 'phone-service') : '',
 			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
 			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',
+			vs?.webphone ? set.box(_('Web Phone'), 'phone-call', voice.webphone(vs), null, 'phone-web') : '',
 			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : '',
 			set.box(_('Bring-up'), 'list-filter', [
 				E('p', { 'class': 'u-muted' }, [ _('How the phone port was brought up on this router, stage by stage. Each driver stage writes chip registers and is run over SSH.') ]),

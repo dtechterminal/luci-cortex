@@ -68,6 +68,17 @@
 			}
 		}
 	},
+	"admin/webphone": {
+		"title": "Web Phone",
+		"order": 6,
+		"action": {
+			"type": "view",
+			"path": "cortex/webphone"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
 	"admin/status/logs/events": {
 		"title": "Events",
 		"order": 0,

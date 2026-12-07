@@ -333,10 +333,13 @@ return baseclass.extend({
 
 		f.head(_('IPv4 Configuration'));
 		f.radios('proto', _('Connection'), r.proto, [ [ 'dhcp', 'DHCP' ], [ 'static', _('Static') ], [ 'pppoe', 'PPPoE' ] ]);
-		f.input('address', _('IP Address'), r.address, { show: stat, validate: (v) => set.vIp(v, true) });
+		/* a static connection may be IPv6 only (a provider's voice VLAN):
+		 * then the IPv4 fields may stay empty */
+		const v4opt = (all) => all.v6mode == 'static' && !all.address;
+		f.input('address', _('IP Address'), r.address, { show: stat, validate: (v, all) => set.vIp(v, !v4opt(all)) });
 		f.input('netmask', _('Subnet Mask'), r.netmask, { show: stat, placeholder: '255.255.255.0',
-			validate: (v) => set.IP4.test(v) && set.mask2bits(v) > 0 && set.bits2mask(set.mask2bits(v)) === v ? null : _('Enter a valid subnet mask, such as 255.255.255.0.') });
-		f.input('gateway', _('Gateway'), r.gateway, { show: stat, validate: (v) => set.vIp(v, true) });
+			validate: (v, all) => v4opt(all) && !v || set.IP4.test(v) && set.mask2bits(v) > 0 && set.bits2mask(set.mask2bits(v)) === v ? null : _('Enter a valid subnet mask, such as 255.255.255.0.') });
+		f.input('gateway', _('Gateway'), r.gateway, { show: stat, validate: (v, all) => set.vIp(v, !v4opt(all)) });
 		f.input('user', _('Username'), r.user, { show: ppp, validate: (v) => v ? null : _('Enter the username from your provider.') });
 		f.input('pass', _('Password'), r.pass, { show: ppp, password: true, trim: false });
 		const c1500 = f.check('mtu1500', '', r.mtu1500, _('Use 1500 MTU'), { show: ppp,

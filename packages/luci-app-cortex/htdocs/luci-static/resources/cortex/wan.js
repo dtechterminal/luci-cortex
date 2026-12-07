@@ -22,6 +22,9 @@
  * Besides the interface itself a connection may own:
  *   "<name>6"     IPv6 companion: dhcpv6 (DHCPv6, SLAAC) or static, on the
  *                 same device or on "@<name>" (PPPoE static IPv6);
+ *                 a static connection may instead carry its static IPv6
+ *                 itself (ip6addr on the interface, as LuCI writes it):
+ *                 that is read and kept in place;
  *   "<name>_ip"   additional IPv4 addresses: static on "@<name>";
  *   device <dev>  "mtu 1508" for PPPoE at 1500 bytes (RFC 4638).
  */
@@ -38,6 +41,8 @@ const empty = (x) => x == null || x === '' || (Array.isArray(x) && !x.length);
 const same = (a, b) => L.toArray(a).join(' ') === L.toArray(b).join(' ');
 const one = (l) => l.length > 1 ? l : (l[0] || null);
 const slaac = (c) => c.reqaddress == 'none' && c.reqprefix == 'no';
+/* a static connection with its static IPv6 on the interface itself */
+const inline6 = (s) => s?.proto == 'static' && L.toArray(s.ip6addr).length > 0;
 
 /* uci set/unset unless the current value is equivalent (an unset option counts as def) */
 function putEq(sid, opt, val, def) {
@@ -125,9 +130,11 @@ return baseclass.extend({
 		const [ port, vid ] = String(s?.device || '').split('.');
 		const comp = n ? this.companion(n) : null;
 		const c6 = comp?.ours ? comp.s : null;
+		const in6 = !ppp && !c6 && inline6(s);
+		const st6 = c6?.proto == 'static' ? c6 : in6 ? s : null;
 		const dns = L.toArray(s?.dns);
-		const d4 = ppp ? dns.filter((a) => a.indexOf(':') < 0) : dns;
-		const d6 = ppp ? dns.filter((a) => a.indexOf(':') >= 0) : L.toArray(c6?.dns);
+		const d4 = ppp || in6 ? dns.filter((a) => a.indexOf(':') < 0) : dns;
+		const d6 = ppp || in6 ? dns.filter((a) => a.indexOf(':') >= 0) : L.toArray(c6?.dns);
 		const ka = String(s?.keepalive || '').split(/[\s,]+/).filter(Boolean);
 		const [ addr, bits ] = proto == 'static' ? (set.cidr(s) || '').split('/') : [];
 		const pd = String((ppp && !c6 ? s?.reqprefix : c6?.reqprefix) || '');
@@ -137,6 +144,8 @@ return baseclass.extend({
 			mode = c6 ? (c6.proto == 'static' ? 'static' : slaac(c6) ? 'slaac' : 'dhcpv6') : s.ipv6 == '1' ? 'off' : s.reqprefix == 'no' ? 'slaac' : 'dhcpv6';
 		else if (!ppp && c6)
 			mode = c6.proto == 'static' ? 'static' : slaac(c6) ? 'slaac' : 'dhcpv6';
+		else if (in6)
+			mode = 'static';
 
 		return {
 			port: port || '', tagged: !!vid, vlan: vid || '', proto,
@@ -154,9 +163,9 @@ return baseclass.extend({
 			pdauto: !/^\d+$/.test(pd), pdsize: /^\d+$/.test(pd) ? pd : '',
 			dns6auto: !(d6.length || !ppp && c6?.peerdns == '0'),
 			dns6a: d6[0] || '', dns6b: d6.slice(1).join(' '),
-			ip6addr: L.toArray(c6?.proto == 'static' ? c6.ip6addr : null).join(' '),
-			ip6gw: c6?.proto == 'static' ? c6.ip6gw || '' : '',
-			ip6prefix: L.toArray(c6?.proto == 'static' ? c6.ip6prefix : null).join(' ')
+			ip6addr: L.toArray(st6?.ip6addr).join(' '),
+			ip6gw: st6?.ip6gw || '',
+			ip6prefix: L.toArray(st6?.ip6prefix).join(' ')
 		};
 	},
 
@@ -191,6 +200,8 @@ return baseclass.extend({
 		const was = this.read(n ? uci.get('network', n) : null);
 		const oldDev = n ? uci.get('network', n, 'device') : null;
 		const c6 = n ? this.companion(n) : null;
+		/* static IPv6 kept on the interface itself (read() shows it as Static) */
+		const wasIn6 = !!n && !c6?.ours && was.proto == 'static' && inline6(uci.get('network', n));
 		const al = n ? this.alias(n) : null;
 		const z = this.wanZone();
 		const join = (x) => { if (z && L.toArray(z.network).indexOf(x) < 0) set.put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ x ])); };
@@ -215,13 +226,15 @@ return baseclass.extend({
 		/* the old protocol's options go */
 		if (n && protoCh) {
 			(KEYS[was.proto] || []).forEach((k) => put(name, k, null));
+			if (wasIn6) [ 'ip6addr', 'ip6gw', 'ip6prefix' ].forEach((k) => put(name, k, null));
 			if (v.proto == 'static') put(name, 'peerdns', null);
 		}
 
 		if (v.proto == 'static') {
+			/* IPv4 may be left empty when IPv6 is static (an IPv6-only voice VLAN) */
 			if (ch('address', 'netmask')) {
-				put(name, 'ipaddr', v.address);
-				put(name, 'netmask', v.netmask);
+				put(name, 'ipaddr', v.address || null);
+				put(name, 'netmask', v.address ? v.netmask : null);
 			}
 			if (ch('gateway')) put(name, 'gateway', v.gateway);
 		}
@@ -259,12 +272,18 @@ return baseclass.extend({
 		const l4 = [ val('dns1'), ...dnsServers(val('dns2')) ].filter(Boolean);
 		const l6 = [ val('dns6a'), ...dnsServers(val('dns6b')) ].filter(Boolean);
 		const man4 = v.proto == 'static' || !val('dns4auto');
+		/* the static IPv6 stays on the interface while the mode stays static */
+		const in6 = wasIn6 && v.proto == 'static';
 
 		if (ppp && ch('dns4auto', 'dns1', 'dns2', 'dns6auto', 'dns6a', 'dns6b', 'v6mode')) {
 			const man6 = mode != 'off' && l6.length > 0 && (mode == 'static' || !val('dns6auto'));
 
 			putEq(name, 'peerdns', man4 || man6 ? '0' : null, '1');
 			putEq(name, 'dns', (man4 ? l4 : []).concat(man6 ? l6 : []));
+		}
+		else if (in6) {
+			/* IPv4 and IPv6 servers share the interface's list */
+			if (ch('dns1', 'dns2', 'dns6a', 'dns6b', 'v6mode')) putEq(name, 'dns', l4.concat(mode == 'static' ? l6 : []));
 		}
 		else if (!ppp && ch('dns4auto', 'dns1', 'dns2')) {
 			if (v.proto != 'static') putEq(name, 'peerdns', man4 ? '0' : null, '1');
@@ -289,7 +308,20 @@ return baseclass.extend({
 			putEq(name, 'reqprefix', mode == 'slaac' ? 'no' : mode == 'dhcpv6' ? pd : null, 'auto');
 		}
 
-		if (c6 && !c6.ours) {
+		if (in6) {
+			if (want == 'static' && ch('ip6addr', 'ip6gw', 'ip6prefix')) {
+				putEq(name, 'ip6addr', one(dnsServers(val('ip6addr'))));
+				putEq(name, 'ip6gw', val('ip6gw'));
+				putEq(name, 'ip6prefix', one(dnsServers(val('ip6prefix'))));
+			}
+			else if (want != 'static' && v6ch)
+				[ 'ip6addr', 'ip6gw', 'ip6prefix' ].forEach((k) => put(name, k, null));
+		}
+
+		if (in6 && want == 'static') {
+			/* kept on the interface, above */
+		}
+		else if (c6 && !c6.ours) {
 			/* another interface has the name: left alone (the editor refuses) */
 		}
 		else if (!want) {
