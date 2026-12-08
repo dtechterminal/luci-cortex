@@ -37,3 +37,10 @@ return v == null || v == '1' || v == 'true' || v == 'on';
 uloop.interval(30000, timed('traffic', sample_traffic));
 for i in br-lan lan1 lan2 lan3 lan4; do
 const devsec = uci.sections('network', 'device').filter((d) => d.name == (lan.device || 'br-lan'))[0];
+const hours = sched.hours || 6;
+return p.speed >= 1000 ? `${p.speed / 1000} GbE` : `${p.speed} Mbps`;
+const target = h?.target || 'Cloudflare';
+const dev = trim(fs.readfile('/sys/class/misc/cortex-speedtest/dev') ?? '');
+system('modprobe cortex_speedtest >/dev/null 2>&1');
+const ai = (v.chanai?.radios || []).filter((x) => x.name == r.name)[0];
+const width = +((/(\d+)$/.exec(r.htmode || '') || [])[1] || 20);

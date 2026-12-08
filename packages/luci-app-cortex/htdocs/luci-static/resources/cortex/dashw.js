@@ -3,6 +3,8 @@
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.chanai as chanai';
+'require cortex.radio as radio';
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
@@ -245,8 +247,8 @@ return baseclass.extend({
 				const lit = {};
 
 				radios.forEach((r) => {
-					const ai = (v.chanai?.radios || []).filter((x) => x.name == r.name)[0];
-					const ch = +(ai?.channel ?? r.channel) || 0, width = +(ai?.width || (/(\d+)$/.exec(r.htmode || '') || [])[1] || 20);
+					const ai = chanai.radio(v.chanai, r.name);
+					const ch = +(ai?.channel ?? r.channel) || 0, width = +(ai?.width || radio.widthOf(r.htmode) || 20);
 					const blk = r.band == data.BAND['5g'] ? data.block5(ch, width, v.chanai?.blocks_5g) : null;
 					const tip = `${r.band} · ${_('Ch %d').format(ch)} · ${_('%d MHz').format(width)}${ai?.ext_busy != null ? ` · ${_('%d%% used by other networks').format(Math.round(ai.ext_busy * 100))}` : ''}`;
 

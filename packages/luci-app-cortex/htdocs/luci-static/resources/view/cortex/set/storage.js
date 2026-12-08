@@ -120,7 +120,8 @@ return view.extend({
 		f.text(_('User Name'), st.username, { show: (v) => v.enabled && v.access == 'password' });
 		f.input('password', _('Password'), st.password, { password: true, show: (v) => v.enabled && v.access == 'password',
 			/* the router also refuses control characters */
-			validate: (v) => v.length >= lo && v.length <= hi && !/[\x00-\x1f\x7f]/.test(v) ? null : _('Use %d to %d characters.').format(lo, hi) });
+			validate: (v) => v.length < lo || v.length > hi ? _('Use %d to %d characters.').format(lo, hi) :
+				/[\x00-\x1f\x7f]/.test(v) ? _('The password cannot contain control characters such as Tab.') : null });
 		f.check('readonly', _('Read-only'), !!st.readonly, _('Clients can read files but not change them'), { show: (v) => v.enabled });
 		f.refresh();
 
