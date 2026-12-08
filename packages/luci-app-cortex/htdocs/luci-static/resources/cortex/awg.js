@@ -14,7 +14,7 @@
  * an Amnezia config. Import a .conf file, paste its text, or paste a vpn://
  * key from the Amnezia app (base64url: 4-byte length + zlib JSON, decoded
  * here in the browser). The obfuscation and key part is kept verbatim on the
- * router (rpcd cortex.awg, /etc/amneziawg/<name>.conf); the interface
+ * router (rpcd cortex.awg keeps it in a file per tunnel); the interface
  * (proto amneziawg), its firewall zone and the LAN forwarding are staged
  * as UCI, so Apply Changes and its rollback cover them.
  * Licensed to the public under the Apache License 2.0.
