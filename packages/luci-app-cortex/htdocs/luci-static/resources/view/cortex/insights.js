@@ -1,10 +1,10 @@
 'use strict';
 'require view';
 'require dom';
-'require fs';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
+'require cortex.nlbw as nlbw';
 
 /*
  * Cortex insights: traffic activity from the bandwidth monitor (nlbwmon),
@@ -13,8 +13,6 @@
  * License 2.0.
  */
 
-const ACTION = '/usr/libexec/nlbwmon-action';
-const PNUM = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 
 function share(n, total) {
 	const pct = total ? n / total * 100 : 0;
@@ -27,8 +25,8 @@ return view.extend({
 		return Promise.all([
 			data.useStyles(),
 			data.load(),
-			L.resolveDefault(fs.exec_direct(ACTION, [ 'periods' ], 'json'), null),
-			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), '')
+			nlbw.periods(),
+			nlbw.names()
 		]);
 	},
 
@@ -41,12 +39,7 @@ return view.extend({
 		this.range = cui.store('cortex.ins.range') || '1d';
 		this.query = '';
 		this.filters = {};
-		this.names = {};
-
-		String(protos || '').split('\n').forEach((l) => {
-			const m = l.match(/^(\d+)\s+(\d+)\s+(.+)$/);
-			if (m) this.names[`${m[1]} ${m[2]}`] = m[3].trim();
-		});
+		this.names = protos;
 
 		this.periods = (periods && Array.isArray(periods.periods)) ? periods.periods.slice().sort().reverse() : [];
 		this.groupsBox = E('div');
@@ -189,7 +182,7 @@ return view.extend({
 			return;
 		}
 
-		chart.rrd(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, this.range).then((d) => {
+		chart.rrd(data.rrdPath(host, dev), this.range).then((d) => {
 			if (req != this.chartReq)
 				return;
 
@@ -227,7 +220,7 @@ return view.extend({
 		if (this.period)
 			args.push('-t', this.period);
 
-		return L.resolveDefault(fs.exec_direct(ACTION, args, 'json'), null).then((j) => {
+		return nlbw.run(args).then((j) => {
 			const rows = [];
 
 			if (j && Array.isArray(j.columns)) {
@@ -246,10 +239,9 @@ return view.extend({
 	},
 
 	appName(proto, port) {
-		const num = PNUM[String(proto).toUpperCase()] ?? proto;
 		const service = [ proto || _('Protocol'), port || null ].filter(Boolean).join('/');
 
-		return this.names[`${num} ${port}`] || _('Unknown (%s)').format(service);
+		return this.names[nlbw.key(proto, port)] || _('Unknown (%s)').format(service);
 	},
 
 	download() {

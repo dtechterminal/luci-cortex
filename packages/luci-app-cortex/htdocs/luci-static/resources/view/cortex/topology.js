@@ -1,7 +1,6 @@
 'use strict';
 'require view';
 'require dom';
-'require rpc';
 'require cortex.data as data';
 'require cortex.ui as cui';
 
@@ -21,11 +20,10 @@ function sprite(name) {
 }
 
 /* the ISP of the uplink (name and AS number), for the top of the map */
-const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), L.resolveDefault(callIsp(), null) ])
+		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), data.isp(null) ])
 			.then((r) => { this.isp = r[2]; return r[1]; });
 	},
 
@@ -177,7 +175,8 @@ return view.extend({
 		const gw = s.clients.filter((c) => c.gateway)[0];
 		const lanIp = s.lan ? (s.lan['ipv4-address'] || [])[0]?.address : null;
 		const o = this.opts;
-		const sp = (p) => p.up ? (p.speed >= 1000 ? (p.speed == 1000 ? 'GbE' : `${p.speed / 1000} GbE`) : p.speed == 100 ? 'FE' : `${p.speed} M`) : '';
+		/* short: '10 M', not '10 Mbps' */
+		const sp = (p) => p.up ? (data.linkSpeed(p.speed) || '').replace(/ Mbps$/, ' M') : '';
 		const infra = this.mode == 'infra';
 		const showClients = o.clients && !infra;
 		/* Labels: Wired puts the port speed under wired clients; Signal,
@@ -253,7 +252,7 @@ return view.extend({
 		   name, in place of the cloud and "Internet" */
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
 
-		return { id: 'net', glyph: 'd-cloud', label: isp ? isp.name : _('Internet'), img: isp?.asn ? `https://static.ui.com/asn/${+isp.asn}_101x101.png` : null,
+		return { id: 'net', glyph: 'd-cloud', label: isp ? isp.name : _('Internet'), img: data.ispLogo(isp?.asn),
 			sub: u?.kind == 'fibre' ? _('via fibre (GPON)') : u?.kind == 'wan' || (!u && s.wans.length) ? '' : _('via LAN gateway'),
 			children: [ up || self ] };
 	},

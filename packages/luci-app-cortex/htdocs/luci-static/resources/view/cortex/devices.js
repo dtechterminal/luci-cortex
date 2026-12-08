@@ -43,8 +43,8 @@ function portMap(snap) {
 					_('PON / WAN: not available yet') }, [ wan ? 'W' : 'P' ])
 		])),
 		E('div', { 'class': 'u-legend' }, [
-			E('span', {}, [ E('i', { 'class': 'u-port fe' }), 'FE' ]),
-			E('span', {}, [ E('i', { 'class': 'u-port ge' }), 'GbE' ]),
+			E('span', {}, [ E('i', { 'class': 'u-port fe' }), data.linkSpeed(100) ]),
+			E('span', {}, [ E('i', { 'class': 'u-port ge' }), data.linkSpeed(1000) ]),
 			ports.some((p) => p.up && p.speed > 1000) ? E('span', {}, [ E('i', { 'class': 'u-port mg' }), _('Multi-gigabit') ]) : '',
 			E('span', {}, [ E('i', { 'class': 'u-port down' }), _('Disconnected') ]),
 			E('span', {}, [ E('i', { 'class': 'u-port na' }), _('Not available') ])
@@ -181,8 +181,8 @@ return view.extend({
 				s.uplink?.kind == 'fibre' ? [ _('Fibre (GPON)'), s.uplink.proto == 'pppoe' ? 'PPPoE' : '' ].filter(Boolean).join(' · ') :
 				s.uplink?.kind == 'wan' ? _('WAN') : null,
 			parent: gw ? gw.display : null,
-			ch2: ch(band('2.4 GHz')),
-			ch5: ch(band('5 GHz')),
+			ch2: ch(band(data.BAND['2g'])),
+			ch5: ch(band(data.BAND['5g'])),
 			clients: String(s.clients.filter((c) => c.online).length),
 			uptime: (s.info || {}).uptime
 		};
@@ -352,7 +352,7 @@ return view.extend({
 					series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
 					fmt: (v) => data.fmtRate(v),
 					/* an access point transmits what its clients download */
-					load: (range) => chart.rrd(`/tmp/rrd/${host}/interface-${w.ifname}/if_octets.rrd`, range).then((d) => d && {
+					load: (range) => chart.rrd(data.rrdPath(host, w.ifname), range).then((d) => d && {
 						times: d.times, values: [ 1, 0 ].map((k) => (d.cols[k] || []).map((v) => v == null ? null : v * 8))
 					})
 				});
@@ -394,7 +394,7 @@ return view.extend({
 
 		/* The router's own address stays in the Networks editor, which owns
 		   the browser-lockout checks; here it is shown with a link. */
-		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
+		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => data.HOSTNAME.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
 		/* Radios, per band, as UniFi's device settings show them */
 		const radSaves = [];
 		if (rad?.devs.length) {
@@ -407,7 +407,7 @@ return view.extend({
 			E('a', { 'href': L.url('admin/settings/networks') }, [ _('Edit in Networks') ]) ]));
 		f.head(_('Advanced'));
 		f.input('mtu', _('Jumbo Frames (MTU)'), devsec?.mtu || '', { placeholder: '1500', type: 'number', show: () => !!devsec,
-			validate: (v) => !v || (+v >= 576 && +v <= 9000) ? null : _('Enter 576-9000, or leave empty for 1500.') });
+			validate: (v) => !v || (+v >= set.MTU_MIN && +v <= set.MTU_MAX) ? null : _('Enter %d-%d, or leave empty for 1500.').format(set.MTU_MIN, set.MTU_MAX) });
 		f.check('flow', '', false, _('Flow Control'), { help: _('Not configurable on this switch.'), helpPopover: true });
 		f.rows.filter((r) => r.key == 'override' || r.key == 'flow').forEach((r) => {
 			r.row.querySelector('input').disabled = true;

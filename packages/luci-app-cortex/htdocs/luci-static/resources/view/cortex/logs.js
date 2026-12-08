@@ -24,8 +24,6 @@ const CATEGORY = {
 	cron: _('Scheduler'), syslog: _('Logging'), mail: _('Services'), news: _('Services'), lpr: _('Services')
 };
 
-const LINE = /^\w{3} (\w{3}) +(\d+) (\d\d:\d\d:\d\d) (\d{4}) (\w+)\.(\w+) ([^:]+?): ?(.*)$/;
-const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const WINDOWS = [ [ 1, '1D' ], [ 3, '3D' ], [ 7, '1W' ], [ 14, '2W' ], [ 30, '1M' ] ];
 
 function eventType(program, msg) {
@@ -44,23 +42,23 @@ function parse(text) {
 	const out = [];
 
 	String(text || '').split('\n').forEach((l, i) => {
-		const m = l.match(LINE);
+		/* the logread line format: cortex/ui.js parseLog() */
+		const m = cui.parseLog(l);
 
 		if (!m)
 			return;
 
-		const [ hh, mm, ss ] = m[3].split(':').map(Number);
-		const program = m[7].replace(/\[\d+\]$/, '');
+		const program = m.tag.replace(/\[\d+\]$/, '');
 
 		out.push({
 			id: i,
-			t: new Date(+m[4], MON[m[1]] ?? 0, +m[2], hh, mm, ss),
-			facility: m[5],
-			cat: CATEGORY[m[5]] || m[5],
-			level: LEVEL[m[6]] || 1,
+			t: m.t,
+			facility: m.fac,
+			cat: CATEGORY[m.fac] || m.fac,
+			level: LEVEL[m.prio] || 1,
 			prog: program,
-			event: eventType(program, m[8]),
-			msg: m[8]
+			event: eventType(program, m.msg),
+			msg: m.msg
 		});
 	});
 
@@ -75,7 +73,7 @@ function when(d) {
 	const now = new Date();
 	const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
 	const diff = Math.round((day(now) - day(d)) / 86400000);
-	const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+	const time = data.fmtDateTime(d.getTime() / 1000, { format: Object.assign({ second: '2-digit' }, data.TIMEOFDAY) });
 
 	if (diff == 0) return `${_('Today at')} ${time}`;
 	if (diff == 1) return `${_('Yesterday at')} ${time}`;
