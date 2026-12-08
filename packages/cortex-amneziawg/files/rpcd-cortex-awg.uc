@@ -3,7 +3,7 @@
 // apply-with-rollback covers it); this object only keeps the tunnel's
 // "awg setconf" file and reports live state.
 //
-//   status          -> { installed, version, tunnels: { name: { public_key,
+//   status          -> { installed, version, name_re, tunnels: { name: { public_key,
 //                        listen_port, peers: [ { public_key, endpoint,
 //                        allowed_ips, latest_handshake, rx, tx } ] } } }
 //   parse  { text } -> { ok, error?, name?, addresses, dns, mtu, setconf,
@@ -15,9 +15,14 @@
 
 import { readfile, writefile, unlink, mkdir, chmod, popen, access, rename } from 'fs';
 
+/* where things live: the Makefiles (AWG_CONFDIR, AWG_PROTO, amneziawg-tools
+   AWG_BIN) say the same, and so does amneziawg.sh; tests/run.sh checks */
 const DIR = '/etc/amneziawg';
 const AWG = '/usr/bin/awg';
-const NAME = /^[a-z][a-z0-9_]{0,14}$/;
+const PROTO_SH = '/lib/netifd/proto/amneziawg.sh';
+/* a tunnel (interface) name; status sends it to the page as name_re */
+const NAME_RE = '^[a-z][a-z0-9_]{0,14}$';
+const NAME = regexp(NAME_RE);
 /* wg-quick fields: they become UCI options, awg setconf rejects them */
 const QUICK = { address: 'addresses', dns: 'dns', mtu: 'mtu', table: null, preup: null, postup: null,
 	predown: null, postdown: null, saveconfig: null };
@@ -110,8 +115,9 @@ const methods = {
 	status: {
 		call: function() {
 			return {
-				installed: !!access(AWG) && !!access('/lib/netifd/proto/amneziawg.sh'),
+				installed: !!access(AWG) && !!access(PROTO_SH),
 				version: trim(sh(`${AWG} --version 2>/dev/null`)) || null,
+				name_re: NAME_RE,
 				tunnels: live()
 			};
 		}

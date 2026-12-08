@@ -18,6 +18,8 @@
 #
 # Based on OpenWrt's wireguard.sh (Dan Luedtke, Apache-2.0).
 
+# the awg tool (amneziawg-tools AWG_BIN) and the setconf files (Makefile
+# AWG_CONFDIR, rpcd-cortex-awg.uc DIR): tests/run.sh checks they agree
 AWG=/usr/bin/awg
 CONFDIR=/etc/amneziawg
 

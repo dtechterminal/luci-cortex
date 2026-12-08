@@ -18,6 +18,9 @@ PKG_LICENSE_FILES:=COPYING
 include $(INCLUDE_DIR)/package.mk
 
 MAKE_PATH:=src
+# the tool's path (cortex-amneziawg's amneziawg.sh and rpcd plugin, and
+# luci-app-cortex's menu.d, call it there; cortex-amneziawg tests/run.sh checks)
+AWG_BIN:=/usr/bin/awg
 MAKE_VARS += PLATFORM=linux
 
 define Package/amneziawg-tools
@@ -40,8 +43,8 @@ define Build/Compile
 endef
 
 define Package/amneziawg-tools/install
-	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/wg $(1)/usr/bin/awg
+	$(INSTALL_DIR) $(1)$(dir $(AWG_BIN))
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/wg $(1)$(AWG_BIN)
 endef
 
 $(eval $(call BuildPackage,amneziawg-tools))
