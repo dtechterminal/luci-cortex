@@ -8,7 +8,7 @@
 
 /*
  * Settings > VPN > Tailscale. Talks to rpcd object cortex.tailscale
- * (package cortex-tailscale): the official static arm64 build is
+ * (package cortex-tailscale): the official static build for this router's CPU is
  * downloaded from pkgs.tailscale.com into /usr/sbin, so "tailscale update"
  * works in the shell too. Every action runs at once (no UCI staging).
  * Licensed to the public under the Apache License 2.0.
@@ -113,7 +113,7 @@ return baseclass.extend({
 	installBox() {
 		return set.box(_('Tailscale'), 'waypoints', [
 			E('p', {}, [ _('Tailscale connects this router to your tailnet: reach your LAN from anywhere, use another device as an exit node, or offer this router as one.') ]),
-			E('p', { 'class': 'u-muted' }, [ _('Installs the latest official arm64 build from pkgs.tailscale.com (about 35 MB on flash). It is kept over firmware upgrades and can be updated here or with "tailscale update" in the shell.') ]),
+			E('p', { 'class': 'u-muted' }, [ _('Installs the latest official build for this router from pkgs.tailscale.com (about 35 MB on flash). It is kept over firmware upgrades and can be updated here or with "tailscale update" in the shell.') ]),
 			E('div', { 'class': 'u-slinks' }, [ btn(_('Install Tailscale'), () => this.act(callJob('install')), 'cbi-button-positive important') ])
 		]);
 	},
@@ -308,7 +308,7 @@ return baseclass.extend({
 		const f = new set.Form();
 
 		f.check('keep', _('Keep Login'), !!this.s.keep, _('Keep the Tailscale login through factory resets and firmware flashes'), {
-			help: _('A copy of this router\'s Tailscale login is kept in a small flash area that a factory reset or a flash does not erase. Afterwards the router reinstalls Tailscale once online and returns as the same device, with the same name and Tailscale IP. While this is on, a factory reset does not remove the router from your tailnet: before you sell or give it away, turn this off, or remove the router in the Tailscale admin console. The GL.iNet recovery page (U-Boot) may erase it.') });
+			help: _('A copy of this router\'s Tailscale login is kept in a small flash area that a factory reset or a flash does not erase. Afterwards the router reinstalls Tailscale once online and returns as the same device, with the same name and Tailscale IP. While this is on, a factory reset does not remove the router from your tailnet: before you sell or give it away, turn this off, or remove the router in the Tailscale admin console. A recovery from the bootloader (U-Boot) may erase it.') });
 
 		return set.box(_('Factory Reset'), 'refresh', [ f.node,
 			E('div', { 'class': 'u-slinks' }, [

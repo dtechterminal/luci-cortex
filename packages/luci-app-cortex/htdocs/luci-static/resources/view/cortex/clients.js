@@ -15,7 +15,7 @@
  * and a properties panel. Licensed to the public under the Apache License 2.0.
  */
 
-const EXP_TIP = _('Estimate, not a measurement: wired clients are rated by their port link, Wi-Fi clients by signal strength.');
+const EXP_TIP = _('Estimate, not a measurement: wired clients are rated by their port link, WiFi clients by signal strength.');
 
 function ip6Of(c) {
 	const l = (c.ip6addrs || []).filter(Boolean);
@@ -762,7 +762,7 @@ return view.extend({
 			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, [
 				cui.quick('activity', _('Ping Test'), null, true, _('Not available on this router.')),
 				cui.quick('ban', _('Block App'), null, true, _('Application blocking needs a DPI engine this router does not have.')),
-				cui.quick('unplug', _('Disconnect'), kick, !(c.wireless && !protectedWhy), c.wireless ? protectedWhy : _('Only Wi-Fi clients can be disconnected.'))
+				cui.quick('unplug', _('Disconnect'), kick, !(c.wireless && !protectedWhy), c.wireless ? protectedWhy : _('Only WiFi clients can be disconnected.'))
 			]) ], { id: 'client.quick' }),
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',

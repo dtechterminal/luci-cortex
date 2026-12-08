@@ -47,6 +47,11 @@ function v6expand(a) {
 	return l.concat(Array(fill).fill('0'), r).join(':');
 }
 
+/* the short name of each wireless "encryption" value, for every page that
+ * shows one (Overview, WiFi, setup summary) */
+const SEC_NAME = { psk: 'WPA', psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', owe: _('Enhanced Open'), none: _('Open'),
+	wpa: 'WPA Enterprise', wpa2: 'WPA2 Enterprise', wpa3: 'WPA3 Enterprise', 'wpa3-mixed': 'WPA2/WPA3 Enterprise' };
+
 function quiet(p, fb) {
 	return Promise.resolve(p).catch(() => fb);
 }
@@ -334,6 +339,7 @@ return baseclass.extend({
 	v6expand: v6expand,
 	n2ip: n2ip,
 	quiet: quiet,
+	SEC_NAME: SEC_NAME,
 
 	useStyles() {
 		if (!document.querySelector('link[data-cortex-set]'))

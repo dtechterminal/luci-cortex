@@ -27,8 +27,7 @@ const SEC = [
 	[ 'owe', _('Enhanced Open (No Password)') ],
 	[ 'none', _('Open (No Password)') ]
 ];
-const SEC_NAME = { psk: 'WPA', psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', owe: _('Enhanced Open'), none: _('Open'),
-	wpa: 'WPA Enterprise', wpa2: 'WPA2 Enterprise', wpa3: 'WPA3 Enterprise', 'wpa3-mixed': 'WPA2/WPA3 Enterprise' };
+const SEC_NAME = set.SEC_NAME;
 
 /* hostapd's PMF default for each protocol (netifd) */
 const PMF = { psk2: '0', 'sae-mixed': '1', sae: '2', owe: '2' };

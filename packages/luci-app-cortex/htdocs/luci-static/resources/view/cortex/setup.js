@@ -62,7 +62,6 @@ const SEC = [
 	[ 'psk2', _('WPA2 Personal (for older devices)') ],
 	[ 'sae', _('WPA3 Personal (newer devices only)') ]
 ];
-const SEC_NAME = { 'sae-mixed': 'WPA2/WPA3', psk2: 'WPA2', sae: 'WPA3' };
 const HOST = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
 const TIME = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const MASKS = [
@@ -711,7 +710,7 @@ return view.extend({
 				const out = [ [ _('WiFi'), names ] ];
 
 				if (v.key != c.wkey) out.push([ _('WiFi password'), _('Changed') ]);
-				if (v.enc != c.wenc) out.push([ _('WiFi security'), SEC_NAME[v.enc] ]);
+				if (v.enc != c.wenc) out.push([ _('WiFi security'), set.SEC_NAME[v.enc] ]);
 				if (v.chanai != null && c.chanai != null && v.chanai != c.chanai) out.push([ _('Channel AI'), v.chanai ? _('On') : _('Off') ]);
 
 				const same = c.wifiOn && v.key == c.wkey && v.enc == c.wenc && JSON.stringify(used.map((r) => r['.name'])) == JSON.stringify(c.bands) &&

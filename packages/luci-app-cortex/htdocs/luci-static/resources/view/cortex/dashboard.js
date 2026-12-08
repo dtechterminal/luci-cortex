@@ -94,7 +94,7 @@ return view.extend({
 			L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'periods' ], 'json'), null),
 			/* one load of the optional configs (one uci changes request, not three) */
 			cfgs.then((h) => h.indexOf('nlbwmon') >= 0 ? uci.get_first('nlbwmon', 'nlbwmon', 'database_interval') : null),
-			L.resolveDefault(callChanai(), null), L.resolveDefault(callUpdate(), null), latency.status(),
+			L.resolveDefault(callChanai(), null), callUpdate().catch(() => ({ error: _('The update service did not answer.') })), latency.status(),
 			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), ''),
 			cfgs.then((h) => h.indexOf('sqm') >= 0 || null),
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
@@ -867,7 +867,11 @@ return view.extend({
 	/* the uplink's global IPv6: its own address, else its dynamic _6 companion, else the router's
 	   address from the delegated prefix (ISPs that only delegate put none on the WAN) */
 	uplinkIp6(s, ui) {
-		const name = ui?.interface;
+		/* offline: a LAN address from an old prefix is not the uplink's */
+		if (!ui)
+			return null;
+
+		const name = ui.interface;
 		const g = (i) => (i?.['ipv6-address'] || []).map((a) => a.address).filter((a) => !/^(fe80|fd|fc)/i.test(a))[0];
 		const all = s.ifaces || [];
 		const six = all.filter((i) => i.interface == `${name}_6` || i.interface == `${name}6`);
