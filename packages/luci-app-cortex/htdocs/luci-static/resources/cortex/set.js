@@ -144,6 +144,51 @@ const Form = baseclass.extend({
 			get: () => boxes.filter((b) => b[1].checked).map((b) => b[0]) }, o), label);
 	},
 
+	/* an ordered pick list (codec preference): choices [[v, text, note]];
+	 * the ticked ones in val come first, in val's order, then the rest in
+	 * choices order. Up/down move a row; the value is the ticked rows in
+	 * the order shown. note: a short muted remark after the text. */
+	order(key, label, val, choices, o) {
+		const picked = (val || []).filter((v) => choices.some((c) => c[0] == v));
+		const rest = choices.map((c) => c[0]).filter((v) => picked.indexOf(v) < 0);
+		const byV = {};
+		const list = E('ol', { 'class': 'u-forder', 'aria-label': label });
+		const move = (li, dir) => {
+			const to = dir < 0 ? li.previousElementSibling : li.nextElementSibling;
+
+			if (!to) return;
+			list.insertBefore(li, dir < 0 ? to : to.nextElementSibling);
+			sync();
+			li.querySelector(dir < 0 ? '.u-forder-up' : '.u-forder-dn')?.focus();
+			this.changed();
+		};
+		/* no "up" on the first row, no "down" on the last */
+		const sync = () => Array.prototype.forEach.call(list.children, (li, i, all) => {
+			li.querySelector('.u-forder-up').hidden = i == 0;
+			li.querySelector('.u-forder-dn').hidden = i == all.length - 1;
+		});
+
+		choices.forEach(([ v, t, note ]) => {
+			const box = E('input', { 'type': 'checkbox', 'checked': picked.indexOf(v) >= 0 ? '' : null, 'change': () => this.changed() });
+			const li = E('li', { 'data-v': v }, [
+				E('label', { 'class': 'u-fcheck' }, [ box, E('span', {}, [ t ]), note ? E('span', { 'class': 'u-forder-note' }, [ note ]) : '' ]),
+				E('span', { 'class': 'u-forder-btns' }, [
+					E('button', { 'type': 'button', 'class': 'u-forder-up', 'aria-label': _('Move %s up').format(t), 'data-tip': _('Move up'),
+						'click': (ev) => move(ev.currentTarget.closest('li'), -1) }, [ data.icon('chevron-up') ]),
+					E('button', { 'type': 'button', 'class': 'u-forder-dn', 'aria-label': _('Move %s down').format(t), 'data-tip': _('Move down'),
+						'click': (ev) => move(ev.currentTarget.closest('li'), 1) }, [ data.icon('chevron-down') ])
+				])
+			]);
+
+			byV[v] = li;
+		});
+		picked.concat(rest).forEach((v) => list.appendChild(byV[v]));
+		sync();
+
+		return this.add(Object.assign({ key, ctl: list,
+			get: () => Array.prototype.filter.call(list.children, (li) => li.querySelector('input').checked).map((li) => li.getAttribute('data-v')) }, o), label);
+	},
+
 	/* choices: [[v, text, disabled]] */
 	radios(key, label, val, choices, o) {
 		const name = `r${Math.random().toString(36).slice(2, 8)}`;

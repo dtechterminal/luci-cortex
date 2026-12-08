@@ -79,6 +79,19 @@
 .u-fcheck > input { flex: none; margin: 0; }
 .u-fcheck.u-fdis { color: var(--u-t3); cursor: default; }
 .u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
+/* ordered pick list (set.order): one row per choice, up/down at the end */
+.u-forder { list-style: none; margin: 0; padding: 0; max-width: 420px; }
+.u-forder > li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--u-div); }
+.u-forder > li:last-child { border-bottom: 0; }
+.u-forder > li > .u-fcheck { flex: 1; min-width: 0; }
+.u-forder-note { color: var(--u-t3); font-size: 12px; }
+.u-forder-btns { display: inline-flex; gap: 2px; flex: none; }
+.u-forder-btns > button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+	border: 0; border-radius: 4px; background: none; color: var(--u-t2); cursor: pointer; }
+.u-forder-btns > button:hover, .u-forder-btns > button:focus-visible { background: var(--u-tint-2); color: var(--u-t1); }
+.u-forder-btns > button[hidden] { display: inline-flex; visibility: hidden; }
+.u-forder-btns > button:disabled { visibility: hidden; }
+.u-forder-btns svg { width: 16px; height: 16px; }
 .u-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .u-chips button { min-width: 40px; height: 32px; padding: 0 10px; border: 1px solid var(--u-n04); border-radius: 4px; background: none; color: var(--u-t2); font-size: 13px; cursor: pointer; }
 .u-chips button[aria-checked="true"] { border-color: var(--u-blue); background: var(--u-blue-tint); color: var(--u-blue); }

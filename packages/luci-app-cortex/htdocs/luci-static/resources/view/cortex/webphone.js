@@ -165,15 +165,34 @@ return view.extend({
 		this.elDot.className = `u-wp-dot ${s == 'registered' ? 'ok' : s == 'failed' || s == 'stopped' ? 'bad' : 'wait'}`;
 		dom.content(this.elStatus, UA_STATE[s] || s);
 
-		/* a socket that never opens is almost always the untrusted
-		 * certificate on the secure port: offer to open it once */
+		/* a socket that never opens is the untrusted certificate on the
+		 * secure port, or a phone service that does not serve /ws */
 		if (s == 'disconnected' && detail == 'cannot connect')
-			this.certHint();
+			this.diagnose();
 		else if (s == 'registered')
 			this.hideBanner();
 
 		if (s == 'failed')
 			this.banner('warn', [ _('The web phone could not sign in (%s). Check that it is enabled and that the phone service has started it.').format(detail || _('unknown')) ]);
+	},
+
+	/* ask the router whether Asterisk serves the websocket at all; only
+	 * then is the certificate the likely cause */
+	diagnose() {
+		if (this.diagnosing) return;
+		this.diagnosing = true;
+		Promise.resolve(voice.status()).then((st) => {
+			const ws = st?.webphone?.websocket;
+
+			if (ws === false)
+				this.banner('warn', [
+					_('The phone service is running without the web phone\'s secure websocket, so the browser has nothing to connect to.'), ' ',
+					_('Install the voice add-on of this release under Settings › Phone, or restart the router.'), ' ',
+					E('a', { 'href': L.url('admin/settings/hardware/phone') }, [ _('Open Phone settings') ])
+				]);
+			else
+				this.certHint();
+		}).catch(() => this.certHint()).finally(() => { this.diagnosing = false; });
 	},
 
 	certHint() {

@@ -70,7 +70,10 @@ const pending = {
 	onchange: null
 };
 
-const CODECS = [ [ 'ulaw', 'G.711 µ-law' ], [ 'alaw', 'G.711 A-law' ], [ 'evs', 'EVS (HD+)' ], [ 'amr', 'AMR-NB' ], [ 'g722', 'G.722' ], [ 'g729', 'G.729' ], [ 'g726', 'G.726' ], [ 'gsm', 'GSM' ], [ 'ilbc', 'iLBC' ], [ 'opus', 'Opus' ] ];
+/* in the default order of preference (g2425g-voice DEFAULT_CODECS): HD
+ * first, G.711 last; the codec picker keeps the account's own order */
+const DEFAULT_CODECS = [ 'evs', 'amrwb', 'amr', 'alaw', 'ulaw' ];
+const CODECS = [ [ 'evs', 'EVS (HD+)' ], [ 'amrwb', 'AMR-WB (HD)' ], [ 'amr', 'AMR-NB' ], [ 'alaw', 'G.711 A-law' ], [ 'ulaw', 'G.711 µ-law' ], [ 'g722', 'G.722' ], [ 'g729', 'G.729' ], [ 'g726', 'G.726' ], [ 'gsm', 'GSM' ], [ 'ilbc', 'iLBC' ], [ 'opus', 'Opus' ] ];
 const DTMF = [ [ 'rfc4733', _('RFC 4733 (RTP events)') ], [ 'inband', _('In-band audio') ], [ 'info', _('SIP INFO') ], [ 'auto', _('Automatic') ] ];
 const REGIONS = { at: 'Austria', au: 'Australia', be: 'Belgium', bg: 'Bulgaria', br: 'Brazil', ch: 'Switzerland', cl: 'Chile', cn: 'China', cz: 'Czechia',
 	de: 'Germany', dk: 'Denmark', ee: 'Estonia', es: 'Spain', fi: 'Finland', fr: 'France', gr: 'Greece', hu: 'Hungary', il: 'Israel', in: 'India', it: 'Italy',
@@ -233,7 +236,7 @@ return baseclass.extend({
 
 			f.rows.forEach((r) => {
 				if (lockable.indexOf(r.key) < 0) return;
-				r.row.querySelectorAll('input, select').forEach((i) => { i.disabled = !own(r.key, v); });
+				r.row.querySelectorAll('input, select, button').forEach((i) => { i.disabled = !own(r.key, v); });
 				r.row.classList.toggle('u-ro', !own(r.key, v));
 			});
 		};
@@ -257,7 +260,13 @@ return baseclass.extend({
 
 		f.input('display_name', _('Display Name'), a?.display_name || '');
 		f.radios('transport', _('Transport'), a?.transport || 'udp', [ [ 'udp', 'UDP' ], [ 'tcp', 'TCP' ], [ 'tls', 'TLS' ] ]);
-		f.multi('codec', _('Codecs'), a?.codec || [ 'alaw', 'ulaw' ], CODECS, { help: _('In order of preference: µ-law and A-law work with every provider. EVS and AMR-NB are the VoLTE/IMS codecs; EVS gives HD voice.'),
+		/* a codec whose module the installed voice add-on lacks is still
+		 * selectable (the next add-on brings it) but the router leaves it
+		 * out of calls until then */
+		const missing = _('needs the voice add-on of this release');
+		f.order('codec', _('Codecs'), a?.codec || DEFAULT_CODECS,
+			CODECS.map(([ v, t ]) => [ v, t, st.codecs && st.codecs[v] === false ? missing : null ]), {
+			help: _('Offered in this order on every call; the other side takes the first one it supports, so a provider without EVS falls back to AMR-WB, then AMR-NB, then G.711. Use the arrows to reorder. EVS and AMR are the VoLTE/IMS codecs (EVS and AMR-WB give HD voice through the Web Phone); µ-law and A-law work with every provider.'),
 			validate: (v) => v.length ? null : _('Pick at least one codec.') });
 		f.select('dtmf_mode', _('DTMF'), a?.dtmf_mode || 'rfc4733', DTMF);
 		f.fold(_('Advanced'));
