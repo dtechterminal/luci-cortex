@@ -36,8 +36,7 @@ const state = () => json(readfile(`${R}/etc/config/state.json`) ?? '{}');
 
 /* a fresh release router: no password, no key, PPE driver loaded */
 put('/etc/shadow', 'root::19000:0:99999:7:::\ndaemon:*:0:0:99999:7:::\n');
-put('/lib/g2425g/flavour.sh', '# fixture\n');
-put('/rom/etc/dropbear/authorized_keys', '');
+put('/lib/g2425g/flavour.sh', 'g2425g_flavour() { echo release; }\n');
 put('/sys/module/econet_eth/parameters/en75_ppe', 'Y\n');
 put('/etc/config/cortex-update', '');
 put('/etc/config/dropbear', '');
@@ -50,10 +49,10 @@ check(s.features.update === true && s.features.speedtest === false && s.features
 check(s.features.dropbear === true && s.features.adblock === false, 'dropbear yes, adblock no');
 check(s.ppe.driver === true && s.ppe.active === true && s.ppe.next === null && s.ppe.recovered === false, 'ppe state');
 
-/* dev flavour: a key in the read-only image */
-put('/rom/etc/dropbear/authorized_keys', 'ssh-ed25519 AAAA test\n');
-check(call('status').flavour == 'dev', 'dev flavour from /rom key');
-put('/rom/etc/dropbear/authorized_keys', '');
+/* dev flavour: what flavour.sh says (a key in the read-only image) */
+put('/lib/g2425g/flavour.sh', 'g2425g_flavour() { echo dev; }\n');
+check(call('status').flavour == 'dev', 'dev flavour from flavour.sh');
+put('/lib/g2425g/flavour.sh', 'g2425g_flavour() { echo release; }\n');
 
 /* password set */
 put('/etc/shadow', 'root:$5$abc$def:19000:0:99999:7:::\n');

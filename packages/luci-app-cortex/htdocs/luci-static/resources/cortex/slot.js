@@ -19,6 +19,10 @@ const callKeep = rpc.declare({ object: 'g2425g.slot', method: 'keep', params: [ 
 const callRevert = rpc.declare({ object: 'g2425g.slot', method: 'revert', params: [ 'dry_run' ] });
 const callKeepalive = rpc.declare({ object: 'g2425g.slot', method: 'keepalive' });
 
+/* the bootloader's failed-start limit (g2425g.slot status: max_fail), for
+   a firmware that does not send it yet */
+const BOOT_FAIL_FALLBACK = 9;
+
 function minutes(sec) {
 	if (sec == null) return null;
 	if (sec < 60) return _('less than a minute');
@@ -145,29 +149,39 @@ return baseclass.extend({
 		return node;
 	},
 
-	/* Settings > System > Firmware: state, details and actions. */
+	/*
+	 * Settings > System > Firmware: state, details and actions. The
+	 * firmware's g2425g.slot status sends max_fail (failed starts before
+	 * the bootloader returns to stock) and next_slot / default_slot ('A',
+	 * 'B' or null) by the bootloader's rule; the fallbacks below are for
+	 * a firmware that does not send them yet.
+	 */
 	card(s, onchange) {
 		if (!s)
 			return E('p', { 'class': 'u-muted' }, [ _('This router has no second firmware slot to manage.') ]);
 
 		const w = s.record || {};
+		const SLOT = { A: _('Stock firmware (slot A)'), B: _('OpenWrt (slot B)') };
+		const maxFail = +s.max_fail > 0 ? +s.max_fail : BOOT_FAIL_FALLBACK;
+		const next = SLOT[s.next_slot] || (w.next_active == 1 && w.commit == 1 ? SLOT.B : w.next_active == 0 ? SLOT.A : _('Slot %d').format(w.next_active));
+		const dflt = SLOT[s.default_slot] || (w.commit == 1 ? SLOT.B : SLOT.A);
 		const trial = this.isTrial(s);
 		const left = remaining(s);
 		const kv = (k, v) => E('div', { 'class': 'u-kv' }, [ E('span', {}, [ k ]), E('span', {}, [ v ]) ]);
 		const head = trial ?
 			E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('This is a trial boot.') + ' ' + this.countdown(s) ]) ]) :
 			s.state == 'committed' ?
-				E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [ _('OpenWrt is the default firmware. The stock firmware stays in slot A as the fallback: after 9 failed starts in a row the router switches back to it by itself.') ]) ]) :
+				E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [ _('OpenWrt is the default firmware. The stock firmware stays in slot A as the fallback: after %d failed starts in a row the router switches back to it by itself.').format(maxFail) ]) ]) :
 				E('div', { 'class': 'u-sinfo warn' }, [ data.icon('info'), E('span', {}, [ _('The boot flags are in a state this page does not manage.') ]) ]);
 
 		return E('div', { 'class': 'u-slot' }, [
 			head,
 			E('div', { 'class': 'u-slot-kv' }, [
 				kv(_('Running'), w.active == 1 ? _('OpenWrt, slot B') : _('Slot %d').format(w.active)),
-				kv(_('Next start'), w.next_active == 1 && w.commit == 1 ? _('OpenWrt (slot B)') : w.next_active == 0 ? _('Stock firmware (slot A)') : _('Slot %d').format(w.next_active)),
-				kv(_('Default firmware'), w.commit == 1 ? _('OpenWrt (slot B)') : _('Stock firmware (slot A)')),
+				kv(_('Next start'), next),
+				kv(_('Default firmware'), dflt),
 				kv(_('Stock firmware'), w.image0_is_valid == 1 ? _('Slot A, kept as the fallback') : _('Not marked valid')),
-				kv(_('Failed starts'), _('%d of 9').format(w.boot_fail_num ?? 0)),
+				kv(_('Failed starts'), _('%d of %d').format(w.boot_fail_num ?? 0, maxFail)),
 				kv(_('Automatic return to stock'), left != null ? minutes(left) : _('Off')),
 				w.records_match ? '' : kv(_('Flag copies'), _('flag and flagback differ'))
 			]),
