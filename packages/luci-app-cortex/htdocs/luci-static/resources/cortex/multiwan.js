@@ -17,13 +17,22 @@
 const callStatus = rpc.declare({ object: 'cortex.multiwan', method: 'status', expect: { '': {} } });
 const callSet = rpc.declare({ object: 'cortex.multiwan', method: 'set', params: [ 'mode', 'targets', 'interval', 'wans' ], expect: { '': {} } });
 
-const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+/*
+ * The form's choices and bounds come from the router (cortex.multiwan
+ * status limits, from /usr/share/ucode/cortex/multiwan.uc). A router whose
+ * cortex-multiwan does not send them yet gets these: its own interval
+ * only, and the bounds that package has always had.
+ */
+const LIMITS_OLD = { max_targets: 4, weight_default: 50, weight_min: 0, weight_max: 100 };
 
 return baseclass.extend({
 	status: () => Promise.resolve(callStatus()).catch(() => null),
 
 	/* set: the cortex.set module; st: status(); reload(): called after a save */
 	settings(set, st, reload) {
+		const lim = Object.assign({}, LIMITS_OLD, st.limits);
+		/* the current interval is always one of the choices */
+		const intervals = [ ...new Set((lim.intervals || []).concat(st.interval ? [ st.interval ] : [])) ].sort((a, b) => a - b);
 		const wans = st.wans.map((w) => Object.assign({}, w));
 		const root = E('div', {});
 		const msg = E('span', { 'class': 'u-ebar-msg' });
@@ -43,7 +52,7 @@ return baseclass.extend({
 					'click': () => { wans.splice(i - 1, 0, wans.splice(i, 1)[0]); draw(); } }, [ data.icon('arrow-up') ]);
 				const down = E('button', { 'type': 'button', 'class': 'btn cbi-button', 'title': _('Lower priority'), 'disabled': i == wans.length - 1 ? '' : null,
 					'click': () => { wans.splice(i + 1, 0, wans.splice(i, 1)[0]); draw(); } }, [ data.icon('arrow-down') ]);
-				const weight = E('input', { 'type': 'number', 'min': 0, 'max': 100, 'class': 'cbi-input-text', 'style': 'width:5em', 'value': w.weight,
+				const weight = E('input', { 'type': 'number', 'min': lim.weight_min, 'max': lim.weight_max, 'class': 'cbi-input-text', 'style': 'width:5em', 'value': w.weight,
 					'aria-label': _('Weight'), 'input': (ev) => { w.weight = +ev.target.value; } });
 				const on = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': w.enabled ? '' : null, 'aria-label': _('Use'),
 					'change': (ev) => { w.enabled = ev.target.checked; } });
@@ -66,7 +75,7 @@ return baseclass.extend({
 			const extra = st.candidates.filter((n) => !wans.some((w) => w.name == n));
 			const add = extra.length ? E('select', { 'class': 'cbi-input-select', 'aria-label': _('Add a WAN'), 'change': (ev) => {
 				if (!ev.target.value) return;
-				wans.push({ name: ev.target.value, weight: 50, enabled: true, exists: true, up: false, healthy: null });
+				wans.push({ name: ev.target.value, weight: lim.weight_default, enabled: true, exists: true, up: false, healthy: null });
 				draw();
 			} }, [ E('option', { 'value': '' }, [ _('Add a WAN…') ]) ].concat(extra.map((n) => E('option', { 'value': n }, [ data.netLabel(n) ])))) : '';
 
@@ -78,7 +87,7 @@ return baseclass.extend({
 				E('option', { 'value': v, 'selected': v == mode ? '' : null }, [ t ])));
 		const targets = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': st.targets.join(', '), 'aria-label': _('Health Check Targets') });
 		const interval = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Check Every') },
-			[ 5, 10, 20, 30, 60 ].map((s) => E('option', { 'value': s, 'selected': s == st.interval ? '' : null }, [ _('%d seconds').format(s) ])));
+			intervals.map((s) => E('option', { 'value': s, 'selected': s == st.interval ? '' : null }, [ _('%d seconds').format(s) ])));
 		const rows_box = E('div', {});
 		const row = (label, ctl, help) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]),
 			E('div', { 'class': 'u-fctl' }, [ ctl, help ? E('div', { 'class': 'u-fhelp' }, [ help ]) : '' ]) ]);
@@ -96,15 +105,15 @@ return baseclass.extend({
 				: _('New connections are spread over the healthy WANs by weight.') ];
 
 		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': (ev) => {
-			const t = targets.value.split(/[\s,]+/).filter(Boolean);
+			const t = data.splitList(targets.value);
 
-			if (!t.length || t.length > 4 || t.some((x) => !IP4.test(x))) {
-				dom.content(msg, _('Enter 1 to 4 IPv4 addresses to ping.'));
+			if (!t.length || t.length > lim.max_targets || t.some((x) => !data.IP4.test(x))) {
+				dom.content(msg, _('Enter 1 to %d IPv4 addresses to ping.').format(lim.max_targets));
 				msg.className = 'u-ebar-msg u-bad';
 				return;
 			}
 			ev.currentTarget.disabled = true;
-			callSet(mode, t, +interval.value, wans.map((w) => ({ name: w.name, weight: Math.max(0, Math.min(100, +w.weight || 0)), enabled: !!w.enabled })))
+			callSet(mode, t, +interval.value, wans.map((w) => ({ name: w.name, weight: Math.max(lim.weight_min, Math.min(lim.weight_max, +w.weight || 0)), enabled: !!w.enabled })))
 				.then((r) => {
 					if (!r?.ok) throw new Error(r?.error || _('Saving failed'));
 					return reload();
@@ -122,7 +131,7 @@ return baseclass.extend({
 			E('div', { 'class': 'u-form' }, [
 				row(_('WAN Mode'), modeSel, _('Failover: one WAN at a time, by priority. Load Balance: new connections are shared by weight; a connection stays on its WAN. IPv4 only; IPv6 follows the WAN metrics.')),
 				row(_('WANs'), rows_box),
-				row(_('Health Check Targets'), targets, _('Pinged through every WAN. A WAN that answers none of them 3 times in a row is taken out until it answers again.')),
+				row(_('Health Check Targets'), targets, _('Pinged through every WAN. A WAN that answers none of them %d times in a row is taken out until it answers again.').format(st.down)),
 				row(_('Check Every'), interval),
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ save, msg ]) ])
 			])
