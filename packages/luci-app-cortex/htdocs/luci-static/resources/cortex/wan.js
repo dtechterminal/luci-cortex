@@ -26,7 +26,14 @@
  *                 itself (ip6addr on the interface, as LuCI writes it):
  *                 that is read and kept in place;
  *   "<name>_ip"   additional IPv4 addresses: static on "@<name>";
- *   device <dev>  "mtu 1508" for PPPoE at 1500 bytes (RFC 4638).
+ *   device <dev>  "mtu 1508" for PPPoE at 1500 bytes (RFC 4638);
+ *   "mv-<name>"   a macvlan device with a MAC address of its own, for a
+ *                 second PPPoE session (or DHCP lease) on a port or VLAN
+ *                 that already carries one: providers tell sessions apart
+ *                 by MAC, and a second login from the same MAC replaces
+ *                 the first. The MAC is random and locally administered
+ *                 (marked cortex_auto) unless the editor's MAC clone sets
+ *                 one. The connection joins WAN Mode (cortex-multiwan).
  */
 
 const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
@@ -43,6 +50,17 @@ const one = (l) => l.length > 1 ? l : (l[0] || null);
 const slaac = (c) => c.reqaddress == 'none' && c.reqprefix == 'no';
 /* a static connection with its static IPv6 on the interface itself */
 const inline6 = (s) => s?.proto == 'static' && L.toArray(s.ip6addr).length > 0;
+/* protocols that can run twice on one port/VLAN, each from its own MAC */
+const SHARED = [ 'pppoe', 'dhcp' ];
+
+/* a random locally administered unicast MAC address */
+function randMac() {
+	const b = new Uint8Array(6);
+
+	crypto.getRandomValues(b);
+	b[0] = (b[0] & 0xfc) | 0x02;
+	return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(':');
+}
 
 /* uci set/unset unless the current value is equivalent (an unset option counts as def) */
 function putEq(sid, opt, val, def) {
@@ -80,6 +98,91 @@ return baseclass.extend({
 		return uci.sections('network', 'device').filter((d) => d.name == 'br-lan')[0];
 	},
 
+	/*
+	 * Why a connection is down, from netifd's error codes (pppd exit codes,
+	 * named by ppp.sh): [ short, long ] or null.
+	 */
+	downWhy(st) {
+		if (!st || st.up)
+			return null;
+
+		const codes = (st.errors || []).map((e) => e.code);
+		const second = this.mvSec(uci.get('network', st.interface, 'device'));
+
+		if (codes.indexOf('AUTH_TOPEER_FAILED') >= 0)
+			return [ _('Login refused'), second ?
+				_('The provider refused the login. An additional session is refused when the login has reached its session limit; a session that just ended can still count for a few minutes.') :
+				_('The provider refused the login. Check the username and password.') ];
+		if (codes.indexOf('CONNECT_FAILED') >= 0)
+			return [ _('No answer'), _('The provider did not answer the PPPoE discovery. Check the port and VLAN. After many attempts in a row a provider may stop answering for a few minutes.') ];
+		if (codes.indexOf('PEER_DEAD') >= 0)
+			return [ _('Lost'), _('The provider stopped answering on the connection.') ];
+		return null;
+	},
+
+	/* the macvlan device of an additional session (see the header) */
+	mvName(n) {
+		return `mv-${n}`.slice(0, 15);
+	},
+
+	mvSec(d) {
+		const s = this.devSec(d);
+
+		return s?.type == 'macvlan' ? s : null;
+	},
+
+	/* the port or VLAN a connection's device sits on (through its macvlan) */
+	baseDev(d) {
+		return String(this.mvSec(d)?.ifname || d || '');
+	},
+
+	/* the other connections of protocol proto on port/VLAN dev */
+	sharers(dev, proto, n) {
+		return this.wans().filter((w) => w['.name'] != n && w.proto == proto && this.baseDev(w.device) == dev);
+	},
+
+	/* would connection n (null: new) with values v be an additional session? */
+	shared(n, v) {
+		const dev = v.tagged ? `${v.port}.${v.vlan}` : v.port;
+		const mv = n ? this.mvSec(uci.get('network', n, 'device')) : null;
+
+		return SHARED.indexOf(v.proto) >= 0 && !!dev && dev[0] != '@' &&
+			(this.sharers(dev, v.proto, n).some((w) => w.device == dev) || mv?.ifname == dev);
+	},
+
+	/* the macvlan section of session name on base; mac: undefined keeps the
+	   MAC, '' a random one (kept while it stays random), else that MAC */
+	mvPut(name, base, sec, mac) {
+		const put = (k, x) => set.put('network', sid, k, x);
+		let sid = sec?.['.name'];
+
+		if (!sid) {
+			sid = uci.add('network', 'device');
+			put('type', 'macvlan');
+		}
+		put('name', this.mvName(name));
+		put('ifname', base);
+		put('mode', 'private');
+		if (mac === undefined && sec?.macaddr)
+			return;
+		put('macaddr', mac ? String(mac).toLowerCase() : sec?.cortex_auto == '1' && sec.macaddr || randMac());
+		put('cortex_auto', mac ? null : '1');
+	},
+
+	/* a new additional session joins WAN Mode (if cortex-multiwan is loaded) */
+	mwanJoin(name) {
+		const M = 'cortex-multiwan';
+
+		if (!uci.get(M, 'main') || uci.get(M, name))
+			return;
+
+		const prio = uci.sections(M, 'wan').reduce((a, w) => Math.max(a, +w.priority || 0), 0) + 1;
+
+		uci.add(M, 'wan', name);
+		set.put(M, name, 'priority', String(Math.min(prio, 99)));
+		set.put(M, name, 'weight', '50');
+	},
+
 	/* a free name for a new connection and its IPv6 companion: wan, wan2, ... */
 	freeName() {
 		const taken = new Set(uci.sections('network', 'interface').map((x) => x['.name']));
@@ -112,11 +215,14 @@ return baseclass.extend({
 		return L.toArray(a?.ipaddr).map((ip) => ip.indexOf('/') > 0 ? ip : `${ip}/${bits}`);
 	},
 
-	/* devices that need "mtu 1508" for PPPoE at 1500: the port, and its VLAN */
+	/* devices that need "mtu 1508" for PPPoE at 1500: the port, its VLAN,
+	   and a session's macvlan */
 	mtuDevs(dev) {
-		const port = String(dev || '').split('.')[0];
+		const base = this.baseDev(dev);
+		const port = base.split('.')[0];
+		const l = !port || port[0] == '@' ? [] : (base == port ? [ port ] : [ port, base ]);
 
-		return !port || port[0] == '@' ? [] : (dev == port ? [ port ] : [ port, dev ]);
+		return l.length && base != dev ? l.concat([ dev ]) : l;
 	},
 
 	/*
@@ -127,7 +233,8 @@ return baseclass.extend({
 		const n = s?.['.name'];
 		const proto = s?.proto || 'dhcp';
 		const ppp = proto == 'pppoe';
-		const [ port, vid ] = String(s?.device || '').split('.');
+		const [ port, vid ] = this.baseDev(s?.device).split('.');
+		const mv = this.mvSec(s?.device);
 		const comp = n ? this.companion(n) : null;
 		const c6 = comp?.ours ? comp.s : null;
 		const in6 = !ppp && !c6 && inline6(s);
@@ -151,7 +258,9 @@ return baseclass.extend({
 			port: port || '', tagged: !!vid, vlan: vid || '', proto,
 			address: addr || '', netmask: bits ? set.bits2mask(+bits) : '', gateway: s?.gateway || '',
 			user: s?.username || '', pass: s?.password || '',
-			macaddr: this.devSec(s?.device)?.macaddr || s?.macaddr || '', mtu: s?.mtu || '', mtu1500: ppp && s.mtu == '1500',
+			/* a session's random MAC is not a clone */
+			macaddr: mv ? (mv.cortex_auto == '1' ? '' : mv.macaddr || '') : this.devSec(s?.device)?.macaddr || s?.macaddr || '',
+			mtu: s?.mtu || '', mtu1500: ppp && s.mtu == '1500',
 			service: s?.service || '', ac: s?.ac || '', hostuniq: s?.host_uniq || '',
 			lcpfail: ka[0] ?? '5', lcpint: ka[1] ?? (ka.length ? '5' : '1'), lcpadaptive: s?.keepalive_adaptive != '0',
 			demand: s?.demand || '', padiattempts: s?.padi_attempts || '', paditimeout: s?.padi_timeout || '', pppdopts: s?.pppd_options || '',
@@ -212,8 +321,15 @@ return baseclass.extend({
 		const ch = (...ks) => ks.some((k) => v[k] !== undefined && (protoCh || JSON.stringify(v[k]) !== JSON.stringify(was[k])));
 		const val = (k) => v[k] !== undefined ? v[k] : was[k];
 		const ppp = v.proto == 'pppoe';
-		const dev = v.tagged ? `${v.port}.${v.vlan}` : v.port;
+		const base = v.tagged ? `${v.port}.${v.vlan}` : v.port;
+		const oldMv = n ? this.mvSec(oldDev) : null;
+		/* a second session/lease on the port or VLAN: its own macvlan */
+		const shared = this.shared(n, v);
+		const dev = shared ? this.mvName(name) : base;
 		const devCh = !!n && oldDev != dev;
+		const was1500 = was.proto == 'pppoe' && was.mtu1500;
+		/* before the macvlan section may go */
+		const oldDevs = was1500 ? this.mtuDevs(oldDev) : [];
 
 		if (!n) {
 			uci.add('network', 'interface', name);
@@ -250,16 +366,31 @@ return baseclass.extend({
 			[ 'hostname', 'vendorid', 'clientid', 'sendopts' ].forEach((k) => { if (ch(k)) putEq(name, k, v[k]); });
 		}
 
-		if (ch('macaddr') || devCh || uci.get('network', name, 'macaddr') != null)
-			this.devMac(name, oldDev, dev, val('macaddr'));
+		if (shared) {
+			const old = devCh && !oldMv ? this.devSec(oldDev) : null;
+
+			if (old?.macaddr) set.put('network', old['.name'], 'macaddr', null);
+			if (uci.get('network', name, 'macaddr') != null) put(name, 'macaddr', null);
+			this.mvPut(name, base, oldMv, !oldMv || ch('macaddr') ? val('macaddr') : undefined);
+			if (!n) {
+				/* behind the other WANs: a new session must not take the default route */
+				const top = this.wans().filter((w) => w['.name'] != name).reduce((a, w) => Math.max(a, +w.metric || 0), 0);
+
+				put(name, 'metric', String(top + 10));
+				this.mwanJoin(name);
+			}
+		}
+		else {
+			if (ch('macaddr') || devCh || uci.get('network', name, 'macaddr') != null)
+				this.devMac(name, oldMv ? null : oldDev, dev, val('macaddr'));
+			if (oldMv) uci.remove('network', oldMv['.name']);
+		}
 
 		/* MTU; "Use 1500 MTU" over PPPoE needs 1508-byte frames on the port */
-		const was1500 = was.proto == 'pppoe' && was.mtu1500;
 		const now1500 = ppp && (v.mtu1500 !== undefined ? !!v.mtu1500 : String(val('mtu')) == '1500');
 
 		if (ch('mtu', 'mtu1500')) putEq(name, 'mtu', now1500 ? '1500' : v.mtu);
 
-		const oldDevs = was1500 ? this.mtuDevs(oldDev) : [];
 		const newDevs = now1500 ? this.mtuDevs(dev) : [];
 
 		if (oldDevs.join() != newDevs.join()) {
@@ -476,18 +607,23 @@ return baseclass.extend({
 
 	remove(n, ports) {
 		const s = uci.get('network', n);
-		const port = String(s?.device || '').split('.')[0];
+		const port = this.baseDev(s?.device).split('.')[0];
 		const al = this.alias(n);
+		const mv = this.mvSec(s?.device);
 
 		if (s?.proto == 'pppoe' && s.mtu == '1500')
 			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, false, n));
 		if (this.companion(n)?.ours) this.drop(`${n}6`);
 		if (al) this.drop(al['.name']);
 		this.drop(n);
+		if (mv) {
+			uci.remove('network', mv['.name']);
+			if (uci.get('cortex-multiwan', n)?.['.type'] == 'wan') uci.remove('cortex-multiwan', n);
+		}
 
 		/* give the port back to the LAN when nothing else uses it */
 		const b = this.bridge();
-		const used = uci.sections('network', 'interface').some((x) => String(x.device || '').split('.')[0] == port);
+		const used = uci.sections('network', 'interface').some((x) => this.baseDev(x.device).split('.')[0] == port);
 
 		if (b && port && (ports || []).indexOf(port) >= 0 && !used && L.toArray(b.ports).indexOf(port) < 0) {
 			const vm = vlan.model(vui.io);

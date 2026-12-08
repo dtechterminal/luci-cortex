@@ -428,6 +428,17 @@ return baseclass.extend({
 		f.input('vlan', '', r.vlan, { show: (v) => v.tagged, placeholder: '1-4094',
 			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') }).ctl.setAttribute('aria-label', _('VLAN ID'));
 
+		/* a second PPPoE session or DHCP lease on this port/VLAN (wan.shared) */
+		const sess = E('span', {});
+		f.text('', E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), sess ]), { show: (v) => {
+			if (!v.port || (v.tagged && !/^\d+$/.test(v.vlan)) || !wan.shared(n, v)) return false;
+			const other = wan.sharers(v.tagged ? `${v.port}.${v.vlan}` : v.port, v.proto, n).map((w) => data.netLabel(w['.name'])).join(', ');
+			dom.content(sess, ppp(v) ?
+				_('%s already uses this port and VLAN, so this connection is an additional PPPoE session with a MAC address of its own. Your provider decides how many sessions one login may have, and whether each one gets its own speed. Choose Load Balance under WAN Mode to use the sessions together.').format(other) :
+				_('%s already uses this port and VLAN, so this connection asks for an additional address with a MAC address of its own. Choose Load Balance under WAN Mode to use both.').format(other));
+			return true;
+		} });
+
 		const adv = f.radios('advmode', _('Advanced'), custom ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
 			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below, except Dynamic DNS.') });
 

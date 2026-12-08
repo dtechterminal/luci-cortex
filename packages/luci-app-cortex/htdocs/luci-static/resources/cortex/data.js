@@ -539,7 +539,9 @@ return baseclass.extend({
 		cands.sort((a, b) => (b.v4 - a.v4) || (a.metric - b.metric) || (b.wan - a.wan));
 		if (cands.length) {
 			const c = cands[0], i = c.iface;
-			const dev = String(i.device || '');
+			/* an additional PPPoE session sits on a macvlan of the port/VLAN */
+			const mv = Object.values(d.netcfg || {}).find((s) => s?.['.type'] == 'device' && s.type == 'macvlan' && s.name == i.device);
+			const dev = String(mv?.ifname || i.device || '');
 			const cfg = (d.netcfg || {})[i.interface] || {};
 
 			uplink = { iface: i, gateway: c.gateway, metric: c.metric,
@@ -859,7 +861,8 @@ return baseclass.extend({
 
 	/* Ports an upstream interface sits on: any interface but the LAN and
 	 * loopback with an upstream protocol, on the port itself, a dotted
-	 * VLAN (lan4.100) or an 802.1q device section on the port. */
+	 * VLAN (lan4.100), an 802.1q device section on the port, or a macvlan
+	 * (an additional PPPoE session) on either. */
 	wanPorts(netcfg) {
 		const cfg = netcfg || {};
 		const set = new Set();
@@ -875,7 +878,7 @@ return baseclass.extend({
 
 			let dev = String(s.device || (Array.isArray(s.ifname) ? s.ifname[0] : s.ifname) || '');
 			const vd = devOf(dev);
-			if (vd && /^8021ad|^8021q/.test(vd.type || '') && vd.ifname)
+			if (vd && /^8021ad|^8021q|^macvlan/.test(vd.type || '') && vd.ifname)
 				dev = String(vd.ifname);
 			if (dev && !/^(br-|@)/.test(dev))
 				set.add(dev.split('.')[0]);

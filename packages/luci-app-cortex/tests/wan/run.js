@@ -15,8 +15,9 @@ const path = require('path');
 const SRC = path.join(__dirname, '../../htdocs/luci-static/resources/cortex/wan.js');
 const L = { toArray: (x) => x == null || x === '' ? [] : Array.isArray(x) ? x : String(x).split(/\s+/).filter(Boolean) };
 
-function world(sections) {
-	const confs = { network: sections.map((s) => Object.assign({}, s)), firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ] };
+function world(sections, mwan) {
+	const confs = { network: sections.map((s) => Object.assign({}, s)), firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ],
+		'cortex-multiwan': (mwan || []).map((s) => Object.assign({}, s)) };
 	let nid = 0;
 	const find = (c, sid) => confs[c].filter((s) => s['.name'] == sid)[0];
 	const uci = {
@@ -40,9 +41,11 @@ function world(sections) {
 		cidr(s) { const ip = L.toArray(s?.ipaddr)[0]; return ip ? (ip.indexOf('/') > 0 ? ip : `${ip}/${this.mask2bits(s.netmask || '255.255.255.0') ?? 24}`) : null; }
 	};
 	const code = fs.readFileSync(SRC, 'utf8');
-	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', code)({ extend: (o) => o }, uci, set, {}, {}, L, (s) => s);
+	/* random bytes: a fixed pattern, so the MAC is known */
+	const crypto = { getRandomValues: (b) => { b.forEach((_, i) => { b[i] = 0x11 * (i + 1); }); return b; } };
+	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', 'crypto', code)({ extend: (o) => o }, uci, set, {}, {}, L, (s) => s, crypto);
 
-	return { wan, net: (sid) => find('network', sid) || null };
+	return { wan, uci, confs, net: (sid) => find('network', sid) || null };
 }
 
 let pass = 0, fail = 0;
@@ -134,6 +137,136 @@ t('static IPv4 without IPv6 still reads off', () => {
 	const r = wan.read(net('wan'));
 
 	eq([ r.v6mode, r.dns1, r.address, r.netmask ], [ 'off', '192.0.2.53', '198.51.100.7', '255.255.255.0' ], 'read');
+});
+
+/* additional PPPoE sessions: a macvlan with a MAC of its own */
+const FIBRE = { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'pon0.10', username: 'user1', password: 'pw1' };
+const MWAN = [ { '.name': 'main', '.type': 'settings', mode: 'failover' }, { '.name': 'wan', '.type': 'wan', priority: '1', weight: '50' },
+	{ '.name': 'usb', '.type': 'wan', priority: '2', weight: '50' } ];
+const devs = (net, confs) => confs.network.filter((s) => s['.type'] == 'device');
+const session = (w) => { const v = w.wan.read(null); Object.assign(v, { name: 'wan2', port: 'pon0', tagged: true, vlan: '10', proto: 'pppoe', user: 'user1', pass: 'pw1' }); w.wan.save(null, v, []); return w; };
+
+t('a second PPPoE session on the VLAN gets its own macvlan and MAC', () => {
+	const w = session(world([ FIBRE ], MWAN));
+	const mv = devs(w.net, w.confs);
+
+	eq(w.net('wan2').device, 'mv-wan2', 'device');
+	eq(mv.length, 1, 'one device section');
+	eq([ mv[0].type, mv[0].name, mv[0].ifname, mv[0].mode, mv[0].cortex_auto ], [ 'macvlan', 'mv-wan2', 'pon0.10', 'private', '1' ], 'macvlan');
+	eq(mv[0].macaddr, '12:22:33:44:55:66', 'locally administered unicast MAC');
+	eq(w.net('wan').device, 'pon0.10', 'the first session keeps the VLAN');
+	eq(w.net('wan2').metric, '10', 'a metric behind the first session');
+	eq(w.confs.firewall[0].network, [ 'wan', 'wan2' ], 'wan zone');
+	const m = w.confs['cortex-multiwan'].filter((s) => s['.name'] == 'wan2')[0];
+	eq([ m['.type'], m.priority, m.weight ], [ 'wan', '3', '50' ], 'joins WAN Mode last');
+});
+
+t('a session reads as the port and VLAN, with no MAC clone', () => {
+	const w = session(world([ FIBRE ], MWAN));
+	const r = w.wan.read(w.net('wan2'));
+
+	eq([ r.port, r.tagged, r.vlan, r.macaddr ], [ 'pon0', true, '10', '' ], 'read');
+	eq(w.wan.baseDev('mv-wan2'), 'pon0.10', 'baseDev');
+	eq(w.wan.mtuDevs('mv-wan2'), [ 'pon0', 'pon0.10', 'mv-wan2' ], 'mtuDevs');
+});
+
+t('untouched saves of both sessions change nothing', () => {
+	const w = session(world([ FIBRE ], MWAN));
+	const before = JSON.stringify(w.confs);
+
+	w.wan.save('wan2', w.wan.read(w.net('wan2')), []);
+	w.wan.save('wan', w.wan.read(w.net('wan')), []);
+	eq(JSON.stringify(w.confs), before, 'config');
+});
+
+t('without cortex-multiwan a session is still created', () => {
+	const w = session(world([ FIBRE ]));
+
+	eq(w.net('wan2').device, 'mv-wan2', 'device');
+	eq(w.confs['cortex-multiwan'].length, 0, 'no WAN Mode section');
+});
+
+t('a session\'s MAC clone replaces the random MAC, and back', () => {
+	const w = session(world([ FIBRE ], MWAN));
+	const v = w.wan.read(w.net('wan2'));
+
+	w.wan.save('wan2', Object.assign({}, v, { macclone: true, macaddr: '02:AA:BB:CC:DD:EE' }), []);
+	let mv = devs(w.net, w.confs)[0];
+	eq([ mv.macaddr, mv.cortex_auto ], [ '02:aa:bb:cc:dd:ee', undefined ], 'cloned');
+	eq(w.wan.read(w.net('wan2')).macaddr, '02:aa:bb:cc:dd:ee', 'reads as a clone');
+
+	w.wan.save('wan2', Object.assign({}, w.wan.read(w.net('wan2')), { macaddr: '' }), []);
+	mv = devs(w.net, w.confs)[0];
+	eq([ mv.macaddr, mv.cortex_auto ], [ '12:22:33:44:55:66', '1' ], 'random again');
+});
+
+t('a session moved to a VLAN of its own drops the macvlan', () => {
+	const w = session(world([ FIBRE ], MWAN));
+
+	w.wan.save('wan2', Object.assign({}, w.wan.read(w.net('wan2')), { vlan: '100' }), []);
+	eq(w.net('wan2').device, 'pon0.100', 'device');
+	eq(devs(w.net, w.confs).length, 0, 'no device sections');
+});
+
+t('removing a session removes its macvlan and WAN Mode entry', () => {
+	const w = session(world([ FIBRE ], MWAN));
+
+	w.wan.remove('wan2', []);
+	eq([ w.net('wan2'), devs(w.net, w.confs).length ], [ null, 0 ], 'gone');
+	eq(w.confs['cortex-multiwan'].map((s) => s['.name']), [ 'main', 'wan', 'usb' ], 'WAN Mode');
+	eq(w.confs.firewall[0].network, [ 'wan' ], 'wan zone');
+});
+
+t('removing the first session keeps the port for the second', () => {
+	const w = world([ { '.name': 'br', '.type': 'device', name: 'br-lan', ports: [ 'lan2' ] },
+		{ '.name': 'wan', '.type': 'interface', proto: 'dhcp', device: 'lan1' } ], MWAN);
+	const v = Object.assign(w.wan.read(null), { name: 'wan2', port: 'lan1', tagged: false, vlan: '', proto: 'dhcp', v6mode: 'off' });
+
+	w.wan.save(null, v, [ 'lan1', 'lan2' ]);
+	eq(w.net('wan2').device, 'mv-wan2', 'a second DHCP lease gets a macvlan too');
+	w.wan.remove('wan', [ 'lan1', 'lan2' ]);
+	eq(w.net('br').ports, [ 'lan2' ], 'lan1 stays a WAN port');
+});
+
+t('a new session goes behind the highest WAN metric', () => {
+	const w = world([ Object.assign({}, FIBRE, { metric: '10' }), { '.name': 'usb', '.type': 'interface', proto: 'dhcp', device: 'usbwan', metric: '20' } ], MWAN);
+
+	w.confs.firewall[0].network.push('usb');
+	session(w);
+	eq(w.net('wan2').metric, '30', 'metric');
+	w.wan.save('wan2', Object.assign({}, w.wan.read(w.net('wan2')), { user: 'user2' }), []);
+	eq(w.net('wan2').metric, '30', 'an edit keeps it');
+});
+
+t('why a connection is down', () => {
+	const w = session(world([ FIBRE ], MWAN));
+	const err = (n, code) => ({ interface: n, up: false, errors: [ { subsystem: 'pppoe', code } ] });
+
+	eq(w.wan.downWhy({ interface: 'wan2', up: true, errors: [ { code: 'AUTH_TOPEER_FAILED' } ] }), null, 'up');
+	eq(w.wan.downWhy({ interface: 'wan2', up: false }), null, 'no error');
+	eq(w.wan.downWhy(err('wan2', 'AUTH_TOPEER_FAILED'))[1].indexOf('session limit') > 0, true, 'a session: the limit');
+	eq(w.wan.downWhy(err('wan', 'AUTH_TOPEER_FAILED'))[1].indexOf('username and password') > 0, true, 'the first: the login');
+	eq(w.wan.downWhy(err('wan', 'CONNECT_FAILED'))[0], 'No answer', 'no PADO');
+	eq(w.wan.downWhy(err('wan', 'PEER_DEAD'))[0], 'Lost', 'keepalive');
+});
+
+t('PPPoE next to DHCP on one VLAN shares nothing', () => {
+	const w = world([ { '.name': 'wan', '.type': 'interface', proto: 'dhcp', device: 'pon0.10' } ], MWAN);
+	const v = Object.assign(w.wan.read(null), { name: 'wan2', port: 'pon0', tagged: true, vlan: '10', proto: 'pppoe', user: 'u', pass: 'p' });
+
+	w.wan.save(null, v, []);
+	eq(w.net('wan2').device, 'pon0.10', 'device');
+	eq(devs(w.net, w.confs).length, 0, 'no macvlan');
+});
+
+t('a session at 1500 MTU raises the port, the VLAN and its macvlan', () => {
+	const w = session(world([ FIBRE ], MWAN));
+
+	w.wan.save('wan2', Object.assign({}, w.wan.read(w.net('wan2')), { mtu1500: true, mtu: '1500' }), []);
+	const mtu = Object.fromEntries(devs(w.net, w.confs).map((d) => [ d.name, d.mtu ]));
+	eq(mtu, { 'mv-wan2': '1508', pon0: '1508', 'pon0.10': '1508' }, 'mtu');
+	w.wan.remove('wan2', []);
+	eq(devs(w.net, w.confs).length, 0, 'released on removal');
 });
 
 console.log(`${pass} passed, ${fail} failed`);

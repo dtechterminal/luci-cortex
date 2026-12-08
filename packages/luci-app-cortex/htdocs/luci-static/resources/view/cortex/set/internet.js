@@ -39,7 +39,7 @@ const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', p
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => set.quiet(uci.load('cortex-multiwan'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ 'g2425g-gpon', 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf('g2425g-gpon') >= 0 || null),
 			L.resolveDefault(callIsp(), null), multiwan.status() ]);
 	},
@@ -152,9 +152,9 @@ return view.extend({
 		if (w || sibling)
 			return w || null;
 
-		const port = String(s.device || '').split('.')[0];
+		const port = wan.baseDev(s.device).split('.')[0];
 
-		return port ? this.wans().filter((x) => x['.name'] != n && String(x.device || '').split('.')[0] == port)
+		return port ? this.wans().filter((x) => x['.name'] != n && wan.baseDev(x.device).split('.')[0] == port)
 			.map((x) => this.ispOf(x, true)).filter(Boolean)[0] || null : null;
 	},
 
@@ -231,7 +231,14 @@ return view.extend({
 		};
 		const cols = [
 			[ _('ISP'), (s) => this.ispCell(s) ],
-			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, data.netLabel(s['.name'])) ],
+			[ _('Name'), (s) => {
+				const st = this.live[s['.name']];
+				const el = set.status(st?.up, data.netLabel(s['.name']));
+				const why = wan.downWhy(st);
+
+				if (why) { el.append(E('span', { 'class': 'u-muted' }, [ ` · ${why[0]}` ])); el.dataset.tip = why[1]; }
+				return el;
+			} ],
 			[ _('Interface'), (s) => TYPE[s.proto] || s.proto ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => {
@@ -241,12 +248,12 @@ return view.extend({
 
 				return a ? a.address : p ? `${p.address}/${p.mask}` : (ifs.flatMap((i) => i['ipv6-address'] || [])[0] || {}).address;
 			} ],
-			[ _('Port'), (s) => { const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
+			[ _('Port'), (s) => { const [ dev, vid ] = wan.baseDev(s.device).split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
 			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
 		];
-		const wanOf = (dev) => wans.filter((s) => String(s.device || '').split('.')[0] == dev).map((s) => data.netLabel(s['.name']));
+		const wanOf = (dev) => wans.filter((s) => wan.baseDev(s.device).split('.')[0] == dev).map((s) => data.netLabel(s['.name']));
 		const portRows = (this.snap?.ports || []);
 		const advanced = this.advanced ??= !!location.hash;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
@@ -683,7 +690,7 @@ return view.extend({
 			return;
 		}
 
-		const port = String(s?.device || '').split('.')[0];
+		const port = wan.baseDev(s?.device).split('.')[0];
 		const br = L.toArray(this.bridge()?.ports);
 		const ports = new Set(this.ports);
 		if (port) ports.add(port);
