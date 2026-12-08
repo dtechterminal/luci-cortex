@@ -17,8 +17,6 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|wireguard|openvpn|l2tp|pptp|6in4|6to4|6rd|dslite|map|gre|vxlan)$/;
-
 const DOPT = { 6: 'dns-server', 43: 'vendor-encap', 44: 'netbios-ns', 66: 'tftp-server', 67: 'bootfile-name' };
 const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 /* the first value of DHCP option n in a dhcp section, its arguments joined with j */
@@ -59,14 +57,11 @@ return view.extend({
 		return this.root;
 	},
 
-	zoneOf(n) {
-		return uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
-	},
+	zoneOf: (n) => set.zoneOf(n),
 
-	/* local networks: not loopback, not WAN-type, not in the wan zone */
-	nets() {
-		return uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback' && !WAN_PROTO.test(s.proto || '') && this.zoneOf(s['.name'])?.name != 'wan');
-	},
+	/* local networks: not loopback, not an upstream, VPN or tunnel
+	   protocol, not in the wan zone (cortex/set.js lans()) */
+	nets: () => set.lans(),
 
 	/* the network whose subnet holds this browser's address (cx-remote), else the page's host */
 	sessNet() {

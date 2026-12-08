@@ -1,0 +1,2 @@
+const P = /^(dhcp|wireguard|openvpn)$/;
+const TYPE = { dhcp: 'DHCP', static: _('Static IP') };

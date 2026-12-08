@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /*
  * Host unit tests for cortex/wan.js read()/save() of IPv6 on WAN
- * connections: uci is an in-memory store, LuCI's baseclass and the VLAN
- * modules are stubbed; cortex/set.js's put() semantics are copied (an
- * empty value unsets). Addresses are documentation ones (RFC 3849/5737).
+ * connections, and for the facts wan.js, wanform.js and the WAN rpcd
+ * share with cortex/set.js and data.js: uci is an in-memory store, LuCI's
+ * baseclass and the VLAN modules are stubbed, set.js and data.js are the
+ * real ones. Addresses are documentation ones (RFC 3849/5737).
  *
  *   node run.js
  */
@@ -12,11 +13,26 @@
 const fs = require('fs');
 const path = require('path');
 
-const SRC = path.join(__dirname, '../../htdocs/luci-static/resources/cortex/wan.js');
-const L = { toArray: (x) => x == null || x === '' ? [] : Array.isArray(x) ? x : String(x).split(/\s+/).filter(Boolean) };
+const RES = path.join(__dirname, '../../htdocs/luci-static/resources');
+const SRC = path.join(RES, 'cortex/wan.js');
+const L = { toArray: (x) => x == null || x === '' ? [] : Array.isArray(x) ? x : String(x).split(/\s+/).filter(Boolean), env: {}, resource: (x) => x };
+const _ = (s) => s;
+String.prototype.format = function(...a) { let i = 0; return this.replace(/%[sd]/g, () => String(a[i++])); };
 
-function world(sections, mwan) {
-	const confs = { network: sections.map((s) => Object.assign({}, s)), firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ],
+/* cortex/data.js and set.js on this uci */
+function shared(uci) {
+	const rpc = { declare: () => () => Promise.resolve(null) };
+	const data = new Function('L', 'baseclass', 'rpc', 'poll', 'uci', '_', 'E', 'document', fs.readFileSync(path.join(RES, 'cortex/data.js'), 'utf8'))(
+		L, { extend: (o) => o }, rpc, {}, uci, _, () => ({}), {});
+	const set = new Function('L', 'baseclass', 'dom', 'uci', 'ui', 'rpc', 'data', '_', 'E', fs.readFileSync(path.join(RES, 'cortex/set.js'), 'utf8'))(
+		L, { extend: (o) => o }, {}, uci, {}, rpc, data, _, () => ({}));
+
+	return { data, set };
+}
+
+function world(sections, mwan, zones) {
+	const confs = { network: sections.map((s) => Object.assign({}, s)),
+		firewall: zones || [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ],
 		'cortex-multiwan': (mwan || []).map((s) => Object.assign({}, s)) };
 	let nid = 0;
 	const find = (c, sid) => confs[c].filter((s) => s['.name'] == sid)[0];
@@ -28,24 +44,13 @@ function world(sections, mwan) {
 		add: (c, t, name) => { const sid = name || `new${++nid}`; confs[c].push({ '.name': sid, '.type': t }); return sid; },
 		remove: (c, sid) => { confs[c] = confs[c].filter((s) => s['.name'] != sid); }
 	};
-	const ip2n = (ip) => /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? ip.split('.').reduce((a, b) => a * 256 + +b, 0) : null;
-	const set = {
-		put(c, sid, o, v) {
-			const empty = v == null || v === '' || (Array.isArray(v) && !v.length);
-
-			if (empty) { if (uci.get(c, sid, o) != null) uci.unset(c, sid, o); }
-			else uci.set(c, sid, o, v);
-		},
-		mask2bits: (m) => { const n = ip2n(m); return n == null ? (/^\d+$/.test(m) ? +m : null) : n.toString(2).replace(/0+$/, '').length; },
-		bits2mask: (b) => { const n = b ? (0xffffffff << (32 - b)) >>> 0 : 0; return [ 24, 16, 8, 0 ].map((s) => (n >>> s) & 255).join('.'); },
-		cidr(s) { const ip = L.toArray(s?.ipaddr)[0]; return ip ? (ip.indexOf('/') > 0 ? ip : `${ip}/${this.mask2bits(s.netmask || '255.255.255.0') ?? 24}`) : null; }
-	};
+	const { set, data } = shared(uci);
 	const code = fs.readFileSync(SRC, 'utf8');
 	/* random bytes: a fixed pattern, so the MAC is known */
 	const crypto = { getRandomValues: (b) => { b.forEach((_, i) => { b[i] = 0x11 * (i + 1); }); return b; } };
-	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', 'crypto', code)({ extend: (o) => o }, uci, set, {}, {}, L, (s) => s, crypto);
+	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', 'crypto', code)({ extend: (o) => o }, uci, set, {}, {}, L, _, crypto);
 
-	return { wan, uci, confs, net: (sid) => find('network', sid) || null };
+	return { wan, set, data, uci, confs, net: (sid) => find('network', sid) || null };
 }
 
 let pass = 0, fail = 0;
@@ -267,6 +272,24 @@ t('a session at 1500 MTU raises the port, the VLAN and its macvlan', () => {
 	eq(mtu, { 'mv-wan2': '1508', pon0: '1508', 'pon0.10': '1508' }, 'mtu');
 	w.wan.remove('wan2', []);
 	eq(devs(w.net, w.confs).length, 0, 'released on removal');
+});
+
+/* the shared lists: wan.js uses cortex/set.js's */
+t('WAN protocols and the wan zone are set.js\'s', () => {
+	const { wan, set } = world([
+		{ '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'lan4' },
+		{ '.name': 'wan6', '.type': 'interface', proto: 'dhcpv6', device: '@wan' },
+		{ '.name': 'wg0', '.type': 'interface', proto: 'wireguard' },
+		{ '.name': 'voip', '.type': 'interface', proto: 'static', device: 'lan4.42' },
+		{ '.name': 'lan', '.type': 'interface', proto: 'static', device: 'br-lan' } ], null,
+		[ { '.name': 'z1', '.type': 'zone', name: 'wan', network: [ 'wan', 'wan6', 'wg0', 'voip' ] },
+			{ '.name': 'z2', '.type': 'zone', name: 'lan', network: [ 'lan' ] } ]);
+
+	eq(wan.WAN_PROTO === set.WAN_PROTO, true, 'WAN_PROTO is set.WAN_PROTO');
+	eq(wan.wanZone()['.name'], 'z1', 'wanZone');
+	eq(wan.wans().map((s) => s['.name']), [ 'wan', 'voip' ], 'wans: no companion, no VPN');
+	eq(set.lans().map((s) => s['.name']), [ 'lan' ], 'lans');
+	eq(set.EDITABLE_PROTO.every((p) => set.WAN_PROTO.test(p) && set.PROTO_LABEL[p]), true, 'every editable protocol is an upstream one with a label');
 });
 
 console.log(`${pass} passed, ${fail} failed`);

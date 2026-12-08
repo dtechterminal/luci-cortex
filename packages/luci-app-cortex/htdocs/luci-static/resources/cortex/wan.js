@@ -36,7 +36,8 @@
  *                 one. The connection joins WAN Mode (cortex-multiwan).
  */
 
-const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
+/* the upstream protocols and the wan zone are cortex/set.js's */
+const WAN_PROTO = set.WAN_PROTO;
 const KEYS = {
 	static: [ 'ipaddr', 'netmask', 'gateway' ],
 	pppoe: [ 'username', 'password', 'ipv6', 'reqprefix', 'service', 'ac', 'host_uniq', 'keepalive', 'keepalive_adaptive', 'demand',
@@ -78,9 +79,7 @@ return baseclass.extend({
 	WAN_PROTO: WAN_PROTO,
 	dnsServers: dnsServers,
 
-	wanZone() {
-		return uci.sections('firewall', 'zone').filter((z) => z.name == 'wan')[0];
-	},
+	wanZone: () => set.wanZone(),
 
 	/* WAN connections: interfaces in the wan zone with a WAN protocol,
 	   without the companions and address aliases a connection owns */
