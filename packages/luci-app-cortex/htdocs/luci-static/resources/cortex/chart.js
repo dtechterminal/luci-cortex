@@ -43,13 +43,13 @@
 /* time ranges: rrdtool start and resolution (s), x-label step (s), formats */
 const RANGES = {
 	'1h': { label: '1h', start: '-1h', res: 60, every: 900, axis: { hour: '2-digit', minute: '2-digit' },
-		tip: { hour: 'numeric', minute: '2-digit' } },
+		tip: data.TIMEOFDAY },
 	'1d': { label: '1D', start: '-1d', res: 300, every: 14400, axis: { hour: 'numeric' },
-		tip: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } },
+		tip: data.DATETIME },
 	'1w': { label: '1W', start: '-1w', res: 2100, every: 86400, axis: { weekday: 'short' },
-		tip: { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } },
+		tip: Object.assign({ weekday: 'short' }, data.DATETIME) },
 	'1m': { label: '1M', start: '-30d', res: 2100, every: 432000, axis: { month: 'short', day: 'numeric' },
-		tip: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } }
+		tip: data.DATETIME }
 };
 
 /* data.js has the one copy of these */

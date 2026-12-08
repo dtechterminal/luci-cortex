@@ -16,7 +16,7 @@ top=$(cd "$pkg/../.." && pwd)
 #   2 where the fact lives (shown on a hit)
 #   3 the files allowed to hold it: path suffixes separated by , or |
 #     (optional)
-#   4 scope (optional): empty = the UI's .js/.ut; all = also the rpcd
+#   4 scope (optional): empty or ui = the UI's .js/.ut; all = also the rpcd
 #     ucode, shell and config files the packages install; or path globs
 #     relative to the top of the repo, separated by , : only those files
 #     are scanned, of any type (a topic scopes its rules to its own files)
@@ -41,6 +41,16 @@ in_scope() {
 	return $r
 }
 
+# files BASE: the files under BASE, relative to it, not tests (a git
+# checkout: what git lists, so ignored build trees are never walked)
+files() {
+	if [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" && pwd -P)" ]; then
+		git -C "$1" ls-files -co --exclude-standard
+	else
+		(cd "$1" && find . -name .git -prune -o -type f -print | sed 's|^\./||')
+	fi | grep -vE '(^|/)tests/' | sort
+}
+
 # owned PATH OWNERS: the path ends in one of the owner suffixes
 owned() {
 	local o r=1
@@ -61,7 +71,7 @@ check() {
 	while IFS="$TAB" read -r pat why own scope sample; do
 		case $pat in ''|'#'*) continue ;; esac
 		[ "$own" != - ] || own=
-		[ "$scope" != - ] || scope=
+		case $scope in -|ui) scope= ;; esac
 		rc=0
 		printf '' | grep -E -e "$pat" >/dev/null 2>&1 || rc=$?
 		if [ "$rc" -gt 1 ]; then echo "grep failed on rule: $pat"; bad=1; continue; fi
@@ -73,10 +83,10 @@ check() {
 			if [ -n "$noscope" ]; then
 				grep -rnE -e "$pat" "$@" >"$tmp/all" || rc=$?
 			else
-				find "$base" -name .git -prune -o -type f ! -path '*/tests/*' -print | sort >"$tmp/files"
+				files "$base" >"$tmp/files"
 				: >"$tmp/all"
 				while IFS= read -r f; do
-					in_scope "${f#"$base"/}" "$scope" && grep -nHE -e "$pat" "$f" >>"$tmp/all"
+					in_scope "$f" "$scope" && [ -f "$base/$f" ] && grep -nHE -e "$pat" "$base/$f" >>"$tmp/all"
 				done <"$tmp/files"
 				[ -s "$tmp/all" ] || rc=1
 			fi ;;
@@ -154,13 +164,15 @@ noscope=
 cp "$tmp/rules" "$tmp/all-rules"
 # and one of the self-test's own: a copy in a ucode file of a package
 printf 'ssot-selftest-[0-9]+\tthe self-test\t-\tpackages/*/files/lib/cortex/*.uc\texport const X = "ssot-selftest-42";\n' >>"$tmp/all-rules"
+# and a rule with the old default scope name "ui" (the UI's .js/.ut)
+printf 'ssot-selftest-ui-[0-9]+\tthe self-test\t-\tui\tconst X = "ssot-selftest-ui-7";\n' >>"$tmp/all-rules"
 rules=$tmp/one base=$tmp/plant
 while IFS= read -r line; do
 	case $line in ''|'#'*) continue ;; esac
 	printf '%s\n' "$line" >"$tmp/one"
 	IFS="$TAB" read -r pat why own scope sample <"$tmp/one"
 	[ "$own" != - ] || own=
-	[ "$scope" != - ] || scope=
+	case $scope in -|ui) scope= ;; esac
 	[ -n "$sample" ] || continue
 	case $scope in
 	'') path=packages/x/htdocs/x.js ;;
