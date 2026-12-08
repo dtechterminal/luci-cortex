@@ -10,3 +10,7 @@ dom.content(cell, `${d.toFixed(1)} / ${u.toFixed(1)} Mbps`);
 st?.service?.phase == 'no-rxinit' ? warn() : ''
 set.put('network', sid, 'mtu', '1508');
 error: 'No answer from 1.1.1.1, 8.8.8.8 or 9.9.9.9 through this connection.'
+const PON = "pon0";
+const dev = `pon0`;
+const PRIV = [ '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16' ];
+if (!/^[0-9a-f:.]+$/i.test(a) || (a.match(/::/g) || []).length > 1) return false;

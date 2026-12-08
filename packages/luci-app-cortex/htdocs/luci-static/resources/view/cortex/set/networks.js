@@ -73,8 +73,13 @@ return view.extend({
 		return find(ip) || find(location.hostname) || null;
 	},
 
+	/* the dhcp sections of network n. Not set.dhcpsOf(): that matches only
+	   `option interface`, and this page also takes a section that has none
+	   but is named after the network, so removing a network removes it too */
+	dhcpsOf: (n) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n),
+
 	dhcpOf(n) {
-		return uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n)[0];
+		return this.dhcpsOf(n)[0];
 	},
 
 	/* the bridge device section a network sits on directly (br-lan for lan), else null */
@@ -534,15 +539,11 @@ return view.extend({
 		if (vid != null && !vm.nets.some((x) => x.vid == vid && x.name != n))
 			vlan.write(vui.io, vm, { vids: vm.managed.filter((x) => x != vid) });
 
-		uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n).forEach((d) => uci.remove('dhcp', d['.name']));
-		uci.sections('firewall', 'zone').forEach((z) => {
-			const l = L.toArray(z.network);
+		this.dhcpsOf(n).forEach((d) => uci.remove('dhcp', d['.name']));
+		set.zonesOf(n).forEach((z) => {
+			const r = L.toArray(z.network).filter((x) => x != n);
 
-			if (l.indexOf(n) >= 0) {
-				const r = l.filter((x) => x != n);
-
-				if (r.length) uci.set('firewall', z['.name'], 'network', r); else uci.unset('firewall', z['.name'], 'network');
-			}
+			if (r.length) uci.set('firewall', z['.name'], 'network', r); else uci.unset('firewall', z['.name'], 'network');
 		});
 	},
 

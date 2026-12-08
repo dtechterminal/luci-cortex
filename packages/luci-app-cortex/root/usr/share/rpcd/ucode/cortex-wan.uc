@@ -9,6 +9,9 @@
 //                             expires, issuer, web, crt, key } ], dir, log: [ lines ] }
 //       the ACME certificates (/etc/config/acme; the files in dir, ACME_DIR)
 //       and the last lines acme.sh logged
+//   certs { paths: true } -> { dir, crt, key }
+//       only where the files of any domain are: crt and key with %s for
+//       the domain (no openssl, no log; for the WAN editor's page load)
 //   cert_export { domain } -> { ok, cert, key } | { ok: false, error }
 //       an issued certificate (full chain) and its private key, to save
 //       on the PC; only for a domain of a cert section in /etc/config/acme
@@ -34,7 +37,7 @@ const MTU_TARGETS = [ '1.1.1.1', '8.8.8.8', '9.9.9.9' ];
 
 /* where acme-common keeps issued certificates (and where cert_import puts
  * one): <dir>/<domain>.fullchain.crt and <dir>/<domain>.key. Sent in certs
- * (dir, and crt/key of each); hotplug.d/acme/50-cortex-web has the same
+ * (dir, and crt/key of each, or as a %s pattern with paths); hotplug.d/acme/50-cortex-web has the same
  * directory (tests/wan checks it). */
 const ACME_DIR = '/etc/ssl/acme';
 const cert_paths = (d) => ({ crt: `${ACME_DIR}/${d}.fullchain.crt`, key: `${ACME_DIR}/${d}.key` });
@@ -97,7 +100,10 @@ const methods = {
 	},
 
 	certs: {
-		call: function() {
+		args: { paths: false },
+		call: function(req) {
+			if (req.args?.paths)
+				return { dir: ACME_DIR, ...cert_paths('%s') };
 			const c = cursor();
 			c.load('acme');
 			const out = [];
