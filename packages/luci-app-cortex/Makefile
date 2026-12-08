@@ -14,7 +14,10 @@ PKG_RELEASE:=14
 LUCI_TITLE:=Cortex network views
 LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
 	topology, traffic insights and an event log.
-LUCI_DEPENDS:=+luci-base +luci-theme-cortex
+# Settings > VPN uses luci-proto-wireguard (rpc luci.wireguard, which needs
+# wireguard-tools and kmod-wireguard) and draws client QR codes with
+# luci-lib-uqr (cortex/wg.js); the firmware's diffconfig selects the same
+LUCI_DEPENDS:=+luci-base +luci-theme-cortex +luci-proto-wireguard +luci-lib-uqr
 LUCI_PKGARCH:=all
 # csstidy is off (see luci-theme-cortex); comments and insignificant
 # whitespace are stripped instead.
