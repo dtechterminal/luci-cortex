@@ -1,8 +1,10 @@
 // rpcd ucode plugin: object "cortex.tailscale" for the Cortex VPN page.
 //
 //   status   -> { installed, version, latest, running, enabled, job, api_key,
-//                 backend: <tailscale status --json, trimmed>, prefs }
+//                 backend: <tailscale status --json, trimmed>, prefs,
+//                 formats: { name: pattern } the inputs this object takes }
 //   check    -> { installed, latest }          asks pkgs.tailscale.com
+//                                               (through the installer)
 //   job      { action: install|remove }         background installer
 //   login    { authkey?, hostname? }            "Bind": the page polls status
 //                                               for AuthURL / Running
@@ -23,14 +25,47 @@
 import { readfile, writefile, popen, access, unlink } from 'fs';
 import { cursor } from 'uci';
 
+/* paths: /usr/share/cortex-tailscale/env.sh (TS_BIN, TS_DAEMON,
+   TS_INSTALLER, TS_KEEPER, TS_JOB) says the same; tests/run.sh checks */
 const TS = '/usr/sbin/tailscale';
+const TSD = '/usr/sbin/tailscaled';
 const INST = '/usr/libexec/cortex-tailscale';
+const KEEP = '/usr/libexec/cortex-tailscale-keep';
+/* the installer's progress (state=, message=, time=): written by the
+   installer only, read here */
 const JOB = '/var/run/cortex-tailscale.job';
 const LATEST = '/var/run/cortex-tailscale.latest';
 const LOGIN_LOG = '/var/run/cortex-tailscale.login';
+const KEYFILE = '/var/run/cortex-tailscale.key';
 const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
-const CIDR = /^[0-9a-fA-F:.]+\/[0-9]{1,3}$/;
-const HOST = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+
+/* the inputs this object accepts; status sends them as formats, so the
+   page checks with the same patterns (cortex/tailscale.js FORMATS is the
+   fallback, checked by tests/run.sh) */
+const FORMATS = {
+	hostname: '^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$',
+	auth_key: '^tskey-[A-Za-z0-9-]+$',
+	api_key: '^tskey-api-[A-Za-z0-9-]+$',
+	route: '^[0-9a-fA-F:.]+/[0-9]{1,3}$'
+};
+const HOST = regexp(FORMATS.hostname);
+const CIDR = regexp(FORMATS.route);
+
+/* the tailnet's IPv4 range: Tailscale's own choice (cortex/data.js TAILNET4) */
+const TAILNET4 = '100.64.0.0/10';
+
+function ip4n(ip) {
+	if (!match(ip ?? '', IP4)) return null;
+	let n = 0;
+	for (let o in split(ip, '.')) n = n * 256 + +o;
+	return n;
+}
+
+/* is the IPv4 address in "a.b.c.d/n"? */
+function in_cidr4(ip, cidr) {
+	const c = split(cidr, '/'), n = ip4n(ip), net = ip4n(c[0]), size = 1 << (32 - +c[1]);
+	return n != null && net != null && int(n / size) == int(net / size);
+}
 
 function q(s) { return "'" + replace(`${s}`, "'", "'\\''") + "'"; }
 
@@ -114,8 +149,6 @@ function prefs() {
 
 const B = (v) => v ? 'true' : 'false';
 
-const KEEP = '/usr/libexec/cortex-tailscale-keep';
-
 /* "saved <time>" | "none" | "unsupported" -> { saved, time } | null */
 function keep_state() {
 	const p = popen(`${KEEP} status 2>/dev/null`);
@@ -131,7 +164,7 @@ const methods = {
 		call: function() {
 			const c = cursor();
 			c.load('cortex-tailscale');
-			const inst = !!access(TS) && !!access('/usr/sbin/tailscaled');
+			const inst = !!access(TS) && !!access(TSD);
 			const run = inst && running();
 			const lt = kv(LATEST);
 
@@ -140,17 +173,20 @@ const methods = {
 				enabled: c.get('cortex-tailscale', 'main', 'enabled') != '0', running: run,
 				job: kv(JOB), api_key: !!c.get('cortex-tailscale', 'main', 'api_key'),
 				keep: c.get('cortex-tailscale', 'main', 'keep') == '1', keep_state: keep_state(),
-				backend: run ? backend() : null, prefs: run ? prefs() : null
+				backend: run ? backend() : null, prefs: run ? prefs() : null,
+				formats: FORMATS
 			};
 		}
 	},
 
 	check: {
 		call: function() {
-			const v = trim(sh(`curl -fsS --max-time 20 'https://pkgs.tailscale.com/stable/?mode=json' | jsonfilter -e '@.TarballsVersion'`).out);
-			if (match(v, /^[0-9]+\.[0-9]+\.[0-9]+$/))
+			/* the installer owns the release feed and how to read it */
+			const v = trim(sh(`${INST} latest 20`).out);
+			const ok = match(v, /^[0-9]+\.[0-9]+\.[0-9]+$/);
+			if (ok)
 				writefile(LATEST, `version=${v}\ntime=${time()}\n`);
-			return { installed: version(), latest: match(v, /^[0-9.]+$/) ? v : null };
+			return { installed: version(), latest: ok ? v : null };
 		}
 	},
 
@@ -159,9 +195,9 @@ const methods = {
 		call: function(req) {
 			const a = req.args?.action;
 			if (a != 'install' && a != 'remove') return { ok: false, error: 'Unknown action.' };
-			writefile(JOB, `state=running\nmessage=Starting\ntime=${time()}\n`);
-			bg(`${INST} ${a}`);
-			return { ok: true };
+			/* the installer marks the job running, then goes on by itself */
+			const r = sh(`${INST} ${a} --detach`);
+			return { ok: r.code == 0, error: r.code ? trim(r.out) || 'The installer did not start.' : null };
 		}
 	},
 
@@ -169,17 +205,17 @@ const methods = {
 		args: { authkey: '', hostname: '' },
 		call: function(req) {
 			const key = req.args?.authkey ?? '', host = req.args?.hostname ?? '';
-			if (length(key) && !match(key, /^tskey-[A-Za-z0-9-]+$/)) return { ok: false, error: 'That does not look like a Tailscale auth key (tskey-...).' };
+			if (length(key) && !match(key, regexp(FORMATS.auth_key))) return { ok: false, error: 'That does not look like a Tailscale auth key (tskey-...).' };
 			if (length(host) && !match(host, HOST)) return { ok: false, error: 'Use letters, digits and hyphens for the name.' };
 			unlink(LOGIN_LOG);
 			/* the key goes through a file, not the command line */
 			let keyarg = '';
 			if (length(key)) {
-				writefile('/var/run/cortex-tailscale.key', key);
-				system('chmod 600 /var/run/cortex-tailscale.key');
-				keyarg = ' --auth-key=file:/var/run/cortex-tailscale.key';
+				writefile(KEYFILE, key);
+				system(`chmod 600 ${KEYFILE}`);
+				keyarg = ` --auth-key=file:${KEYFILE}`;
 			}
-			bg(`${TS} login --timeout=600s${keyarg}${length(host) ? ` --hostname=${q(host)}` : ''} >${LOGIN_LOG} 2>&1; rm -f /var/run/cortex-tailscale.key`);
+			bg(`${TS} login --timeout=600s${keyarg}${length(host) ? ` --hostname=${q(host)}` : ''} >${LOGIN_LOG} 2>&1; rm -f ${KEYFILE}`);
 			return { ok: true };
 		}
 	},
@@ -239,7 +275,7 @@ const methods = {
 		args: { key: '' },
 		call: function(req) {
 			const k = req.args?.key ?? '';
-			if (length(k) && !match(k, /^tskey-api-[A-Za-z0-9-]+$/)) return { ok: false, error: 'An API access token starts with tskey-api-.' };
+			if (length(k) && !match(k, regexp(FORMATS.api_key))) return { ok: false, error: 'An API access token starts with tskey-api-.' };
 			const c = cursor();
 			c.load('cortex-tailscale');
 			if (length(k)) c.set('cortex-tailscale', 'main', 'api_key', k);
@@ -253,9 +289,7 @@ const methods = {
 		args: { ipv4: '' },
 		call: function(req) {
 			const ip = req.args?.ipv4 ?? '';
-			const n = map(split(ip, '.'), (x) => +x);
-			/* the tailnet range is 100.64.0.0/10 */
-			if (!match(ip, IP4) || n[0] != 100 || n[1] < 64 || n[1] > 127)
+			if (!in_cidr4(ip, TAILNET4))
 				return { ok: false, error: 'Pick an address from 100.64.0.0 to 100.127.255.255.' };
 
 			const c = cursor();

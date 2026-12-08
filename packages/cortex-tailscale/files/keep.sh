@@ -19,9 +19,14 @@
 # GL-MT3600BE is ever written.
 #
 # Layout: "NPKEEP1 <length> <sha256 of the tar> <sha256 of the state>\n", then a gzip tar of
-# /etc/tailscale/tailscaled.state and /etc/config/cortex-tailscale
-# (without the API token), the rest of the block erased (0xff).
+# the state ($TS_STATE) and /etc/config/cortex-tailscale (without the API
+# token), the rest of the block erased (0xff). Inside the tar the state is
+# always ARCHIVE_STATE, whatever TS_STATE says: copies saved by older
+# versions must restore.
 
+. /usr/share/cortex-tailscale/env.sh
+
+ARCHIVE_STATE=etc/tailscale/tailscaled.state
 PART=log
 SIZE=262144
 MAGIC=NPKEEP1
@@ -56,8 +61,8 @@ unlocked() {
 }
 
 payload() {
-	rm -rf "$TMP"; mkdir -p "$TMP/etc/config" "$TMP/etc/tailscale" || return 1
-	cp /etc/tailscale/tailscaled.state "$TMP/etc/tailscale/" || return 1
+	rm -rf "$TMP"; mkdir -p "$TMP/etc/config" "$TMP/${ARCHIVE_STATE%/*}" || return 1
+	cp "$TS_STATE" "$TMP/$ARCHIVE_STATE" || return 1
 	cp /etc/config/cortex-tailscale "$TMP/etc/config/"
 	# never the API token: it can change any device in the tailnet
 	sed -i "/option api_key /d" "$TMP/etc/config/cortex-tailscale"
@@ -67,13 +72,13 @@ payload() {
 do_save() {
 	local m len sum ssum old
 	[ "$(uci -q get cortex-tailscale.main.keep)" = 1 ] || return 0
-	[ -s /etc/tailscale/tailscaled.state ] || return 0
+	[ -s "$TS_STATE" ] || return 0
 	m=$(dev) || { log "no keep partition on this device"; return 1; }
 	payload || return 1
 	len=$(wc -c < "$TMP.tgz")
 	[ "$len" -lt $((SIZE - 256)) ] || { log "state too large ($len bytes)"; rm -f "$TMP.tgz"; return 1; }
 	sum=$(sha256sum "$TMP.tgz" | cut -d' ' -f1)
-	ssum=$(sha256sum /etc/tailscale/tailscaled.state | cut -d' ' -f1)
+	ssum=$(sha256sum "$TS_STATE" | cut -d' ' -f1)
 	old=$(header "$m")
 	# unchanged state: no write (the tar's time stamps differ every run)
 	[ "${old##* }" = "$ssum" ] && { rm -f "$TMP.tgz"; return 0; }
@@ -81,7 +86,7 @@ do_save() {
 	rm -f "$TMP.tgz"
 	unlocked mtd -q write "$TMP.img" "$PART" || { rm -f "$TMP.img"; log "writing the copy failed"; return 1; }
 	rm -f "$TMP.img"
-	date +%s > /etc/tailscale/.kept
+	date +%s > "$TS_STATE_DIR/.kept"
 	log "Tailscale login saved for factory resets and flashes"
 }
 
@@ -90,13 +95,13 @@ do_erase() {
 	m=$(dev) || return 0
 	[ -n "$(header "$m")" ] || return 0
 	unlocked mtd -q erase "$PART" || return 1
-	rm -f /etc/tailscale/.kept
+	rm -f "$TS_STATE_DIR/.kept"
 	log "saved Tailscale login erased"
 }
 
 do_restore() {
 	local m h len sum
-	[ -s /etc/tailscale/tailscaled.state ] && return 0
+	[ -s "$TS_STATE" ] && return 0
 	m=$(dev) || return 0
 	h=$(header "$m"); [ -n "$h" ] || return 0
 	set -- $h
@@ -107,9 +112,9 @@ do_restore() {
 	dd if="/dev/$m" bs=$SIZE count=1 2>/dev/null | tail -c +$(( ${#MAGIC} + ${#h} + 3 )) | head -c "$len" > "$TMP.tgz"
 	[ "$(sha256sum "$TMP.tgz" | cut -d' ' -f1)" = "$sum" ] || { rm -f "$TMP.tgz"; log "saved copy is damaged; not restored"; return 1; }
 	mkdir -p "$TMP" && tar -xzf "$TMP.tgz" -C "$TMP" && rm -f "$TMP.tgz" || return 1
-	[ -s "$TMP/etc/tailscale/tailscaled.state" ] || return 1
-	mkdir -p /etc/tailscale && chmod 700 /etc/tailscale
-	cp "$TMP/etc/tailscale/tailscaled.state" /etc/tailscale/ && chmod 600 /etc/tailscale/tailscaled.state
+	[ -s "$TMP/$ARCHIVE_STATE" ] || return 1
+	mkdir -p "$TS_STATE_DIR" && chmod 700 "$TS_STATE_DIR"
+	cp "$TMP/$ARCHIVE_STATE" "$TS_STATE" && chmod 600 "$TS_STATE"
 	[ -s "$TMP/etc/config/cortex-tailscale" ] && cp "$TMP/etc/config/cortex-tailscale" /etc/config/cortex-tailscale
 	rm -rf "$TMP"
 	# the service reinstalls the program once online (installed=1)
@@ -126,6 +131,6 @@ case "$1" in
 	restore) do_restore ;;
 	status)
 		m=$(dev) || { echo unsupported; exit 0; }
-		[ -n "$(header "$m")" ] && echo "saved $(cat /etc/tailscale/.kept 2>/dev/null)" || echo none ;;
+		[ -n "$(header "$m")" ] && echo "saved $(cat "$TS_STATE_DIR/.kept" 2>/dev/null)" || echo none ;;
 	*) echo "usage: $0 save|erase|restore|status" >&2; exit 2 ;;
 esac
