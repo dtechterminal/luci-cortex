@@ -32,9 +32,9 @@ const CONF = 'cortex-speedtest';
 const SERVERS_URL = 'https://www.speedtest.net/api/js/servers?engine=js&limit=10&https_functional=true';
 const UA = 'cortex-speedtest/1.0';
 
-let RUN = '/tmp/cortex-speedtest';
+let RUN = st.RUN_DIR;
 let KDEV = null;	/* --kdev: the module's device elsewhere, for tests */
-let HISTORY = '/etc/cortex/speedtest.jsonl';
+let HISTORY = st.HISTORY;
 
 function opts(args) {
 	const o = { _: [] };
@@ -175,11 +175,11 @@ function fetch_servers() {
 
 function cmd_run(o) {
 	const cfg = config();
-	const streams = +(o.streams ?? cfg.engine.streams ?? 4);
-	const dur = +(o.duration ?? cfg.engine.duration ?? 10) * 1000;
-	let mode = o.engine ?? cfg.engine.mode ?? 'auto';
+	const streams = +(o.streams ?? cfg.engine.streams ?? st.ENGINE_DEFAULTS.streams);
+	const dur = +(o.duration ?? cfg.engine.duration ?? st.ENGINE_DEFAULTS.duration) * 1000;
+	let mode = o.engine ?? cfg.engine.mode ?? st.ENGINE_DEFAULTS.mode;
 
-	if (!(mode in [ 'auto', 'kernel', 'userspace' ])) mode = 'auto';
+	if (!(mode in st.ENGINE_MODES)) mode = st.ENGINE_DEFAULTS.mode;
 
 	const S = {
 		job: o.job, state: 'running', phase: 'select', progress: 0, trigger: o.trigger ?? 'manual',
@@ -208,7 +208,7 @@ function cmd_run(o) {
 				down: S.down, up: S.up, latency: S.latency, jitter: S.jitter,
 				server: S.server, iface: S.iface, gateway: S.gateway, src: S.src,
 				streams: S.streams, bytes: S.bytes, engine: S.engine, engines: S.engines, nic: S.nic, error: err
-			}, 100);
+			}, st.HISTORY_MAX);
 		}
 
 		write_status(S);

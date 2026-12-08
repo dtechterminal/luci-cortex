@@ -65,11 +65,7 @@
 #include <net/sock.h>
 #include <net/dst.h>
 
-#define CST_IOC_TYPE	0xCE
-#define CST_NR_STREAM	1
-#define CST_NR_START	2
-#define CST_NR_STOP	3
-#define CST_NR_STATS	4
+#include "cortex_speedtest.h"	/* device name, ioctl type and numbers */
 
 #define CST_MAX_STREAMS	16
 #define CST_REQ_MAX	63
@@ -648,7 +644,7 @@ static const struct file_operations cst_fops = {
 
 static struct miscdevice cst_misc = {
 	.minor = MISC_DYNAMIC_MINOR,
-	.name = "cortex-speedtest",
+	.name = CST_DEV_NAME,
 	.fops = &cst_fops,
 	.mode = 0600,
 };

@@ -362,6 +362,55 @@ if (port) {
 	eq(sv.errors, 0, `server framing errors (${sv.last_error})`);
 }
 
+/* ---- single sources: cortex.common's helpers, and the copies of speedtest.uc's facts ---- */
+{
+	const pkg = replace(sourcepath(0, true), /\/tests$/, '');
+
+	/* the schedule offsets did not move with the code (values of the old copy) */
+	eq([ st.spread('aa:bb:cc:dd:ee:ff', 15), st.spread('seed', 60), st.spread('00:00:5e:00:53:01', 60), st.spread('update-00:00:5e:00:53:01', 1440) ],
+		[ 11, 58, 44, 1236 ], 'spread: the same offsets as before');
+	eq([ st.parse_time('3:05'), st.parse_time('23:59'), st.parse_time('24:00') ], [ [ 3, 5 ], [ 23, 59 ], null ], 'parse_time: cortex.common');
+
+	/* the shipped config names speedtest.uc's defaults */
+	const conf = {};
+	let sec = null;
+
+	for (let l in split(fs.readfile(`${pkg}/files/cortex-speedtest.config`) ?? '', '\n')) {
+		let m = match(l, /^config [a-z]+ '([a-z]+)'/);
+
+		if (m) conf[sec = m[1]] = {};
+		else if ((m = match(l, /^[ \t]+option ([a-z]+) '([^']*)'/)) && sec)
+			conf[sec][m[1]] = m[2];
+	}
+
+	const d = st.SCHEDULE_DEFAULTS, e = st.ENGINE_DEFAULTS;
+
+	eq(conf.schedule, { enabled: d.enabled ? '1' : '0', interval: d.interval, hours: `${d.hours}`, time: d.time, weekday: `${d.weekday}` },
+		'config: schedule defaults are SCHEDULE_DEFAULTS');
+	eq(conf.engine, { streams: `${e.streams}`, duration: `${e.duration}`, mode: e.mode }, 'config: engine defaults are ENGINE_DEFAULTS');
+	eq(trim(fs.readfile(`${pkg}/files/cortex-speedtest.keep`) ?? ''), st.HISTORY, 'keep file: HISTORY');
+
+	/* the kernel module's interface header */
+	const h = fs.readfile(`${pkg}/src/cortex_speedtest.h`) ?? '';
+	const def = (n) => match(h, regexp(`#define ${n}[ \t]+([^ \t\n]+)`))?.[1];
+
+	eq([ `/dev/${json(def('CST_DEV_NAME') ?? 'null')}`, +def('CST_IOC_TYPE'),
+		{ stream: +def('CST_NR_STREAM'), start: +def('CST_NR_START'), stop: +def('CST_NR_STOP'), stats: +def('CST_NR_STATS') } ],
+		[ st.KDEV, st.KIOC, st.KNR ], 'ioctl ABI: cortex_speedtest.h is KDEV, KIOC, KNR');
+	ok(index(fs.readfile(`${pkg}/src/cortex_speedtest.c`) ?? '', '#include "cortex_speedtest.h"') >= 0, 'the module includes the header');
+
+	/* the web UI's fallbacks (for a router that does not send choices yet) */
+	const js = fs.readfile(`${pkg}/../luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js`) ?? '';
+	const at = index(js, 'const FALLBACK = {');
+	const fb = at < 0 ? '' : substr(js, at, index(substr(js, at), '};'));
+	const list = (k) => match(fb, regexp(`${k}: \\[([^]]*)]`))?.[1];
+	const strs = (v) => map(split(v ?? '', ','), (x) => trim(replace(x, /'/g, '')));
+	const fd = match(fb, /defaults: \{ enabled: (false|true), interval: '([a-z]+)', hours: ([0-9]+), time: '([0-9:]+)', weekday: ([0-9]+) \}/);
+
+	eq([ strs(list('intervals')), map(strs(list('hours')), (x) => +x) ], [ st.INTERVALS, st.HOURS ], 'speedtest.js FALLBACK choices are speedtest.uc\'s');
+	eq(fd ? { enabled: fd[1] == 'true', interval: fd[2], hours: +fd[3], time: fd[4], weekday: +fd[5] } : null, d, 'speedtest.js FALLBACK defaults are SCHEDULE_DEFAULTS');
+}
+
 system(`rm -rf ${tmp}`);
 print(`${pass} passed, ${fail} failed\n`);
 exit(fail ? 1 : 0);
