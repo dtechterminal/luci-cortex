@@ -33,14 +33,18 @@ const ANY = '*';
 const VERDICTS = [ [ 'ACCEPT', _('Allow') ], [ 'REJECT', _('Reject') ], [ 'DROP', _('Block') ] ];
 const ACTION = { ACCEPT: _('Allow'), REJECT: _('Reject'), DROP: _('Block'), DNAT: _('Forward'), SNAT: _('Translate'), MARK: _('Mark'), NOTRACK: _('No tracking'), HELPER: _('Helper'), DSCP: 'DSCP', NONE: _('Count only') };
 const RESULT = { allow: _('Allow All'), block: _('Block All'), ret: _('Allow Return') };
+/* the protocol of a rule or port forward: PROTO's keys; fw4 matches
+   PROTO_DEFAULT when proto is unset (rules and redirects alike) */
 const PROTO = [ [ 'all', _('All') ], [ 'tcp udp', 'TCP/UDP' ], [ 'tcp', 'TCP' ], [ 'udp', 'UDP' ], [ 'custom', _('Custom') ] ];
+const PROTO_DEFAULT = 'tcp udp';
 const DAYS = [ [ 'Mon', _('Mon') ], [ 'Tue', _('Tue') ], [ 'Wed', _('Wed') ], [ 'Thu', _('Thu') ], [ 'Fri', _('Fri') ], [ 'Sat', _('Sat') ], [ 'Sun', _('Sun') ] ];
-const VPN_PROTO = /^(wireguard|openvpn|l2tp|pptp|vpnc|openconnect|strongswan)$/;
+/* the global forward policy when defaults.forward is unset, as shown here */
+const FORWARD_DEFAULT = 'REJECT';
+/* an fw4 zone name: a letter or _, then letters, digits or _ (set.ZONE_NAME_MAX in all) */
+const ZONE_NAME = new RegExp(`^[A-Za-z_][A-Za-z0-9_]{0,${set.ZONE_NAME_MAX - 1}}$`);
 
-const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
-const IP6 = /^[0-9a-fA-F:]*:[0-9a-fA-F:.]*$/;
-
-const list = (v) => L.toArray(v).join(' ').split(/[\s,]+/).filter(Boolean);
+/* a uci list or a typed field -> its words (space or comma separated) */
+const list = data.splitList;
 const on = (s) => s.enabled != '0';
 
 /* a rule's object (fw4 ipset: "[!]name [src|dest]"); without a direction
@@ -55,15 +59,25 @@ function setOf(r) {
 	return { neg: !!m[1], name: m[2], dir: m[3] || (/^dest_/.test(L.toArray(def?.match)[0] || '') ? 'dest' : 'src') };
 }
 
-/* protocol as stored -> one of PROTO's keys (fw4 rules default to tcp+udp) */
+/* protocol as stored -> one of PROTO's keys (unset: fw4's PROTO_DEFAULT) */
 function protoKey(s) {
 	const p = list(s?.proto).map((x) => x.toLowerCase()).sort().join(' ');
 
-	if (!p) return 'tcp udp';
+	if (!p) return PROTO_DEFAULT;
 	if (p == 'all' || p == 'any' || p == '0') return 'all';
 	if (p == 'tcp' || p == 'udp' || p == 'tcp udp') return p;
-	if (p == 'tcpudp') return 'tcp udp';
+	if (p == 'tcpudp') return PROTO_DEFAULT;
 	return 'custom';
+}
+
+/* the proto option to store for PROTO key k (custom: the words in k) on
+   section s: an unchanged choice keeps the stored spelling; PROTO_DEFAULT
+   is stored as unset, which fw4 reads the same */
+function protoVal(s, k) {
+	if (s && protoKey(s) == k && k != 'custom')
+		return s.proto ?? null;
+
+	return k == PROTO_DEFAULT ? null : k == 'all' ? 'all' : list(k);
 }
 
 function ports(p) {
@@ -77,10 +91,10 @@ function family(a) {
 	const [ ip, mask ] = a.split('/');
 	const parts = ip.split('-');
 
-	if (parts.every((x) => IP4.test(x)))
-		return mask == null || /^(\d|[12]\d|3[0-2])$/.test(mask) || IP4.test(mask) ? 4 : null;
+	if (parts.every((x) => data.IP4.test(x)))
+		return mask == null || /^(\d|[12]\d|3[0-2])$/.test(mask) || data.IP4.test(mask) ? 4 : null;
 
-	if (parts.every((x) => IP6.test(x)))
+	if (parts.every((x) => data.IP6.test(x)))
 		return mask == null || /^(\d|[1-9]\d|1[01]\d|12[0-8])$/.test(mask) ? 6 : null;
 
 	return null;
@@ -131,6 +145,12 @@ const Model = baseclass.extend({
 		return uci.sections('firewall', 'defaults')[0] || {};
 	},
 
+	/* the global forward policy: what new connections between two zones
+	   without a forwarding get */
+	defaultForward() {
+		return (this.defaults().forward || FORWARD_DEFAULT).toUpperCase();
+	},
+
 	nets(z) {
 		return list(z?.network);
 	},
@@ -138,7 +158,7 @@ const Model = baseclass.extend({
 	isVpn(z) {
 		const n = this.nets(z);
 
-		return n.length > 0 && n.every((x) => VPN_PROTO.test(uci.get('network', x, 'proto') || ''));
+		return n.length > 0 && n.every((x) => set.VPN_PROTO.test(uci.get('network', x, 'proto') || ''));
 	},
 
 	/* UniFi-style name: lan -> Internal, wan -> External, VPN zones -> VPN */
@@ -178,7 +198,7 @@ const Model = baseclass.extend({
 		if (s == d) return (this.zone(s)?.forward || 'ACCEPT').toUpperCase();
 		if (this.forwardings(s, d).length) return 'ACCEPT';
 
-		return (this.defaults().forward || 'REJECT').toUpperCase();
+		return this.defaultForward();
 	},
 
 	result(s, d) {
@@ -200,17 +220,14 @@ const Model = baseclass.extend({
 
 	/* the zone an address lives in, from the interfaces' subnets */
 	zoneOfIp(ip) {
-		const n = set.ip2n(String(ip || '').split('/')[0]);
+		const n = data.ip2n(String(ip || '').split('/')[0]);
 
 		if (n == null) return null;
 
 		for (const i of this.ifaces)
-			for (const a of i['ipv4-address'] || []) {
-				const m = ((0xffffffff << (32 - a.mask)) >>> 0) & 0xffffffff;
-
-				if (a.mask && ((set.ip2n(a.address) & m) >>> 0) == ((n & m) >>> 0))
+			for (const a of i['ipv4-address'] || [])
+				if (a.mask && data.netOf(a.address, a.mask) === data.netOf(n, a.mask))
 					return set.zoneOf(i.interface)?.name || null;
-			}
 
 		return null;
 	},
@@ -319,6 +336,11 @@ return baseclass.extend({
 	ACTION: ACTION,
 	Model: Model,
 	confirmRisk: confirmRisk,
+	PROTO: PROTO,
+	PROTO_DEFAULT: PROTO_DEFAULT,
+	protoKey: protoKey,
+	protoVal: protoVal,
+	on: on,
 
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'firewall', 'network' ]), set.ifaces() ]).then(([ , , ifaces ]) => new Model(ifaces));
@@ -329,7 +351,7 @@ return baseclass.extend({
 	},
 
 	zoneChip(m, n) {
-		return E('span', { 'class': 'u-chip u-zchip' }, [ m.label(n) ]);
+		return cui.chip(m.label(n), 'u-zchip');
 	},
 
 	pairHash(src, dest) {
@@ -524,7 +546,7 @@ return baseclass.extend({
 		const f = new set.Form();
 		const b = m.base(s, d);
 		const two = s != d && s != GW && d != GW;
-		const gdef = (m.defaults().forward || 'REJECT').toUpperCase();
+		const gdef = m.defaultForward();
 		const where = s == GW ? _('Outgoing policy of zone %s (output)').format(d) : d == GW ? _('Incoming policy of zone %s (input)').format(s)
 			: s == d ? _('Policy within zone %s (forward)').format(s) : _('Forwarding from %s to %s; without it the global default applies (%s).').format(s, d, ACTION[gdef] || gdef);
 
@@ -586,8 +608,8 @@ return baseclass.extend({
 		if (fixed)
 			f.text(_('Zone Name'), E('span', {}, [ m.label(name), E('small', { 'class': 'u-muted' }, [ ` · ${name}` ]) ]), { help: _('Built-in zone: it can be edited but not renamed or removed.') });
 		else
-			f.input('name', _('Zone Name'), name || '', { placeholder: 'iot', help: _('fw4 zone name: letters, digits and _, at most 11 characters.'),
-				validate: (v) => !/^[A-Za-z_][A-Za-z0-9_]{0,10}$/.test(v) ? _('Use 1-11 letters, digits or _, not starting with a digit.') : taken.indexOf(v) >= 0 ? _('This name is already used.') : null });
+			f.input('name', _('Zone Name'), name || '', { placeholder: 'iot', help: _('fw4 zone name: letters, digits and _, at most %d characters.').format(set.ZONE_NAME_MAX),
+				validate: (v) => !ZONE_NAME.test(v) ? _('Use 1-%d letters, digits or _, not starting with a digit.').format(set.ZONE_NAME_MAX) : taken.indexOf(v) >= 0 ? _('This name is already used.') : null });
 
 		f.multi('network', _('Networks / Interfaces'), mine, ifs.map((s) => {
 			const other = set.zoneOf(s['.name']);
@@ -710,7 +732,7 @@ return baseclass.extend({
 		f.input('src_ip', '', list(r?.src_ip).join(' '), { show: (v) => v.src_kind == 'ip' || v.src_kind == 'both', placeholder: '192.168.1.20 192.168.1.0/24',
 			validate: (v) => v ? vAddrs(v) : _('Enter one or more addresses.') });
 		f.input('src_mac', '', list(r?.src_mac).join(' '), { show: (v) => v.src_kind == 'mac' || v.src_kind == 'both', placeholder: '02:00:00:00:00:01',
-			validate: (v) => v && list(v).every((x) => /^!?([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(x)) ? null : _('MAC addresses like 02:00:00:00:00:01.') });
+			validate: (v) => v && list(v).every((x) => data.MAC.test(x.replace(/^!/, ''))) ? null : _('MAC addresses like 02:00:00:00:00:01.') });
 		f.radios('src_pk', _('Port'), list(r?.src_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ], [ 'list', _('List'), NA ] ], { show: tcpudp });
 		f.input('src_port', '', list(r?.src_port).join(' '), { show: (v) => tcpudp(v) && v.src_pk == 'specific', placeholder: '1024-65535', validate: (v) => v ? vPorts(v) : _('Enter a port.') });
 
@@ -785,7 +807,7 @@ return baseclass.extend({
 					const sid = r ? r['.name'] : uci.add('firewall', 'rule');
 					const put = (k, x) => set.put('firewall', sid, k, x);
 					const p = v.proto == 'custom' ? v.proto_custom : v.proto;
-					const pv = r && protoKey(r) == v.proto && v.proto != 'custom' ? (r.proto ?? null) : (p == 'tcp udp' ? null : p == 'all' ? 'all' : list(p));
+					const pv = protoVal(r, p);
 					const tu = ports(p);
 
 					put('name', v.name);

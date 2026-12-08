@@ -20,10 +20,12 @@
  * License 2.0.
  */
 
-const on = (s) => s.enabled != '0';
-const list = (v) => L.toArray(v).join(' ').split(/[\s,]+/).filter(Boolean);
-const proto = (s) => L.toArray(s.proto).join(' ').toLowerCase() || 'tcp udp';
-const protoVal = (s, p) => s && proto(s) == p ? (s.proto ?? null) : (p == 'tcp udp' ? [ 'tcp', 'udp' ] : p);
+/* the fw4 rule helpers are cortex/fw.js's (enabled, protocol), the list
+   splitter data.js's */
+const on = fw.on;
+const list = data.splitList;
+/* a port forward matches TCP, UDP or both */
+const FWD_PROTO = fw.PROTO.filter(([ k ]) => k == fw.PROTO_DEFAULT || k == 'tcp' || k == 'udp');
 const TYPES = [ [ 'all', _('All Policies') ], [ 'dns', _('DNS Records') ], [ 'rule', _('Firewall') ], [ 'nat', _('NAT Rules') ],
 	[ 'pbr', _('Policy-Based Routes') ], [ 'redirect', _('Port Forwarding') ], [ 'route', _('Static Routes') ] ];
 const TNAME = Object.fromEntries(TYPES);
@@ -213,7 +215,7 @@ return view.extend({
 		const f = new set.Form();
 
 		f.input('name', _('Domain Name'), s?.name || '', { placeholder: 'nas.lan', validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$/.test(v) ? null : _('Enter a host name.') });
-		f.input('ip', _('IP Address'), s?.ip || '', { placeholder: '192.168.1.20', validate: (v) => set.IP4.test(v) || /^[0-9a-fA-F:]+$/.test(v) && v.indexOf(':') >= 0 ? null : _('Enter an IPv4 or IPv6 address.') });
+		f.input('ip', _('IP Address'), s?.ip || '', { placeholder: '192.168.1.20', validate: (v) => data.IP4.test(v) || data.IP6.test(v) ? null : _('Enter an IPv4 or IPv6 address.') });
 
 		this.host(s, s ? s.name : _('Create DNS Record'), f, (v) => {
 			const sid = s ? s['.name'] : uci.add('dhcp', 'domain');
@@ -251,7 +253,7 @@ return view.extend({
 		f.input('dest_port', _('Forward Port'), s?.dest_port || '', { placeholder: _('same'), validate: (v) => set.vPort(v) });
 		f.head('');
 		f.radios('family', _('IP Version'), 'ipv4', [ [ 'any', _('Both'), NA ], [ 'ipv4', 'IPv4' ], [ 'ipv6', 'IPv6', NA ] ], { help: _('Port forwarding (DNAT) applies to IPv4.') });
-		f.radios('proto', _('Protocol'), s ? proto(s) : 'tcp udp', [ [ 'tcp udp', 'TCP/UDP' ], [ 'tcp', 'TCP' ], [ 'udp', 'UDP' ] ]);
+		f.radios('proto', _('Protocol'), s ? fw.protoKey(s) : fw.PROTO_DEFAULT, FWD_PROTO);
 		f.fold();
 		f.select('dest', _('Destination Zone'), s ? (s.dest ?? '') : 'lan', [ [ '', _('Automatic') ] ].concat(zones), { adv: true });
 
@@ -264,7 +266,7 @@ return view.extend({
 			put('target', s && !s.target ? null : 'DNAT');
 			put('src', v.src);
 			put('dest', v.dest || null);
-			put('proto', protoVal(s, v.proto));
+			put('proto', fw.protoVal(s, v.proto));
 			put('src_dport', v.src_dport);
 			put('dest_ip', v.dest_ip);
 			put('dest_port', v.dest_port);

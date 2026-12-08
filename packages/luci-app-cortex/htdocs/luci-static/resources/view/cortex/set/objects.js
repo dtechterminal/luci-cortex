@@ -3,6 +3,7 @@
 'require dom';
 'require uci';
 'require cortex.set as set';
+'require cortex.data as data';
 'require cortex.ui as cui';
 
 /*
@@ -18,10 +19,10 @@
 
 const KINDS = [ [ 'mac', _('Devices') ], [ 'ip', _('IP Addresses') ], [ 'net', _('Networks') ] ];
 const KNAME = Object.fromEntries(KINDS);
-const list = (v) => L.toArray(v).join(' ').split(/[\s,]+/).filter(Boolean);
-const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
-const IP = /^(\d{1,3}\.){3}\d{1,3}$/;
-const NET = /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/;
+const list = data.splitList;
+/* members: a MAC, an IPv4 address or an IPv4 network (prefix 0-32) */
+const NET = { test: (v) => /^[^/]+\/([0-9]|[12][0-9]|3[0-2])$/.test(v) && data.IP4.test(v.split('/')[0]) };
+const MEMBER = { mac: data.MAC, ip: data.IP4, net: NET };
 
 /* the set's kind from its first match: "src_mac" -> mac */
 const kindOf = (s) => (/(mac|net|ip)$/.exec(L.toArray(s.match)[0] || '') || [ , 'ip' ])[1];
@@ -76,7 +77,6 @@ return view.extend({
 		const nets = set.lans().map((i) => set.subnet(i)).filter(Boolean);
 		const known = { mac: this.leases.map((l) => [ l.macaddr.toLowerCase(), `${l.hostname || l.ipaddr} (${l.macaddr.toLowerCase()})` ]),
 			ip: this.leases.map((l) => [ l.ipaddr, `${l.hostname || l.macaddr} (${l.ipaddr})` ]), net: nets.map((n) => [ n, n ]) };
-		const re = { mac: MAC, ip: IP, net: NET };
 		const pick = (k) => ent.filter((x) => known[k].some(([ v ]) => v == x.toLowerCase() || v == x));
 		const others = (k) => ent.filter((x) => pick(k).indexOf(x) < 0);
 		const used = s ? this.users(s.name).length : 0;
@@ -93,7 +93,7 @@ return view.extend({
 					known[k], { show: (v) => v.kind == k });
 			f.input(`more_${k}`, known[k].length ? _('Others') : _('Members'), k == kind ? others(k).join(' ') : '', { show: (v) => v.kind == k,
 				placeholder: { mac: '02:00:00:00:00:01', ip: '192.168.1.20', net: '10.0.0.0/8' }[k],
-				validate: (v, a) => a.kind != k || list(v).every((x) => re[k].test(x)) ? null : _('Separate entries with spaces.') });
+				validate: (v, a) => a.kind != k || list(v).every((x) => MEMBER[k].test(x)) ? null : _('Separate entries with spaces.') });
 		});
 		f.check('enabled', _('Enabled'), s ? s.enabled != '0' : true);
 
