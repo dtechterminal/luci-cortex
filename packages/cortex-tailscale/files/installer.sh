@@ -111,7 +111,7 @@ if [ "$detach" = 1 ]; then
 	# so the page's next status poll sees it, not the last job's result.
 	# A job already running keeps its file.
 	exec 9>"$TS_LOCK"
-	flock -n 9 || { echo "another Tailscale job is running" >&2; exit 1; }
+	flock -n 9 || { echo "Another Tailscale install or removal is running." >&2; exit 1; }
 	exec 9>&-
 	state running "Starting"
 	( exec "$0" "$cmd" ${ver:+--version=$ver} ) </dev/null >/dev/null 2>&1 &
@@ -119,5 +119,5 @@ if [ "$detach" = 1 ]; then
 fi
 
 exec 9>"$TS_LOCK"
-flock -n 9 || { echo "another Tailscale job is running" >&2; exit 1; }
+flock -n 9 || { echo "Another Tailscale install or removal is running." >&2; exit 1; }
 case "$cmd" in install) do_install "$ver" ;; remove) do_remove ;; esac

@@ -29,7 +29,7 @@ const tunnels = () => uci.sections('network', 'interface').filter((s) => s.proto
 
 /* a tunnel name rpcd cortex.awg accepts (its NAME; status sends it as
    name_re): this copy is for a router that does not send it yet, and
-   tests/awg checks the two are the same */
+   cortex-amneziawg tests/run.sh checks the two are the same */
 const NAME_RE = '^[a-z][a-z0-9_]{0,14}$';
 
 /* vpn://... from the Amnezia app -> the wg-quick text of its AmneziaWG container */
@@ -105,7 +105,7 @@ return baseclass.extend({
 
 		return set.vName(v) || (!re.test(v) ? _('Start with a lowercase letter; use lowercase letters, digits and underscores.') : null) ||
 			(v.length > set.ZONE_NAME_MAX ? _('Use at most %d characters: the name is also the firewall zone\'s.').format(set.ZONE_NAME_MAX) : null) ||
-			(uci.get('network', v) ? _('This name is already in use.') : null);
+			set.vNewNet(v);
 	},
 
 	edit(s) {

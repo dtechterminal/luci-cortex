@@ -373,6 +373,12 @@ t('the hotplug script uses cortex-wan.uc ACME_DIR', () => {
 
 	eq([ !!uc, !!sh ], [ true, true ], 'both found');
 	eq(sh[1], uc[1], 'same directory');
+
+	/* wanform.js's fallback crt path (an older router) is cert_paths()'s crt */
+	const fb = /const CERT_CRT_FALLBACK = '([^']+)';/.exec(fs.readFileSync(path.join(RES, 'cortex/wanform.js'), 'utf8'));
+	const crt = /cert_paths = \(d\) => \(\{ crt: `\$\{ACME_DIR\}\/\$\{d\}([^`]+)`/.exec(fs.readFileSync(path.join(ROOT, 'usr/share/rpcd/ucode/cortex-wan.uc'), 'utf8'));
+	eq([ !!fb, !!crt ], [ true, true ], 'fallback and cert_paths found');
+	eq(fb[1], `${uc[1]}/%s${crt[1]}`, 'wanform.js fallback is cert_paths().crt');
 });
 
 console.log(`${pass} passed, ${fail} failed`);

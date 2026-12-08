@@ -114,7 +114,7 @@ return view.extend({
 
 		if (!s)
 			f.input('name', _('Name'), wg.freeName(), { help: _('Also the name of the network interface.'),
-				validate: (v) => set.vName(v) || (uci.get('network', v) ? _('This name is already in use.') : null) });
+				validate: set.vNewNet });
 		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
 		f.input('port', _('Port'), s?.listen_port || wg.freePort(), { help: _('UDP port opened on the WAN for this server.'),
 			validate: (v) => wg.vPort(v, name) });
