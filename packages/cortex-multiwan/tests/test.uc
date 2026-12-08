@@ -144,5 +144,15 @@ eq('flush null', mw.flush_addresses(null, null, null), []);
 	eq('failback flow', mw.flush_addresses(mw.carriers(during), mw.carriers(back), ad), [ '192.168.42.20' ]);
 }
 
+/* the web UI's fallback (for a cortex-multiwan that does not send its
+ * limits yet) must stay multiwan.uc's */
+{
+	const js = require('fs').readfile(`${sourcepath(0, true)}/../../luci-app-cortex/htdocs/luci-static/resources/cortex/multiwan.js`) ?? '';
+	const fb = match(js, /const LIMITS_OLD = \{ intervals: \[([0-9, ]+)\], max_targets: ([0-9]+), weight_default: ([0-9]+), weight_min: ([0-9]+), weight_max: ([0-9]+) \}/);
+
+	eq('multiwan.js LIMITS_OLD is multiwan.uc\'s', fb ? [ map(split(fb[1], ','), (x) => +x), +fb[2], +fb[3], +fb[4], +fb[5] ] : null,
+		[ mw.INTERVALS, mw.MAX_TARGETS, mw.WEIGHT_DEFAULT, mw.WEIGHT_MIN, mw.WEIGHT_MAX ]);
+}
+
 print(`${n - fails}/${n} passed\n`);
 if (fails) exit(1);

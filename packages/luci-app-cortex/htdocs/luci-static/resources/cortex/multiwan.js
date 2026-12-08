@@ -20,10 +20,11 @@ const callSet = rpc.declare({ object: 'cortex.multiwan', method: 'set', params: 
 /*
  * The form's choices and bounds come from the router (cortex.multiwan
  * status limits, from /usr/share/ucode/cortex/multiwan.uc). A router whose
- * cortex-multiwan does not send them yet gets these: its own interval
- * only, and the bounds that package has always had.
+ * cortex-multiwan does not send them yet (packages are installed one at a
+ * time) gets these, the choices and bounds that package has always had.
+ * cortex-multiwan's host test checks they are still multiwan.uc's.
  */
-const LIMITS_OLD = { max_targets: 4, weight_default: 50, weight_min: 0, weight_max: 100 };
+const LIMITS_OLD = { intervals: [ 5, 10, 20, 30, 60 ], max_targets: 4, weight_default: 50, weight_min: 0, weight_max: 100 };
 
 return baseclass.extend({
 	status: () => Promise.resolve(callStatus()).catch(() => null),
