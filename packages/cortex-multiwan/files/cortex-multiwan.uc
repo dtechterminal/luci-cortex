@@ -12,7 +12,7 @@
 // changed. When the WANs that carry traffic change (failover, fail-back,
 // a WAN going down or coming up), the connections of the ones that no
 // longer do are dropped (kernel conntrack flush by address), so they
-// reconnect through the WAN in use. Status: /tmp/cortex-multiwan/status.json.
+// reconnect through the WAN in use. Status: mw.STATUS_FILE (in mw.RUN_DIR).
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -22,7 +22,7 @@ import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as mw from 'cortex.multiwan';
 
-const RUN = '/tmp/cortex-multiwan';
+const RUN = mw.RUN_DIR;
 const CMD = ARGV[0] ?? 'once';
 /* once: decide and report, change nothing */
 const DRY = (CMD == 'once');
@@ -108,7 +108,7 @@ function teardown() {
 	for (let l in split(run('ip -4 rule show').out, '\n')) {
 		const m = match(l, /^([0-9]+):/);
 
-		if (m && +m[1] >= mw.RULE_PRIO && +m[1] < mw.RULE_PRIO + 100)
+		if (m && +m[1] >= mw.RULE_PRIO && +m[1] < mw.RULE_PRIO + mw.RULE_SPAN)
 			run(`ip -4 rule del pref ${m[1]}`);
 	}
 	for (let i = 0; i < mw.MAX_WANS; i++)
@@ -245,7 +245,7 @@ function round_once() {
 		log(decision.steer ? `steering ${cfg.mode} over ${join(', ', map(up, (w) => w.name))}` : 'fewer than two WANs up: not steering');
 	last = decision;
 
-	const total = 100;
+	const total = mw.SHARES;
 	const status = {
 		updated: time(),
 		mode: cfg.mode,
@@ -266,8 +266,8 @@ function round_once() {
 	};
 
 	fs.mkdir(RUN);
-	fs.writefile(`${RUN}/status.json.new`, sprintf('%J', status));
-	fs.rename(`${RUN}/status.json.new`, `${RUN}/status.json`);
+	fs.writefile(`${mw.STATUS_FILE}.new`, sprintf('%J', status));
+	fs.rename(`${mw.STATUS_FILE}.new`, mw.STATUS_FILE);
 	return status;
 }
 
@@ -275,7 +275,7 @@ function round_once() {
 
 if (CMD == 'stop') {
 	teardown();
-	fs.unlink(`${RUN}/status.json`);
+	fs.unlink(mw.STATUS_FILE);
 	exit(0);
 }
 
@@ -298,11 +298,11 @@ let timer;
 function tick() {
 	const st = round_once();
 
-	timer.set((st.interval ?? 10) * 1000);
+	timer.set((st.interval ?? mw.DEFAULT_INTERVAL) * 1000);
 }
 
 timer = uloop.timer(10, tick);
 uloop.run();
 
 teardown();
-fs.unlink(`${RUN}/status.json`);
+fs.unlink(mw.STATUS_FILE);

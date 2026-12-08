@@ -22,19 +22,47 @@
 // it removes everything and the router routes exactly as without it.
 //
 // Pure functions only (no ubus, files or processes), so they are tested on
-// the build host (tests/).
+// the build host (tests/). The constants below are the one home of the
+// service's defaults and limits: the daemon and the rpcd plugin import them,
+// and cortex.multiwan status sends the ones the web UI needs (limits()).
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
+import { PROBE_TARGETS } from 'cortex.common';
+
 export const MODES = [ 'off', 'failover', 'balance' ];
+export const DEFAULT_MODE = 'failover';
 export const TABLE0 = 201;		/* routing table of member 0 */
-export const RULE_PRIO = 2000;		/* rules use RULE_PRIO .. RULE_PRIO + 99 */
+export const RULE_PRIO = 2000;		/* rules use RULE_PRIO .. RULE_PRIO + RULE_SPAN - 1 */
+export const RULE_SPAN = 100;
 export const MAX_WANS = 8;
 export const MARK_SHIFT = 16;
-export const MARK_MASK = 0x00ff0000;
+export const MARK_MASK = 0xff << MARK_SHIFT;
+/* numgen's range in balance mode: a WAN's share is a slice of 0 .. SHARES - 1 */
+export const SHARES = 100;
 export const NFT_TABLE = 'cortex_mwan';
-export const DEFAULT_TARGETS = [ '1.1.1.1', '8.8.8.8' ];
+
+/* where the daemon keeps its state; rpcd reads STATUS_FILE */
+export const RUN_DIR = '/tmp/cortex-multiwan';
+export const STATUS_FILE = RUN_DIR + '/status.json';
+
+/* health checks: the hosts pinged through every WAN (cortex.common's
+ * reachability targets), at most MAX_TARGETS of them, every INTERVALS
+ * seconds; a WAN is down after DEFAULT_DOWN failed rounds in a row and up
+ * again after DEFAULT_UP good ones (each ROUNDS_MIN .. ROUNDS_MAX) */
+export const DEFAULT_TARGETS = PROBE_TARGETS;
+export const MAX_TARGETS = 4;
 export const INTERVALS = [ 5, 10, 20, 30, 60 ];
+export const DEFAULT_INTERVAL = 10;
+export const DEFAULT_DOWN = 3, DEFAULT_UP = 3;
+export const ROUNDS_MIN = 1, ROUNDS_MAX = 10;
+
+/* a member's weight in balance mode */
+export const WEIGHT_DEFAULT = 50, WEIGHT_MIN = 0, WEIGHT_MAX = 100;
+
+/* the connection types that can be a member (the failover set, not the
+ * web UI's editor list) */
+export const WAN_PROTOS = [ 'dhcp', 'static', 'pppoe' ];
 
 /* rule priorities, relative to RULE_PRIO */
 const P_MAIN = 0, P_OIF = 10, P_FROM = 20, P_DNS = 30, P_MARK = 50, P_ACTIVE = 90;
@@ -114,7 +142,7 @@ export function parse_config(sections) {
 				name,
 				index: length(wans),
 				priority: num(v.priority, length(wans) + 1, 1, 99),
-				weight: num(v.weight, 50, 0, 100),
+				weight: num(v.weight, WEIGHT_DEFAULT, WEIGHT_MIN, WEIGHT_MAX),
 				enabled: bool(v.enabled, true)
 			});
 	}
@@ -127,13 +155,41 @@ export function parse_config(sections) {
 		targets = DEFAULT_TARGETS;
 
 	return {
-		mode: (main.mode in MODES) ? main.mode : 'failover',
-		targets: slice(targets, 0, 4),
-		interval: num(main.interval, 10, 5, 60),
-		down: num(main.down, 3, 1, 10),
-		up: num(main.up, 3, 1, 10),
+		mode: (main.mode in MODES) ? main.mode : DEFAULT_MODE,
+		targets: slice(targets, 0, MAX_TARGETS),
+		interval: num(main.interval, DEFAULT_INTERVAL, INTERVALS[0], INTERVALS[-1]),
+		down: num(main.down, DEFAULT_DOWN, ROUNDS_MIN, ROUNDS_MAX),
+		up: num(main.up, DEFAULT_UP, ROUNDS_MIN, ROUNDS_MAX),
 		wans: sort(wans, (a, b) => a.priority - b.priority || a.index - b.index)
 	};
+}
+
+/*
+ * The limits and defaults the web UI needs to build its form, sent as
+ * cortex.multiwan status "limits" (the UI keeps a fallback for routers
+ * whose cortex-multiwan does not send them yet).
+ */
+export function limits() {
+	return {
+		intervals: INTERVALS, max_targets: MAX_TARGETS, default_targets: DEFAULT_TARGETS,
+		weight_default: WEIGHT_DEFAULT, weight_min: WEIGHT_MIN, weight_max: WEIGHT_MAX
+	};
+}
+
+/* a routing table that is the main one: unset, 'main' or 254 (the same
+ * test as the web UI's data.isMainTable) */
+export function main_table(t) {
+	return t == null || t === '' || ('' + t) in [ 'main', '254' ];
+}
+
+/*
+ * Can an interface of the wan zone become a member? Only a connection type
+ * of WAN_PROTOS that routes through the main table: an interface with its
+ * own routing table (a fibre ISP's voice VLAN) only reaches its own
+ * network, so no internet failover goes through it.
+ */
+export function candidate(proto, ip4table) {
+	return (proto in WAN_PROTOS) && main_table(ip4table);
 }
 
 /*
@@ -190,7 +246,7 @@ export function health_step(cfg, prev, up, ok) {
  * The decision: links { name: link_of(...) }, health { name: { healthy } }.
  * Returns { steer, active, shares: [{ name, index, mark, from, to }] }:
  * steer is false when fewer than two members are up (or mode is off);
- * shares cover 0..99 of numgen's range (one share of 100 in failover).
+ * shares cover numgen's range 0 .. SHARES - 1 (one share in failover).
  * When no member is healthy, the up ones are used anyway (probes can fail
  * while the internet works, e.g. the targets are blocked), in priority
  * order.
@@ -210,7 +266,7 @@ export function decide(cfg, links, health) {
 	const active = use[0];
 
 	if (cfg.mode == 'failover')
-		return { steer: true, active: active.name, shares: [ { name: active.name, index: active.index, mark: mark_of(active.index), from: 0, to: 99 } ] };
+		return { steer: true, active: active.name, shares: [ { name: active.name, index: active.index, mark: mark_of(active.index), from: 0, to: SHARES - 1 } ] };
 
 	let weighted = filter(use, (w) => w.weight > 0);
 
@@ -223,17 +279,17 @@ export function decide(cfg, links, health) {
 
 	for (let i = 0; i < length(weighted); i++) {
 		const w = weighted[i];
-		const n = (i == length(weighted) - 1) ? 100 - from : int(((w.weight || 1) * 100 + int(total / 2)) / total);
+		const n = (i == length(weighted) - 1) ? SHARES - from : int(((w.weight || 1) * SHARES + int(total / 2)) / total);
 
 		if (n <= 0)
 			continue;
-		push(shares, { name: w.name, index: w.index, mark: mark_of(w.index), from, to: min(99, from + n - 1) });
+		push(shares, { name: w.name, index: w.index, mark: mark_of(w.index), from, to: min(SHARES - 1, from + n - 1) });
 		from += n;
-		if (from >= 100)
+		if (from >= SHARES)
 			break;
 	}
-	if (length(shares) && shares[-1].to < 99)
-		shares[-1].to = 99;
+	if (length(shares) && shares[-1].to < SHARES - 1)
+		shares[-1].to = SHARES - 1;
 
 	return { steer: true, active: active.name, shares };
 }
@@ -266,7 +322,7 @@ export function nft_script(decision, members) {
 		push(inbound, `\t\tiifname ${q(w.link.device)} ct state new ct mark set ${hex(mark_of(w.index))}`);
 
 	const restore = `\t\tct mark and ${hex(MARK_MASK)} != 0 meta mark set ct mark and ${hex(MARK_MASK)} return`;
-	const pick = `\t\tct state new ct mark set numgen random mod 100 map { ${map} }`;
+	const pick = `\t\tct state new ct mark set numgen random mod ${SHARES} map { ${map} }`;
 	const apply = `\t\tmeta mark set ct mark and ${hex(MARK_MASK)}`;
 
 	push(lines,

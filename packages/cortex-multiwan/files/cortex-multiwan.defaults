@@ -15,6 +15,7 @@ uci -q get network.usb >/dev/null || {
 		set network.usb6.reqprefix='no'
 		set network.usb6.metric='20'
 	EOI
+	# 'wan' is fw4's name for the Internet zone (OpenWrt's default config)
 	z=$(uci show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -1)
 	[ -n "$z" ] && {
 		uci -q del_list firewall.$z.network='usb'
