@@ -150,6 +150,8 @@ sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, d
 - Branches are `ssot/<topic>`, `perf/<topic>`, `ui/<topic>`, `fix/<topic>` or
   `feat/<topic>`. Open one pull request per coherent topic. Never push to
   `main`. Merge with rebase.
+- `main` is protected: a pull request whose `test` check passes, no force
+  pushes, no deletion.
 - Commit messages have a short plain-English subject. The body says what
   changed and why. AI agents end the message with a `Co-Authored-By:`
   trailer naming the model.
