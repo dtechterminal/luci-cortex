@@ -460,7 +460,7 @@ return view.extend({
 			[ 'off', _('Off') ],
 			[ 'software', _('Software'), !swOk && cur != 'software' ],
 			[ 'hardware', _('Hardware'), !hwOk && cur != 'hardware' ]
-		], { help: hwOk ? _('Hardware: the packet engine forwards Ethernet flows by itself. Flows it cannot carry, such as Wi-Fi, stay on the software path.') : hwWhy });
+		], { help: hwOk ? _('Hardware: the packet engine forwards Ethernet flows by itself. Flows it cannot carry, such as WiFi, stay on the software path.') : hwWhy });
 
 		if (st)
 			f.text(_('Offloaded Now'), st.flows.hardware ?

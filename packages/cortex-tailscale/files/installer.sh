@@ -1,5 +1,5 @@
 #!/bin/sh
-# cortex-tailscale installer: the official static arm64 build from
+# cortex-tailscale installer: the official static build (for this CPU) from
 # pkgs.tailscale.com (checked against its published SHA-256).
 #
 #   install [--background] [--version=X]   install or update to the latest
