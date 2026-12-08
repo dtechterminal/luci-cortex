@@ -22,6 +22,7 @@
 import * as fs from 'fs';
 import * as nl80211 from 'nl80211';
 import { cursor } from 'uci';
+import { router_seed } from 'cortex.common';
 import * as ai from 'cortex.chanai';
 
 let syslog_mod = null;
@@ -32,9 +33,10 @@ try {
 	syslog_mod = null;
 }
 
-export const RUN = '/var/run/cortex-chanai';
-export const PERSIST = '/etc/cortex/chanai-history.jsonl';
-export const CONF = 'cortex-chanai';
+/* cortex.chanai's (the rpcd plugin reads the same files) */
+export const RUN = ai.RUN;
+export const PERSIST = ai.PERSIST;
+export const CONF = ai.CONF;
 
 const NL = nl80211.const;
 const SCAN_FLAG_AP = 1 << 2;
@@ -60,14 +62,21 @@ export function read_json(path) {
 	return v;
 }
 
+/* the per-router seed of the nightly slot: cortex-common's, the same
+ * one the speed test and the update check spread out by */
 export function seed() {
-	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
-		const m = trim(fs.readfile(`/sys/class/net/${d}/address`) ?? '');
+	return router_seed();
+}
 
-		if (m != '' && m != '00:00:00:00:00:00') return m;
-	}
+/* The Asterisk binary: g2425g.voice ASTERISK_BIN when the phone package
+ * is installed (it ships with the firmware, not this feed), else its
+ * fixed install path. Loaded only when a run or a move is about to start. */
+function asterisk_bin() {
+	let v = null;
 
-	return null;
+	try { v = require('g2425g.voice'); } catch (e) { v = null; }
+
+	return type(v?.ASTERISK_BIN) == 'string' ? v.ASTERISK_BIN : '/usr/sbin/asterisk';
 }
 
 /* JSON-lines history file -> array (same format as cortex-speedtest's) */
@@ -369,10 +378,12 @@ export function create(opts) {
 		},
 
 		calls: function() {
-			if (!fs.access('/usr/sbin/asterisk', 'x'))
+			const bin = asterisk_bin();
+
+			if (!fs.access(bin, 'x'))
 				return ai.parse_calls(null);
 
-			const p = fs.popen(`/usr/sbin/asterisk -rx 'core show channels count' 2>&1`);
+			const p = fs.popen(`${bin} -rx 'core show channels count' 2>&1`);
 			const out = p ? p.read('all') : '';
 
 			p?.close();

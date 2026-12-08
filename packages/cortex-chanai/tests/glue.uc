@@ -274,11 +274,15 @@ eq(length(call('history', { range: '24h' }).events), 1, 'history 24h');
 eq(length(call('history', { range: '7d' }).events), 2, 'history 7d');
 eq(call('history', { range: '7d' }).events[0].type, 'scan', 'newest first');
 eq(call('history', { range: '1y' }).ok, false, 'bad range');
+eq([ call('history', { limit: ai.HISTORY_CAP }).events != null, call('history', { limit: ai.HISTORY_CAP + 1 }).error ],
+	[ true, `limit must be 0 to ${ai.HISTORY_CAP}` ], 'history limit: up to the kept events');
+eq([ s.default_2g, s.blocks_5g ], [ ai.DEFAULT_2G, ai.BLOCKS_5G ], 'status: channel facts even from an older status.json');
 
 const gs = call('get_settings');
 
 eq([ gs.enabled, gs.nightly, gs.window_start, gs.remember_channel, gs.dfs, gs.defer_on_call ], [ true, true, '03:00', false, false, true ], 'get_settings defaults');
 eq(sort(keys(gs.radios)), [ 'radio0', 'radio1' ], 'get_settings radios');
+eq(gs.limits, ai.LIMITS, 'get_settings sends the ranges');
 
 stub.data().log = [];
 
@@ -310,6 +314,7 @@ ok(call('dismiss', { radio: 'radio1', plan_id: 'radio1-1' }).queued, 'dismiss qu
 status.updated = now - 3600;
 fs.writefile(`${RUN}/status.json`, sprintf('%J', status));
 eq(call('optimize', { radio: 'radio1' }).error, 'not_running', 'stale status: daemon not running');
+eq([ call('status').radios[0].state, call('status').radios[0].busy ], [ 'stopped', false ], 'stale status: stopped, not busy');
 
 const stale = call('status');
 
