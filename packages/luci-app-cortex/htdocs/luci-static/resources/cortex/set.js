@@ -455,6 +455,8 @@ return baseclass.extend({
 	vIp: (v, req) => (!v && !req) || IP4.test(v) ? null : _('Enter a valid IPv4 address.'),
 	vPort: (v, req) => (!v && !req) || /^\d{1,5}(-\d{1,5})?$/.test(v) && v.split('-').every((p) => +p >= 1 && +p <= 65535) ? null : _('Enter a port or range (1-65535).'),
 	vName: vIfName,
+	/* a new network's name: vName() and not taken yet */
+	vNewNet: (v) => vIfName(v) || (uci.get('network', v) ? _('This name is already in use.') : null),
 	/* a network interface name (Linux IFNAMSIZ: 15) */
 	vIfName: vIfName,
 

@@ -112,6 +112,8 @@ const NEW = Object.assign({}, base, {
 	bad(l.f.callerid_number.o.validate, '123456', 'new cid');
 	eq(voice.regionList(OLD).map((r) => r[1]).some((n) => /\(old\)/.test(n)), true, 'old: us-old is the old variant');
 	eq(voice.regionList(NEW).filter((r) => /\(old\)/.test(r[1])).map((r) => r[0]), [ 'gb-old' ], 'new: alias from the router');
+	const NOALIAS = Object.assign({}, NEW, { catalog: Object.assign({}, NEW.catalog, { regions: [ { id: 'us', iso: 'US', alias: null }, { id: 'us-old', iso: 'US', alias: null } ] }) });
+	eq(voice.regionList(NOALIAS).some((r) => /\(old\)/.test(r[1])), false, 'new: alias null is not an alias (no fallback map)');
 	eq(voice.catalog(OLD).tone_default, 'us', 'catalog fallback'); eq(voice.catalog({ codecs: { ulaw: true } }).codecs[0].id, 'ulaw', 'no catalog');
 }
 

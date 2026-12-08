@@ -93,7 +93,6 @@ const FALLBACK = {
 			defaults: { extension: '101', line_extension: '200', port: '8089' },
 			port_reserved: [ '80', '443', '8088' ],
 			test_extensions: [ '600', '601' ],
-			user: 'webphone',
 			ws_path: '/ws'
 		},
 		number_re: '^[0-9+*#]{1,32}$',
@@ -169,7 +168,8 @@ function regionText(r) {
 	let n = r.iso;
 	try { n = countryNames?.of(r.iso) || r.iso; } catch (e) {}
 
-	return (r.alias ?? FALLBACK.region_alias[r.id]) ? _('%s (old)').format(n) : n;
+	/* the fallback map only when the router sends no alias field (null: not an alias) */
+	return ('alias' in r ? r.alias : FALLBACK.region_alias[r.id]) ? _('%s (old)').format(n) : n;
 }
 
 /* [ [ id, "Country (id)" ] ] by country name */

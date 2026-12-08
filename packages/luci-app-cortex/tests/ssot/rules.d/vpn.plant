@@ -26,3 +26,6 @@ const BAND = { '2g': '2.4 GHz', '5g': '5 GHz' };
 const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
 const start = Number(d.start ?? 100), limit = Number(d.limit ?? 150);
 return (ip >>> (32 - Number(mask))) === (base >>> (32 - Number(mask)));
+if (s.proto === 'wireguard') return true;
+const type = 'wireguard_' + name;
+[ "$proto" = "wireguard" ] && echo wg

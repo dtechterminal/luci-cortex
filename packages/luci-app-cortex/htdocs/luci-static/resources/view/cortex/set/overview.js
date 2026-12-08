@@ -113,8 +113,7 @@ return view.extend({
 		const zones = uci.sections('firewall', 'zone').map((z) => z.name).filter((z) => z && z != 'wan');
 		const f = new set.Form();
 
-		f.input('name', _('Name'), wg.freeName(), { validate: (v) => set.vName(v) ||
-			(uci.get('network', v) ? _('An interface with this name exists.') : null) });
+		f.input('name', _('Name'), wg.freeName(), { validate: set.vNewNet });
 		f.radios('type', _('VPN Type'), 'wireguard', [ [ 'wireguard', 'WireGuard' ] ], {
 			help: _('This firmware provides WireGuard. OpenVPN, L2TP and Teleport servers are not available.') });
 		f.input('address', _('Gateway IP/Subnet'), wg.freeSubnet(), { placeholder: wg.subnetAt(wg.SUBNET_FIRST),

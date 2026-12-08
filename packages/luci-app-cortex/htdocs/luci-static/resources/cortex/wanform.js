@@ -38,6 +38,9 @@ const callCertImport = rpc.declare({ object: 'cortex.wan', method: 'cert_import'
    crt and key with %s for the domain (the router knows; cortex-wan.uc
    ACME_DIR, cert_paths()); a quick call, no certificate is read */
 const callCertPaths = rpc.declare({ object: 'cortex.wan', method: 'certs', params: [ 'paths' ], expect: { '': {} } });
+/* the same crt path, for when that call fails or an older router has no
+   crt in its answer (tests/wan checks it against cert_paths()) */
+const CERT_CRT_FALLBACK = '/etc/ssl/acme/%s.fullchain.crt';
 
 /* save text as a file in the browser's download folder */
 function saveFile(name, text) {
@@ -345,8 +348,8 @@ return baseclass.extend({
 
 	webCertOff(h) {
 		/* the certificate file of h where acme keeps it (cortex.wan certs
-		   paths), whether or not h has a cert section now */
-		const crt = h && this.certPaths ? this.certPaths.crt.format(h) : null;
+		   paths, else the fallback), whether or not h has a cert section now */
+		const crt = h ? (this.certPaths?.crt || CERT_CRT_FALLBACK).format(h) : null;
 		if (!crt) return;
 		if (this.have.uhttpd && uci.get('uhttpd', 'main', 'cert') == crt) {
 			set.put('uhttpd', 'main', 'cert', '/etc/uhttpd.crt');

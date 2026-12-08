@@ -92,9 +92,11 @@ endef
 define Package/cortex-speedtest/prerm
 #!/bin/sh
 # drop our crontab line (speedtest.uc knows its marker and takes the
-# crontab lock every cortex package takes)
+# crontab lock every cortex package takes); a failure is reported, not
+# hidden, so a left-over line can be found
 [ -n "$${IPKG_INSTROOT}" ] || \
-	ucode -e "import { crontab_update } from 'cortex.speedtest'; crontab_update(null);" >/dev/null 2>&1
+	ucode -e "import { crontab_update } from 'cortex.speedtest'; crontab_update(null);" >/dev/null || \
+	echo "cortex-speedtest: could not remove its crontab line" >&2
 exit 0
 endef
 

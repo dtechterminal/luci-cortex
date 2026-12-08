@@ -3,7 +3,7 @@
 # web UI. Each rule is a pattern that marks a copy, and where the list lives.
 # The UI reads them from the router instead (cortex.voice status: catalog).
 # The rules are in rules.tsv and rules.d/*.tsv (one file per topic, so
-# branches never touch the same file). A self-test plants copies in a
+# branches never touch the same file); rules.d/*.sh are equality checks. A self-test plants copies in a
 # scratch directory and expects each to be caught: the samples in this
 # script and one per line of every rules.d/*.plant file.
 set -e
@@ -199,6 +199,15 @@ while IFS= read -r line; do
 	if check "$tmp/plant" >/dev/null; then pass=$((pass + 1)); echo "ok   self-test $n: out of scope, not caught"
 	else fail=$((fail + 1)); echo "FAIL self-test $n: a scoped rule caught a file outside its scope: $pat"; fi
 done <"$tmp/all-rules"
+
+# rules.d/<topic>.sh: equality checks of copies that must stay (two
+# runtimes that cannot share a file); each gets the top of the repo and
+# exits non-zero on drift
+for f in "$here"/rules.d/*.sh; do
+	[ -f "$f" ] || continue
+	if sh "$f" "$top"; then pass=$((pass + 1)); echo "ok   $(basename "$f")"
+	else fail=$((fail + 1)); echo "FAIL $(basename "$f")"; fi
+done
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
