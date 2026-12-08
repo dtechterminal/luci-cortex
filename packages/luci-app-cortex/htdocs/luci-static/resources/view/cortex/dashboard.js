@@ -74,7 +74,7 @@ function uplinkDev(s) {
 	if (u?.kind == 'fibre')
 		return { name: u.device, label: _('Fibre (GPON)'), facing: false };
 	if (w)
-		return { name: w.device || w.l3_device, label: w.interface.toUpperCase(), facing: false };
+		return { name: w.device || w.l3_device, label: data.netLabel(w.interface), facing: false };
 	if (s.lan && up.length == 1)
 		return { name: up[0].device, label: _('LAN uplink'), facing: false };
 	if (s.lan)
@@ -509,7 +509,7 @@ return view.extend({
 
 	updateSources() {
 		const up = this.dev && !this.dev.facing ? [ this.dev ] : [];
-		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: w.interface.toUpperCase(), facing: false }));
+		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: data.netLabel(w.interface), facing: false }));
 		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('Local LAN bridge'), facing: true };
 		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
 			name: w.ifname, label: w.ssid || w.ifname, facing: w.mode != 'sta'
@@ -754,10 +754,10 @@ return view.extend({
 		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => x.localeCompare(y)).map(([ wan, list ]) => {
 			const by = {};
 			list.forEach(([ t, ms ]) => by[t] = ms);
-			const name = wan == cur && isp ? `${isp} (${wan.toUpperCase()})` : wan.toUpperCase();
+			const name = wan == cur && isp ? `${isp} (${data.netLabel(wan)})` : data.netLabel(wan);
 
 			return E('div', { 'class': 'u-dhrow' }, [
-				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ wan.toUpperCase() ]),
+				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ data.netLabel(wan) ]),
 				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
 					const has = t in by, ms = by[t];
 					const cls = !has ? 'none' : ms == null ? 'bad' : ms > 35 ? 'warn' : '';
@@ -832,8 +832,8 @@ return view.extend({
 				E('div', {}, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (ui) { ev.preventDefault(); this.ispPanel(); } },
-						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : ui.interface.toUpperCase()} · AS${+isp.asn}` : null },
-						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (s.uplink.kind == 'fibre' ? _('Fibre') : ui.interface.toUpperCase()) : _('Internet') ]),
+						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : data.netLabel(ui.interface)} · AS${+isp.asn}` : null },
+						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (s.uplink.kind == 'fibre' ? _('Fibre') : data.netLabel(ui.interface)) : _('Internet') ]),
 						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
@@ -890,7 +890,7 @@ return view.extend({
 
 		const fibre = s.uplink.kind == 'fibre';
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
-		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : ui.interface.toUpperCase()})`;
+		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : data.netLabel(ui.interface)})`;
 		const body = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
 		const dev = s.devices?.[ui.l3_device || ui.device] || {};
 		const lower = s.devices?.[ui.device] || {};
@@ -928,7 +928,7 @@ return view.extend({
 				cui.section(_('Wired Connectivity Details'), cui.kv([
 					[ _('Connection Status'), ui.up ? ok(_('Online')) : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('Service Provider'), isp ? this.ispTag(isp) : '-' ],
-					[ _('Interface'), ui.interface.toUpperCase() ],
+					[ _('Interface'), data.netLabel(ui.interface) ],
 					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
 					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
 					[ _('IPv4 Address'), this.addr((ui['ipv4-address'] || [])[0]?.address, 4) ],

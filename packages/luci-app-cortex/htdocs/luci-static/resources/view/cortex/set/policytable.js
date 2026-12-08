@@ -4,6 +4,7 @@
 'require uci';
 'require ui';
 'require cortex.set as set';
+'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
 
@@ -49,7 +50,7 @@ return view.extend({
 	rows() {
 		const m = this.m;
 		const back = () => this.list();
-		const nets = (z) => m.nets(m.zone(z)).map((n) => n.toUpperCase()).join(', ');
+		const nets = (z) => m.nets(m.zone(z)).map(data.netLabel).join(', ');
 		const go = (path) => () => location.href = L.url(path);
 		const out = m.policies().map((p) => ({
 			type: p.kind == 'redirect' ? 'redirect' : 'rule', sub: p.kind == 'redirect' ? _('Port Forwarding') : _('Firewall'), builtin: p.kind == 'builtin',
@@ -84,14 +85,14 @@ return view.extend({
 
 		uci.sections('network', 'rule').concat(uci.sections('network', 'rule6')).forEach((s) => out.push({ type: 'pbr', sub: _('Policy-Based Route'),
 			name: s.name || _('Lookup table %s').format(s.lookup || '-'), enabled: s.disabled != '1', action: _('Route'), proto: s.ipproto || _('All'),
-			srcZone: '', src: list(s.src), dstZone: '', dst: list(s.dest), dport: list(s.dest_port), iface: (s.in || s.out || '').toUpperCase(),
+			srcZone: '', src: list(s.src), dstZone: '', dst: list(s.dest), dport: list(s.dest_port), iface: data.netLabel(s.in || s.out || ''),
 			open: go('admin/network/routes') }));
 
 		uci.sections('network', 'route').concat(uci.sections('network', 'route6')).forEach((s) => {
 			const dst = s.target ? (s.netmask && s.target.indexOf('/') < 0 ? `${s.target}/${set.mask2bits(s.netmask)}` : s.target) : _('Any');
 
 			out.push({ type: 'route', sub: _('Static Route'), name: dst, enabled: s.disabled != '1', action: s.gateway ? _('Route via %s').format(s.gateway) : _('Route'),
-				proto: _('All'), srcZone: '', src: [], dstZone: '', dst: [ dst ], dport: [], iface: (s.interface || '').toUpperCase(),
+				proto: _('All'), srcZone: '', src: [], dstZone: '', dst: [ dst ], dport: [], iface: data.netLabel(s.interface || ''),
 				open: () => location.href = `${L.url('admin/settings/policy/routing')}#route=${encodeURIComponent(s['.name'])}` });
 		});
 
@@ -230,7 +231,7 @@ return view.extend({
 	 */
 	editFwd(s) {
 		const f = new set.Form();
-		const zones = this.m.zones().map((z) => [ z.name, z.name.toUpperCase() ]);
+		const zones = this.m.zones().map((z) => [ z.name, data.netLabel(z.name) ]);
 		const NA = true;
 
 		f.input('name', _('Name'), s?.name || '', { validate: (v) => v ? null : _('Enter a name.') });

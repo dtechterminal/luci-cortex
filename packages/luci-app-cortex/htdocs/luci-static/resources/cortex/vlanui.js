@@ -32,9 +32,7 @@ function snapIO(values) {
 	};
 }
 
-function label(n) {
-	return n.length <= 4 ? n.toUpperCase() : n;
-}
+const label = (n) => data.netLabel(n);
 
 function netLabel(m, vid) {
 	const n = m.netOf(vid);

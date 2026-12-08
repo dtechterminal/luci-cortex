@@ -99,7 +99,7 @@ return baseclass.extend({
 	PON: PON,
 
 	/* a port's name for people: the fibre port, else the Ethernet label */
-	portLabel: (p) => p == PON ? _('Fibre (PON)') : data.portLabel(p),
+	portLabel: (p) => data.portLabel(p),
 
 	/* the device a queue shapes: the PPP interface for PPPoE */
 	sqmIface: (proto, name, dev) => proto == 'pppoe' ? `pppoe-${name}` : dev,

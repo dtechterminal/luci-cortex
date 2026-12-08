@@ -117,7 +117,7 @@ const uciProxy = new Proxy({}, { get: (t, k) => typeof uci[k] == 'function' ? uc
 const rpc = { declare: () => () => Promise.resolve({}) };
 const dom = { content() {}, append() {} };
 const ui = { menu: { load: () => Promise.resolve({}) }, changes: { init: () => Promise.resolve(), apply() {} } };
-const data = { icon: () => null, portLabel: (d) => String(d || '').toUpperCase(), useStyles: () => Promise.resolve(), load: () => Promise.resolve(null) };
+const data = { icon: () => null, portLabel: (d) => /^pon\d*$/.test(d) ? 'Fibre' : String(d || '').toUpperCase(), useStyles: () => Promise.resolve(), load: () => Promise.resolve(null) };
 const view = { extend: (p) => Base.extend(p) };
 const tasks = [];
 const REGIONS = [ { id: 'de', iso: 'DE' }, { id: 'in', iso: 'IN' }, { id: 'uk', iso: 'GB' }, { id: 'us', iso: 'US' }, { id: 'us-old', iso: 'US' } ];

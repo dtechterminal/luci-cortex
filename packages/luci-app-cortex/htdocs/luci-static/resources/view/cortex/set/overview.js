@@ -27,7 +27,7 @@ return view.extend({
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
-		const lname = (n) => n.length <= 4 ? n.toUpperCase() : n;
+		const lname = data.netLabel;
 		const dhcp = (n) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n)[0];
 		const radios = {};
 		const lst = leases.dhcp_leases || [];
@@ -60,7 +60,7 @@ return view.extend({
 		return E('div', { 'class': 'u-set u-ov' }, [
 			set.box(_('WiFi'), 'wifi', set.table([
 				[ _('Name'), (l) => l[0].ssid || '?' ],
-				[ _('Network'), (l) => L.toArray(l[0].network).join(', ').toUpperCase() ],
+				[ _('Network'), (l) => L.toArray(l[0].network).map(data.netLabel).join(', ') ],
 				/* match the live interface by its UCI section, not by ssid/mode:
 				 * once an AP is up, iwinfo overwrites w.mode ("Master") and
 				 * w.ssid with runtime values, so ssid/mode comparisons fail
@@ -128,7 +128,7 @@ return view.extend({
 			validate: (v) => set.vCidr(v) });
 		f.input('port', _('Port'), String(port), { validate: (v) => !/^\d+$/.test(v) || +v < 1 || +v > 65535 ? _('Enter a port from 1 to 65535.') :
 			ports.has(v) ? _('Another WireGuard server uses this port.') : null });
-		f.select('zone', _('Network Access'), zones.indexOf('lan') >= 0 ? 'lan' : zones[0], zones.map((z) => [ z, z.toUpperCase() ]), {
+		f.select('zone', _('Network Access'), zones.indexOf('lan') >= 0 ? 'lan' : zones[0], zones.map((z) => [ z, data.netLabel(z) ]), {
 			help: _('Clients are treated like this firewall zone.') });
 		f.fold(_('Advanced'));
 		f.input('mtu', _('MTU'), '', { placeholder: '1420', validate: (v) => v && (!/^\d+$/.test(v) || +v < 1280 || +v > 9200) ? _('Enter 1280 to 9200, or leave empty.') : null });

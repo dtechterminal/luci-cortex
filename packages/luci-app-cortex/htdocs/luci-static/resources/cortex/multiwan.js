@@ -55,7 +55,7 @@ return baseclass.extend({
 
 			const table = set.table([
 				[ _('Priority'), (r) => String(r.i + 1) ],
-				[ _('WAN'), (r) => E('strong', {}, [ r.w.name.toUpperCase() ]) ],
+				[ _('WAN'), (r) => E('strong', {}, [ data.netLabel(r.w.name) ]) ],
 				[ _('Status'), (r) => health(r.w) ],
 				[ _('Traffic'), (r) => st.steering && r.w.share ? `${r.w.share}%` : (st.active == r.w.name && st.running ? _('All') : '-') ],
 				mode == 'balance' ? [ _('Weight'), (r) => r.weight ] : null,
@@ -68,7 +68,7 @@ return baseclass.extend({
 				if (!ev.target.value) return;
 				wans.push({ name: ev.target.value, weight: 50, enabled: true, exists: true, up: false, healthy: null });
 				draw();
-			} }, [ E('option', { 'value': '' }, [ _('Add a WAN…') ]) ].concat(extra.map((n) => E('option', { 'value': n }, [ n.toUpperCase() ])))) : '';
+			} }, [ E('option', { 'value': '' }, [ _('Add a WAN…') ]) ].concat(extra.map((n) => E('option', { 'value': n }, [ data.netLabel(n) ])))) : '';
 
 			dom.content(rows_box, [ table, add ]);
 		};
@@ -92,7 +92,7 @@ return baseclass.extend({
 		else if (!st.steering)
 			state = [ 'info', _('Waiting for a second WAN. With only one WAN up, the router routes as usual. Plug a phone (USB tethering) or a 4G/5G dongle into the USB port to add the USB WAN.') ];
 		else
-			state = [ 'circle-check', st.mode == 'failover' ? _('Traffic goes through %s; the next healthy WAN takes over if it fails.').format(String(st.active).toUpperCase())
+			state = [ 'circle-check', st.mode == 'failover' ? _('Traffic goes through %s; the next healthy WAN takes over if it fails.').format(data.netLabel(st.active))
 				: _('New connections are spread over the healthy WANs by weight.') ];
 
 		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': (ev) => {
