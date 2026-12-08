@@ -1,0 +1,18 @@
+const RUN = '/var/run/cortex-update';
+return 'dtechterminal/g2425g-openwrt';
+grep -v '# cortex-update' $f | crontab -
+const board = 'nokia,g-2425g';
+const u = `https://github.com/${r}/releases/download/${t}/${n}`;
+match(l, /^(RELEASE|BUILD)=/)
+let rel = readfile('/etc/g2425g-release');
+const k = '/rom/etc/dropbear/authorized_keys';
+let t = fs.readfile('/var/etc/g2425g-voice/asterisk/pjsip.conf');
+run('cat /var/run/g2425g-fxs.state');
+for p in lan1 lan2 lan3 lan4 wan; do
+const DIR = '/tmp/cortex-report';
+_('Include a 10-second phone (SIP) trace')
+Math.round(st.size / 1024)
+const busy = [ 'downloading', 'verifying', 'installing' ].indexOf(p) >= 0;
+const callCheck = rpc.declare({ object: 'cortex.update', method: 'check' });
+const t0 = sv.time || '03:00';
+kv(_('Failed starts'), _('%d of 9').format(n))

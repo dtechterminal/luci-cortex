@@ -4,11 +4,11 @@
 //   cortex-update check [--force] [--max-age S] [--background]
 //       ask GitHub for the latest release (cached: ETag, at most one
 //       request a minute even with --force, and none while rate-limited)
-//       and write /var/run/cortex-update/state.json
+//       and write state.json in the run dir (cortex.update RUN_DIR)
 //   cortex-update download [--wait]
 //       fetch the latest release's sysupgrade image into the run dir
 //       (/var/run is in /tmp), check its SHA-256 against SHA256SUMS and run
-//       sysupgrade -T; progress in /var/run/cortex-update/progress.json
+//       sysupgrade -T; progress in the run dir's progress.json
 //       (in the background unless --wait)
 //   cortex-update install [--force-flavour] [--wait]
 //       check the downloaded image again and start sysupgrade (settings

@@ -5,7 +5,7 @@
 //   status                     -> { state, phase, time, size, counts, sip_trace,
 //                                   ready, busy, summary, repo, file,
 //                                   sip_trace_seconds }
-//   generate { sip_trace: bool } start /usr/libexec/cortex-report in the
+//   generate { sip_trace: bool } start the collector (rep.BIN) in the
 //                                background (one at a time); poll status
 //   clear                      -> delete the report
 //
