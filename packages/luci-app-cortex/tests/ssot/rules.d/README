@@ -1,0 +1,2 @@
+# one file per topic: <slug>.tsv (rules, same columns as ../rules.tsv)
+# and <slug>.plant (one copy per line that the rules must catch)
