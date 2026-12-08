@@ -43,8 +43,8 @@ const STATUS = {
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(uci.load('adblock-fast'), null), set.quiet(callStatus('adblock-fast'), {}), set.quiet(uci.load('firewall'), null),
-			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null), set.quiet(uci.load('cortex'), null) ]);
+		return Promise.all([ set.useStyles(), set.loadOpt([ 'adblock-fast', 'firewall', 'https-dns-proxy', 'cortex' ]), set.quiet(callStatus('adblock-fast'), {}), null,
+			null, set.quiet(callDoh('https-dns-proxy'), null) ]);
 	},
 
 	render([ , , st, , , doh ]) {

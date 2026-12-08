@@ -15,15 +15,11 @@
  * under the Apache License 2.0.
  */
 
-const callIfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
-const callRadios = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
 const callFreqs = rpc.declare({ object: 'iwinfo', method: 'freqlist', params: [ 'device' ], expect: { 'results': [] } });
 const callPowers = rpc.declare({ object: 'iwinfo', method: 'txpowerlist', params: [ 'device' ], expect: { 'results': [] } });
-const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
-/* the built-in ports in name order everywhere (eth0 before eth1, lan2 before lan10) */
-const callPorts = () => callPortsRaw().then((l) => (Array.isArray(l) ? l : []).slice().sort((a, b) =>
-	String(a?.device ?? "").localeCompare(String(b?.device ?? ""), undefined, { numeric: true })));
+/* the interface dump, the radios and the built-in ports come from data.js
+ * (data.ifaces(), radios(), ports()): one request per page load */
 const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { 'changes': {} } });
 
 const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -346,12 +342,15 @@ return baseclass.extend({
 		return data.useStyles();
 	},
 
-	ifaces: () => quiet(callIfaces(), []),
+	/* data.loadOpt(): optional UCI configs, loaded together */
+	loadOpt: (names) => data.loadOpt(names),
+
+	ifaces: () => data.ifaces(),
 	leases: () => quiet(callLeases(), {}),
-	radios: () => quiet(callRadios(), {}),
+	radios: () => data.radios(),
 	freqs: (dev) => quiet(callFreqs(dev), []),
 	powers: (dev) => quiet(callPowers(dev), []),
-	ports: () => quiet(callPorts(), []),
+	ports: () => data.ports(),
 
 	/* netmask "255.255.255.0" <-> prefix 24 */
 	mask2bits(m) {

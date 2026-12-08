@@ -131,12 +131,10 @@ return view.extend({
 	browserZone: browserZone,
 
 	load() {
-		const opt = (c) => set.quiet(uci.load(c), null);
-
 		return Promise.all([
 			set.useStyles(),
 			set.quiet(callStatus(), null),
-			Promise.all([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd', 'g2425g-fibre', 'g2425g-omci' ].map(opt)),
+			set.loadOpt([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd', 'g2425g-fibre', 'g2425g-omci' ]),
 			set.quiet(callTimezones(), {}),
 			set.radios(),
 			set.ports(),
