@@ -14,7 +14,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-theme-cortex
 LUCI_NAME:=luci-theme-cortex
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 LUCI_TITLE:=Cortex theme
 LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
