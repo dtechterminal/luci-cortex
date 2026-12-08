@@ -11,26 +11,82 @@ here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$(dirname "$here")")
 top=$(cd "$pkg/../.." && pwd)
 
-# rules.tsv, rules.d/*.tsv: <pattern (ERE)> TAB <where the list lives>
-# [TAB <the one file allowed to hold it, a path suffix, or empty>
-# [TAB <scope: ui (default) = the UI's .js/.ut, all = also the rpcd ucode,
-# shell and config files the packages install>]]
-# Lines starting with # are comments.
+# rules.tsv, rules.d/*.tsv, one rule per line, TAB-separated:
+#   1 pattern (ERE) that marks a copy
+#   2 where the fact lives (shown on a hit)
+#   3 the files allowed to hold it: path suffixes separated by , or |
+#     (optional)
+#   4 scope (optional): empty = the UI's .js/.ut; all = also the rpcd
+#     ucode, shell and config files the packages install; or path globs
+#     relative to the top of the repo, separated by , : only those files
+#     are scanned, of any type (a topic scopes its rules to its own files)
+#   5 a sample copy (optional): the self-test plants it in a file whose
+#     path matches the scope (outside the owners) and expects this rule
+#     to catch it
+# Lines starting with # are comments. TAB is whitespace to read, so an
+# empty column followed by a filled one is written as - .
 TAB=$(printf '\t')
 
-# check DIR...: every rule over the UI's JavaScript and templates in DIR
+# in_scope PATH GLOBS: the path (relative to the top) matches one of the globs
+in_scope() {
+	local g r=1 IFS=,
+
+	set -f
+	for g in $2; do
+		# shellcheck disable=SC2254
+		case $1 in $g) r=0; break ;; esac
+	done
+	set +f
+
+	return $r
+}
+
+# owned PATH OWNERS: the path ends in one of the owner suffixes
+owned() {
+	local o r=1
+
+	set -f
+	for o in $(printf '%s' "$2" | tr ',|' '  '); do
+		case $1 in *"$o") r=0; break ;; esac
+	done
+	set +f
+
+	return $r
+}
+
+# check DIR...: every rule of $rules over DIR (scoped rules: over every
+# file under $base that the scope names; $noscope: over DIR, any file)
 check() {
-	local bad=0 pat why own scope rc
-	while IFS="$TAB" read -r pat why own scope; do
+	local bad=0 pat why own scope sample rc f
+	while IFS="$TAB" read -r pat why own scope sample; do
 		case $pat in ''|'#'*) continue ;; esac
+		[ "$own" != - ] || own=
+		[ "$scope" != - ] || scope=
 		rc=0
-		if [ "$scope" = all ]; then
-			grep -rnE --exclude-dir=tests -e "$pat" "$@" >"$tmp/all" || rc=$?
-		else
-			grep -rnE --include='*.js' --include='*.ut' -e "$pat" "$@" >"$tmp/all" || rc=$?
-		fi
+		printf '' | grep -E -e "$pat" >/dev/null 2>&1 || rc=$?
+		if [ "$rc" -gt 1 ]; then echo "grep failed on rule: $pat"; bad=1; continue; fi
+		rc=0
+		case $scope in
+		'') grep -rnE --include='*.js' --include='*.ut' -e "$pat" "$@" >"$tmp/all" || rc=$? ;;
+		all) grep -rnE --exclude-dir=tests -e "$pat" "$@" >"$tmp/all" || rc=$? ;;
+		*)
+			if [ -n "$noscope" ]; then
+				grep -rnE -e "$pat" "$@" >"$tmp/all" || rc=$?
+			else
+				find "$base" -name .git -prune -o -type f ! -path '*/tests/*' -print | sort >"$tmp/files"
+				: >"$tmp/all"
+				while IFS= read -r f; do
+					in_scope "${f#"$base"/}" "$scope" && grep -nHE -e "$pat" "$f" >>"$tmp/all"
+				done <"$tmp/files"
+				[ -s "$tmp/all" ] || rc=1
+			fi ;;
+		esac
 		if [ -n "$own" ] && [ "$rc" = 0 ]; then
-			grep -vF -- "$own:" "$tmp/all" >"$tmp/hits" || rc=1
+			: >"$tmp/hits"
+			while IFS= read -r f; do
+				owned "${f%%:*}" "$own" || printf '%s\n' "$f" >>"$tmp/hits"
+			done <"$tmp/all"
+			[ -s "$tmp/hits" ] || rc=1
 		else
 			cp "$tmp/all" "$tmp/hits"
 		fi
@@ -39,13 +95,14 @@ check() {
 		1) ;;
 		*) echo "grep failed on rule: $pat"; bad=1 ;;
 		esac
-	done <"$tmp/rules"
+	done <"$rules"
 	return $bad
 }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 pass=0 fail=0
+rules=$tmp/rules base=$top noscope=
 cat "$here/rules.tsv" >"$tmp/rules"
 for f in "$here"/rules.d/*.tsv; do [ -f "$f" ] && cat "$f" >>"$tmp/rules"; done
 
@@ -57,7 +114,9 @@ ship=$(ls -d "$top"/packages/*/htdocs "$top"/packages/*/ucode "$top"/packages/*/
 if check $ship >"$tmp/out"; then pass=$((pass + 1)); echo "ok   no copies in the shipped UI ($(echo $ship | wc -w) directories)"
 else fail=$((fail + 1)); echo "FAIL the shipped UI has copies"; cat "$tmp/out"; fi
 
-# self-test: each planted copy must be caught
+# self-test: each planted copy must be caught (a planted x.js is scanned
+# by every rule, whatever its scope)
+noscope=1
 n=0
 for line in "const DEFAULT_CODECS = [ 'evs', 'amrwb' ];" \
 	"help: _('Jio: EVS, AMR-WB, AMR-NB, then G.711')" \
@@ -87,6 +146,47 @@ for f in "$here"/rules.d/*.plant; do
 		else pass=$((pass + 1)); echo "ok   self-test $n caught ($(basename "$f"))"; fi
 	done <"$f"
 done
+
+noscope=
+
+# column 5: each rule's sample, planted at a path in its scope, is caught
+# by that rule; a scoped rule ignores the same line outside its scope
+cp "$tmp/rules" "$tmp/all-rules"
+# and one of the self-test's own: a copy in a ucode file of a package
+printf 'ssot-selftest-[0-9]+\tthe self-test\t-\tpackages/*/files/lib/cortex/*.uc\texport const X = "ssot-selftest-42";\n' >>"$tmp/all-rules"
+rules=$tmp/one base=$tmp/plant
+while IFS= read -r line; do
+	case $line in ''|'#'*) continue ;; esac
+	printf '%s\n' "$line" >"$tmp/one"
+	IFS="$TAB" read -r pat why own scope sample <"$tmp/one"
+	[ "$own" != - ] || own=
+	[ "$scope" != - ] || scope=
+	[ -n "$sample" ] || continue
+	case $scope in
+	'') path=packages/x/htdocs/x.js ;;
+	all) path=packages/x/root/x.uc ;;
+	*)
+		path=
+		set -f
+		for g in $(printf '%s' "$scope" | tr ',' ' '); do
+			p=$(printf '%s' "$g" | sed 's/\*\*/x/g; s/\*/x/g; s/\?/x/g; s/\[[^]]*\]/x/g')
+			owned "$p" "$own" || { path=$p; break; }
+		done
+		set +f ;;
+	esac
+	n=$((n + 1))
+	[ -n "$path" ] || { fail=$((fail + 1)); echo "FAIL self-test $n: no path in the scope of: $pat"; continue; }
+	rm -rf "$tmp/plant" && mkdir -p "$tmp/plant/$(dirname "$path")"
+	printf '%s\n' "$sample" >"$tmp/plant/$path"
+	if check "$tmp/plant" >/dev/null; then fail=$((fail + 1)); echo "FAIL self-test $n (sample at $path) not caught: $sample"
+	else pass=$((pass + 1)); echo "ok   self-test $n caught (sample at $path)"; fi
+	case $scope in ''|all) continue ;; esac
+	n=$((n + 1))
+	rm -rf "$tmp/plant" && mkdir -p "$tmp/plant/packages/out-of-scope"
+	printf '%s\n' "$sample" >"$tmp/plant/packages/out-of-scope/x.js"
+	if check "$tmp/plant" >/dev/null; then pass=$((pass + 1)); echo "ok   self-test $n: out of scope, not caught"
+	else fail=$((fail + 1)); echo "FAIL self-test $n: a scoped rule caught a file outside its scope: $pat"; fi
+done <"$tmp/all-rules"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
