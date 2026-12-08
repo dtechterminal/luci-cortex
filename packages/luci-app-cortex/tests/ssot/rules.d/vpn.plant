@@ -1,0 +1,28 @@
+f.input('port', _('Port'), s?.listen_port || '51820');
+uci.set('firewall', r, 'name', `Allow-WireGuard-${v.name}`);
+const callKeys = rpc.declare({ object: 'luci.wireguard', method: 'generateKeyPair' });
+const gw6 = a6 ? `${this.pfx6}::f:0:0` : '';
+sid = uci.add('network', `wireguard_${srv}`);
+if (!uci.get('network', `awg${i}`)) return `awg${i}`;
+f.input('address', _('Gateway IP/Subnet'), '10.8.0.1/24');
+return t ? _('%t ago').format(Date.now() / 1000 - t) : _('Never');
+return n != null && (n >>> 22) == (set.ip2n('100.64.0.0') >>> 22);
+const lan = (n >>> 16) == (set.ip2n('192.168.0.0') >>> 16);
+if (/^tailscale/.test(s.device || '')) return null;
+const v = sh(`curl -fsS 'https://pkgs.tailscale.com/stable/?mode=json' | jsonfilter -e '@.TarballsVersion'`);
+mkdir -p /etc/tailscale /var/run/tailscale
+config_get port main port 41641
+writefile(JOB, `state=running\nmessage=Starting\n`);
+const conf = `/etc/amneziawg/${name}.conf`;
+validate: (v) => /^[a-z][a-z0-9_]{0,14}$/.test(v) ? null : 'bad'
+f.input('name', _('Name'), n, { validate: (v) => /^[a-z][a-z0-9_]{0,10}$/i.test(v) });
+const host = () => /^[A-Za-z0-9-]{1,63}$/.test(name.value) ? name.value : '';
+if (!/^tskey-[A-Za-z0-9-]+$/.test(k)) return;
+validate: (v) => /^[0-9a-fA-F:]+$/.test(v) ? null : 'bad'
+const a = l.filter((x) => !/^f[cd]/i.test(x.address))[0];
+const l = v.split(/[\s,]+/).filter(Boolean);
+const bytes = (n) => `${(n / 1e6).toFixed(1)} MB`;
+const BAND = { '2g': '2.4 GHz', '5g': '5 GHz' };
+const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
+const start = Number(d.start ?? 100), limit = Number(d.limit ?? 150);
+return (ip >>> (32 - Number(mask))) === (base >>> (32 - Number(mask)));
