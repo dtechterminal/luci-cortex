@@ -15,11 +15,18 @@
 
 import { writefile, rename, unlink, mkdir, chmod, stat } from 'fs';
 
+/*
+ * The custom logo's rules, enforced here. The web UI (cortex/brand.js)
+ * gets MAX and TYPES from the logo method and keeps fallbacks; the theme
+ * header (header.ut) looks for the same types in the same directory.
+ * tests/brand checks that all three agree.
+ */
 const DIR = '/www/luci-static/cortex-custom';
-const MAX = 65536;
+const MAX = 64 * 1024;
+const TYPES = [ 'svg', 'png' ];
 
 function current() {
-	for (let t in [ 'svg', 'png' ]) {
+	for (let t in TYPES) {
 		const st = stat(`${DIR}/logo.${t}`);
 
 		if (st?.type == 'file')
@@ -145,7 +152,7 @@ function svgProblem(s) {
 const methods = {
 	logo: {
 		call: function() {
-			return current();
+			return { ...current(), max: MAX, types: TYPES };
 		}
 	},
 
@@ -155,14 +162,14 @@ const methods = {
 			const t = req.args?.type;
 			const raw = b64dec(req.args?.data ?? '');
 
-			if (t != 'svg' && t != 'png')
+			if (!(t in TYPES))
 				return { error: 'Use an SVG or PNG image.' };
 
 			if (raw == null || !length(raw))
 				return { error: 'The file is empty or could not be read.' };
 
 			if (length(raw) > MAX)
-				return { error: 'The file is larger than 64 KB.' };
+				return { error: sprintf('The file is larger than %d KB.', MAX / 1024) };
 
 			if (t == 'png' && substr(raw, 0, 8) != '\x89PNG\r\n\x1a\n')
 				return { error: 'Not a PNG image.' };
@@ -185,7 +192,9 @@ const methods = {
 				return { error: 'Could not store the file.' };
 			}
 
-			unlink(`${DIR}/logo.${t == 'svg' ? 'png' : 'svg'}`);
+			for (let o in TYPES)
+				if (o != t)
+					unlink(`${DIR}/logo.${o}`);
 
 			return current();
 		}
@@ -195,7 +204,7 @@ const methods = {
 		call: function() {
 			let n = 0;
 
-			for (let t in [ 'svg', 'png' ])
+			for (let t in TYPES)
 				if (unlink(`${DIR}/logo.${t}`))
 					n++;
 

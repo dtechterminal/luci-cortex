@@ -6,7 +6,8 @@
 
 {% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
-{# the product photo is of the G-2425G with external antennas; other boards get the name alone #}
+{# the product photo is of the G-2425G with external antennas; other boards get the name alone
+   (the pattern is cortex/brand.js PHOTO_MODEL too; tests/brand checks they match) #}
 {% const photo = match(board.model ?? '', /G-2425G/) ? `${media}/router.webp?v=${cx.v}` : null; %}
 
 <link rel="stylesheet" href="{{ media }}/login.css?v={{ cx.v }}">
