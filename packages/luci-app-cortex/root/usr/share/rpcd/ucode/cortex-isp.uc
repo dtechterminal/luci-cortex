@@ -115,7 +115,7 @@ const methods = {
 				const routes = i.route ?? [];
 				const v4 = filter(routes, (r) => r.target == '0.0.0.0' && +r.mask == 0)[0] && i['ipv4-address']?.[0]?.address;
 				const v6 = filter(routes, (r) => r.target == '::' && +r.mask == 0)[0] &&
-					filter(i['ipv6-address'] ?? [], (a) => !match(a.address, /^fe80:/i))[0]?.address;
+					filter(i['ipv6-address'] ?? [], (a) => !match(a.address, /^fe[89ab][0-9a-f]:/i))[0]?.address;
 
 				if (!(i.interface in want) || !i.up || !dev || dev == uplink || seen[dev] || !match(dev, /^[A-Za-z0-9._-]{1,15}$/) || (!v4 && !v6))
 					continue;

@@ -4,3 +4,5 @@ placeholder: '1-4094'
 io.put('firewall', f, 'dest', 'wan');
 const br = vm?.bridge.name || 'br-lan';
 n = `${n.slice(0, 9)}_${i}`;
+return ((a ^ b) >>> (32 - +bits)) == 0;
+f.input('lease', _('Lease Time'), d?.leasetime || '12h');

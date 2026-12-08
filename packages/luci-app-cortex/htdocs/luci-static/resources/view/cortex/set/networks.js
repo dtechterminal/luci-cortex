@@ -2,7 +2,6 @@
 'require view';
 'require dom';
 'require uci';
-'require rpc';
 'require cortex.set as set';
 'require cortex.data as data';
 'require cortex.vlan as vlan';
@@ -24,15 +23,14 @@ const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(
 
 const label = (n) => data.netLabel(n);
 
-/* addresses of every device: netifd does not know the ones tailscaled sets */
-const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
-
-/* the address ranges Tailscale gives every tailnet */
-const TAILNET4 = '100.64.0.0/10', TAILNET6 = 'fd7a:115c:a1e0::/48';
+/* the network device tailscaled creates (cortex-tailscale: tailscale0) */
+const TAILSCALE_DEV = 'tailscale';
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(), L.resolveDefault(callDevices(), {}) ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(),
+			/* addresses of every device: netifd does not know the ones tailscaled sets */
+			data.netDevices() ]);
 	},
 
 	/* uplinks with a delegated prefix: [ { name, label, prefix, len } ] (netifd's
@@ -67,9 +65,9 @@ return view.extend({
 	sessNet() {
 		const ip = String(vui.remote() || '').replace(/^::ffff:/i, '');
 		const find = (a) => this.nets().filter((s) => {
-			const sb = this.sub(s), x = set.ip2n(a);
+			const sb = this.sub(s);
 
-			return sb && x != null && ((x & ((0xffffffff << (32 - sb.bits)) >>> 0)) >>> 0) == sb.net;
+			return !!sb && data.inCidr(a, sb.cidr);
 		})[0]?.['.name'];
 
 		return find(ip) || find(location.hostname) || null;
@@ -91,22 +89,22 @@ return view.extend({
 
 		if (!m) return null;
 
-		const bits = +m[2], ip = set.ip2n(m[1]);
-		const net = bits ? (ip & ((0xffffffff << (32 - bits)) >>> 0)) >>> 0 : 0;
+		const bits = +m[2];
+		const net = data.netOf(m[1], bits) ?? 0;
 
 		return { ip: m[1], bits, net, cidr: `${set.n2ip(net)}/${bits}` };
 	},
 
-	/* a Tailscale network: the tailnet's range, with this router's own
-	   address in it as the tip (tailscaled sets it, so it comes from the
-	   device, not from netifd) */
+	/* a Tailscale network: the tailnet's range (cortex/data.js), with this
+	   router's own address in it as the tip (tailscaled sets it, so it
+	   comes from the device, not from netifd) */
 	tail(s, fam) {
 		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
 
-		if (!/^tailscale/.test(dev || '')) return null;
-		const a = ((this.devs[dev] || {})[fam == 4 ? 'ipaddrs' : 'ip6addrs'] || []).map((x) => x.address).filter((x) => !/^fe80:/i.test(x))[0];
+		if (String(dev || '').indexOf(TAILSCALE_DEV) != 0) return null;
+		const a = ((this.devs[dev] || {})[fam == 4 ? 'ipaddrs' : 'ip6addrs'] || []).map((x) => x.address).filter((x) => !data.isLinkLocal(x))[0];
 
-		return E('span', { 'data-tip': a ? _('This router: %s').format(a) : null }, [ fam == 4 ? TAILNET4 : TAILNET6 ]);
+		return E('span', { 'data-tip': a ? _('This router: %s').format(a) : null }, [ fam == 4 ? data.TAILNET4 : data.TAILNET6 ]);
 	},
 
 	pool(s, d) {
@@ -114,11 +112,10 @@ return view.extend({
 
 		if (!sb || !d || d.ignore == '1') return null;
 
-		const start = sb.net + (+d.start || 100);
-		const size = +d.limit || 150;
-		const used = this.leases.filter((l) => { const n = set.ip2n(l.ipaddr); return n >= start && n < start + size; }).length;
+		const { first, size } = set.dhcpPool(sb.net, d);
+		const used = this.leases.filter((l) => { const n = set.ip2n(l.ipaddr); return n >= first && n < first + size; }).length;
 
-		return { start, size, used };
+		return { start: first, size, used };
 	},
 
 	list() {
@@ -222,19 +219,18 @@ return view.extend({
 		const inSub = (v, all) => {
 			const c = /^([\d.]+)\/(\d+)$/.exec(all.cidr || ''), x = set.ip2n(v);
 
-			if (!v) return null;	/* empty = auto (.100, 150 addresses), as save() writes it */
+			if (!v) return null;	/* empty = auto (set.DHCP_DEFAULTS), as save() writes it */
 			if (!c || x == null) return _('Enter a valid IPv4 address.');
 
-			const m = (0xffffffff << (32 - +c[2])) >>> 0;
-
-			return ((x & m) >>> 0) == ((set.ip2n(c[1]) & m) >>> 0) ? null : _('The address must be inside %s.').format(all.cidr);
+			return data.inCidr(x, all.cidr) ? null : _('The address must be inside %s.').format(all.cidr);
 		};
 		const srv = (v) => v.dhcp == 'server';
 		/* an existing DHCP option left as it is always passes, so an untouched network saves unchanged */
 		const same = (init, fn) => (v, all) => init && v == init ? null : fn(v, all);
-		const ips = (v) => v.split(/[\s,]+/).filter(Boolean).length && v.split(/[\s,]+/).filter(Boolean).every((x) => set.IP4.test(x)) ? null : _('Enter one or more IPv4 addresses.');
-		const startIp = sb && d ? set.n2ip(sb.net + (+d.start || 100)) : '';
-		const endIp = sb && d ? set.n2ip(sb.net + (+d.start || 100) + (+d.limit || 150) - 1) : '';
+		const ips = (v) => data.splitList(v).length && data.splitList(v).every((x) => set.IP4.test(x)) ? null : _('Enter one or more IPv4 addresses.');
+		const pool = sb && d ? set.dhcpPool(sb.net, d) : null;
+		const startIp = pool ? set.n2ip(pool.first) : '';
+		const endIp = pool ? set.n2ip(pool.last) : '';
 
 		/* NW03: the 10.6 editor groups. Identity (Name, Router, Zone), IPv4
 		   (address/subnet with the computed summary, VLAN ID, isolation),
@@ -270,9 +266,10 @@ return view.extend({
 				return;
 			}
 
-			const bits = +m[2], mask = (0xffffffff << (32 - bits)) >>> 0, net = (ip & mask) >>> 0, bc = (net | (~mask >>> 0)) >>> 0;
+			const bits = +m[2], net = data.netOf(ip, bits), bc = (net | (~data.maskOf(bits) >>> 0)) >>> 0;
 			const v = f.values();
-			const a = set.ip2n(v.start) ?? net + 100, b = set.ip2n(v.end) ?? net + 249;
+			const auto = set.dhcpPool(net, {});
+			const a = set.ip2n(v.start) ?? auto.first, b = set.ip2n(v.end) ?? auto.last;
 
 			dom.content(summary, [
 				[ _('Gateway IP'), m[1] ], [ _('Broadcast IP'), set.n2ip(bc) ], [ _('Usable IPs'), String(bc - net - 1) ],
@@ -310,7 +307,7 @@ return view.extend({
 		f.radios('dnsmode', _('DNS Server'), dns ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ], { show: (v) => v.dhcp == 'server' });
 		f.input('dns', '', dns, { show: (v) => v.dhcp == 'server' && v.dnsmode == 'manual', placeholder: '1.1.1.1 8.8.8.8',
 			validate: same(dns, ips) });
-		f.input('lease', _('Lease Time'), d?.leasetime || '12h', { show: (v) => v.dhcp == 'server',
+		f.input('lease', _('Lease Time'), d?.leasetime || set.DHCP_DEFAULTS.leasetime, { show: (v) => v.dhcp == 'server',
 			validate: (v) => /^(\d+[smhdw]?|infinite)$/.test(v) ? null : _('E.g. 12h, 30m, 7d or infinite.') });
 
 		f.head(_('IPv6'));
@@ -405,7 +402,7 @@ return view.extend({
 	save(n, v) {
 		const name = n || v.name;
 		const m = /^([\d.]+)\/(\d+)$/.exec(v.cidr);
-		const bits = +m[2], net = (set.ip2n(m[1]) & ((0xffffffff << (32 - bits)) >>> 0)) >>> 0;
+		const bits = +m[2], net = data.netOf(m[1], bits);
 		const put = set.put;
 		const vm = vlan.model(vui.io);
 		const br = vm?.bridge.name || vlan.LAN_BRIDGE;
@@ -480,12 +477,12 @@ return view.extend({
 		put('dhcp', sid, 'ignore', v.dhcp == 'server' ? null : '1');
 
 		if (v.dhcp == 'server') {
-			const a = set.ip2n(v.start), b = set.ip2n(v.end);
+			const o = set.dhcpOpts(net, v.start, v.end);
 
-			put('dhcp', sid, 'start', a != null ? String(a - net) : '100');
-			put('dhcp', sid, 'limit', a != null && b != null ? String(b - a + 1) : '150');
+			put('dhcp', sid, 'start', o.start);
+			put('dhcp', sid, 'limit', o.limit);
 			put('dhcp', sid, 'leasetime', v.lease);
-			const list = (x) => x.split(/[\s,]+/).filter(Boolean).join(',');
+			const list = (x) => data.splitList(x).join(',');
 			/* an option the form left as it was keeps its entries byte for byte (spelling, order, duplicates);
 			   only a changed one is rewritten, and options this form does not know are never touched */
 			const chg = {

@@ -292,5 +292,39 @@ t('WAN protocols and the wan zone are set.js\'s', () => {
 	eq(set.EDITABLE_PROTO.every((p) => set.WAN_PROTO.test(p) && set.PROTO_LABEL[p]), true, 'every editable protocol is an upstream one with a label');
 });
 
+/* set/networks.js and vlanui.js test subnets with data.inCidr()/netOf()
+ * and the DHCP pool with set.dhcpPool()/dhcpOpts(): the same answers as
+ * the mask arithmetic and the 100/150 defaults they had inline */
+t('subnet and DHCP pool helpers answer as the inline code did', () => {
+	const { set, data } = world([]);
+	const oldIn = (ip, cidr) => {
+		const [ a, b ] = cidr.split('/'), m = (0xffffffff << (32 - +b)) >>> 0;
+		return ((set.ip2n(ip) & m) >>> 0) == ((set.ip2n(a) & m) >>> 0);
+	};
+	const oldNet = (ip, bits) => (set.ip2n(ip) & ((0xffffffff << (32 - bits)) >>> 0)) >>> 0;
+	let seed = 7;
+	const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+
+	for (let i = 0; i < 2000; i++) {
+		const ip = [ 0, 0, 0, 0 ].map(() => rnd(256)).join('.'), bits = 8 + rnd(23);
+		const net = `${set.n2ip(oldNet(ip, bits))}/${bits}`;
+		const other = [ 0, 0, 0, 0 ].map(() => rnd(256)).join('.');
+
+		eq(data.netOf(ip, bits), oldNet(ip, bits), `netOf ${ip}/${bits}`);
+		eq(data.inCidr(other, net), oldIn(other, net), `inCidr ${other} ${net}`);
+		eq(data.inCidr(ip, net), true, `inCidr own ${ip} ${net}`);
+	}
+
+	const net = set.ip2n('192.0.2.0');
+	for (const d of [ {}, { start: '10', limit: '20' }, { start: '', limit: '' }, { start: '0', limit: '0' } ]) {
+		const p = set.dhcpPool(net, d);
+		eq([ p.first, p.size, p.last ], [ net + (+d.start || 100), +d.limit || 150, net + (+d.start || 100) + (+d.limit || 150) - 1 ], `pool ${JSON.stringify(d)}`);
+	}
+	eq(set.dhcpOpts(net, '192.0.2.50', '192.0.2.59'), { start: '50', limit: '10' }, 'opts');
+	eq(set.dhcpOpts(net, '', ''), { start: '100', limit: '150' }, 'opts empty');
+	eq(set.dhcpPool(net, {}).last, net + 249, 'auto pool ends at .249');
+	eq(set.DHCP_DEFAULTS.leasetime, '12h', 'lease time');
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

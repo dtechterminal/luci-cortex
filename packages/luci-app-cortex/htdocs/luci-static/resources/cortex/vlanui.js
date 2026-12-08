@@ -84,12 +84,10 @@ return baseclass.extend({
 		if (!s || !m)
 			return s;
 
-		const n4 = (ip) => set.ip2n(ip);
 		const inNet = (ip) => uci.sections('network', 'interface').filter((i) => {
 			const sb = set.subnet(i);
-			const [ a, b ] = (sb || '').split('/');
 
-			return sb && n4(ip) != null && ((n4(ip) ^ n4(a)) >>> (32 - +b)) == 0;
+			return !!sb && data.inCidr(ip, sb);
 		})[0]?.['.name'];
 		const net = inNet(s.ip) || inNet(location.hostname) || m.defNet;
 
