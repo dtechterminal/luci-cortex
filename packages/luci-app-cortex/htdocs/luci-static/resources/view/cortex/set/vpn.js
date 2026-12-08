@@ -125,7 +125,7 @@ return view.extend({
 			help: _('Each client gets an address from the LAN\'s IPv6 prefix and reaches the IPv6 Internet; the router answers neighbour discovery for it on the LAN (NDP proxy). Works with an ISP that delegates a single /64.') });
 		f.input('dns', _('DNS Server'), s?.cortex_dns || '', { placeholder: _('The router'),
 			help: _('Given to clients in their configuration.'),
-			validate: (v) => data.splitList(v).every((x) => data.IP4.test(x) || data.IP6.test(x)) ? null : _('Enter IP addresses.') });
+			validate: (v) => data.splitList(v).every(data.isIp) ? null : _('Enter IP addresses.') });
 		f.input('endpoint', _('Public Address'), s?.cortex_endpoint || '', { placeholder: this.wanIp || 'vpn.example.com',
 			help: this.cgnat ? _('The WAN\'s IPv4 address is behind the ISP\'s NAT (CGNAT) and cannot be reached from the Internet, so clients connect over IPv6 to the router\'s address. That address changes if the ISP changes the prefix: a Dynamic DNS name is better.')
 				: _('The address or host name clients connect to. Empty: the current WAN address.'),

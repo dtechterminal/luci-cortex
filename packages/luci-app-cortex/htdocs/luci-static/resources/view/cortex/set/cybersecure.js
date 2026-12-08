@@ -34,7 +34,6 @@ const PROVIDERS = [
 const providerOf = (url) => PROVIDERS.filter((p) => p[2] == url)[0];
 const hostOf = (url) => (/^https:\/\/([^/:]+)/.exec(url || '') || [])[1] || url || '';
 const nameOf = (url) => providerOf(url)?.[1] || hostOf(url);
-const isIp = (a) => data.IP4.test(a) || data.IP6.test(a);
 
 /* the proxy's listener ports: from upstream's first one up to the last one
    cortex-doh's prune cleans up after (DOH_PORT_FIRST and DOH_PORT_LAST in
@@ -159,7 +158,7 @@ return view.extend({
 			placeholder: '9.9.9.9, 2620:fe::fe',
 			show: (v) => v.provider == 'custom',
 			help: _('IPv4 and IPv6 addresses of plain DNS servers, used only to look up the server\'s own name. Separate them with commas. Empty: Cloudflare and Google.'),
-			validate: (v, a) => a.provider != 'custom' || !v || data.splitList(v).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
+			validate: (v, a) => a.provider != 'custom' || !v || data.splitList(v).every(data.isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
 		});
 
 		cui.drawer(title, (close) => set.editor({

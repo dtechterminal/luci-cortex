@@ -1,0 +1,6 @@
+# leftovers: what tiers 1-2 left. UI-wide rules (scope empty: every UI
+# .js/.ut), so a copy re-added in any page is caught, not only in one topic's files.
+IP6\.test\(|/::/g	an IPv6 address check: cortex/data.js isIp6(), isIp() (set.isIp6, set.isIp); data.IP6 is only the loose shape	cortex/data.js	-	validate: (v) => data.IP6.test(v) ? null : _('Enter an IPv6 address.')
+'br-lan'	the LAN bridge: cortex/vlan.js lanBridge(), LAN_BRIDGE (vui.lanBridge(), wan.bridge()); data.js only guesses it for the first bridge-table poll	cortex/vlan.js,cortex/data.js	-	const br = uci.sections('network', 'device').filter((d) => d.name == 'br-lan')[0];
+sections\('dhcp', *'dhcp'\)\.filter|sections\('firewall', *'zone'\)\.filter\(\(?z\)? *=> *L\.toArray\(z\.network\)	a network's dhcp sections and zones: cortex/set.js dhcpsOf(), dhcpOf(), zonesOf(), zoneOf()	cortex/set.js	-	const d = uci.sections('dhcp', 'dhcp').filter((d) => d.interface == n)[0];
+split\(/\[(\\s| \\t\\r\\n),\]\+/\)	list splitting: cortex/data.js splitList() (set.splitList, wan.dnsServers)	cortex/data.js	-	const ka = String(s?.keepalive || '').split(/[\s,]+/).filter(Boolean);

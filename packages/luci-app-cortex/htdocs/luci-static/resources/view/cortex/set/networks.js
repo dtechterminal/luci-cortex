@@ -55,8 +55,6 @@ return view.extend({
 		return this.root;
 	},
 
-	zoneOf: (n) => set.zoneOf(n),
-
 	/* local networks: not loopback, not an upstream, VPN or tunnel
 	   protocol, not in the wan zone (cortex/set.js lans()) */
 	nets: () => set.lans(),
@@ -71,15 +69,6 @@ return view.extend({
 		})[0]?.['.name'];
 
 		return find(ip) || find(location.hostname) || null;
-	},
-
-	/* the dhcp sections of network n. Not set.dhcpsOf(): that matches only
-	   `option interface`, and this page also takes a section that has none
-	   but is named after the network, so removing a network removes it too */
-	dhcpsOf: (n) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n),
-
-	dhcpOf(n) {
-		return this.dhcpsOf(n)[0];
 	},
 
 	/* the bridge device section a network sits on directly (br-lan for lan), else null */
@@ -137,9 +126,9 @@ return view.extend({
 				[ _('Router'), () => host, 'u-nwc-r' ],
 				[ _('Subnet'), (s) => this.sub(s)?.cidr || this.tail(s, 4), 'u-nwc-s' ],
 				[ _('IPv6 Subnet'), (s) => { const p = (this.live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : this.tail(s, 6); }, 'u-nwc-6' ],
-				[ _('DHCP'), (s) => { const d = this.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); }, 'u-nwc-d' ],
-				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; }, 'u-nwc-l' ],
-				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
+				[ _('DHCP'), (s) => { const d = set.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); }, 'u-nwc-d' ],
+				[ _('IP Leases'), (s) => { const p = this.pool(s, set.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; }, 'u-nwc-l' ],
+				[ _('Available'), (s) => { const p = this.pool(s, set.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
 			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
 			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
 			this.globals(),
@@ -197,7 +186,7 @@ return view.extend({
 
 	edit(s) {
 		const n = s ? s['.name'] : null;
-		const d = n ? this.dhcpOf(n) : null;
+		const d = n ? set.dhcpOf(n) : null;
 		const sb = s ? this.sub(s) : null;
 		const f = new set.Form();
 		const taken = uci.sections('network', 'interface').map((x) => x['.name']);
@@ -253,7 +242,7 @@ return view.extend({
 			f.select('zone', '', 'lan', zones, { show: (v) => v.fw == 'zone', help: _('"lan" can reach the Internet and the other local networks.') });
 		}
 		else {
-			f.text(_('Zone'), this.zoneOf(n)?.name || '-');
+			f.text(_('Zone'), set.zoneOf(n)?.name || '-');
 		}
 
 		f.head(_('IPv4'));
@@ -468,7 +457,7 @@ return view.extend({
 				put('network', brd['.name'], 'multicast_querier', v.mcquerier ? '1' : '0');
 		}
 
-		let d = this.dhcpOf(name);
+		let d = set.dhcpOf(name);
 		let sid = d?.['.name'];
 
 		if (!d && v.dhcp == 'none' && v.v6 == 'off')
@@ -517,7 +506,7 @@ return view.extend({
 		put('dhcp', sid, 'ndp', share ? 'relay' : (d?.ndp == 'relay' ? null : d?.ndp ?? null));
 
 		/* the LAN is the relay master while any network shares its prefix */
-		const lanD = this.dhcpOf('lan');
+		const lanD = set.dhcpOf('lan');
 		const others = uci.sections('network', 'interface').some((x) => x['.name'] != name && x['.name'] != 'lan' && x.cortex_ip6share == '1' && x.proto != 'wireguard');
 
 		if (lanD && name != 'lan') {
@@ -539,7 +528,7 @@ return view.extend({
 		if (vid != null && !vm.nets.some((x) => x.vid == vid && x.name != n))
 			vlan.write(vui.io, vm, { vids: vm.managed.filter((x) => x != vid) });
 
-		this.dhcpsOf(n).forEach((d) => uci.remove('dhcp', d['.name']));
+		set.dhcpsOf(n).forEach((d) => uci.remove('dhcp', d['.name']));
 		set.zonesOf(n).forEach((z) => {
 			const r = L.toArray(z.network).filter((x) => x != n);
 

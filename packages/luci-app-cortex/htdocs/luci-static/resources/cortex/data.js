@@ -199,10 +199,9 @@ function guessKind(name, wireless) {
  * cortex module can use them; tests/ssot guards the copies.
  * ------------------------------------------------------------------ */
 
-/* IPv4 dotted quad (0-255 each), IPv6 (loose: a colon, an optional
- * IPv4 tail), MAC (either case), host name (one RFC 1123 label) */
+/* IPv4 dotted quad (0-255 each), MAC (either case), host name (one
+ * RFC 1123 label); IPv6 is isIp6() below */
 const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
-const IP6 = /^[0-9a-fA-F:]*:[0-9a-fA-F:.]*$/;
 const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
 const HOSTNAME = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
 
@@ -232,6 +231,32 @@ function inCidr(ip, cidr) {
 
 	return !!m && n != null && +m[2] <= 32 && ip2n(m[1]) != null && netOf(n, +m[2]) == netOf(m[1], +m[2]);
 }
+
+/*
+ * A whole IPv6 address (eight groups, or fewer with one "::", an optional
+ * IPv4 tail; no zone, no brackets): the one IPv6 check.
+ */
+function isIp6(a) {
+	if (!/^[0-9a-f:.]+$/i.test(a || '') || (a.match(/::/g) || []).length > 1)
+		return false;
+
+	const g = a.split(':');
+	const v4 = g[g.length - 1].indexOf('.') >= 0 ? g.pop() : null;
+	const dbl = a.indexOf('::') >= 0;
+	const n = g.filter((x) => x !== '').length + (v4 ? 2 : 0);
+
+	if (v4 && !IP4.test(v4) || !g.every((x) => /^[0-9a-f]{0,4}$/i.test(x)))
+		return false;
+	if (!dbl && (a[0] == ':' || a[a.length - 1] == ':' || g.some((x) => x === '')))
+		return false;
+	if (dbl && (/^:[^:]/.test(a) || /[^:]:$/.test(a)))
+		return false;
+
+	return dbl ? n <= 7 : n == 8;
+}
+
+/* an IPv4 or a whole IPv6 address */
+const isIp = (a) => IP4.test(a) || isIp6(a);
 
 /* "2001:db8::1" -> "2001:db8:0:0:0:0:0:1" (eight groups), or '' */
 function v6expand(a) {
@@ -518,7 +543,7 @@ const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u
 
 return baseclass.extend({
 	/* shared facts and helpers (see the block above) */
-	IP4, IP6, MAC, HOSTNAME, MAC_RE: MAC,
+	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable,

@@ -60,6 +60,11 @@ return baseclass.extend({
 		return vlan.model(io);
 	},
 
+	/* the LAN bridge's device section (cortex/vlan.js lanBridge()), or null */
+	lanBridge() {
+		return vlan.lanBridge(io);
+	},
+
 	/* { native, tagged, text } for a port, or null */
 	summary(m, port) {
 		const s = m ? vlan.summary(m, port, (n) => netLabel(m, m.vidOfNet(n))) : null;

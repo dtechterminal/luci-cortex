@@ -185,7 +185,7 @@ return view.extend({
 		const vDest = (v) => {
 			const m = /^([^/\s]+)\/(\d{1,3})$/.exec(v || '');
 
-			if (!m || !(data.IP4.test(m[1]) ? +m[2] <= 32 : data.IP6.test(m[1]) && +m[2] <= 128)) return _('Enter a destination with prefix length, e.g. 10.0.0.0/8.');
+			if (!m || !(data.IP4.test(m[1]) ? +m[2] <= 32 : data.isIp6(m[1]) && +m[2] <= 128)) return _('Enter a destination with prefix length, e.g. 10.0.0.0/8.');
 			if (s && v6(m[1]) != (s['.type'] == 'route6')) return _('An existing route keeps its IP version.');
 
 			return null;
@@ -193,7 +193,7 @@ return view.extend({
 
 		f.input('dest', _('Destination'), old || '', { placeholder: '10.20.0.0/16', validate: vDest });
 		f.input('via', _('Next Hop'), s?.gateway || '', { placeholder: _('none (on-link)'),
-			validate: (v, a) => !v || (v6(a.dest) ? data.IP6.test(v) : data.IP4.test(v)) ? null : _('A gateway address of the same IP version.') });
+			validate: (v, a) => !v || (v6(a.dest) ? data.isIp6(v) : data.IP4.test(v)) ? null : _('A gateway address of the same IP version.') });
 		f.select('iface', _('Interface'), s?.interface || 'wan', ifs.map((n) => [ n, data.netLabel(n) ]));
 		f.input('metric', _('Metric'), s?.metric || '', { placeholder: '0', validate: (v) => !v || /^\d{1,9}$/.test(v) ? null : _('A number.') });
 		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
