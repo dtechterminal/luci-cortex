@@ -133,6 +133,15 @@ function check(f, keys) {
 	};
 }
 
+/* an account's user as a phone number: Tata Play Fiber's SIP user is
+ * "50" and the 10-digit number, shown as +91-<number> */
+function userText(a) {
+	const u = a?.user || '';
+	const m = /^50(\d{10})$/.exec(u);
+
+	return m && a.offer?.provider == 'tataplay' ? '+91-' + m[1] : u;
+}
+
 function regText(r) {
 	if (r == null) return [ false, _('Unknown (phone service not running)') ];
 	if (r.state == 'registered') return [ true, r.server ? _('Registered with %s').format(r.server) : _('Registered') ];
@@ -213,9 +222,9 @@ return baseclass.extend({
 		return [
 			st.voice.enabled ? '' : set.info(_('The phone service is off, so these accounts are kept but not registered. Turn it on under Phone Service above.')),
 			set.table([
-				[ _('Account'), (a) => E('span', { 'class': 'u-two' }, [ E('strong', {}, [ a.display_name || a.user || _('Account %s').format(a.instance || a.id) ]), E('small', {}, [ a.id ]) ]) ],
+				[ _('Account'), (a) => E('span', { 'class': 'u-two' }, [ E('strong', {}, [ a.display_name || userText(a) || _('Account %s').format(a.instance || a.id) ]), E('small', {}, [ a.id ]) ]) ],
 				[ _('Registrar'), (a) => a.registrar ? `${a.registrar}${a.registrar_port ? `:${a.registrar_port}` : ''}` : '-' ],
-				[ _('User'), (a) => a.user || '-' ],
+				[ _('User'), (a) => userText(a) || '-' ],
 				[ _('Source'), (a) => srcChip(a.source) ],
 				[ _('Registration'), (a) => { const [ ok, t ] = a.enabled == '1' ? regText(a.registration) : [ false, _('Disabled') ]; return set.status(ok, t); } ],
 				[ '', (a) => staged[a.id] ? set.chip(_('Staged'), '') : a.errors?.length ? E('span', { 'class': 'u-chip bad', 'title': a.errors.join(', ') }, [ _('Incomplete') ]) : '' ]
@@ -254,7 +263,7 @@ return baseclass.extend({
 			help: _('TR-069 fields are filled in by your provider\'s ACS and are read-only here. Switch to Manual to enter them yourself; the ACS then cannot change them.') });
 		f.check('enabled', _('Enabled'), a ? a.enabled == '1' : true, _('Register this account and use it for calls'));
 		f.input('registrar', _('Registrar'), a?.registrar || '', { placeholder: 'sip.provider.example', validate: (v, all) => v || !all.enabled ? null : _('Enter the registrar host.') });
-		f.input('user', _('User'), a?.user || '', { placeholder: _('Phone number or user name'), validate: (v, all) => v || !all.enabled ? null : _('Enter the SIP user.') });
+		f.input('user', _('User'), a?.user || '', { placeholder: _('Phone number or user name'), help: a && userText(a) != a.user ? _('Your phone number: %s. The provider\'s server knows it by this SIP user.').format(userText(a)) : null, validate: (v, all) => v || !all.enabled ? null : _('Enter the SIP user.') });
 		f.input('auth_user', _('Auth User'), a?.auth_user || '', { placeholder: _('Same as User') });
 		f.input('password', _('Password'), '', { password: true, placeholder: a?.password_set ? KEEP : _('Not set'),
 			help: _('Write-only: the router never shows the saved password.') });
@@ -269,7 +278,7 @@ return baseclass.extend({
 		const auto0 = !a?.codec || a.codec[0] == 'auto';
 		const off = a?.offer;
 		const ORDER = { tataplay: _('G.711 only'), jio: _('EVS, AMR-WB, AMR-NB, then G.711'), airtel: _('EVS, AMR-WB, AMR-NB, then G.711') };
-		const now = off?.auto && off.codecs?.length ? _('now: %s').format(off.codecs.map((c) => (CODECS.find((x) => x[0] == c) || [ c, c ])[1]).join(', ')) : null;
+		const now = off?.auto && off.codecs?.length ? _('Now: %s').format(off.codecs.map((c) => (CODECS.find((x) => x[0] == c) || [ c, c ])[1]).join(', ')) : null;
 		f.check('codec_auto', _('Codecs'), auto0,
 			off?.auto && off.provider ? _('Automatic: %s (%s)').format(off.provider_label || off.provider, ORDER[off.provider] || '') : _('Automatic (by provider)'), {
 			toggle: true,
@@ -298,7 +307,7 @@ return baseclass.extend({
 		const init = f.values();
 
 		dom.content(root, set.editor({
-			title: a ? (a.display_name || a.user || _('Account %s').format(a.instance || a.id)) : _('Add SIP Account'),
+			title: a ? (a.display_name || userText(a) || _('Account %s').format(a.instance || a.id)) : _('Add SIP Account'),
 			creating: !a,
 			note: a?.source == 'tr069' ? _('Provisioned by your provider over TR-069 (account %s). Fields owned by TR-069 are read-only; the codecs and DTMF are yours to set.').format(a.id) : null,
 			form: f,
@@ -509,7 +518,7 @@ return baseclass.extend({
 		f.select('region', _('Tone Region'), st.voice.region || 'us', regions, { help: _('Dial tone, ringback and busy tones of this country.') });
 		f.input('callerid_name', _('Caller ID Name'), ln.callerid_name || '', { help: _('Sent with outgoing calls where the provider allows it.') });
 		f.input('callerid_number', _('Caller ID Number'), ln.callerid_number || '', { validate: (v) => !v || /^\+?[0-9*#]{1,32}$/.test(v) ? null : _('Digits, optionally starting with +.') });
-		f.select('outgoing_account', _('Outgoing Account'), ln.outgoing_account || '', [ [ '', _('First enabled account') ] ].concat((st.accounts || []).map((a) => [ a.id, a.display_name || a.user || a.id ])));
+		f.select('outgoing_account', _('Outgoing Account'), ln.outgoing_account || '', [ [ '', _('First enabled account') ] ].concat((st.accounts || []).map((a) => [ a.id, a.display_name || userText(a) || a.id ])));
 
 		const init = f.values();
 
@@ -559,7 +568,7 @@ return baseclass.extend({
 		const acc = (id) => {
 			const a = (st.accounts || []).filter((x) => x.id == id)[0];
 
-			return id ? (a ? a.display_name || a.user || a.id : id) : '-';
+			return id ? (a ? a.display_name || userText(a) || a.id : id) : '-';
 		};
 		const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 		const seen0 = cl.seen || 0;
