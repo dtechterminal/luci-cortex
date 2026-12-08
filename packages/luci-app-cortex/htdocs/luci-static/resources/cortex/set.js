@@ -15,15 +15,24 @@
  * under the Apache License 2.0.
  */
 
-const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
 const callFreqs = rpc.declare({ object: 'iwinfo', method: 'freqlist', params: [ 'device' ], expect: { 'results': [] } });
 const callPowers = rpc.declare({ object: 'iwinfo', method: 'txpowerlist', params: [ 'device' ], expect: { 'results': [] } });
 /* the interface dump, the radios and the built-in ports come from data.js
  * (data.ifaces(), radios(), ports()): one request per page load */
 const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { 'changes': {} } });
+/* the setup wizard and Settings > System share these */
+const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
+const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
+const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
+const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
 
-const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
-let nextHelpId = 0;
+/*
+ * The address helpers are data.js's (IP4, ip2n, n2ip, v6expand there).
+ * These are the same rules, kept here only until the setup wizard's smoke
+ * test (tests/setup/smoke.js) loads the real data.js instead of a stub;
+ * then they become aliases of data.*. Change both or neither.
+ */
+const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
 
 function ip2n(ip) {
 	return IP4.test(ip) ? ip.split('.').reduce((n, o) => n * 256 + +o, 0) : null;
@@ -46,6 +55,49 @@ function v6expand(a) {
 
 	return l.concat(Array(fill).fill('0'), r).join(':');
 }
+let nextHelpId = 0;
+
+/*
+ * Network protocols, one list each. Upstream connections (WAN_PROTO; a
+ * static interface can be either), VPNs and tunnels are not local
+ * networks. Unencrypted tunnels count as tunnels, not VPNs, for now.
+ */
+const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
+const VPN_PROTO = /^(wireguard|amneziawg|openvpn|l2tp|pptp|vpnc|openconnect|strongswan)$/;
+const TUNNEL_PROTO = /^(6in4|6to4|6rd|dslite|map|gre|vxlan)$/;
+const isLocalProto = (p) => p == 'static' || !(WAN_PROTO.test(p || '') || VPN_PROTO.test(p || '') || TUNNEL_PROTO.test(p || ''));
+
+/* the connection types the Internet editors manage, and their short names */
+const EDITABLE_PROTO = [ 'dhcp', 'static', 'pppoe' ];
+const PROTO_LABEL = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
+
+/* the firewall zone of the Internet side; fw4 zone names are at most 11 characters */
+const WAN_ZONE = 'wan';
+const ZONE_NAME_MAX = 11;
+
+const isWanZone = (z) => (typeof z == 'string' ? z : z?.name) == WAN_ZONE;
+const zonesOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0);
+const dhcpsOf = (n) => uci.sections('dhcp', 'dhcp').filter((d) => d.interface == n);
+const vIfName = (v) => /^[a-zA-Z0-9_]{1,15}$/.test(v || '') ? null : _('Use 1-15 letters, digits or underscores.');
+
+/* dnsmasq's DHCP pool defaults (OpenWrt), what an empty option means */
+const DHCP_DEFAULTS = { start: 100, limit: 150, leasetime: '12h' };
+
+const VLAN_MIN = 1, VLAN_MAX = 4094;
+/* WAN MTU: the TR-069 data model's bounds (g2425g-cwmp) */
+const MTU_MIN = 576, MTU_MAX = 9000;
+/* router admin password */
+const ADMIN_PW_MIN = 8;
+
+/* Wi-Fi security: the personal (passphrase) modes, the open ones, and an
+ * "encryption" value without its +cipher suffix */
+const PERSONAL_SEC = [ 'psk2', 'sae-mixed', 'sae' ];
+const OPEN_ENC = [ 'none', 'owe' ];
+const enc = (s) => String(s?.encryption || 'none').split('+')[0];
+/* bytes of a string in UTF-8 (SSIDs and passphrases count bytes) */
+const utf8len = (s) => new TextEncoder().encode(String(s ?? '')).length;
+/* 64 hex digits are a raw PSK in these modes (hostapd wpa_psk) */
+const RAW_PSK = [ 'psk', 'psk2', 'psk-mixed', 'sae-mixed' ];
 
 /* the short name of each wireless "encryption" value, for every page that
  * shows one (Overview, WiFi, setup summary) */
@@ -335,24 +387,61 @@ const Form = baseclass.extend({
 return baseclass.extend({
 	Form: Form,
 	IP4: IP4,
+	IP6: data.IP6,
+	HOST: data.HOSTNAME,
 	ip2n: ip2n,
 	v6expand: v6expand,
 	n2ip: n2ip,
+	splitList: data.splitList,
 	quiet: quiet,
 	SEC_NAME: SEC_NAME,
 
+	WAN_PROTO, VPN_PROTO, TUNNEL_PROTO, isLocalProto, EDITABLE_PROTO, PROTO_LABEL,
+	WAN_ZONE, ZONE_NAME_MAX, DHCP_DEFAULTS, VLAN_MIN, VLAN_MAX, MTU_MIN, MTU_MAX, ADMIN_PW_MIN,
+	PERSONAL_SEC, OPEN_ENC, enc, utf8len,
+	personal: (e) => PERSONAL_SEC.indexOf(e) >= 0,
+	isOpen: (e) => OPEN_ENC.indexOf(e) >= 0,
+
+	/* WiFi name: 1-32 bytes */
+	vSSID: (v) => v && utf8len(v) <= 32 ? null : _('Enter a WiFi name of 1–32 bytes.'),
+	/* passphrase: 8-63 bytes, or 64 hex digits where that is a raw PSK */
+	vPSK: (v, e) => (RAW_PSK.indexOf(e) >= 0 && /^[a-fA-F0-9]{64}$/.test(v || '')) || (utf8len(v) >= 8 && utf8len(v) <= 63) ? null :
+		_('Enter a password of 8–63 bytes.'),
+	vVlan: (v) => /^[0-9]+$/.test(String(v ?? '')) && +v >= VLAN_MIN && +v <= VLAN_MAX ? null : _('Enter a VLAN ID from 1 to 4094.'),
+	vMtu: (v) => !v || (/^[0-9]+$/.test(v) && +v >= MTU_MIN && +v <= MTU_MAX) ? null : _('Enter %d-%d.').format(MTU_MIN, MTU_MAX),
+	vAdminPw: (v) => String(v ?? '').length >= ADMIN_PW_MIN ? null : _('Use at least 8 characters.'),
+	vHost: (v, opt) => (opt && !v) || data.HOSTNAME.test(v || '') ? null : _('Letters, digits and hyphens (not at the start or end), up to 63 characters.'),
+	/* an ISO 3166 country code; empty is fine unless required */
+	vCountry: (v, req) => (!v && !req) || /^[A-Z]{2}$/.test(v || '') ? null : _('Use a two-letter code, e.g. DE.'),
+
 	useStyles() {
-		if (!document.querySelector('link[data-cortex-set]'))
-			document.head.appendChild(E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/set.css')}?v=${L.env.resource_version}`, 'data-cortex-set': '' }));
+		data.loadCss('set');
 
 		return data.useStyles();
 	},
+
+	/* luci getTimezones, iwinfo's country list (asked of each radio in
+	 * turn: one may list nothing), the admin password and reboot */
+	timezones: () => quiet(callTimezones(), {}),
+	countries() {
+		return quiet(uci.load('wireless'), null).then(() => {
+			const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
+			const next = (i) => i >= radios.length ? Promise.resolve([]) :
+				quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
+
+			return next(0);
+		}).then((l) => (l || []).filter((c) => c?.iso3166 && c.iso3166 != '00'));
+	},
+	/* countries() -> select choices [ code, 'Name (CC)' ] */
+	countryChoices: (list) => (list || []).map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]),
+	setPassword: (user, pw) => callSetPassword(user, pw),
+	reboot: () => callReboot(),
 
 	/* data.loadOpt(): optional UCI configs, loaded together */
 	loadOpt: (names) => data.loadOpt(names),
 
 	ifaces: () => data.ifaces(),
-	leases: () => quiet(callLeases(), {}),
+	leases: () => data.leases(),
 	radios: () => data.radios(),
 	freqs: (dev) => quiet(callFreqs(dev), []),
 	powers: (dev) => quiet(callPowers(dev), []),
@@ -385,11 +474,13 @@ return baseclass.extend({
 
 	vIp: (v, req) => (!v && !req) || IP4.test(v) ? null : _('Enter a valid IPv4 address.'),
 	vPort: (v, req) => (!v && !req) || /^\d{1,5}(-\d{1,5})?$/.test(v) && v.split('-').every((p) => +p >= 1 && +p <= 65535) ? null : _('Enter a port or range (1-65535).'),
-	vName: (v) => /^[a-zA-Z0-9_]{1,15}$/.test(v || '') ? null : _('Use 1-15 letters, digits or underscores.'),
+	vName: vIfName,
+	/* a network interface name (Linux IFNAMSIZ: 15) */
+	vIfName: vIfName,
 
 	/* Bordered box with an optional heading, collapse chevron and link row. */
 	box(title, icon, body, links, id) {
-		const shut = id && !!(() => { try { return JSON.parse(localStorage.getItem(`cortex.box.${id}`)); } catch (e) { return false; } })();
+		const shut = id && !!data.store(`cortex.box.${id}`);
 		const node = E('section', { 'class': `u-sbox${shut ? ' shut' : ''}` });
 		const content = E('div', { 'class': 'u-sbox-inner', 'inert': shut ? '' : null }, [].concat(body, [ this.links(links) ]));
 
@@ -402,7 +493,7 @@ return baseclass.extend({
 					content.inert = s;
 					ev.currentTarget.setAttribute('aria-expanded', String(!s));
 					ev.currentTarget.setAttribute('aria-label', s ? _('Expand') : _('Collapse'));
-					try { localStorage.setItem(`cortex.box.${id}`, JSON.stringify(s)); } catch (e) {}
+					data.store(`cortex.box.${id}`, s);
 				} }, [ data.icon('chevron-up') ]) : ''
 			]));
 
@@ -433,7 +524,7 @@ return baseclass.extend({
 		]));
 	},
 
-	chip: (t, cls) => E('span', { 'class': `u-chip${cls ? ` ${cls}` : ''}` }, [ t ]),
+	chip: data.chip,
 
 	status(on, txt) {
 		return E('span', { 'class': 'u-stat' }, [ E('span', { 'class': `u-dot${on ? ' ok' : ''}` }), ' ', txt || (on ? _('Enabled') : _('Disabled')) ]);
@@ -565,20 +656,51 @@ return baseclass.extend({
 		]);
 	},
 
-	/* Network roles, shared by the overview and the editors. */
-	zoneOf: (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0],
+	/* Network roles, shared by the overview and the editors (firewall
+	 * and dhcp must be loaded). */
+	zonesOf: zonesOf,
+	zoneOf: (n) => zonesOf(n)[0],
+	dhcpsOf: dhcpsOf,
+	dhcpOf: (n) => dhcpsOf(n)[0],
+	wanZone: () => uci.sections('firewall', 'zone').filter((z) => z.name == WAN_ZONE)[0],
+	isWanZone: isWanZone,
 
+	/* the local networks: not upstream, VPN or tunnel, not in the wan zone */
 	lans() {
 		return uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback' &&
-			!/^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|wireguard|openvpn|l2tp|pptp|6in4|6to4|6rd|dslite|map|gre|vxlan)$/.test(s.proto || '') &&
-			this.zoneOf(s['.name'])?.name != 'wan');
+			isLocalProto(s.proto) && !isWanZone(zonesOf(s['.name'])[0]));
 	},
 
+	/* the Internet connections: wan-zone interfaces with an upstream protocol */
 	wans() {
-		const zn = L.toArray(uci.sections('firewall', 'zone').filter((z) => z.name == 'wan')[0]?.network);
+		const zn = L.toArray(this.wanZone()?.network);
 
-		return uci.sections('network', 'interface').filter((s) => zn.indexOf(s['.name']) >= 0 &&
-			/^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/.test(s.proto || ''));
+		return uci.sections('network', 'interface').filter((s) => zn.indexOf(s['.name']) >= 0 && WAN_PROTO.test(s.proto || ''));
+	},
+
+	/* "lan" + the taken names -> the first free "lan1", "lan2", ... (prefix0 when start is 0) */
+	nextIfName(prefix, taken, start) {
+		const has = (n) => taken ? (taken.has ? taken.has(n) : taken.indexOf(n) >= 0) : !!uci.get('network', n);
+
+		for (let i = start ?? 0; ; i++)
+			if (!has(`${prefix}${i}`))
+				return `${prefix}${i}`;
+	},
+
+	/* DHCP pool of a dhcp section on the network number net:
+	 * { first, size, last } (empty options use DHCP_DEFAULTS) */
+	dhcpPool(net, d) {
+		const first = net + (+d?.start || DHCP_DEFAULTS.start), size = +d?.limit || DHCP_DEFAULTS.limit;
+
+		return { first, size, last: first + size - 1 };
+	},
+
+	/* first/last address -> dnsmasq's start and limit options (strings) */
+	dhcpOpts(net, startIp, endIp) {
+		const a = ip2n(startIp), b = ip2n(endIp);
+
+		return { start: a != null ? String(a - net) : String(DHCP_DEFAULTS.start),
+			limit: a != null && b != null ? String(b - a + 1) : String(DHCP_DEFAULTS.limit) };
 	},
 
 	/* "192.168.1.0/24" for a static interface */
