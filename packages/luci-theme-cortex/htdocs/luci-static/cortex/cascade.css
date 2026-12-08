@@ -77,6 +77,15 @@
 	--u-cap-on: #fff;
 	--u-tip-bg: #2b2b2b;
 	--u-tip-fg: #e0e0e0;
+	/* The chart tooltips (.u-cx-tip) are dark in both modes: they use the
+	   dark mode's text and rate colours, which the dark block below takes
+	   from here. cortex/app.css body.u-fallback keeps a copy for other
+	   themes (tests/data/tokens.js checks it). */
+	--u-tip-t1: #f9fafa;
+	--u-tip-t2: #dee0e3;
+	--u-tip-t3: #b7bcc2;
+	--u-tip-down: #63bde3;
+	--u-tip-up: #b47cde;
 	--u-sh-low: 0 8px 24px rgba(var(--u-ink), .08), 0 0 1px rgba(var(--u-ink), .08);
 	--u-sh-high: 0 12px 48px rgba(var(--u-ink), .12), 0 0 1px rgba(var(--u-ink), .08);
 	--u-sh-panel: -4px 0 48px rgba(var(--u-ink), .12), 0 0 1px rgba(var(--u-ink), .08);
@@ -168,9 +177,9 @@
 	--u-n06: #737c87;
 	--u-n07: #99a0a8;
 	--u-n09: #cbced2;
-	--u-t1: #f9fafa;
-	--u-t2: #dee0e3;
-	--u-t3: #b7bcc2;
+	--u-t1: var(--u-tip-t1);
+	--u-t2: var(--u-tip-t2);
+	--u-t3: var(--u-tip-t3);
 	--u-t4: #737c87;
 
 	--u-blue-rgb: 71, 151, 255;
@@ -180,8 +189,8 @@
 	--u-green-rgb: 55, 190, 95;
 	--u-orange-rgb: 231, 153, 19;
 	--u-red-rgb: 238, 99, 104;
-	--u-down: #63bde3;
-	--u-up: #b47cde;
+	--u-down: var(--u-tip-down);
+	--u-up: var(--u-tip-up);
 
 	--u-panel: #131416;
 	--u-card: #1c1e21;

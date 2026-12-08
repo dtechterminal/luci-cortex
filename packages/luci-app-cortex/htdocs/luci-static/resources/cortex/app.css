@@ -5,14 +5,17 @@
  * theme is active. Licensed under the Apache License 2.0.
  */
 
+/* Keep in step with luci-theme-cortex cascade.css :root (light); tests/data/tokens.js
+ * checks every colour here against it. The shadows and the header sizes differ on purpose. */
 body.u-fallback {
 	--u-ink: 33, 35, 39; --u-n02: #f4f5f6; --u-n04: #dee0e3; --u-n05: #cdd1d5; --u-n06: #c2c6cb;
 	--u-t1: #212327; --u-t2: #50565e; --u-t3: #808893; --u-t4: #c2c6cb;
 	--u-div: rgba(var(--u-ink), .07); --u-tint-2: rgba(var(--u-ink), .07); --u-hover: rgba(var(--u-ink), .02);
-	--u-blue: #006eff; --u-blue-2: #0059d5; --u-blue-tint: rgba(0, 110, 255, .1);
+	--u-blue: #006eff; --u-blue-2: #0058cc; --u-blue-tint: rgba(0, 110, 255, .1);
 	--u-green: #38cc65; --u-orange: #f5a524; --u-red: #f0383b; --u-down: #44c6fd; --u-up: #a354e3;
 	--u-card: #fff; --u-panel: #f9fafa; --u-sh-low: 0 2px 6px rgba(0, 0, 0, .12);
 	--u-sh-panel: -4px 0 48px rgba(var(--u-ink), .12); --u-head-h: 0px; --u-strip-h: 0px;
+	--u-tip-bg: #2b2b2b; --u-tip-t1: #f9fafa; --u-tip-t2: #dee0e3; --u-tip-t3: #b7bcc2; --u-tip-down: #63bde3; --u-tip-up: #b47cde;
 }
 
 /* ================================================================== *
@@ -587,15 +590,15 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 }
 .u-cx-dot.up { background: var(--u-up); }
 .u-cx-tip {
-	--u-down: #63bde3; --u-up: #b47cde;
+	--u-down: var(--u-tip-down, #63bde3); --u-up: var(--u-tip-up, #b47cde);
 	position: absolute; top: 0; left: 0; z-index: 5; min-width: 160px; max-width: 280px; padding: 8px 16px; border-radius: 4px;
-	background: #2b2b2b; color: #f9fafa; font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
+	background: var(--u-tip-bg, #2b2b2b); color: var(--u-tip-t1, #f9fafa); font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
 	box-shadow: 0 8px 24px rgba(33, 35, 39, .08), 0 0 1px rgba(33, 35, 39, .08); will-change: transform;
 }
 .u-cx-tip.u-dash-tip { box-sizing: border-box; width: min(258px, 100%); }
-.u-dash-tip .u-cx-sw:not(.down, .up) { background: #b7bcc2; }
-.u-dash-tip .u-cx-v:not(.down, .up) { color: #dee0e3; }
-.u-cx-tt { margin-bottom: 4px; color: #dee0e3; }
+.u-dash-tip .u-cx-sw:not(.down, .up) { background: var(--u-tip-t3, #b7bcc2); }
+.u-dash-tip .u-cx-v:not(.down, .up) { color: var(--u-tip-t2, #dee0e3); }
+.u-cx-tt { margin-bottom: 4px; color: var(--u-tip-t2, #dee0e3); }
 .u-cx-row { display: flex; align-items: center; gap: 4px; height: 20px; }
 .u-cx-row > span { flex: 1; margin-right: 16px; }
 .u-cx-sw { flex: none; width: 8px; height: 3px; border-radius: 1px; background: var(--u-down); }
@@ -697,7 +700,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-sw.lat, .u-area.lat, .u-line.lat { --c: var(--u-lat, var(--u-blue)); }
 .u-area.lat { opacity: .12; }
 .u-cx-dot.lat { background: var(--u-lat, var(--u-blue)); }
-.u-cx-sw.lat, .u-cx-v.lat { --u-down: var(--u-lat, #63bde3); }
+.u-cx-sw.lat, .u-cx-v.lat { --u-down: var(--u-lat, var(--u-tip-down, #63bde3)); }
 /* editor (dialog and Settings › Internet) */
 .u-lat-intro { color: var(--u-t2); font-size: 13px; line-height: 20px; }
 .u-lat-ed .u-sempty { padding: 12px 0; }

@@ -346,7 +346,7 @@
 				if (pwurl): %}
 			<a class="u-iconbtn u-setpw" href="{{ pwurl }}"
 				title="{{ _('There is no password set on this router. Set a root password to protect the web interface.') }}"
-				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set password') }}</a>
+				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:var(--u-orange)">{{ _('Set password') }}</a>
 			{% endif %}{% endif %}
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
 				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>
