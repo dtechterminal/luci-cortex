@@ -1,0 +1,17 @@
+# How an AS organisation is shortened to the brand people know.
+# tools/asn/gen-asn-names.py builds asn-names.tsv with these lists, and
+# the router (cortex.isp, /usr/libexec/cortex-isp) uses them for an AS that
+# is not in that table, so both give the same names.
+#   tail:  words at the end of a name that say what the business is, not who
+#          (dropped from the end, one by one)
+#   legal: legal forms; the name is cut at the first one after its first word
+# One list per line: its name, then the words (lower case). A list may go on
+# over several lines that start with its name.
+tail and & of the for a an as in cable cables datacom data broadband internet infocomm infocom
+tail communication communications telecom telecommunication telecommunications telecoms network
+tail networks net services service solutions solution technologies technology tech systems system
+tail online digital fiber fibre fibernet isp india indian holdings holding group enterprises
+tail enterprise ventures venture infotech infra infrastructure wireless mobile provider providers
+tail ip over gprs telemedia web limited ltd pvt private inc llc corp corporation co company plc
+tail pte pty opc llp autonomous number com
+legal limited ltd pvt private llp opc
