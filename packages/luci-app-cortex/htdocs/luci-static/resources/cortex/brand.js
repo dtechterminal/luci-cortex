@@ -61,6 +61,9 @@ return baseclass.extend({
 			if (Array.isArray(cur?.types) && cur.types.length) types = cur.types;
 
 			img.src = own ? `${DIR}/${cur.file}?v=${cur.mtime}` : SHIPPED;
+			/* KB here is 1024 bytes on purpose, unlike data.fmtBytes(): the limit
+			   is shown as max / 1024 ("64 KB", the router's MAX), so a file at the
+			   limit reads 64.0 KB, not 65.5 KB */
 			dom.content(what, own ? _('Your logo (%s, %.1f KB)').format(cur.type.toUpperCase(), cur.size / 1024) : _('Default logo'));
 			rm.disabled = !own;
 		};

@@ -36,6 +36,13 @@ eq(mod.rrdPath('h', 'eth0'), '/tmp/rrd/h/interface-eth0/if_octets.rrd', 'rrd'); 
 eq(mod.fmtDateTime(0, { tz: 0, format: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } }), '00:00', 'dt');
 eq(mod.classes.length, 14, 'classes'); eq(mod.kindName('router'), 'Router', 'kind');
 eq(mod.fmtKbit(50000), '50.0 Mbps', 'kbit'); eq(mod.fmtMbit(null), '-', 'mbit0');
+/* ago(): the unit follows the rounded value (59.5 minutes is an hour) */
+{
+	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }), now = Date.now() / 1000;
+	eq(mod.ago(now - 3580), rtf.format(-1, 'hour'), 'ago 3580 s'); eq(mod.ago(now - 3000), rtf.format(-50, 'minute'), 'ago 50 min');
+	eq(mod.ago(now - 86000), rtf.format(-1, 'day'), 'ago 86000 s'); eq(mod.ago(now - 7200), rtf.format(-2, 'hour'), 'ago 2 h');
+	eq(mod.ago(now - 10), 'just now', 'ago now'); eq(mod.ago(0, '-'), '-', 'ago none');
+}
 
 /* cortex/set.js re-exports and its own shared rules */
 if (process.argv[3]) {

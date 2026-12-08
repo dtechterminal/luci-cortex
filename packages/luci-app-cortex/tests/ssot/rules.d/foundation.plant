@@ -5,3 +5,11 @@ const DOC = 'https://github.com/dtechterminal/g2425g-openwrt#x';
 if ([ 'downloading', 'verifying', 'installing' ].includes(p)) return;
 export function spread(seed, n) {
 style="color:#f5a524"
+const kb = (n) => `${Math.round(n / 1000)} kB`;
+dom.content(what, _('Your logo (%s, %.1f KB)').format(t, size / 1024));
+const mb = n / 1048576;
+if (sig > -70) return 'ok';
+return mhz >= 5925 ? '6g' : '5g';
+const T = { hour: 'numeric', minute: '2-digit' };
+if ([ 'verifying', 'downloading' ].includes(p)) return;
+const ns = 'http://www.w3.org/2000/svg';
