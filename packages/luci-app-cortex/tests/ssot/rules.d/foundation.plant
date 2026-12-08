@@ -4,3 +4,4 @@ const el = document.createElementNS(NS, tag);
 const DOC = 'https://github.com/dtechterminal/g2425g-openwrt#x';
 if ([ 'downloading', 'verifying', 'installing' ].includes(p)) return;
 export function spread(seed, n) {
+style="color:#f5a524"
