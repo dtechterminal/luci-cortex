@@ -596,7 +596,7 @@ def fxs_status():
             'devices': ['en75xx-fxs0'], 'bound': {'pcm': True, 'csi': True, 'slic': True, 'dxs': True},
             'last': {'mode': 'voice', 'result': 'passed', 'time': NOW - 3 * DAY, 'rom': 'HW 0xc FW 0x2000000', 'fw': 'HW 0xc FW 0x2010100',
                      'line': 'en75xx-dxs-fxs dxs-fxs: registered PEF32001 as /dev/en75xx-fxs0 on PCM channel 0'},
-            'asterisk': True, 'asterisk_running': True}
+            'asterisk': True}
 
 
 def client_history(args):

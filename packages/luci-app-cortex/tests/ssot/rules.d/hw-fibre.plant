@@ -5,3 +5,7 @@ out.devices = sort(filter(lsdir('/dev') ?? [], (n) => match(n, /^en75xx-fxs/)));
 const m = match(l, /^(mode|result|time|rom|fw|last)=(.*)$/);
 pon.supported = access('/sys/class/net/pon0') || access('/sys/module/airoha_xpon');
 const FXS_STATE = '/var/run/g2425g-fxs.state';
+E('span', { 'class': `u-chip${s.state == 'done' ? '' : ' off'}` }, [ STATE[s.state][1] ])
+txpower: onu?.tx_power_uw ? `${(10 * Math.log10(onu.tx_power_uw / 1000)).toFixed(1)} dBm` : dash,
+const FXS_FW_DIR = '/lib/firmware/airoha-voice';
+const FXS_FW_LIST = '/usr/share/g2425g-fxs/firmware.list';
