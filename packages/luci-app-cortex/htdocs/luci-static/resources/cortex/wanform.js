@@ -516,7 +516,7 @@ return baseclass.extend({
 			validate: (v) => !v || HEX.test(v) ? null : _('Enter hex digits.') });
 
 		f.head(_('IPv4 Configuration'));
-		f.radios('proto', _('Connection'), r.proto, [ [ 'dhcp', 'DHCP' ], [ 'static', _('Static') ], [ 'pppoe', 'PPPoE' ] ]);
+		f.radios('proto', _('Connection'), r.proto, set.EDITABLE_PROTO.map((p) => [ p, set.PROTO_LABEL[p] ]));
 		/* a static connection may be IPv6 only (a provider's voice VLAN):
 		 * then the IPv4 fields may stay empty */
 		const v4opt = (all) => all.v6mode == 'static' && !all.address;

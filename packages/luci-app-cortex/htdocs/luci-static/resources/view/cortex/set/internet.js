@@ -29,8 +29,9 @@
  * public under the Apache License 2.0.
  */
 
-const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
-const EDITABLE = [ 'dhcp', 'static', 'pppoe' ];
+/* the protocols the editor manages and their short names: cortex/set.js */
+const TYPE = set.PROTO_LABEL;
+const EDITABLE = set.EDITABLE_PROTO;
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: [ 'interfaces' ], expect: { wans: {} } });
 
@@ -408,7 +409,7 @@ return view.extend({
 				if (!want) { if (uci.get('firewall', sid)) uci.remove('firewall', sid); return; }
 				if (!uci.get('firewall', sid)) uci.add('firewall', 'rule', sid);
 				set.put('firewall', sid, 'name', `Allow-Cortex-Web-WAN-IPv${n}`);
-				set.put('firewall', sid, 'src', 'wan');
+				set.put('firewall', sid, 'src', set.WAN_ZONE);
 				set.put('firewall', sid, 'proto', 'tcp');
 				/* the HTTPS web interface only: never the web terminal (ttyd,
 				   7681), a root login prompt */
