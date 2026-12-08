@@ -40,16 +40,12 @@ import { identify } from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
+import { RUNDIR, CLIENTS as OUT, RATES, PERSIST_DIR, PERSIST, icons_on } from 'cortex.clientid.state';
 
 // The init script's reload sends SIGHUP, also to an instance procd has
 // only just started; by default that would kill it. Ignore it until the
 // real handler is installed (uloop.signal below, before the slow start-up).
 signal('SIGHUP', 'ignore');
-
-const RUNDIR = '/tmp/cortex-clientid';
-const OUT = RUNDIR + '/clients.json';
-const PERSIST_DIR = '/etc/cortex-clientid';
-const PERSIST = PERSIST_DIR + '/cache.json';
 
 if (ARGV[0] == 'unpack-oui') {
 	fs.mkdir(RUNDIR);
@@ -884,9 +880,7 @@ let fp_busy = false, fp_ok = false, fp_last_try = -FP_RETRY;
 let fp_last_index = -FP_RETRY;
 
 function fp_enabled() {
-	const v = cursor().get('cortex', 'ui', 'device_icons');
-
-	return (v == null || v == '1' || v == 'true' || v == 'on');
+	return icons_on(cursor().get('cortex', 'ui', 'device_icons'));
 }
 
 // dev_id, dev_name, dev_vendor_id, dev_vendor, dev_match of a client
@@ -1139,7 +1133,6 @@ function refresh(mac) {
 /* ------------------------------------------------------------ traffic history */
 
 const NLBW = '/usr/sbin/nlbw';
-const RATES = RUNDIR + '/rates.json';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
 
@@ -1399,7 +1392,7 @@ uloop.interval(30000, timed('tick', tick));
 
 if (fs.access(NLBW, 'x')) {
 	uloop.timer(5000, timed('traffic', sample_traffic));
-	uloop.interval(30000, timed('traffic', sample_traffic));   // nlbwmon refreshes every 30 s
+	uloop.interval(hist.SAMPLE_S * 1000, timed('traffic', sample_traffic));   // nlbwmon's refresh
 }
 
 uloop.interval(60000, timed('neigh', poll_neigh));

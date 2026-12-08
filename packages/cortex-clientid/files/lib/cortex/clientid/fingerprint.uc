@@ -22,7 +22,9 @@
 import * as fs from 'fs';
 import { brand_name, icon_for } from 'cortex.clientid.classify';
 
-export const URL = 'https://static.ui.com/fingerprint/0/devicelist.json';
+// the device image server (cortex/data.js FP_CDN in the UI, checked by the tests)
+export const CDN = 'https://static.ui.com/fingerprint/0/';
+export const URL = CDN + 'devicelist.json';
 export const MAX_BYTES = 16 * 1024 * 1024;
 const MAGIC = '#cortex-fp 1';
 
@@ -101,8 +103,9 @@ function family_group(fam, typ) {
 	return 'iot';
 }
 
-// cortex-clientid class -> group
-const GROUP = {
+// cortex-clientid class -> group (the icon picker's categories; the UI
+// mirrors it as cortex/data.js CLASS_GROUP, checked by the tests)
+export const GROUP = {
 	phone: 'handheld', tablet: 'handheld', watch: 'watch', laptop: 'computer', desktop: 'computer', server: 'computer',
 	tv: 'media', streaming: 'media', speaker: 'media', console: 'console', printer: 'printer', camera: 'camera',
 	network: 'network', iot: 'iot'
