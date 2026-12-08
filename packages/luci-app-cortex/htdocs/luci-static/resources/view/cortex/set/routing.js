@@ -19,6 +19,9 @@
  * public under the Apache License 2.0.
  */
 
+/* routes through these count as VPN routes: the VPNs and the unencrypted
+   tunnels. Kept apart from set.VPN_PROTO (zone labels) until the owner
+   decides whether gre/vxlan are VPNs (SSOT finding 87). */
 const VPN = /^(wireguard|openvpn|l2tp|pptp|vpnc|openconnect|strongswan|gre|gretap|grev6|vxlan)$/;
 const SKIP = /^(local|broadcast|anycast|multicast|nat)$/;
 const TYPES = [ [ 'all', _('All Routes') ], [ 'connected', _('Connected') ], [ 'static', _('Static') ], [ 'pbr', _('Policy Based') ], [ 'vpn', _('VPN') ] ];
@@ -31,9 +34,9 @@ const norm = (d) => d == 'default' ? null : d.indexOf('/') >= 0 ? d : `${d}/${v6
 function net(addr, mask) {
 	if (v6(addr)) return `${addr}/${mask}`;
 
-	const n = set.ip2n(addr);
+	const n = data.ip2n(addr);
 
-	return n == null ? `${addr}/${mask}` : `${set.n2ip(mask ? (n & ((0xffffffff << (32 - mask)) >>> 0)) >>> 0 : 0)}/${mask}`;
+	return n == null ? `${addr}/${mask}` : `${data.n2ip(data.netOf(n, mask))}/${mask}`;
 }
 
 /* a UCI static route's destination as the kernel shows it */
@@ -112,9 +115,12 @@ return view.extend({
 
 			if (st) seen.add(st['.name']);
 
+			/* a route in a table of its own: policy based */
+			const pbr = !data.isMainTable(r.table);
+
 			return { dest: r.dest, via: r.via || '', iface: ifc ? data.netLabel(ifc.interface) : r.dev, metric: r.metric || '', s: st, installed: true,
-				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : r.table && r.table != 'main' && r.table != '254' ? 'pbr' : 'connected',
-				desc: st?.name || (r.table && r.table != 'main' ? _('Table %s').format(r.table) : '') };
+				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : pbr ? 'pbr' : 'connected',
+				desc: st?.name || (pbr ? _('Table %s').format(r.table) : '') };
 		});
 
 		statics.filter((s) => !seen.has(s['.name'])).forEach((s) => rows.push({ dest: target(s), via: s.gateway || '', iface: data.netLabel(s.interface || ''),
@@ -179,7 +185,7 @@ return view.extend({
 		const vDest = (v) => {
 			const m = /^([^/\s]+)\/(\d{1,3})$/.exec(v || '');
 
-			if (!m || !(set.IP4.test(m[1]) ? +m[2] <= 32 : /^[0-9a-fA-F:]+$/.test(m[1]) && v6(m[1]) && +m[2] <= 128)) return _('Enter a destination with prefix length, e.g. 10.0.0.0/8.');
+			if (!m || !(data.IP4.test(m[1]) ? +m[2] <= 32 : data.IP6.test(m[1]) && +m[2] <= 128)) return _('Enter a destination with prefix length, e.g. 10.0.0.0/8.');
 			if (s && v6(m[1]) != (s['.type'] == 'route6')) return _('An existing route keeps its IP version.');
 
 			return null;
@@ -187,7 +193,7 @@ return view.extend({
 
 		f.input('dest', _('Destination'), old || '', { placeholder: '10.20.0.0/16', validate: vDest });
 		f.input('via', _('Next Hop'), s?.gateway || '', { placeholder: _('none (on-link)'),
-			validate: (v, a) => !v || (v6(a.dest) ? v6(v) && /^[0-9a-fA-F:]+$/.test(v) : set.IP4.test(v)) ? null : _('A gateway address of the same IP version.') });
+			validate: (v, a) => !v || (v6(a.dest) ? data.IP6.test(v) : data.IP4.test(v)) ? null : _('A gateway address of the same IP version.') });
 		f.select('iface', _('Interface'), s?.interface || 'wan', ifs.map((n) => [ n, data.netLabel(n) ]));
 		f.input('metric', _('Metric'), s?.metric || '', { placeholder: '0', validate: (v) => !v || /^\d{1,9}$/.test(v) ? null : _('A number.') });
 		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
