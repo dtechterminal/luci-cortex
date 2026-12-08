@@ -34,10 +34,10 @@
 import * as fs from 'fs';
 import * as up from 'cortex.update';
 
-const CONF = 'cortex-update';
 const UA = 'cortex-update/1.0 (OpenWrt)';
 
-let RUN = '/var/run/cortex-update';
+/* the run directory: cortex.update's, or --state (tests) */
+let RUN = up.RUN_DIR;
 let O = {};
 
 function opts(args) {
@@ -88,13 +88,7 @@ function settings() {
 		return up.check_settings(t);
 	}
 
-	let uci;
-
-	try { uci = require('uci'); } catch (e) { return up.check_settings({}); }
-
-	const s = up.check_settings(uci.cursor().get_all(CONF, 'settings') ?? {});
-
-	return s.error ? up.check_settings({}) : s;
+	return up.load_settings();
 }
 
 function inst() {
@@ -147,7 +141,7 @@ function busy(name) {
 }
 
 function spawn(args) {
-	system(`setsid ${O.self ?? "/usr/sbin/cortex-update"} ${args} </dev/null >${O["spawn-log"] ?? "/dev/null"} 2>&1 &`);
+	system(`setsid ${O.self ?? up.CLI} ${args} </dev/null >${O["spawn-log"] ?? "/dev/null"} 2>&1 &`);
 }
 
 /* passthrough of the test options to a background run of ourselves */
@@ -182,7 +176,7 @@ function api_url(s) {
 
 function cmd_check(o) {
 	const s = settings();
-	const st = read_json(`${RUN}/state.json`) ?? {};
+	const st = read_json(`${RUN}/${up.STATE_FILE}`) ?? {};
 	const now = time();
 	const age = now - (st.last_check ?? 0);
 
@@ -265,7 +259,7 @@ function cmd_check(o) {
 			`could not reach GitHub${r.out ? ': ' + substr(replace(r.out, /^curl: \([0-9]+\) /, ''), 0, 160) : ''}`;
 	}
 
-	write_json(`${RUN}/state.json`, st);
+	write_json(`${RUN}/${up.STATE_FILE}`, st);
 	unlock('check');
 
 	return st.error ? { ok: false, error: st.error, state: st } : { ok: true, state: st };
@@ -275,7 +269,7 @@ function cmd_check(o) {
 
 function progress(p) {
 	p.updated = time();
-	write_json(`${RUN}/progress.json`, p);
+	write_json(`${RUN}/${up.PROGRESS_FILE}`, p);
 }
 
 function image_path() {
@@ -290,7 +284,7 @@ function sha256(path) {
 
 /* the fwtool metadata names this board */
 function check_board(path) {
-	const board = O.board ?? up.BOARD;
+	const board = O.board ?? up.board();
 	const r = run(`${O.fwtool ?? 'fwtool'} -q -i /dev/stdout ${shq(path)}`);
 	let m;
 
@@ -333,7 +327,7 @@ function room(size) {
 }
 
 function cmd_download(o) {
-	const st = read_json(`${RUN}/state.json`);
+	const st = read_json(`${RUN}/${up.STATE_FILE}`);
 	const rel = st?.release;
 
 	if (!rel?.asset)
@@ -346,7 +340,7 @@ function cmd_download(o) {
 	    !up.release_url_ok(rel.sums_url, repo, rel.tag, up.SUMS, !!O['allow-http']))
 		return { ok: false, error: `the release download links are not ${repo}'s ${rel.tag} assets: check for updates again` };
 
-	const p = read_json(`${RUN}/progress.json`);
+	const p = read_json(`${RUN}/${up.PROGRESS_FILE}`);
 
 	if (p?.phase == 'ready' && p.tag == rel.tag && fs.stat(image_path())?.size == rel.asset.size)
 		return { ok: true, ready: true, tag: rel.tag };
@@ -451,8 +445,8 @@ function cmd_download(o) {
 }
 
 function cmd_install(o) {
-	const p = read_json(`${RUN}/progress.json`);
-	const st = read_json(`${RUN}/state.json`);
+	const p = read_json(`${RUN}/${up.PROGRESS_FILE}`);
+	const st = read_json(`${RUN}/${up.STATE_FILE}`);
 	const i = inst();
 	const img = image_path();
 
@@ -527,7 +521,7 @@ function cmd_auto() {
 		return { ok: true, skipped: 'checks are off' };
 
 	const c = cmd_check({});
-	const st = c.state ?? read_json(`${RUN}/state.json`);
+	const st = c.state ?? read_json(`${RUN}/${up.STATE_FILE}`);
 	const g = up.auto_gate(s, inst(), st?.release?.tag);
 
 	if (!g.ok)
@@ -566,7 +560,7 @@ const cmds = {
 	install: () => cmd_install(O),
 	auto: () => cmd_auto(),
 	cron: () => cmd_cron(),
-	status: () => ({ installed: inst(), settings: settings(), state: read_json(`${RUN}/state.json`), progress: read_json(`${RUN}/progress.json`) })
+	status: () => ({ installed: inst(), settings: settings(), state: read_json(`${RUN}/${up.STATE_FILE}`), progress: read_json(`${RUN}/${up.PROGRESS_FILE}`) })
 };
 
 if (!cmds[cmd]) {

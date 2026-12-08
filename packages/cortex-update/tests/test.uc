@@ -5,6 +5,9 @@
 import * as fs from 'fs';
 import * as up from 'cortex.update';
 
+const TMP = getenv('TMPDIR') || '/tmp';
+const PKG = replace(sourcepath(0, true), /\/tests$/, '');
+
 let pass = 0, fail = 0;
 
 function ok(c, what) {
@@ -41,7 +44,7 @@ eq(up.parse_release_file("RELEASE='dev-0123456789'\nFLAVOUR=\"dev\"\n"), { relea
 eq(up.parse_release_file("RELEASE=$(reboot)\nFLAVOUR=evil\n"), { release: null, flavour: null }, 'junk refused');
 eq(up.parse_release_file(null), { release: null, flavour: null }, 'no file');
 
-const tmp = fs.mkdtemp('/tmp/cu-test-XXXXXX');
+const tmp = fs.mkdtemp(`${TMP}/cu-test-XXXXXX`);
 
 fs.writefile(`${tmp}/rel`, "RELEASE=v2026.12.1\nFLAVOUR=release\n");
 fs.writefile(`${tmp}/key`, 'ssh-ed25519 AAAA test\n');
@@ -102,7 +105,7 @@ eq(up.crontab_merge('1 2 * * * a\n5 3 * * * old # cortex-update\n', 'L # cortex-
 eq(up.crontab_merge('5 3 * * * old # cortex-update\n', null), '', 'merge remove');
 
 /* the router seed: first MAC that is set and not all zeros */
-const nd = fs.mkdtemp('/tmp/cu-net-XXXXXX');
+const nd = fs.mkdtemp(`${TMP}/cu-net-XXXXXX`);
 
 eq(up.router_seed(nd), null, 'seed: no interfaces');
 fs.mkdir(`${nd}/eth0`); fs.writefile(`${nd}/eth0/address`, '00:00:00:00:00:00\n');
@@ -114,7 +117,7 @@ eq(up.router_seed(nd), '00:11:22:33:44:55', 'seed: eth0 first');
 system(`rm -rf ${nd}`);
 
 /* the locked crontab writer (crontab - replaced by cat) */
-const ct = fs.mkdtemp('/tmp/cu-cron-XXXXXX');
+const ct = fs.mkdtemp(`${TMP}/cu-cron-XXXXXX`);
 const cf = `${ct}/crontabs/root`, lk = `${ct}/lock`, inst_cmd = `cat > ${cf}`;
 
 fs.mkdir(`${ct}/crontabs`);
@@ -162,7 +165,7 @@ eq(up.release_url_ok('file:///etc/passwd', 'o/r', 'v2026.12.2', up.ASSET, true),
 eq(up.release_url_ok(null, 'o/r', 'v2026.12.2', up.ASSET, false), false, 'url: missing');
 
 /* the run directory */
-const rd = fs.mkdtemp('/tmp/cu-run-XXXXXX');
+const rd = fs.mkdtemp(`${TMP}/cu-run-XXXXXX`);
 const me = up.euid();
 
 ok(me != null, 'euid read');
@@ -179,6 +182,43 @@ ok(index(up.run_dir_check(`${rd}/gw`, me) ?? '', 'writable by others') >= 0, 'ru
 system(`rm -rf ${rd}`);
 
 eq(up.check_settings({}).time, up.DEFAULT_TIME, 'default time is DEFAULT_TIME');
+eq(up.DEFAULT_TIME, '03:00', 'the update default time is 03:00');
+
+/* the stored settings through a uci cursor (section 'settings') */
+const cur = (v) => ({ get_all: (c, s) => c == up.CONF && s == up.SECTION ? v : null });
+
+eq(up.load_settings(cur({ repo: 'example/fork', time: '4:30' })).repo, 'example/fork', 'settings: repo from section settings');
+eq(up.load_settings(cur({ repo: 'example/fork', time: '4:30' })).time, '4:30', 'settings: time from section settings');
+eq(up.load_settings(cur(null)).time, up.DEFAULT_TIME, 'settings: none stored -> DEFAULT_TIME');
+eq(up.load_settings(cur({ repo: 'bad repo' })).repo, up.REPO, 'settings: an invalid value -> the defaults');
+eq(up.repo(cur(null)), up.REPO, 'repo: default REPO');
+eq(up.repo(cur({ repo: 'example/fork' })), 'example/fork', 'repo: the configured fork');
+
+/* the release URL builder */
+eq(up.release_base('example/fork', 'v2026.12.2'), 'https://github.com/example/fork/releases/download/v2026.12.2', 'release_base');
+ok(up.release_url_ok(`${up.release_base('example/fork', 'v1')}/${up.ASSET}`, 'example/fork', 'v1', up.ASSET), 'release_url_ok: the release_base URL');
+
+/* the board: the router's own name, BOARD only without one */
+fs.writefile(`${tmp}/board_name`, 'other,board\n');
+eq(up.board(`${tmp}/board_name`), 'other,board', 'board: from board_name');
+eq(up.board(`${tmp}/no-board_name`), up.BOARD, 'board: fallback BOARD');
+
+/* the package's files agree with the module */
+const conf = fs.readfile(`${PKG}/files/cortex-update.config`);
+
+eq(match(conf, /option time '([^']*)'/)?.[1], up.DEFAULT_TIME, 'config: time is DEFAULT_TIME');
+eq(match(conf, /option repo '([^']*)'/)?.[1], up.REPO, 'config: repo is REPO');
+ok(index(conf, `config settings '${up.SECTION}'`) >= 0, 'config: the settings section');
+eq(match(fs.readfile(`${PKG}/files/uci-defaults/50-cortex-update-repo`), /settings\.repo='([^']*)'/)?.[1], up.REPO, 'uci-defaults: migrates to REPO');
+
+const mk = fs.readfile(`${PKG}/Makefile`);
+
+ok(index(mk, `./files/cortex-update.uc $(1)${up.CLI}`) >= 0, 'Makefile: the CLI installed at CLI');
+ok(index(mk, '+cortex-common') >= 0, 'Makefile: DEPENDS on cortex-common');
+ok(index(mk, "import { crontab_update } from 'cortex.update'; crontab_update(null);") >= 0, 'Makefile: prerm removes the line through the module');
+ok(index(mk, `'${up.TAG}'`) < 0, 'Makefile: no copy of the crontab marker');
+ok(index(mk, 'lib/upgrade/keep.d') < 0 && !fs.access(`${PKG}/files/cortex-update.keep`), 'conffiles is the only keep list');
+ok(index(mk, `define Package/cortex-update/conffiles\n/etc/config/${up.CONF}\nendef`) >= 0, 'Makefile: conffiles names the config');
 
 /* space */
 eq(up.mem_available('MemTotal: 1 kB\nMemAvailable:      87976 kB\n'), 87976 * 1024, 'MemAvailable');

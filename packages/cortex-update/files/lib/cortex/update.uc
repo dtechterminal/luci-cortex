@@ -9,18 +9,52 @@
 //                the locked rewrite of root's crontab
 //   gates        free space, and whether a scheduled run may install
 //   run dir      the private directory the CLI keeps its state in
+//   paths        the CLI, its run dir and state files, the uci config: the
+//                CLI and the rpcd object take them from here
+//
+// /etc/g2425g-release (written only by the firmware's ci/build.sh) is read
+// in ucode only by installed() here; cortex-report imports it.
+// router_seed, spread, parse_time and the crontab writer are cortex.common's
+// (one copy for every cortex package), re-exported below.
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
 import * as fs from 'fs';
+import * as common from 'cortex.common';
 
+/* the board's name: what the router reports (/tmp/sysinfo/board_name, the
+   value sysupgrade -T checks); BOARD only stands in where that file is
+   missing (the host tests). The firmware's ci/build.sh checks BOARD and
+   ASSET against its DEVICE, and parse_version's v-tag rule against the tag
+   it releases. */
 export const BOARD = 'nokia,g-2425g';
+export const BOARD_FILE = '/tmp/sysinfo/board_name';
 export const ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin';
 export const SUMS = 'SHA256SUMS';
+/* the default of uci cortex-update.settings.repo: the releases' repository */
 export const REPO = 'dtechterminal/g2425g-openwrt';
+/* the crontab line's marker (the package's prerm removes the line with
+   crontab_update(null), so it names it only here) */
 export const TAG = '# cortex-update';
-/* the shipped default of uci cortex-update.settings.time (keep the .config in step) */
+/* the only default of uci cortex-update.settings.time: check_settings()
+   applies it, the web UI shows the time cortex.update status sends, and
+   cortex-update.config names it (checked by the tests) */
 export const DEFAULT_TIME = '03:00';
+
+/* where things live: the CLI, its private run directory (the CLI's
+   --state can point elsewhere) with the check's state and the download's
+   progress, the release stamp and the uci config with its section */
+export const CLI = '/usr/sbin/cortex-update';
+export const RUN_DIR = '/var/run/cortex-update';
+export const STATE_FILE = 'state.json';
+export const PROGRESS_FILE = 'progress.json';
+export const RELEASE_FILE = '/etc/g2425g-release';
+export const CONF = 'cortex-update';
+export const SECTION = 'settings';
+
+/* the per-router seed, spread and HH:MM: cortex.common's, one copy for
+   cortex-speedtest and cortex-update */
+export const router_seed = common.router_seed, spread = common.spread, parse_time = common.parse_time;
 
 /* ---------------------------------------------------------------------
  * versions
@@ -67,7 +101,8 @@ export function classify(installed, latest) {
 	return c < 0 ? 'upgrade' : c == 0 ? 'current' : 'newer';
 }
 
-/* /etc/g2425g-release: RELEASE=... FLAVOUR=... (shell syntax, maybe quoted) */
+/* /etc/g2425g-release: RELEASE=... FLAVOUR=... (shell syntax, maybe quoted;
+   the firmware's ci/build.sh writes it unquoted) */
 export function parse_release_file(text) {
 	const out = { release: null, flavour: null };
 
@@ -111,7 +146,7 @@ function image_key(rom_key) {
  * dev is the one an update must not overwrite unasked.
  */
 export function installed(release_file, rom_key) {
-	const r = parse_release_file(fs.readfile(release_file ?? '/etc/g2425g-release'));
+	const r = parse_release_file(fs.readfile(release_file ?? RELEASE_FILE));
 
 	if (image_key(rom_key) || r.flavour == 'dev')
 		r.flavour = 'dev';
@@ -191,6 +226,11 @@ export function parse_release(text, allow_http) {
 	return out;
 }
 
+/* where the assets of release `tag` of `repo` (owner/name) are downloaded */
+export function release_base(repo, tag) {
+	return `https://github.com/${repo}/releases/download/${tag}`;
+}
+
 /*
  * May the download of release asset `name` of `tag` come from `url`? Only
  * from the GitHub release of the configured repo (checked again before
@@ -203,7 +243,7 @@ export function release_url_ok(url, repo, tag, name, allow_http) {
 	if (allow_http)
 		return true;
 
-	return lc(url) == lc(`https://github.com/${repo}/releases/download/${tag}/${name}`);
+	return lc(url) == lc(release_base(repo, tag) + '/' + name);
 }
 
 /* SHA256SUMS text -> the hex hash of `name`, or null */
@@ -246,12 +286,6 @@ export function parse_headers(text) {
  * settings and schedule
  * ------------------------------------------------------------------ */
 
-export function parse_time(t) {
-	const m = match(t ?? '', /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
-
-	return m ? [ +m[1], +m[2] ] : null;
-}
-
 const on = (v, dflt) => v == null ? dflt : (v === true || v == '1' || v == 'on' || v == 'true');
 
 /* uci values -> { enabled, auto_install, time, repo, dismissed } or { error, message } */
@@ -272,25 +306,33 @@ export function check_settings(s) {
 	return out;
 }
 
-/* the per-router seed: the first MAC that is set and not all zeros, or null */
-export function router_seed(netdir) {
-	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
-		const m = trim(fs.readfile(`${netdir ?? '/sys/class/net'}/${d}/address`) ?? '');
+/*
+ * The stored settings (uci cortex-update.settings), checked; the defaults
+ * when uci is missing or a value is invalid. c: a uci cursor (one is
+ * opened when null).
+ */
+export function load_settings(c) {
+	if (c == null) {
+		let uci;
 
-		if (m != '' && m != '00:00:00:00:00:00') return m;
+		try { uci = require('uci'); } catch (e) { return check_settings({}); }
+
+		c = uci.cursor();
 	}
 
-	return null;
+	const s = check_settings(c.get_all(CONF, SECTION) ?? {});
+
+	return s.error ? check_settings({}) : s;
 }
 
-/* stable 0..n-1 from a per-router seed (MAC), so routers spread out */
-export function spread(seed, n) {
-	let h = 5381;
+/* the releases' repository (owner/name): the configured one, else REPO */
+export function repo(c) {
+	return load_settings(c).repo;
+}
 
-	for (let i = 0; i < length(seed ?? ''); i++)
-		h = ((h * 33) ^ ord(seed, i)) & 0x7fffffff;
-
-	return h % n;
+/* the board this router reports, else BOARD (path is for tests) */
+export function board(path) {
+	return trim(fs.readfile(path ?? BOARD_FILE) ?? '') || BOARD;
 }
 
 /* the daily crontab entry, or null when checks are off: { line, minute, hour } */
@@ -299,7 +341,7 @@ export function cron_entry(s, seed, cmd) {
 
 	if (s.error || !s.enabled) return null;
 
-	cmd ??= '/usr/sbin/cortex-update auto >/dev/null 2>&1';
+	cmd ??= `${CLI} auto >/dev/null 2>&1`;
 
 	let [ h, m ] = parse_time(s.time);
 
@@ -316,61 +358,16 @@ export function cron_entry(s, seed, cmd) {
 
 /* crontab text with our line replaced (or removed when line is null) */
 export function crontab_merge(text, line) {
-	const keep = filter(split(text ?? '', '\n'), (l) => l != '' && index(l, TAG) < 0);
-
-	if (line) push(keep, line);
-
-	return length(keep) ? join('\n', keep) + '\n' : '';
+	return common.crontab_merge(text, line, TAG);
 }
 
 /*
- * Put our line into root's crontab (or take it out when line is null).
- * cortex-speedtest rewrites the same file: both take the same lock
- * directory, read the file again inside it and hand the result to
- * `crontab -` on stdin (no staging file). A holder that died leaves a
- * lock older than 30 s, which is removed and taken over; after 5 s
- * without the lock (50 tries 100 ms apart, also when a stale lock cannot
- * be removed) the write goes ahead anyway. SIGPIPE is ignored while writing, so a crontab
- * that exits without reading makes the write fail (ok false) instead of
- * killing this process with the lock still held. path, install and
- * lockdir are for tests. Returns { changed, ok }.
+ * Put our line into root's crontab (or take it out when line is null),
+ * under the lock every cortex package takes: cortex.common crontab_update.
+ * path, install and lockdir are for tests. Returns { changed, ok }.
  */
 export function crontab_update(line, path, install, lockdir) {
-	path ??= '/etc/crontabs/root';
-	install ??= 'crontab -';
-	lockdir ??= '/var/lock/cortex-crontab.lock';
-
-	let locked = false;
-
-	for (let i = 0; i < 50 && !(locked = fs.mkdir(lockdir, 0700)); i++) {
-		/* a stale lock that was removed is retried at once */
-		if (time() - (fs.stat(lockdir)?.mtime ?? time()) > 30 && fs.rmdir(lockdir))
-			continue;
-
-		sleep(100);
-	}
-
-	const old = fs.readfile(path) ?? '';
-	const text = crontab_merge(old, line);
-	let ok = true;
-
-	if (text != old) {
-		fs.mkdir(replace(path, /\/[^\/]*$/, ''));
-
-		const p = fs.popen(install, 'w');
-
-		/* after popen, so the crontab command keeps the default action */
-		const pipe = signal('PIPE');
-
-		signal('PIPE', 'ignore');
-		ok = p != null && p.write(text) != null;
-		ok = (p?.close() == 0) && ok;
-		signal('PIPE', pipe ?? 'default');
-	}
-
-	if (locked) fs.rmdir(lockdir);
-
-	return { changed: text != old, ok: ok };
+	return common.crontab_update(line, TAG, path, install, lockdir);
 }
 
 /* ---------------------------------------------------------------------
@@ -443,7 +440,8 @@ export function mem_available(text) {
 /* room for a download of `size` bytes: both RAM and /tmp need twice that */
 export function space_check(size, mem, tmp) {
 	const need = 2 * size;
-	const mb = (b) => sprintf('%.1f MB', b / 1048576);
+	/* MB as the web UI shows sizes (cortex/data.js fmtBytes: 1000-based) */
+	const mb = (b) => sprintf('%.1f MB', b / 1000000);
 
 	if (!(size > 0))
 		return { ok: false, error: 'the image size is unknown' };

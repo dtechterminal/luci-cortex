@@ -6,7 +6,7 @@
 //                                compare: upgrade|current|newer|unknown|none,
 //                                available, dismissed, last_check, last_attempt, error,
 //                                checking, progress: { phase, percent, ... } | null,
-//                                settings: { enabled, auto_install, time }, cron, auto_allowed }
+//                                settings: { enabled, auto_install, time }, repo, cron, auto_allowed }
 //   check     { force }     -> status (starts a check in the background when
 //                                the cache is older than an hour, or force)
 //   download                -> { ok, started|ready } | { ok: false, error }
@@ -29,9 +29,8 @@ import { cursor } from 'uci';
 import * as up from 'cortex.update';
 
 const ubus = connect();
-const CONF = 'cortex-update';
-const RUN = '/var/run/cortex-update';
-const CLI = '/usr/sbin/cortex-update';
+/* the config, run directory and CLI: cortex.update's */
+const CONF = up.CONF, SECTION = up.SECTION, RUN = up.RUN_DIR, CLI = up.CLI;
 
 function read_json(path) {
 	let v;
@@ -55,13 +54,11 @@ function cli(args) {
 }
 
 function settings(c) {
-	const s = up.check_settings(c.get_all(CONF, 'settings') ?? {});
-
-	return s.error ? up.check_settings({}) : s;
+	return up.load_settings(c);
 }
 
 function progress() {
-	const p = read_json(`${RUN}/progress.json`);
+	const p = read_json(`${RUN}/${up.PROGRESS_FILE}`);
 
 	if (!p) return null;
 
@@ -84,7 +81,7 @@ function status() {
 	const c = cursor();
 	const s = settings(c);
 	const i = up.installed();
-	const st = read_json(`${RUN}/state.json`) ?? {};
+	const st = read_json(`${RUN}/${up.STATE_FILE}`) ?? {};
 	const r = st.release;
 	const cmp = up.classify(i.release, r?.tag);
 	const e = up.cron_entry({ ...s, enabled: true }, up.router_seed());
@@ -102,6 +99,8 @@ function status() {
 		checking: up.busy(RUN, 'check'),
 		progress: progress(),
 		settings: { enabled: s.enabled, auto_install: s.auto_install, time: s.time },
+		/* the releases' repository (owner/name), for links to it */
+		repo: s.repo,
 		cron: s.enabled ? { minute: e?.minute, hour: e?.hour } : null,
 		auto_allowed: i.flavour == 'release'
 	};
@@ -111,10 +110,10 @@ function status() {
 function stage(req, values, commit) {
 	const sid = req.args?.ubus_rpc_session;
 	const c = cursor();
-	const calls = c.get(CONF, 'settings') != null ? [] :
-		[ [ 'add', { config: CONF, type: 'settings', name: 'settings' } ] ];
+	const calls = c.get(CONF, SECTION) != null ? [] :
+		[ [ 'add', { config: CONF, type: 'settings', name: SECTION } ] ];
 
-	push(calls, [ 'set', { config: CONF, section: 'settings', values: values } ]);
+	push(calls, [ 'set', { config: CONF, section: SECTION, values: values } ]);
 
 	if (commit)
 		push(calls, [ 'commit', { config: CONF } ]);
