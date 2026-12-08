@@ -8,6 +8,7 @@
 'require cortex.set as set';
 'require cortex.radio as radio';
 'require cortex.chanai as chanai';
+'require cortex.vlanui as vui';
 
 /*
  * Cortex device list. OpenWrt manages exactly one device, this router, so
@@ -389,7 +390,9 @@ return view.extend({
 	settingsForm(rad) {
 		const sys = uci.sections('system', 'system')[0] || {};
 		const lan = uci.get('network', 'lan') || {};
-		const devsec = uci.sections('network', 'device').filter((d) => d.name == (lan.device || 'br-lan'))[0];
+		/* the LAN bridge's device section, found the way cortex/vlan.js does */
+		const brSid = vui.model()?.bridge.sid;
+		const devsec = brSid ? uci.get('network', brSid) : null;
 		const f = new set.Form();
 
 		/* The router's own address stays in the Networks editor, which owns
