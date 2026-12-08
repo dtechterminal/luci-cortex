@@ -12,27 +12,8 @@
  * the theme's primitives. Licensed to the public under the Apache License 2.0.
  */
 
-const NS = 'http://www.w3.org/2000/svg';
-
-function svgEl(tag, attrs) {
-	const el = document.createElementNS(NS, tag);
-
-	Object.keys(attrs || {}).forEach((k) => el.setAttribute(k, attrs[k]));
-
-	return el;
-}
-
-function store(key, val) {
-	try {
-		if (val === undefined)
-			return JSON.parse(localStorage.getItem(key));
-
-		localStorage.setItem(key, JSON.stringify(val));
-	}
-	catch (e) {}
-
-	return null;
-}
+/* data.js has the one copy of these */
+const svgEl = data.svgEl, store = data.store;
 
 const Table = baseclass.extend({
 	/*
@@ -364,8 +345,22 @@ const Panel = baseclass.extend({
  * the link up/down events that netifd left in the RAM system log.
  * opts: { label, devices() -> [names], name(dev), uptime() -> s, open(dev) }
  */
-const LINK = /^\w{3} (\w{3}) +(\d+) (\d\d):(\d\d):(\d\d) (\d{4}) \S+ netifd: Network device '([^']+)' link is (up|down)/;
+/*
+ * One line of logread (busybox syslogd's format):
+ * "Mon Dec  8 03:12:45 2026 daemon.notice netifd: Interface 'wan' is up"
+ * -> { t: Date (browser time), fac, prio, tag, msg }, or null.
+ */
+const LOG_LINE = /^\w{3} (\w{3}) +(\d+) (\d\d):(\d\d):(\d\d) (\d{4}) (\w+)\.(\w+) ([^:]+?): ?(.*)$/;
 const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+
+function parseLog(l) {
+	const m = LOG_LINE.exec(String(l ?? ''));
+
+	return m ? { t: new Date(+m[6], MON[m[1]] ?? 0, +m[2], +m[3], +m[4], +m[5]), fac: m[7], prio: m[8], tag: m[9], msg: m[10] } : null;
+}
+
+/* netifd's link events */
+const LINK = /^Network device '([^']+)' link is (up|down)/;
 
 const Timeline = baseclass.extend({
 	__init__(opts) {
@@ -403,15 +398,16 @@ const Timeline = baseclass.extend({
 			const out = [];
 
 			String(text || '').split('\n').forEach((l) => {
-				const m = l.match(LINK);
+				const e = parseLog(l);
+				const m = e?.tag == 'netifd' ? LINK.exec(e.msg) : null;
 
-				if (!m || !want.has(m[7]))
+				if (!m || !want.has(m[1]))
 					return;
 
-				const t = new Date(+m[6], MON[m[1]] ?? 0, +m[2], +m[3], +m[4], +m[5]).getTime();
+				const t = e.t.getTime();
 
 				if (t >= since)
-					out.push({ t, dev: m[7], up: m[8] == 'up' });
+					out.push({ t, dev: m[1], up: m[2] == 'up' });
 			});
 
 			this.ok = text != null;
@@ -437,7 +433,7 @@ const Timeline = baseclass.extend({
 			const major = (d.getHours() * 60 + d.getMinutes()) % every == 0;
 
 			ticks.push(E('span', { 'class': `u-tl-tick${major ? ' major' : ''}`, 'style': `top:${y}px` },
-				major ? [ d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) ] : []));
+				major ? [ data.fmtDateTime(t / 1000, { format: data.TIMEOFDAY }) ] : []));
 		}
 
 		const n = this.events.length;
@@ -486,6 +482,12 @@ return baseclass.extend({
 	},
 	store: store,
 	svgEl: svgEl,
+	parseLog: parseLog,
+	chip: (t, cls) => data.chip(t, cls),
+	/* data.js's, for modules that reach data.js through this one */
+	BAND: data.BAND,
+	ago: (t, empty) => data.ago(t, empty),
+	fmtBytes: (n) => data.fmtBytes(n),
 
 	dot(state) {
 		return E('span', { 'class': `u-dot ${state || ''}` });
