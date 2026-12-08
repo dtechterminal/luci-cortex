@@ -1,0 +1,38 @@
+const bands = [ '2.4 GHz', '5 GHz' ];
+return sig >= -67 ? [ 'u-dok', _('Excellent') ] : [ 'u-bad', _('Poor') ];
+if (!/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(ip))
+if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l))
+l.find((a) => /^f[cd]/i.test(a))
+return m ? ((+m[1] << 24) >>> 0) + (+m[2] << 16) : 0;
+const u = [ 'B', 'KB', 'MB', 'GB', 'TB' ];
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const dur = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const icon = missed ? 'phone-missed' : 'phone-incoming';
+try { r = JSON.parse(localStorage.getItem('cortex.lat.range')); } catch (e) {}
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ] });
+img: `https://static.ui.com/asn/${+isp.asn}_101x101.png`
+chart.rrd(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, range)
+const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
+validate: (v) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? null : _('Enter a time (HH:MM).')
+return p.speed == 1000 ? 'GbE' : p.speed == 100 ? 'FE' : `${p.speed} Mbps`;
+network: _('Network Device'), router: _('Router'), generic: _('Device')
+E('span', { 'class': 'u-chip bad' }, [ t ])
+time: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
+const MON = { Jan: 0, Feb: 1, Mar: 2 };
+const PALETTE = [ '#006eff', '#38cc65' ];
+const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24;
+E('div', {}, [ /G-2425G/.test(b.model || '') ? photo : glyph ])
+const what = _('%d ms to Cloudflare').format(ms);
+export function router_seed(netdir) {
+grep -v '# cortex-speedtest' $f | crontab -
+const RUN = '/tmp/cortex-latency';
+[ 30, 60, 120, 300 ].map((s) => E('option', {}, [ String(s) ]))
+count: max(1, min(5, +(s?.count ?? 3) || 3)),
+[ 1, 2, 3, 4, 6, 8, 12 ].map((h) => [ String(h), h ])
+return { results: reverse(st.history_read(HISTORY, lim || 100)) };
+#define CST_IOC_TYPE 0xCE
+validate: (v) => v.length >= 8 && v.length <= 64 ? null : _('Use 8 to 64 characters.')
+return v == null || v == '1' || v == 'true' || v == 'on';
+uloop.interval(30000, timed('traffic', sample_traffic));
+for i in br-lan lan1 lan2 lan3 lan4; do
