@@ -434,7 +434,7 @@ function fmtDateTime(sec, o) {
 function linkSpeed(mbps) {
 	if (!(mbps > 0)) return null;
 	if (mbps >= 10000) return `${mbps / 1000} GbE`;
-	if (mbps > 1000) return `${(mbps / 1000).toFixed(1).replace(/\.0$/, '')} GbE`;
+	if (mbps > 1000) return `${+(mbps / 1000).toFixed(3)} GbE`;
 	if (mbps == 1000) return 'GbE';
 	if (mbps == 100) return 'FE';
 

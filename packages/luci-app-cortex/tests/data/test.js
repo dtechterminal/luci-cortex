@@ -30,7 +30,7 @@ eq(mod.fmtCallDur(65), '1:05', 'cd'); eq(mod.fmtCallDur(3725), '1:02:05', 'cd2')
 eq(mod.phoneLabel('line0'), 'Phone port', 'p0'); eq(mod.phoneLabel('webphone'), 'Web Phone', 'pw'); eq(mod.phoneLabel('x'), 'x', 'px');
 eq(mod.callIcon({ direction: 'in', answered: false }), 'phone-missed', 'ci');
 eq(mod.fmtDuration(3725, { long: true }), '1h 2m 5s', 'long'); eq(mod.fmtDuration(93784, { long: true }), '1d 2h 3m 4s', 'long2'); eq(mod.fmtDuration(3725), '1h 2m', 'short');
-eq(mod.linkSpeed(1000), 'GbE', 'ls'); eq(mod.splitList([ 'a b', 'c,d' ]), [ 'a', 'b', 'c', 'd' ], 'split'); eq(mod.fmtMs(4.25), '4.3 ms', 'ms');
+eq(mod.linkSpeed(1000), 'GbE', 'ls'); eq(mod.linkSpeed(1244), '1.244 GbE', 'ls gpon'); eq(mod.linkSpeed(2500), '2.5 GbE', 'ls 2.5g'); eq(mod.splitList([ 'a b', 'c,d' ]), [ 'a', 'b', 'c', 'd' ], 'split'); eq(mod.fmtMs(4.25), '4.3 ms', 'ms');
 eq(mod.ispLogo('24560'), 'https://static.ui.com/asn/24560_101x101.png', 'logo'); eq(mod.ispLogo(null), null, 'logo0');
 eq(mod.rrdPath('h', 'eth0'), '/tmp/rrd/h/interface-eth0/if_octets.rrd', 'rrd'); eq(mod.repoUrl('#x'), 'https://github.com/dtechterminal/g2425g-openwrt#x', 'repo');
 eq(mod.fmtDateTime(0, { tz: 0, format: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } }), '00:00', 'dt');
