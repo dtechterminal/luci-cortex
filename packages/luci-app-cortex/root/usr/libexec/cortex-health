@@ -2,9 +2,9 @@
 // cortex-health: the hourly Internet health line under the dashboard chart.
 //
 // Once an hour (cron, and at boot once the WAN is up) each WAN in the
-// firewall's wan zone pings Cloudflare (1.1.1.1, 5 pings) through its own
-// device, and one line per WAN goes to /etc/cortex/health.log:
-//   <start of the hour, epoch> <interface> <average ms | down>
+// firewall's wan zone pings the health target (cortex.health TARGET)
+// through its own device, and one line per WAN goes to the log
+// (cortex.health LOG, line format: cortex.health format())
 // "down": the WAN is down or nothing answered. A WAN that is down is
 // written only once it has a line already (it was in use), so an unused
 // repeater uplink does not show as an outage. Hours without a line are the
@@ -15,8 +15,7 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-
-const LOG = '/etc/cortex/health.log';
+import { LOG, TARGET, format, parse } from 'cortex.health';
 const KEEP = 31 * 86400;
 const now = time();
 const hour = now - now % 3600;
@@ -30,12 +29,12 @@ function sh(cmd) {
 	return out ?? '';
 }
 
-const lines = filter(split(trim(fs.readfile(LOG) ?? ''), '\n'), (l) => length(l));
+const lines = filter(split(trim(fs.readfile(LOG) ?? ''), '\n'), (l) => parse(l));
 const seen = {};
 for (let l in lines) {
-	const f = split(l, ' ');
+	const f = parse(l);
 	seen[f[1]] ??= {};
-	seen[f[1]][f[0]] = true;
+	seen[f[1]][sprintf('%d', f[0])] = true;
 }
 
 const c = cursor();
@@ -59,19 +58,19 @@ for (let n in wans) {
 	let ms = null;
 
 	if (dev && match(dev, /^[A-Za-z0-9_.@-]+$/)) {
-		const out = sh(sprintf('ping -q -c 5 -W 2 -I %s 1.1.1.1 2>/dev/null', dev));
+		const out = sh(sprintf('ping -q -c %d -W 2 -I %s %s 2>/dev/null', TARGET.count, dev, TARGET.host));
 		const m = match(out, /= *[0-9.]+\/([0-9.]+)\//);
 		if (m) ms = +m[1];
 	}
 	if (ms == null && !seen[n]) continue;
-	push(add, sprintf('%d %s %s', hour, n, ms == null ? 'down' : sprintf('%.1f', ms)));
+	push(add, format(hour, n, ms));
 }
 
 if (!length(add)) exit(0);
 
 const keep = filter(lines, (l) => {
-	const f = split(l, ' ');
-	return +f[0] > now - KEEP && !(force && +f[0] == hour && index(map(add, (a) => split(a, ' ')[1]), f[1]) >= 0);
+	const f = parse(l);
+	return f[0] > now - KEEP && !(force && f[0] == hour && index(map(add, (a) => parse(a)[1]), f[1]) >= 0);
 });
 fs.mkdir('/etc/cortex');
 fs.writefile(`${LOG}.tmp`, join('\n', [ ...keep, ...add ]) + '\n');
