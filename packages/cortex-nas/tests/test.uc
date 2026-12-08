@@ -1,6 +1,7 @@
 // Host tests for cortex.nas (pure functions).
 'use strict';
 
+import { readfile } from 'fs';
 import * as nas from 'cortex.nas';
 
 let fails = 0, n = 0;
@@ -52,6 +53,40 @@ eq('uci quote', !!match(nas.ksmbd_uci({ access: 'guest' }, [ { id: 'x', name: "i
 
 eq('password short', nas.valid_password('short'), false);
 eq('password ok', nas.valid_password('long enough'), true);
+
+eq('password long', nas.valid_password(sprintf('%64s', 'x')), true);
+eq('password too long', nas.valid_password(sprintf('%65s', 'x')), false);
+eq('password control', nas.valid_password('long enough\n'), false);
+
+/* single sources: the copies nas.uc's facts have */
+{
+	const pkg = replace(sourcepath(0, true), /\/tests$/, '');
+	const conf = {};
+
+	for (let l in split(readfile(`${pkg}/files/cortex-nas.config`) ?? '', '\n')) {
+		const m = match(l, /^[ \t]+option ([a-z]+) '([^']*)'/);
+		if (m) conf[m[1]] = m[2];
+	}
+
+	eq('config ships DEFAULTS', nas.parse_config(conf), nas.DEFAULTS);
+	eq('config names every default', sort(keys(conf)), sort(keys(nas.DEFAULTS)));
+
+	/* keep.d lists only what is not a conffile (sysupgrade keeps those) */
+	const mk = readfile(`${pkg}/Makefile`) ?? '';
+	const at = index(mk, '/conffiles\n');
+	const conffiles = at < 0 ? [] : filter(split(substr(mk, at + 11, index(substr(mk, at), 'endef') - 11), '\n'), length);
+	const keep = filter(split(readfile(`${pkg}/files/cortex-nas.keep`) ?? '', '\n'), length);
+
+	eq('conffiles', conffiles, [ '/etc/config/cortex-nas' ]);
+	eq('keep file has no conffile', filter(keep, (k) => k in conffiles), []);
+
+	/* the web UI's fallbacks (for a router that does not send them yet) */
+	const js = readfile(`${pkg}/../luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js`) ?? '';
+	const fb = match(js, /const FALLBACK = \{ access_modes: \[ ([^]]*) \], pw_min: ([0-9]+), pw_max: ([0-9]+) \}/);
+
+	eq('storage.js FALLBACK', fb ? [ map(split(fb[1], ', '), (x) => replace(x, /'/g, '')), +fb[2], +fb[3] ] : null,
+		[ nas.ACCESS, nas.PW_MIN, nas.PW_MAX ]);
+}
 
 print(`${n - fails}/${n} passed\n`);
 if (fails) exit(1);

@@ -44,7 +44,11 @@ function status() {
 		running: st.running,
 		hostname: trim(readfile('/proc/sys/kernel/hostname') ?? ''),
 		address: lan_ip(),
-		disks: st.disks
+		disks: st.disks,
+		/* the choices, for the web UI */
+		access_modes: nas.ACCESS,
+		pw_min: nas.PW_MIN,
+		pw_max: nas.PW_MAX
 	};
 }
 
@@ -53,9 +57,9 @@ function set(req) {
 	const c = cursor();
 
 	if (a.access != null && !(a.access in nas.ACCESS))
-		return { ok: false, error: 'access must be password or guest' };
+		return { ok: false, error: `access must be ${join(' or ', nas.ACCESS)}` };
 	if (a.password != null && !nas.valid_password(a.password))
-		return { ok: false, error: 'the password must be 8 to 64 characters' };
+		return { ok: false, error: `the password must be ${nas.PW_MIN} to ${nas.PW_MAX} characters, without control characters` };
 
 	c.load('cortex-nas');
 	if (c.get('cortex-nas', 'main') == null)

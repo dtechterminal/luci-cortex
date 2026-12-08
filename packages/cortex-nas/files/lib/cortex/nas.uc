@@ -11,8 +11,13 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
+// The settings' choices and defaults, one copy: rpcd builds its messages
+// from them and sends ACCESS and the password length to the web UI in
+// cortex.nas status; cortex-nas.config ships DEFAULTS (checked by the tests).
 export const ACCESS = [ 'password', 'guest' ];
 export const USER_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+export const PW_MIN = 8, PW_MAX = 64;
+export const DEFAULTS = { enabled: true, access: 'password', username: 'nas', password: '', readonly: false };
 
 /* /proc/mounts: the USB disks (sd*), as [{ device, mount, type, ro }] */
 export function parse_mounts(text) {
@@ -99,10 +104,10 @@ export function parse_config(main) {
 	const m = main ?? {};
 
 	return {
-		enabled: (m.enabled ?? '1') != '0',
-		access: (m.access in ACCESS) ? m.access : 'password',
-		username: match(m.username ?? '', USER_RE) ? m.username : 'nas',
-		password: m.password ?? '',
+		enabled: m.enabled != null ? m.enabled != '0' : DEFAULTS.enabled,
+		access: (m.access in ACCESS) ? m.access : DEFAULTS.access,
+		username: match(m.username ?? '', USER_RE) ? m.username : DEFAULTS.username,
+		password: m.password ?? DEFAULTS.password,
 		readonly: m.readonly == '1'
 	};
 }
@@ -132,5 +137,5 @@ export function ksmbd_uci(cfg, list) {
 }
 
 export function valid_password(p) {
-	return type(p) == 'string' && length(p) >= 8 && length(p) <= 64 && !match(p, /[[:cntrl:]]/);
+	return type(p) == 'string' && length(p) >= PW_MIN && length(p) <= PW_MAX && !match(p, /[[:cntrl:]]/);
 }
