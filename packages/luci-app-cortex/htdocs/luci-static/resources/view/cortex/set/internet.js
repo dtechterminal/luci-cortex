@@ -32,7 +32,6 @@
 /* the protocols the editor manages and their short names: cortex/set.js */
 const TYPE = set.PROTO_LABEL;
 const EDITABLE = set.EDITABLE_PROTO;
-const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: [ 'interfaces' ], expect: { wans: {} } });
 
 /* lets Internet IPv6 through an OpenWrt router in front, to this one only */
@@ -42,7 +41,7 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => set.quiet(uci.load('cortex-multiwan'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ 'g2425g-gpon', 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf('g2425g-gpon') >= 0 || null),
-			L.resolveDefault(callIsp(), null), multiwan.status() ]);
+			data.isp(null), multiwan.status() ]);
 	},
 
 	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp, mwan ]) {
@@ -103,7 +102,7 @@ return view.extend({
 			: t ? { down: +t.down, up: +t.up, src: _('speed test of %s').format(new Date(t.time * 1000).toLocaleString()) } : null;
 		const cell = E('span', {}, [ '-' ]);
 
-		chart.rrd(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, '1d', 'MAX').then((r) => {
+		chart.rrd(data.rrdPath(host, dev), '1d', 'MAX').then((r) => {
 			/* if_octets: rx, tx bytes/s; the WAN's rx is the download */
 			const peak = (k) => Math.max(0, ...((r?.cols?.[k] || []).filter((v) => v != null))) * 8 / 1e6;
 			const d = peak(0), u = peak(1);
@@ -112,7 +111,7 @@ return view.extend({
 				return cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.');
 			if (!cap) {
 				cell.dataset.tip = _('Peak in the last day: ↓ %s, ↑ %s Mbit/s. Run a speed test through this WAN (or set Smart Queues rates) to see it against the line capacity.').format(d.toFixed(1), u.toFixed(1));
-				return dom.content(cell, `${d.toFixed(d < 10 ? 1 : 0)} / ${u.toFixed(u < 10 ? 1 : 0)} Mbps`);
+				return dom.content(cell, `${data.fmtMbit(d)} / ${data.fmtMbit(u)}`);
 			}
 
 			const pct = (v, c) => `${Math.round(v / c * 100)}%`;
@@ -171,7 +170,7 @@ return view.extend({
 				return dom.content(cell, '-');
 
 			const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
-				'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
+				'src': data.ispLogo(isp.asn) });
 
 			img.addEventListener('error', () => img.remove());
 			cell.dataset.tip = `AS${+isp.asn}`;
@@ -297,7 +296,7 @@ return view.extend({
 				set.table([
 					[ _('Port'), (p) => p.label ],
 					[ _('WAN Assignment'), (p) => wanOf(p.device).join(', ') || null ],
-					[ _('Speed'), (p) => p.up && p.speed ? (p.speed >= 1000 ? `${p.speed / 1000} GbE` : `${p.speed} Mbps`) : null ],
+					[ _('Speed'), (p) => p.up ? data.linkSpeed(p.speed) : null ],
 					[ _('Connection'), (p) => p.up ? _('Connected') : _('Not Connected') ]
 				], portRows),
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Flow Control') ]), fc ]),
@@ -579,7 +578,7 @@ return view.extend({
 
 		return E('div', { 'id': 'u-fibre' }, set.box(_('Fibre (GPON)'), 'cable', [
 			st && t.laser ? E('div', { 'class': 'u-sinfo u-laser' }, [ data.icon('shield'), E('strong', {}, [ t.laser ]) ]) : '',
-			st?.service?.phase == 'no-rxinit' ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+			data.fibreState(st) == 'no-rxinit' ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 				_('The fibre service is waiting: this unit\'s optics are not the ones the built-in receive setup is for (%s). Put this unit\'s bank6.txt and bank3.txt in /root/gpon-rxinit/.').format(st.service.last || _('no details')) ]) ]) :
 			st && t.registered ? E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [
 				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (above) or pick Fibre in the setup wizard.') ]) ]) :
@@ -697,7 +696,7 @@ return view.extend({
 		if (port) ports.add(port);
 
 		const { form: f, before } = wanform.build(s, {
-			ports, br: br.length > 0, pon: true, ponTx: !!(this.gst?.onu || this.gst?.fibre_service || this.gst?.service || uci.get('g2425g-fibre', 'main')),
+			ports, br: br.length > 0, pon: true, ponTx: data.fibreInstalled(this.gst),
 			/* the newest speed test, for the Smart Queues rates */
 			speed: (this.hist || []).filter((r) => r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0],
 			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
