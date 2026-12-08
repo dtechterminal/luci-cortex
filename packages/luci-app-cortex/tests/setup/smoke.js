@@ -187,7 +187,7 @@ function loadResults(st) {
 		{ radios: [] }, { enabled: false }, { software: true, hardware: true, hardware_driver: true },
 		{ installed: { flavour: 'release' }, settings: { enabled: true, auto_install: false, time: '04:00' } },
 		{ enabled: false, interval: 'daily', hours: 6, weekday: 0, time: '03:00' },
-		{ voice: { region: '' }, service: { installed: true, enabled: false, firmware_missing: [] } },
+		Object.assign({ voice: { region: '' }, service: { installed: true, enabled: false, firmware_missing: [] } }, st.cwmp ? { cwmp: st.cwmp } : {}),
 		0,
 		st.gst || null,
 		[ { iso3166: 'IN', country: 'India' }, { iso3166: 'DE', country: 'Germany' } ] ];
@@ -352,6 +352,53 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(sec('g2425g-fibre', 'main').enabled == '1' && sec('g2425g-omci', 'main').enabled == '1', 'fibre: fibre and OMCI services on');
 	const rev = Object.fromEntries(w.summary().map((r) => [ r.step.id, r ]));
 	check(rev.internet.lines[0]?.[1] == 'PPPoE · Fibre · VLAN 4051', `fibre: review (${rev.internet.lines[0]?.[1]})`);
+}
+
+/* ---- 3b2. one-shot provisioning: the provider named, its setup kept or the owner's login ---- */
+{
+	/* the provider's pre-configuration: PPPoE with its temporary login on VLAN 4051 (example values) */
+	const PROV = JSON.parse(JSON.stringify(FRESH));
+	PROV.network.push({ '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'pon0.4051', username: 'bootstrap-example', password: 'bootstrap-pw' });
+	const fibre = {
+		'g2425g-fibre': [ { '.name': 'main', '.type': 'fibre', enabled: '1' } ],
+		'g2425g-omci': [ { '.name': 'main', '.type': 'omci', enabled: '1' } ]
+	};
+	const cwmp = { provisioning: { waiting: true, done: false, provider: 'tataplay', provider_label: 'Tata Play Fiber', interval: 300 } };
+	const gst = { sync: 'locked', onu: { state: 'O5' }, provider_wan: { provisioned: true, vid: 4051, proto: 'pppoe', omci: true } };
+
+	uci = new Uci(Object.assign(JSON.parse(JSON.stringify(PROV)), JSON.parse(JSON.stringify(fibre))));
+	tasks.length = 0;
+	let w = wizard();
+	w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE, gst, cwmp }));
+	const st = w.steps.find((s) => s.id == 'internet');
+	const di = st.defaults();
+	check(di.mode == 'fibre' && di.login == 'isp' && di.user == '' && di.pass == '',
+		`provisioning: fibre, "ask customer care" by default, the temporary login never shown (${di.mode} ${di.login} ${di.user})`);
+	check(/Tata Play Fiber/.test(st.intro), 'provisioning: the intro names the provider');
+	const before = JSON.stringify(uci.d.network);
+	confirm(w, 'internet', { mode: 'fibre', login: 'isp' });
+	w.stamp = '1';
+	w.stageAll();
+	check(JSON.stringify(uci.d.network) == before, 'provisioning, customer care: the provider\'s WAN kept');
+	const rev = Object.fromEntries(w.summary().map((r) => [ r.step.id, r ]));
+	check(/set up by Tata Play Fiber/.test(rev.internet.lines[0]?.[1] || ''), `provisioning, customer care: review (${rev.internet.lines[0]?.[1]})`);
+
+	uci = new Uci(Object.assign(JSON.parse(JSON.stringify(PROV)), JSON.parse(JSON.stringify(fibre))));
+	tasks.length = 0;
+	w = wizard();
+	w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE, gst, cwmp }));
+	confirm(w, 'internet', { mode: 'fibre', login: 'own', proto: 'pppoe', user: 'u@isp', pass: 'secret', ftagged: true, fvlan: '4051' });
+	w.stamp = '2';
+	w.stageAll();
+	check(sec('network', 'wan')?.username == 'u@isp' && sec('network', 'wan').device == 'pon0.4051', `provisioning, own login: PPPoE staged (${sec('network', 'wan')?.username})`);
+
+	/* not waiting (the login came): no choice, the usual fields */
+	uci = new Uci(Object.assign(JSON.parse(JSON.stringify(PROV)), JSON.parse(JSON.stringify(fibre))));
+	w = wizard();
+	w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE, gst,
+		cwmp: { provisioning: { waiting: false, done: true, provider: 'tataplay', provider_label: 'Tata Play Fiber', interval: 300 } } }));
+	const dn = w.steps.find((s) => s.id == 'internet').defaults();
+	check(dn.user == 'bootstrap-example' && !/One thing is missing/.test(w.steps.find((s) => s.id == 'internet').intro), 'provisioning done: the login is the owner\'s, the usual step');
 }
 
 /* ---- 3c. no fibre stack: the option stays off, nothing configured stays "none" ---- */

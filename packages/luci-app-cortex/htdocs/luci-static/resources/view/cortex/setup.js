@@ -436,7 +436,15 @@ return view.extend({
 		const suggestPort = (!isPon(c.wport) && c.wport) || Array.from(ports).reverse().filter((p) => !guarded(p))[0] || '';
 		const isPort = (v) => v.mode == 'port';
 		const isFibre = (v) => v.mode == 'fibre';
-		const isNet = (v) => isPort(v) || isFibre(v);
+		/* one-shot provisioning (cortex.voice status cwmp.provisioning):
+		 * the ISP's pre-configuration set up the fibre with a bootstrap
+		 * login and TR-069 waits for the customer's own login; the owner
+		 * either asks customer care to push it or enters it here */
+		const prov = this.vs?.cwmp?.provisioning || null;
+		const waiting = !!prov?.waiting && isPon(c.wport);
+		const isp = prov?.provider_label || null;
+		const byIsp = (v) => isFibre(v) && waiting && v.login == 'isp';
+		const isNet = (v) => isPort(v) || (isFibre(v) && !byIsp(v));
 		const plabel = (p) => isPon(p) ? _('Fibre') : data.portLabel(p);
 		/* the provider's Internet service as OMCI set it up (VLAN, type) */
 		const pw = this.gst?.provider_wan || null;
@@ -452,13 +460,17 @@ return view.extend({
 		const internet = {
 			id: 'internet', icon: 'cable', label: _('Internet'),
 			title: _('Connect to the Internet'),
-			intro: _('Tell the router how it reaches the Internet. Your provider tells you which type of connection to use; most modems and fibre boxes (ONTs) hand out an address automatically. No provider presets are built in yet, so enter what your provider gave you.'),
+			intro: waiting ? (isp ? _('%s has set this router up over the fibre. One thing is missing: your own Internet login. Your provider can send it to the router, or you can enter it yourself.').format(isp)
+				: _('Your provider has set this router up over the fibre. One thing is missing: your own Internet login. Your provider can send it to the router, or you can enter it yourself.'))
+				: _('Tell the router how it reaches the Internet. Your provider tells you which type of connection to use; most modems and fibre boxes (ONTs) hand out an address automatically. On the fibre, providers that send their settings over it set the router up by themselves.'),
 			defaults: () => ({
 				/* a fresh fibre box: the fibre is the likely Internet */
 				mode: isPon(c.wport) && this.fibreOk ? 'fibre' : c.wan ? 'port' : (c.lanGw ? 'gw' : (this.fibreOk ? 'fibre' : 'none')),
 				port: suggestPort, override: false, proto: c.wan ? c.wproto : (this.fibreOk && pw?.proto) || c.wproto,
 				address: c.waddr, netmask: c.wmask || '255.255.255.0', gateway: c.wgw, dns: c.wdns,
-				user: c.wuser, pass: c.wpass, tagged: !!c.wvid, vlan: c.wvid,
+				/* waiting: the login on the router is the provider's
+				 * temporary one, never shown as the owner's */
+				login: 'isp', user: waiting ? '' : c.wuser, pass: waiting ? '' : c.wpass, tagged: !!c.wvid, vlan: c.wvid,
 				ftagged: !!fibreVid, fvlan: fibreVid,
 				gwaddr: c.lanGw, gwdns: c.lanDns, dhcpoff: c.lanGw ? !c.dhcpOn : true
 			}),
@@ -471,6 +483,18 @@ return view.extend({
 						[ 'none', _('Set it up later'), _('You can connect it later under Settings › Internet.'), 'clock' ]
 				], { help: _('The port you pick for the Internet stops serving local devices. With Fibre, this router replaces your provider\'s fibre box (ONT): it registers on the fibre with its own identity, as the stock firmware did.') });
 				f.text(_('Fibre'), fibreState, { show: isFibre });
+				if (isp)
+					f.text(_('Provider'), prov.done || !waiting ? _('%s (set up over the fibre)').format(isp) : _('%s (detected on the fibre)').format(isp), { show: isFibre });
+				if (waiting) {
+					const mins = Math.max(1, Math.round((prov.interval || 300) / 60));
+
+					f.cards('login', _('Your Internet login'), d.login, [
+						[ 'isp', _('Ask customer care to push the configuration'),
+							(isp ? _('Call %s customer care and ask them to push the configuration to your router.').format(isp) : _('Call your provider\'s customer care and ask them to push the configuration to your router.')) +
+							' ' + _('The router checks every %d minutes and finishes by itself; nothing else to do here.').format(mins), 'phone-call' ],
+						[ 'own', _('Enter the details yourself'), _('Your provider gave you a PPPoE user name and password.'), 'key-round' ]
+					], { show: isFibre });
+				}
 
 				f.select('port', _('Internet port'), d.port, [ [ '', _('Select a port') ] ].concat(Array.from(ports, (p) =>
 					[ p, portUp(p) ? _('%s (cable connected)').format(data.portLabel(p)) : data.portLabel(p) ])), {
@@ -496,10 +520,10 @@ return view.extend({
 					help: _('Some fibre providers send the Internet on a numbered VLAN. Leave this off unless your provider gave you a VLAN ID.') });
 				f.input('vlan', _('VLAN ID'), d.vlan, { show: (v) => isPort(v) && v.tagged,
 					validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
-				f.check('ftagged', _('VLAN'), d.ftagged, _('The Internet runs on a VLAN'), { toggle: true, icon: 'tag', show: isFibre,
+				f.check('ftagged', _('VLAN'), d.ftagged, _('The Internet runs on a VLAN'), { toggle: true, icon: 'tag', show: (v) => isFibre(v) && !byIsp(v),
 					help: pvid ? _('Your provider set up VLAN %s for the Internet over the fibre. Keep it unless your provider told you otherwise.').format(pvid)
 						: _('Most fibre providers carry the Internet on a VLAN. Its ID is on your old fibre box\'s WAN page or comes from your provider.') });
-				f.input('fvlan', _('VLAN ID'), d.fvlan, { show: (v) => isFibre(v) && v.ftagged,
+				f.input('fvlan', _('VLAN ID'), d.fvlan, { show: (v) => isFibre(v) && !byIsp(v) && v.ftagged,
 					validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
 
 				f.input('gwaddr', _('Main router address'), d.gwaddr, { show: (v) => v.mode == 'gw', placeholder: '192.168.1.1',
@@ -512,6 +536,11 @@ return view.extend({
 					show: (v) => v.mode == 'gw', help: _('Two DHCP servers on one network hand out conflicting addresses. Keep this on unless the main router\'s DHCP server is off.') });
 			},
 			stage: (v) => {
+				/* the provider's own setup stays: its login comes over TR-069 */
+				if (byIsp(v)) {
+					set.put('g2425g-fibre', 'main', 'enabled', '1');
+					return;
+				}
 				if (v.mode == 'port' || v.mode == 'fibre') {
 					const n = c.wan?.['.name'] || null;
 					const fib = v.mode == 'fibre';
@@ -547,6 +576,9 @@ return view.extend({
 				}
 			},
 			review: (v) => {
+				if (byIsp(v))
+					return [ [ _('Internet'), isp ? _('Fibre · set up by %s; your login arrives once customer care pushes the configuration').format(isp)
+						: _('Fibre · set up by your provider; your login arrives once customer care pushes the configuration') ] ];
 				if (v.mode == 'port' || v.mode == 'fibre') {
 					const fib = v.mode == 'fibre';
 					const [ port, tagged, vid ] = fib ? [ 'pon0', v.ftagged, v.fvlan ] : [ v.port, v.tagged, v.vlan ];
