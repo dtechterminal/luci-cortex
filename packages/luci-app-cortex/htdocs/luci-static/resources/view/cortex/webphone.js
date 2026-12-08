@@ -33,12 +33,6 @@ const UA_STATE = {
 	failed: _('Sign-in failed'), stopped: _('Disconnected')
 };
 
-function fmtTime(s) {
-	const m = Math.floor(s / 60);
-
-	return `${m}:${String(s % 60).padStart(2, '0')}`;
-}
-
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), voice.webLogin().catch((e) => {
@@ -83,7 +77,7 @@ return view.extend({
 				])
 			]) ]),
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [
-				E('a', { 'class': 'btn cbi-button-action', 'href': L.url('admin/settings/hardware/phone') }, [ _('Open Phone settings') ])
+				E('a', { 'class': 'btn cbi-button-action', 'href': L.url(data.PHONE_PAGE) }, [ _('Open Phone settings') ])
 			]) ])
 		], null, 'wp-off');
 	},
@@ -157,9 +151,12 @@ return view.extend({
 
 	connect() {
 		const host = this.login.host || window.location.hostname;
-		const url = `wss://${host}:${this.login.port}/ws`;
+		/* Asterisk's websocket path (login.ws_path; cortex.voice fills in
+		 * an older router's) */
+		const url = `wss://${host}:${this.login.port}${this.login.ws_path}`;
 
-		this.wssUrl = url;
+		/* the secure port's own page, to accept its certificate */
+		this.portUrl = `https://${host}:${this.login.port}/`;
 		this.ua = new sipua.UA({
 			url, user: this.login.username, password: this.login.password, domain: host,
 			onstate: (s, d) => this.uaState(s, d),
@@ -173,7 +170,7 @@ return view.extend({
 		dom.content(this.elStatus, UA_STATE[s] || s);
 
 		/* a socket that never opens is the untrusted certificate on the
-		 * secure port, or a phone service that does not serve /ws */
+		 * secure port, or a phone service that does not serve the websocket */
 		if (s == 'disconnected' && detail == 'cannot connect')
 			this.diagnose();
 		else if (s == 'registered')
@@ -195,7 +192,7 @@ return view.extend({
 				this.banner('warn', [
 					_('The phone service is running without the web phone\'s secure websocket, so the browser has nothing to connect to.'), ' ',
 					_('Install the voice add-on of this release under Settings › Phone, or restart the router.'), ' ',
-					E('a', { 'href': L.url('admin/settings/hardware/phone') }, [ _('Open Phone settings') ])
+					E('a', { 'href': L.url(data.PHONE_PAGE) }, [ _('Open Phone settings') ])
 				]);
 			else
 				this.certHint();
@@ -203,11 +200,9 @@ return view.extend({
 	},
 
 	certHint() {
-		const base = this.wssUrl.replace(/^wss:/, 'https:').replace(/\/ws$/, '/');
-
 		this.banner('warn', [
 			_('The browser will not connect until it trusts this router\'s certificate on the secure phone port.'), ' ',
-			E('a', { 'href': base, 'target': '_blank', 'rel': 'noreferrer' }, [ _('Open the secure port once') ]),
+			E('a', { 'href': this.portUrl, 'target': '_blank', 'rel': 'noreferrer' }, [ _('Open the secure port once') ]),
 			', ', _('accept the warning, then come back to this page.')
 		]);
 	},
@@ -315,7 +310,7 @@ return view.extend({
 
 	startTimer() {
 		const t0 = Date.now();
-		const tick = () => dom.content(this.elSub, fmtTime(Math.floor((Date.now() - t0) / 1000)));
+		const tick = () => dom.content(this.elSub, data.fmtCallDur((Date.now() - t0) / 1000));
 
 		tick();
 		this.timer = setInterval(tick, 1000);

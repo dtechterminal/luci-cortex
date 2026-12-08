@@ -72,22 +72,81 @@ const pending = {
 
 /* Codecs, providers, tone regions and account options come from the
  * router (cortex.voice status: catalog, g2425g-voice voice.uc catalog());
- * this file keeps only how an option is worded. An older router without
- * a catalog still gets its codecs (status.codecs) and the account options. */
+ * this file keeps only how an option is worded. */
 const DTMF_TEXT = { rfc4733: _('RFC 4733 (RTP events)'), inband: _('In-band audio'), info: _('SIP INFO'), auto: _('Automatic') };
 const IPV_TEXT = { auto: _('Automatic'), 4: 'IPv4', 6: 'IPv6' };
+
+/*
+ * What an older router's cortex.voice status does not send yet. This feed
+ * ships separately from the firmware, so each rule the router sends has
+ * its one fallback here, equal to the router's own rule (g2425g-voice
+ * voice.uc). Nothing else in this file or the Web Phone page writes them.
+ */
+const FALLBACK = {
+	/* status.catalog (voice.uc catalog()); a router without a catalog
+	 * still sends its codecs (status.codecs) */
+	catalog: {
+		default: [], auto: [], providers: [], regions: [], max_accounts: 4,
+		transports: [ 'udp', 'tcp', 'tls' ], ip_versions: [ 'auto', '4', '6' ], dtmf_modes: Object.keys(DTMF_TEXT),
+		tone_default: 'us',
+		webphone: {
+			defaults: { extension: '101', line_extension: '200', port: '8089' },
+			port_reserved: [ '80', '443', '8088' ],
+			test_extensions: [ '600', '601' ],
+			user: 'webphone',
+			ws_path: '/ws'
+		},
+		number_re: '^[0-9+*#]{1,32}$',
+		callerid_re: '^[0-9+*#]{1,32}$',
+		sip_port: { udp: '5060', tcp: '5060', tls: '5061' },
+		expiry: { min: 60, max: 86400, default: '3600' },
+		default_line: 'line0',
+		account_fields: [ 'enabled', 'registrar', 'registrar_port', 'proxy', 'proxy_port', 'outbound_proxy', 'outbound_proxy_port', 'domain',
+			'user', 'auth_user', 'password', 'display_name', 'transport', 'ip_version', 'expiry', 'codec', 'dtmf_mode', 'line' ]
+	},
+	/* catalog.regions[].alias: a zone that is another zone's older variant */
+	region_alias: { 'us-old': 'us' },
+	/* status.cwmp (g2425g-cwmp installed) */
+	cwmp: {
+		modes: [ 'off', 'voice-only', 'provision', 'full' ],
+		inform: { min: 30, voice_only_min: 300, max: 604800, default: 3600 },
+		connreq_port: { default: 7547, min: 1, max: 65535 },
+		acs_url_re: '^https?://[^ \\t\\r\\n"<>]+$',
+		acs_url_max: 500,
+		identity_sources: [ 'ri', 'manual', 'openwrt' ],
+		identity_default: 'ri',
+		push_window_h: 6
+	},
+	/* status.accounts[].number: Tata Play Fiber's SIP user is "50" and the
+	 * 10-digit number, shown as +91-<number> */
+	number: { provider: 'tataplay', user_re: '^50([0-9]{10})$', cc: '91' }
+};
 
 function catalog(st) {
 	const c = st?.catalog;
 
-	if (c?.codecs) return c;
-
-	return {
-		codecs: Object.keys(st?.codecs || {}).map((id) => ({ id, name: id, label: id, installed: st.codecs[id] })),
-		default: [], auto: [], providers: [], regions: [], max_accounts: 4,
-		transports: [ 'udp', 'tcp', 'tls' ], ip_versions: [ 'auto', '4', '6' ], dtmf_modes: Object.keys(DTMF_TEXT)
-	};
+	return Object.assign({}, FALLBACK.catalog, c?.codecs ? c :
+		{ codecs: Object.keys(st?.codecs || {}).map((id) => ({ id, name: id, label: id, installed: st.codecs[id] })) });
 }
+
+/* the TR-069 rules of a status's cwmp, with the fallbacks; periodicMin(mode)
+ * is the inform interval's lower bound in that mode */
+function cwmpRules(c) {
+	const r = Object.assign({}, FALLBACK.cwmp);
+	const a = c?.acs || {};
+
+	/* a router without cwmp.inform sends the bounds of its current mode only */
+	r.inform = Object.assign({}, r.inform, a.periodic_max != null ? { max: a.periodic_max } : {},
+		a.periodic_min != null ? { [c.mode == 'full' ? 'min' : 'voice_only_min']: a.periodic_min } : {});
+	Object.keys(FALLBACK.cwmp).forEach((k) => { if (c?.[k] != null) r[k] = c[k]; });
+	r.periodicMin = (mode) => mode == 'full' ? r.inform.min : r.inform.voice_only_min;
+	r.urlOk = (v) => v.length <= r.acs_url_max && new RegExp(r.acs_url_re).test(v);
+
+	return r;
+}
+
+/* an extension or caller ID number: the router's pattern (catalog) */
+const numberCheck = (re) => (v) => new RegExp(re).test(v || '') ? null : _('Digits and + * # only (up to 32).');
 
 /* codec ids -> "A, B, then C" by short name (G.711 once, for A-law and µ-law) */
 function codecOrder(cat, ids) {
@@ -110,7 +169,7 @@ function regionText(r) {
 	let n = r.iso;
 	try { n = countryNames?.of(r.iso) || r.iso; } catch (e) {}
 
-	return r.id == 'us-old' ? _('%s (old)').format(n) : n;
+	return (r.alias ?? FALLBACK.region_alias[r.id]) ? _('%s (old)').format(n) : n;
 }
 
 /* [ [ id, "Country (id)" ] ] by country name */
@@ -118,10 +177,14 @@ function regionList(st) {
 	return catalog(st).regions.map((r) => [ r.id, regionText(r) ]).sort((x, y) => x[1].localeCompare(y[1])).map(([ k, n ]) => [ k, `${n} (${k})` ]);
 }
 
-const MODES = [ [ 'off', _('Off') ], [ 'voice-only', _('Voice only') ], [ 'provision', _('VoIP, Internet and IPTV') ], [ 'full', _('Full') ] ];
-/* Settings > Management: what the router takes from the ISP's ACS */
-const POLICIES = [ [ 'provision', _('VoIP, Internet and IPTV settings only (recommended)') ], [ 'voice-only', _('Phone service only, refuse everything else') ],
-	[ 'full', _('Everything (standard TR-069)') ] ];
+/* TR-069 modes (the router's list: status.cwmp.modes) */
+const MODE_TEXT = { off: _('Off'), 'voice-only': _('Voice only'), provision: _('VoIP, Internet and IPTV'), full: _('Full') };
+/* Settings > Management: what the router takes from the ISP's ACS, in
+ * this order (the recommended one first) */
+const POLICY_TEXT = { provision: _('VoIP, Internet and IPTV settings only (recommended)'), 'voice-only': _('Phone service only, refuse everything else'),
+	full: _('Everything (standard TR-069)') };
+/* identity.source: where the identity the ACS sees comes from */
+const ID_TEXT = { ri: _('Factory record'), manual: _('Manual'), openwrt: 'OpenWrt' };
 const CATS = { voice: _('VoIP'), wan: _('Internet (WAN)'), iptv: _('IPTV'), wifi: _('WiFi'), lan: _('LAN'), firewall: _('Firewall and remote access'),
 	mgmt: _('Management server'), security: _('Passwords and accounts'), time: _('Time'), device: _('Device'), routing: _('Routing'), qos: _('QoS'),
 	ddns: _('Dynamic DNS'), diagnostics: _('Diagnostics'), firmware: _('Firmware'), config: _('Configuration file'), other: _('Other') };
@@ -129,10 +192,9 @@ const ACTIONS = { applied: _('Applied'), recorded: _('Recorded, not applied'), i
 	refused: _('Refused'), faked: _('Answered as done, not done'), note: _('Note'), fetched: _('Fetched'), failed: _('Failed'), 'rolled back': _('Rolled back') };
 const KEEP = _('Set; leave empty to keep');
 
-const FWDOC = 'https://github.com/dtechterminal/g2425g-openwrt#phone-port-fxs';
+const FWDOC = data.repoUrl('#phone-port-fxs');
 
-/* call log: which phone, what happened */
-const PHONES = { line0: _('Phone port'), webphone: _('Web Phone'), softphone: _('LAN softphone') };
+/* call log: what happened to an outgoing call (the phone: data.phoneLabel) */
 const OUTCOME = { busy: _('Busy'), 'no-answer': _('No answer'), failed: _('Failed'), congestion: _('Network busy') };
 
 const same = (a, b) => JSON.stringify(a ?? '') == JSON.stringify(b ?? '');
@@ -171,13 +233,14 @@ function check(f, keys) {
 	};
 }
 
-/* an account's user as a phone number: Tata Play Fiber's SIP user is
- * "50" and the 10-digit number, shown as +91-<number> */
+/* an account's user as the phone number it stands for (status number,
+ * e.g. Tata Play Fiber's), else the user */
 function userText(a) {
 	const u = a?.user || '';
-	const m = /^50(\d{10})$/.exec(u);
+	const n = FALLBACK.number;
+	const m = !a?.number && a?.offer?.provider == n.provider ? new RegExp(n.user_re).exec(u) : null;
 
-	return m && a.offer?.provider == 'tataplay' ? '+91-' + m[1] : u;
+	return a?.number || (m ? `+${n.cc}-${m[1]}` : u);
 }
 
 function regText(r) {
@@ -191,7 +254,7 @@ function regText(r) {
 }
 
 function srcChip(s) {
-	return set.chip(s == 'tr069' ? 'TR-069' : _('Manual'), s == 'tr069' ? '' : 'off');
+	return cui.chip(s == 'tr069' ? 'TR-069' : _('Manual'), s == 'tr069' ? '' : 'off');
 }
 
 /* inline form card body: form, Save button and message */
@@ -229,6 +292,9 @@ return baseclass.extend({
 	 * two settings the setup wizard stages in this session */
 	regionList: regionList,
 	regions: (st) => catalog(st).regions,
+	/* the router's voice rules (status.catalog), with the fallbacks of an
+	 * older router (e.g. tone_default) */
+	catalog: catalog,
 	setService: (enabled) => callService({ enabled: !!enabled }),
 	setRegion: (region) => callVoice({ region: region }),
 
@@ -267,7 +333,7 @@ return baseclass.extend({
 				[ _('User'), (a) => userText(a) || '-' ],
 				[ _('Source'), (a) => srcChip(a.source) ],
 				[ _('Registration'), (a) => { const [ ok, t ] = a.enabled == '1' ? regText(a.registration) : [ false, _('Disabled') ]; return set.status(ok, t); } ],
-				[ '', (a) => staged[a.id] ? set.chip(_('Staged'), '') : a.errors?.length ? E('span', { 'class': 'u-chip bad', 'title': a.errors.join(', ') }, [ _('Incomplete') ]) : '' ]
+				[ '', (a) => staged[a.id] ? cui.chip(_('Staged'), '') : a.errors?.length ? cui.chip(_('Incomplete'), 'bad', { 'title': a.errors.join(', ') }) : '' ]
 			], rows, edit, _('No SIP account.')),
 			set.links([ rows.length < catalog(st).max_accounts ? [ _('Add Account'), () => edit(null) ] : null ])
 		];
@@ -281,13 +347,21 @@ return baseclass.extend({
 		 * the ACS can then no longer change it */
 		const LOCAL = [ 'codec', 'codec_auto', 'dtmf_mode' ];
 		const own = (k, v) => !a || v.source == 'manual' || LOCAL.indexOf(k) >= 0 || (a.sources?.[k] || src0) == 'manual';
-		const lockable = [ 'enabled', 'registrar', 'registrar_port', 'proxy', 'proxy_port', 'outbound_proxy', 'outbound_proxy_port', 'domain',
-			'user', 'auth_user', 'password', 'display_name', 'transport', 'ip_version', 'expiry', 'codec', 'codec_auto', 'dtmf_mode' ];
+		const cat = catalog(st);
+		/* the account fields TR-069 can own (catalog.account_fields) that
+		 * have a row here, and the codec's auto switch; set once the form
+		 * is built */
+		let lockable = [];
+		/* a server port's placeholder: the default port of the transport */
+		const PORTS = [ 'registrar_port', 'proxy_port', 'outbound_proxy_port' ];
+		const sipPort = (t) => cat.sip_port[t] || cat.sip_port[cat.transports[0]] || '';
 		const f = new set.Form(() => lock());
 		const lock = () => {
 			const v = f.values();
 
 			f.rows.forEach((r) => {
+				if (PORTS.indexOf(r.key) >= 0)
+					r.row.querySelectorAll('input').forEach((i) => { i.placeholder = sipPort(v.transport); });
 				if (lockable.indexOf(r.key) < 0) return;
 				r.row.querySelectorAll('input, select, button').forEach((i) => { i.disabled = !own(r.key, v); });
 				r.row.classList.toggle('u-ro', !own(r.key, v));
@@ -312,9 +386,9 @@ return baseclass.extend({
 			f.check('clear_password', '', false, _('Remove the saved password'), { show: (v) => own('password', v) && !v.password });
 
 		f.input('display_name', _('Display Name'), a?.display_name || '');
-		const cat = catalog(st);
+		const tr0 = a?.transport || cat.transports[0];
 
-		f.radios('transport', _('Transport'), a?.transport || cat.transports[0], cat.transports.map((t) => [ t, t.toUpperCase() ]));
+		f.radios('transport', _('Transport'), tr0, cat.transports.map((t) => [ t, t.toUpperCase() ]));
 		/* codec "auto" (the default): the router picks the order by provider;
 		 * the list below is the owner's own order when it is off */
 		const auto0 = !a?.codec || a.codec[0] == 'auto';
@@ -348,17 +422,19 @@ return baseclass.extend({
 			validate: (v, all) => all.codec_auto || v.length ? null : _('Pick at least one codec.') });
 		f.select('dtmf_mode', _('DTMF'), a?.dtmf_mode || cat.dtmf_modes[0], cat.dtmf_modes.map((d) => [ d, DTMF_TEXT[d] || d ]));
 		f.fold(_('Advanced'));
-		f.input('registrar_port', _('Registrar Port'), a?.registrar_port || '', { adv: true, placeholder: '5060', validate: port });
+		f.input('registrar_port', _('Registrar Port'), a?.registrar_port || '', { adv: true, placeholder: sipPort(tr0), validate: port });
 		f.input('proxy', _('Proxy'), a?.proxy || '', { adv: true });
-		f.input('proxy_port', _('Proxy Port'), a?.proxy_port || '', { adv: true, placeholder: '5060', validate: port });
+		f.input('proxy_port', _('Proxy Port'), a?.proxy_port || '', { adv: true, placeholder: sipPort(tr0), validate: port });
 		f.input('outbound_proxy', _('Outbound Proxy'), a?.outbound_proxy || '', { adv: true });
-		f.input('outbound_proxy_port', _('Outbound Proxy Port'), a?.outbound_proxy_port || '', { adv: true, placeholder: '5060', validate: port });
+		f.input('outbound_proxy_port', _('Outbound Proxy Port'), a?.outbound_proxy_port || '', { adv: true, placeholder: sipPort(tr0), validate: port });
 		f.input('domain', _('Domain'), a?.domain || '', { adv: true, placeholder: _('Same as Registrar') });
 		f.radios('ip_version', _('IP Version'), a?.ip_version || 'auto', cat.ip_versions.map((v) => [ v, IPV_TEXT[v] || v ]), { adv: true,
 			help: _('Automatic uses IPv6 when the registrar (or outbound proxy) is an IPv6 address or a name with only IPv6 addresses.') });
-		f.input('expiry', _('Registration Expiry'), a?.expiry || '3600', { adv: true, placeholder: '3600', helpPopover: true, help: _('Seconds.'),
-			validate: (v) => !v || /^\d+$/.test(v) ? null : _('Seconds, e.g. 3600.') });
+		const ex = cat.expiry;
+		f.input('expiry', _('Registration Expiry'), a?.expiry || ex.default, { adv: true, placeholder: ex.default, helpPopover: true, help: _('Seconds.'),
+			validate: (v) => !v || (/^\d+$/.test(v) && +v >= ex.min && +v <= ex.max) ? null : _('%d-%d seconds.').format(ex.min, ex.max) });
 
+		lockable = cat.account_fields.filter((k) => f.rows.some((r) => r.key == k)).concat('codec_auto');
 		const init = f.values();
 
 		dom.content(root, set.editor({
@@ -507,8 +583,8 @@ return baseclass.extend({
 	},
 
 	/* the Web Phone page's login: { ok, username, password, host, port,
-	 * extension, line_extension } or { ok: false, error } */
-	webLogin: () => callWebLogin(),
+	 * extension, line_extension, ws_path } or { ok: false, error } */
+	webLogin: () => callWebLogin().then((r) => r?.ok ? Object.assign({ ws_path: FALLBACK.catalog.webphone.ws_path }, r) : r),
 
 	/*
 	 * Web phone: browsers on the LAN as a phone extension (the Web Phone
@@ -518,8 +594,15 @@ return baseclass.extend({
 	 */
 	webphone(st) {
 		const wp = st.webphone || {};
+		const cat = catalog(st);
+		const w = cat.webphone;
 		const f = new set.Form();
-		const ext = (v) => /^[0-9]{2,6}$/.test(v || '') ? null : _('Use 2 to 6 digits.');
+		/* the router's rules (validate_webphone); that the two numbers
+		 * differ is left to it */
+		const num = numberCheck(cat.number_re);
+		const ext = (v) => num(v) || (w.test_extensions.indexOf(v) >= 0 ? _('%s is a test number (echo test or test tone).').format(v) : null);
+		const port = (v) => /^[0-9]{1,5}$/.test(v) && +v >= 1 && +v <= 65535 && w.port_reserved.indexOf(String(+v)) < 0 ? null :
+			_('A port number, 1-65535, other than %s.').format(w.port_reserved.join(', '));
 		let state, icon = 'info', cls = '';
 
 		if (!wp.srtp) {
@@ -536,9 +619,9 @@ return baseclass.extend({
 			state = _('Off. When on, a browser on your network becomes a phone: calls out through your SIP account, and it rings with the phone port.');
 
 		f.check('enabled', _('Enable'), !!wp.enabled, _('Let browsers on the LAN use the phone service'));
-		f.input('extension', _('Web Phone Number'), wp.extension || '101', { validate: ext, help: _('The extension the web phone has on the router. Dial it from the phone port to ring every open Web Phone page.') });
-		f.input('line_extension', _('Phone Port Number'), wp.line_extension || '200', { validate: ext, help: _('Dial this from the web phone to ring the phone port.') });
-		f.input('port', _('Secure Port'), String(wp.port || 8089), { validate: (v) => /^[0-9]{1,5}$/.test(v) && +v >= 1024 && +v <= 65535 ? null : _('Enter a port from 1024 to 65535.'),
+		f.input('extension', _('Web Phone Number'), wp.extension || w.defaults.extension, { validate: ext, help: _('The extension the web phone has on the router. Dial it from the phone port to ring every open Web Phone page.') });
+		f.input('line_extension', _('Phone Port Number'), wp.line_extension || w.defaults.line_extension, { validate: ext, help: _('Dial this from the web phone to ring the phone port.') });
+		f.input('port', _('Secure Port'), String(wp.port || w.defaults.port), { validate: port,
 			help: _('The web phone connects to this port on the router (HTTPS, with the web interface\'s certificate).') });
 		if (wp.password_set)
 			f.check('regenerate_password', _('Password'), false, _('Make a new one (open Web Phone pages reconnect)'));
@@ -565,15 +648,18 @@ return baseclass.extend({
 
 	/* line: tone region and caller ID of the phone port */
 	line(st) {
-		const ln = (st.lines || [])[0] || { id: 'line0' };
+		const cat = catalog(st);
+		const ln = (st.lines || [])[0] || { id: cat.default_line };
 		const f = new set.Form();
-		const cur = st.voice.region || 'us';
+		const cur = st.voice.region || cat.tone_default;
 		const regions = regionList(st);
+		const num = numberCheck(cat.callerid_re);
 
-		f.text(_('Port'), `${_('Phone port')} 1 · ${ln.device || 'EN75XX/0'}`);
+		/* the Asterisk channel (ln.device) as the router names it */
+		f.text(_('Port'), ln.device ? `${_('Phone port')} 1 · ${ln.device}` : `${_('Phone port')} 1`);
 		f.select('region', _('Tone Region'), cur, regions.length ? regions : [ [ cur, cur ] ], { help: _('Dial tone, ringback and busy tones of this country.') });
 		f.input('callerid_name', _('Caller ID Name'), ln.callerid_name || '', { help: _('Sent with outgoing calls where the provider allows it.') });
-		f.input('callerid_number', _('Caller ID Number'), ln.callerid_number || '', { validate: (v) => !v || /^\+?[0-9*#]{1,32}$/.test(v) ? null : _('Digits, optionally starting with +.') });
+		f.input('callerid_number', _('Caller ID Number'), ln.callerid_number || '', { validate: (v) => v ? num(v) : null });
 		f.select('outgoing_account', _('Outgoing Account'), ln.outgoing_account || '', [ [ '', _('First enabled account') ] ].concat((st.accounts || []).map((a) => [ a.id, a.display_name || userText(a) || a.id ])));
 
 		const init = f.values();
@@ -590,30 +676,26 @@ return baseclass.extend({
 		});
 	},
 
-	/* { calls, missed, seen, enabled, ... } or null (no call log on the router) */
-	calls: (limit) => set.quiet(callCalls({ limit: limit || 200 }), null).then((r) => r?.ok ? r : null),
+	/* { calls, missed, seen, enabled, ... } or null (no call log on the router);
+	 * without a limit, as many as the router keeps */
+	calls: (limit) => set.quiet(callCalls(limit ? { limit } : {}), null).then((r) => r?.ok ? r : null),
 	callsSeen: () => callCallsSeen(),
 
 	/* one call: [ icon, text ] for its direction and outcome */
 	callKind(c) {
+		const icon = data.callIcon(c);
+
 		if (c.direction == 'in')
-			return c.answered ? [ 'phone-incoming', _('Incoming') ] : [ 'phone-missed', _('Missed') ];
+			return [ icon, c.answered ? _('Incoming') : _('Missed') ];
 		if (c.direction == 'internal')
-			return [ 'phone', _('Internal') ];
+			return [ icon, _('Internal') ];
 
-		return [ 'phone-outgoing', c.answered ? _('Outgoing') : `${_('Outgoing')} · ${OUTCOME[c.status] || c.status}` ];
-	},
-
-	fmtCallTime(s) {
-		s = Math.max(0, Math.floor(+s || 0));
-		const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
-
-		return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+		return [ icon, c.answered ? _('Outgoing') : `${_('Outgoing')} · ${OUTCOME[c.status] || c.status}` ];
 	},
 
 	/*
 	 * Call log: calls on the phone port, the web phone and the LAN
-	 * softphone, newest first (the router keeps the last 200 or so). Missed
+	 * softphone, newest first (as many as the router keeps). Missed
 	 * calls newer than the last visit are marked New, then marked seen on
 	 * the router (onseen() is told). Export saves the list as CSV; Clear
 	 * deletes it on the router (memory and flash copy).
@@ -626,7 +708,6 @@ return baseclass.extend({
 
 			return id ? (a ? a.display_name || userText(a) || a.id : id) : '-';
 		};
-		const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 		const seen0 = cl.seen || 0;
 		let show = 'all', list = [];
 
@@ -660,7 +741,7 @@ return baseclass.extend({
 			const fresh = list.filter((c) => c.status == 'missed' && c.time > seen0).length;
 
 			dom.content(node, [
-				fresh ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('phone-missed'), E('span', {}, [ fresh == 1 ? _('1 missed call since your last visit.') :
+				fresh ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon(data.CALL_DIR.missed), E('span', {}, [ fresh == 1 ? _('1 missed call since your last visit.') :
 					_('%d missed calls since your last visit.').format(fresh) ]) ]) : '',
 				list.length ? cui.cap([ { id: 'all', label: _('All') }, { id: 'missed', label: _('Missed') }, { id: 'in', label: _('Incoming') }, { id: 'out', label: _('Outgoing') } ],
 					show, (id) => { show = id; draw(); }) : '',
@@ -669,13 +750,13 @@ return baseclass.extend({
 						const [ icon, text ] = this.callKind(c);
 
 						return E('span', { 'class': `u-call${c.status == 'missed' ? ' u-bad' : ''}` }, [ data.icon(icon), text,
-							c.status == 'missed' && c.time > seen0 ? set.chip(_('New'), 'bad') : '' ]);
+							c.status == 'missed' && c.time > seen0 ? cui.chip(_('New'), 'bad') : '' ]);
 					} ],
 					[ _('Number'), (c) => E('span', { 'class': 'u-two' }, [ E('strong', { 'class': 'u-mono' }, [ c.number || _('Unknown') ]), c.name ? E('small', {}, [ c.name ]) : '' ]) ],
-					[ _('Time'), (c) => E('span', { 'title': new Date(c.time * 1000).toLocaleString() }, [ when(c.time) ]) ],
-					[ _('Duration'), (c) => c.answered ? this.fmtCallTime(c.duration) : '-' ],
+					[ _('Time'), (c) => E('span', { 'title': new Date(c.time * 1000).toLocaleString() }, [ data.fmtDateTime(c.time) ]) ],
+					[ _('Duration'), (c) => c.answered ? data.fmtCallDur(c.duration) : '-' ],
 					[ _('Account'), (c) => acc(c.account) ],
-					[ _('Phone'), (c) => c.device ? PHONES[c.device] || c.device : '-' ]
+					[ _('Phone'), (c) => c.device ? data.phoneLabel(c.device) : '-' ]
 				], rows, null, list.length ? _('No calls of this kind.') : _('No calls yet.')),
 				set.links([
 					[ _('Refresh'), () => load() ],
@@ -685,7 +766,7 @@ return baseclass.extend({
 			]);
 		};
 
-		const load = () => set.quiet(callCalls({ limit: 200 }), null).then((r) => {
+		const load = () => set.quiet(callCalls({}), null).then((r) => {
 			if (!r?.ok) {
 				dom.content(node, set.info(r?.error || _('The call log is not available.')));
 				return;
@@ -740,31 +821,33 @@ return baseclass.extend({
 	 */
 	management(st) {
 		const c = st.cwmp;
+		const r = cwmpRules(c);
 		const f = new set.Form();
 		const mode0 = c.mode || 'off';
 		const on = (v) => v.enabled;
 
 		f.check('enabled', _('TR-069 (CWMP)'), mode0 != 'off', _('Let your provider\'s management server (ACS) set up this router'), { toggle: true,
 			help: _('Off: nothing runs and nothing listens. Settings already taken from the provider stay as they are.') });
-		f.select('policy', _('Take From the Provider'), mode0 == 'off' ? 'provision' : mode0, POLICIES, { show: on,
+		f.select('policy', _('Take From the Provider'), mode0 == 'off' ? 'provision' : mode0,
+			Object.keys(POLICY_TEXT).filter((m) => r.modes.indexOf(m) >= 0).map((m) => [ m, POLICY_TEXT[m] ]), { show: on,
 			help: _('Recommended: the phone (SIP) accounts, the Internet connection (PPPoE or DHCP, VLAN and priority), IPTV (multicast VLAN, IGMP proxy) and the provider\'s own management login are applied, its ping and traceroute tests run, and it can read the fibre\'s health. A reboot, factory reset or firmware update is answered as done and not done. Everything else the provider sends (passwords, WiFi, port forwards) is recorded below and not applied, and the provider is told it was accepted.') });
 		f.check('apply_all', _('Apply All ISP-Pushed Settings'), !!c.apply_all, _('Also apply the other settings that exist on this router'), {
 			show: (v) => on(v) && v.policy == 'provision',
 			help: _('Off by default. On: WiFi names and passwords and NTP servers the provider sends are applied too. Settings without an equivalent here (passwords of the provider\'s own web interface, port forwards, LAN) stay recorded only.') });
 		f.text(_('Firmware Updates From the ISP'), E('span', {}, [ data.icon('lock'), ' ', _('Always ignored') ]), {
-			help: _('A firmware update from the provider is recorded and never downloaded or installed, whatever the settings above say. In the recommended mode the provider is told it was installed; the same push again within 6 hours is answered as denied, so its update campaign cannot loop.') });
+			help: _('A firmware update from the provider is recorded and never downloaded or installed, whatever the settings above say. In the recommended mode the provider is told it was installed; the same push again within %d hours is answered as denied, so its update campaign cannot loop.').format(r.push_window_h) });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 			_('Everything lets your provider change any setting, reboot or reset this router.') ]) ]), { show: (v) => on(v) && v.policy == 'full' });
 
 		f.head(_('Management Server (ACS)'), { show: on });
 		f.input('url', _('ACS URL'), '', { show: on, placeholder: c.acs?.host ? _('Set (%s); leave empty to keep').format(c.acs.host) : 'https://acs.provider.example/',
-			validate: (v) => !v || /^https?:\/\/\S+$/.test(v) ? null : _('An http:// or https:// URL.') });
+			validate: (v) => !v || r.urlOk(v) ? null : _('An http:// or https:// URL.') });
 		f.input('username', _('ACS User'), '', { show: on, placeholder: c.acs?.username_set ? KEEP : _('Not set') });
 		f.input('password', _('ACS Password'), '', { show: on, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set') });
 		f.check('periodic_enable', _('Periodic Inform'), c.acs?.periodic_enable !== false, _('Contact the ACS regularly'), { show: on });
-		const ival = String(c.acs?.periodic_interval || 3600);
-		const pmax = c.acs?.periodic_max ?? 604800;
-		const pmin = (v) => v.policy == 'full' ? 30 : 300;
+		const ival = String(c.acs?.periodic_interval || r.inform.default);
+		const pmax = r.inform.max;
+		const pmin = (v) => r.periodicMin(v.policy);
 		f.input('periodic_interval', _('Inform Interval'), ival, { show: (v) => on(v) && v.periodic_enable,
 			help: _('Seconds between two contacts.'),
 			validate: (v, vals) => same(v, ival) || (/^\d+$/.test(v) && +v >= pmin(vals) && +v <= pmax) ? null : _('%d-%d seconds.').format(pmin(vals), pmax) });
@@ -772,7 +855,7 @@ return baseclass.extend({
 		f.head(_('Connection Request'), { show: on });
 		f.input('cr_username', _('User'), '', { show: on, placeholder: c.connreq?.username_set ? KEEP : _('Generated on first start') });
 		f.input('cr_password', _('Password'), '', { show: on, password: true, placeholder: c.connreq?.password_set ? KEEP : _('Generated on first start'),
-			help: _('What the provider uses to ask this router to call in. Port %d, open on the WAN only while TR-069 is on.').format(c.connreq?.port || 7547) });
+			help: _('What the provider uses to ask this router to call in. Port %d, open on the WAN only while TR-069 is on.').format(c.connreq?.port || r.connreq_port.default) });
 
 		const init = f.values();
 		const keys = { url: 'url', username: 'username', password: 'password', periodic_enable: 'periodic_enable', periodic_interval: 'periodic_interval',
@@ -846,7 +929,7 @@ return baseclass.extend({
 				[ _('Time'), (r) => when(r.t) ],
 				[ _('Type'), (r) => r.file_type || '-' ],
 				[ _('Server'), (r) => r.host || '-' ],
-				[ _('Size'), (r) => r.size ? _('%d MB').format(Math.round(+r.size / 1048576)) : '-' ]
+				[ _('Size'), (r) => r.size ? data.fmtBytes(+r.size) : '-' ]
 			], fw) : '',
 			E('div', { 'class': 'u-fhead' }, [ _('Latest Pushed Settings') ]),
 			E('p', { 'class': 'u-muted' }, [ _('Kept in memory until the next restart. Passwords and keys are never shown.') ]),
@@ -856,7 +939,7 @@ return baseclass.extend({
 				[ _('Setting'), (r) => E('span', { 'class': 'u-two' }, [ E('span', { 'class': 'u-mono', 'style': 'word-break:break-all' }, [ r.name || r.file_type || '-' ]), r.note ? E('small', {}, [ r.note ]) : '' ]) ],
 				[ _('Category'), (r) => CATS[r.cat] || r.cat || '-' ],
 				[ _('Value'), (r) => r.value != null ? E('span', { 'class': 'u-mono' }, [ r.value ]) : '-' ],
-				[ _('Result'), (r) => set.chip(ACTIONS[r.action] || r.action, r.action == 'applied' ? '' : 'off') ]
+				[ _('Result'), (r) => cui.chip(ACTIONS[r.action] || r.action, r.action == 'applied' ? '' : 'off') ]
 			], log.slice(0, 100), null, _('The log in memory is empty (it starts again after a restart).'))
 		]);
 	},
@@ -864,6 +947,7 @@ return baseclass.extend({
 	/* TR-069 provisioning: mode, ACS, connection request, identity, status */
 	cwmp(st) {
 		const c = st.cwmp;
+		const r = cwmpRules(c);
 		const f = new set.Form();
 		const li = c.last_inform;
 		const rj = c.last_rejected;
@@ -900,7 +984,7 @@ return baseclass.extend({
 		f.text('', E('div', { 'class': 'u-sacts' }, [ inform, imsg ]));
 
 		f.head(_('Mode'));
-		f.radios('mode', _('TR-069'), c.mode || 'off', MODES, { help: _('Off: nothing runs and nothing listens. Voice only: the provider may read the device and set up the phone service, nothing else. VoIP, Internet and IPTV: those settings are taken, everything else the provider sends is recorded (Settings > Management). Full: standard TR-069.') });
+		f.radios('mode', _('TR-069'), c.mode || 'off', r.modes.map((m) => [ m, MODE_TEXT[m] || m ]), { help: _('Off: nothing runs and nothing listens. Voice only: the provider may read the device and set up the phone service, nothing else. VoIP, Internet and IPTV: those settings are taken, everything else the provider sends is recorded (Settings > Management). Full: standard TR-069.') });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 			_('Full lets your provider\'s ACS change any setting, reboot or reset this router. Configuration backup and restore stay blocked unless g2425g-cwmp.main.allow_config_transfer is set. Use it only if your provider needs more than the phone service.') ]) ]),
 			{ show: (v) => v.mode == 'full' });
@@ -909,27 +993,29 @@ return baseclass.extend({
 		f.head(_('ACS'), { show: (v) => v.mode != 'off' });
 		const on = (v) => v.mode != 'off';
 		f.input('url', _('ACS URL'), '', { show: on, placeholder: c.acs?.host ? _('Set (%s); leave empty to keep').format(c.acs.host) : 'https://acs.provider.example/',
-			validate: (v) => !v || /^https?:\/\/\S+$/.test(v) ? null : _('An http:// or https:// URL.') });
+			validate: (v) => !v || r.urlOk(v) ? null : _('An http:// or https:// URL.') });
 		f.input('username', _('ACS User'), '', { show: on, placeholder: c.acs?.username_set ? KEEP : _('Not set') });
 		f.input('password', _('ACS Password'), '', { show: on, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set') });
 		f.check('periodic_enable', _('Periodic Inform'), c.acs?.periodic_enable !== false, _('Contact the ACS regularly'), { show: on });
 		/* the data model's bounds (cortex.voice status) for the mode picked
 		 * above; an unchanged stored value is not sent, so not checked */
-		const ival = String(c.acs?.periodic_interval || 3600);
-		const pmax = c.acs?.periodic_max ?? 604800;
-		const pfull = (c.mode == 'full' ? c.acs?.periodic_min : null) ?? 30, pvoice = (c.mode == 'full' ? null : c.acs?.periodic_min) ?? 300;
-		const pmin = (vals) => (vals?.mode ?? c.mode) == 'full' ? pfull : pvoice;
+		const ival = String(c.acs?.periodic_interval || r.inform.default);
+		const pmax = r.inform.max;
+		const pfull = r.periodicMin('full'), pvoice = r.periodicMin('voice-only');
+		const pmin = (vals) => r.periodicMin(vals?.mode ?? c.mode);
 		f.input('periodic_interval', _('Inform Interval'), ival, { show: (v) => on(v) && v.periodic_enable,
 			help: _('Seconds: %d-%d in Full, %d-%d in Voice only.').format(pfull, pmax, pvoice, pmax),
 			validate: (v, vals) => same(v, ival) || (/^\d+$/.test(v) && +v >= pmin(vals) && +v <= pmax) ? null : _('%d-%d seconds in this mode.').format(pmin(vals), pmax) });
 
 		f.head(_('Connection Request'), { show: on });
-		f.input('cr_port', _('Port'), String(c.connreq?.port || 7547), { show: on, validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 65535 ? null : _('A port number, 1-65535.') });
+		const crp = r.connreq_port;
+		f.input('cr_port', _('Port'), String(c.connreq?.port || crp.default), { show: on,
+			validate: (v) => /^\d+$/.test(v) && +v >= crp.min && +v <= crp.max ? null : _('A port number, %d-%d.').format(crp.min, crp.max) });
 		f.input('cr_username', _('User'), '', { show: on, placeholder: c.connreq?.username_set ? KEEP : _('Generated on first start') });
 		f.input('cr_password', _('Password'), '', { show: on, password: true, placeholder: c.connreq?.password_set ? KEEP : _('Generated on first start') });
 
 		f.head(_('Identity'), { show: on });
-		f.radios('id_source', _('Identity'), c.identity?.source || 'ri', [ [ 'ri', _('Factory record') ], [ 'manual', _('Manual') ], [ 'openwrt', 'OpenWrt' ] ], { show: on,
+		f.radios('id_source', _('Identity'), c.identity?.source || r.identity_default, r.identity_sources.map((k) => [ k, ID_TEXT[k] || k ]), { show: on,
 			help: _('What the router reports to the ACS. The factory record (vendor, model and serial from the flash) is what your provider knows from the original firmware.') });
 		[ [ 'manufacturer', _('Manufacturer') ], [ 'oui', 'OUI' ], [ 'product_class', _('Product Class') ], [ 'serial_number', _('Serial Number') ], [ 'model_name', _('Model Name') ] ]
 			.forEach(([ k, t ]) => f.input(`id_${k}`, t, '', { show: (v) => on(v) && v.id_source == 'manual', placeholder: _('Leave empty to keep') }));
