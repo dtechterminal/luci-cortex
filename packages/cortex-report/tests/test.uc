@@ -84,6 +84,18 @@ ok(has(sip, 'From: <sip:<phone-1>@ka.ims.example.in>') && has(sip, 'To: <sip:<ph
 	has(sip, 'Contact: <sip:<phone-1>@[2a02:898:'), `SIP: one token for the number, domain kept: ${sip}`);
 ok(!has(sip, '<id-'), 'SIP: phone-number secrets are phone tokens');
 
+/* the call trace: other people's numbers, bare */
+let ct = rep.redactor([]).text(`INVITE sip:5550100002@ims.example.in:5060;user=phone SIP/2.0
+From: "5550100006" <sip:5550100001@192.0.2.10:5060;user=phone>;tag=1
+To: <tel:+915550100003>
+SIP/2.0 486 Busy Here
+m=audio 17422 RTP/AVP 0 101
+a=rtpmap:0 PCMU/8000
+Content-Length:   208`);
+ok(!match(ct, /555010000[1-6]/), `call trace: every number hidden: ${ct}`);
+ok(has(ct, 'SIP/2.0 486 Busy Here') && has(ct, 'm=audio 17422 RTP/AVP 0 101') && has(ct, 'a=rtpmap:0 PCMU/8000') && has(ct, 'Content-Length:   208'),
+	'call trace: SDP, status and lengths kept');
+
 /* a user@domain secret that is not a number: only the user part goes */
 let ur = rep.redactor([ [ 'alice.home@sip.example.net', 'id' ] ]);
 ok(ur.text('From: <sip:alice.home@sip.example.net>') == 'From: <sip:<id-1>@sip.example.net>', 'user@domain: domain kept');

@@ -236,6 +236,9 @@ export function redactor(secrets) {
 
 		s = replace(s, /\+[0-9]{7,15}/g, (m) => token('phone', substr(m, 1)));
 		s = replace(s, /((sips?|tel):)([0-9]{6,15})/g, (m, scheme, x, num) => scheme + token('phone', num));
+		/* bare numbers of other people in the phone's call trace: a SIP
+		 * display name ("5550100000" <sip:...>) */
+		s = replace(s, /"([0-9]{6,15})"/g, (m, num) => '"' + token('phone', num) + '"');
 
 		/* GPON serial: 4 letters (vendor) + 8 hex digits */
 		s = replace(s, /(^|[^A-Za-z0-9])([A-Z]{4}[0-9A-Fa-f]{8})($|[^A-Za-z0-9])/g,

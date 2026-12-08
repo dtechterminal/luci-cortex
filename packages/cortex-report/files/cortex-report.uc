@@ -228,11 +228,15 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 
 	if (ast) {
 		section('asterisk', run("for c in 'core show version' 'core show uptime' 'pjsip show transports' 'pjsip show registrations' " +
-			"'pjsip show endpoints' 'pjsip show contacts' 'pjsip show aors' 'core show channels' 'module show like en75'; do " +
+			"'pjsip show endpoints' 'pjsip show contacts' 'pjsip show aors' 'core show channels' 'module show like en75' " +
+			/* which codecs this Asterisk has (an old add-on lacks EVS/AMR-WB) and
+			 * whether the web phone's /ws is served (a 404 there is a module) */
+			"'module show like codec_' 'module show like format_attr' 'module show like websocket' 'module show like srtp' " +
+			"'http show status' 'pjsip show settings'; do " +
 			"echo \"--- $c\"; asterisk -rx \"$c\"; done"));
 		/* the generated config: passwords never leave (and the redactor knows them) */
 		let gen = '';
-		for (let n in [ 'pjsip.conf', 'rtp.conf', 'extensions.conf', 'en75xx.conf', 'modules.conf' ]) {
+		for (let n in [ 'pjsip.conf', 'rtp.conf', 'extensions.conf', 'en75xx.conf', 'modules.conf', 'http.conf', 'logger.conf', 'cli.conf' ]) {
 			let t = fs.readfile(`/var/etc/g2425g-voice/asterisk/${n}`);
 
 			if (t == null) continue;
@@ -253,7 +257,11 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 
 		if (wp)
 			push(sum, `Web phone: ${wp.enabled ? 'enabled' : 'off'}, ${wp.active ? 'active' : 'not active'}, port ${wp.port}, SRTP ${wp.srtp ? 'yes' : 'no'}` +
+				`, websocket ${wp.websocket === true ? 'served' : wp.websocket === false ? 'NOT served (/ws is a 404)' : 'n/a'}` +
 				`, SIP interface ${vs?.voice?.wan_interface ?? 'wan'}`);
+		if (vs?.codecs)
+			push(sum, `Codecs installed: ${join(' ', sort(filter(keys(vs.codecs), (k) => vs.codecs[k])))}` +
+				`; accounts offer: ${join('; ', map(vs.accounts ?? [], (a) => `${a.id ?? a.name ?? '?'} ${join(',', a.codec ?? [])}`))}`);
 	}
 
 	if (ast && sip_trace) {
@@ -266,12 +274,22 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 			"asterisk -rx 'pjsip set logger on'; asterisk -rx 'pjsip send register *all'");
 		sleep(10000);
 		run("asterisk -rx 'pjsip set logger off'; asterisk -rx 'logger remove channel cortex-siptrace'; asterisk -rx 'core set verbose 0'");
+		/* 'logger off' also ended the phone service's call trace: start it again */
+		run('[ -x /usr/libexec/g2425g-voice/calllog ] && /usr/libexec/g2425g-voice/calllog trace');
 		section('phone (SIP trace, 10 s after re-registering)', fs.readfile(t) ?? '(no trace)');
 		fs.unlink(t);
 		section('asterisk registrations after the trace', run("asterisk -rx 'pjsip show registrations'"));
 	}
 
 	section('asterisk log', run('tail -n 300 /var/log/asterisk/messages.log 2>/dev/null; tail -n 300 /var/log/asterisk/messages 2>/dev/null'));
+	/* the call trace (g2425g-voice main.call_trace): the SIP of recent calls,
+	 * SDP included. Newest 96 KB, and first the lines that say which codec
+	 * each side offered and which one the call got, and how each request
+	 * was answered. */
+	section('phone (call codecs and answers)', run("cat /var/log/asterisk/calltrace.log.1 /var/log/asterisk/calltrace.log 2>/dev/null | " +
+		"grep -E '<--- (Received|Transmitting) SIP|^(INVITE|ACK|BYE|CANCEL|UPDATE|PRACK) sip|^SIP/2.0 [0-9]{3}|^m=audio|^a=rtpmap|^a=fmtp|^Reason:' | tail -n 400"));
+	section('phone (call trace)', run('cat /var/log/asterisk/calltrace.log.1 /var/log/asterisk/calltrace.log 2>/dev/null | tail -c 98304') ||
+		'(empty: no call since the phone service started, or g2425g-voice.main.call_trace=0)');
 
 	phase('tr069');
 	section('TR-069', run('/etc/init.d/g2425g-cwmp show') + files('/var/run/g2425g-cwmp', /\.json$/));
