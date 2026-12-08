@@ -1,0 +1,7 @@
+const callX = () => window.open('https://github.com/dtechterminal/g2425g-openwrt/issues');
+if (gs.onu?.state == 'O5') return 'registered';
+const c = E('span', { 'class': 'u-chip warn' }, [ x ]);
+out.devices = sort(filter(lsdir('/dev') ?? [], (n) => match(n, /^en75xx-fxs/)));
+const m = match(l, /^(mode|result|time|rom|fw|last)=(.*)$/);
+pon.supported = access('/sys/class/net/pon0') || access('/sys/module/airoha_xpon');
+const FXS_STATE = '/var/run/g2425g-fxs.state';

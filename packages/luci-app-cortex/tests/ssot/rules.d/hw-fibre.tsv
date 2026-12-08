@@ -1,0 +1,11 @@
+# hw-fibre: the Fibre, Phone-port and offload status (cortex/hw.js and the
+# cortex.hw rpcd plugin, cortex-hw.uc). The FXS and GPON facts are the
+# router's (g2425g-fxs fxs.env and firmware.list, g2425g-gpon gpon.sh,
+# cortex.gpon status); cortex-hw.uc keeps one fallback table (FXS_OLD) for
+# firmware from before them. Scoped to those two files.
+github\.com/dtechterminal	the project's repository: cortex/data.js repoUrl(), REPO_FALLBACK	cortex/data.js	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const NOTES = 'https://github.com/dtechterminal/g2425g-openwrt/blob/main/notes/research/';
+state *== *'O5'|phase *== *'no-	the fibre service's state: cortex/data.js fibreState()	cortex/data.js	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js	registered: onu?.state == 'O5',
+'u-chip	the status chip: cortex/data.js chip() (cortex/ui.js chip())	cortex/data.js	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js	E('span', { 'class': 'u-chip off' }, [ t ])
+\[ *'(DXS_|en75xx-)|/\^en75xx-fxs|\(mode\|result\||(readfile|const [A-Z_]+ =) *\(?'/var/run/g2425g-fxs	the FXS facts: the router's g2425g-fxs fxs.env and firmware.list (cortex-hw.uc FXS_OLD: the one fallback for older firmware)	-	packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const FXS_MODULES = [ 'en75xx-lec', 'en75xx-pcm', 'en75xx-voice' ];
+/sys/class/net/pon0|/sys/module/(airoha|phy_airoha|gpon|ux3320)	the fibre netdev and GPON modules: the router's g2425g-gpon gpon.sh (GPON_NETDEV), cortex.gpon status (netdev, modules)	-	packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const pon = { supported: access('/sys/class/net/pon0') };
+asterisk\.(pid|ctl)	whether Asterisk runs: g2425g-voice's voice.uc asterisk_running() (cortex.voice status)	-	packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const pid = trim(readfile('/var/run/asterisk/asterisk.pid') ?? '');
