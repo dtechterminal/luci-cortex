@@ -89,8 +89,14 @@ return view.extend({
 		else
 			state = _('Ready for bring-up: the drivers are installed but not loaded.');
 
-		fm.text(_('Service'), set.status(f.enabled, f.enabled ? (f.boot ? _('Enabled, starts at boot') : _('Enabled, manual start')) : _('Disabled')));
-		fm.text(_('Bring-up Stage'), STAGE[f.mode] || f.mode || '-');
+		/* the phone service (g2425g-voice) loads the stack itself in voice
+		 * mode and leaves the bring-up service (g2425g-fxs) off: with the
+		 * line device up that is the normal state, not "Disabled" */
+		const byVoice = !f.enabled && f.devices.length > 0;
+
+		fm.text(_('Service'), set.status(f.enabled || byVoice, byVoice ? _('Run by the phone service') :
+			f.enabled ? (f.boot ? _('Enabled, starts at boot') : _('Enabled, manual start')) : _('Disabled')));
+		fm.text(_('Bring-up Stage'), byVoice ? STAGE.voice : (STAGE[f.mode] || f.mode || '-'));
 		fm.text(_('Device Tree'), chips(Object.keys(DT), (k) => f.dt[k] == 'okay', (k) => `${DT[k]} ${f.dt[k] == 'okay' ? _('enabled') : f.dt[k] == 'absent' ? _('absent') : _('disabled')}`));
 		fm.text(_('SLIC Reset (GPIO2)'), f.reset_gpios ? _('Driven by the voice driver when it loads') : _('Not used; the SLIC works with it high'));
 		fm.text(_('Voice Firmware'), fwMissing.length ? _('Missing: %s').format(fwMissing.join(', ')) : f.firmware.join(', '));

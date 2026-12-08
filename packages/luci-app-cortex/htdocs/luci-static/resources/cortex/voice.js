@@ -227,7 +227,11 @@ return baseclass.extend({
 	/* account editor (set.editor); a: account or null for a new one */
 	editAccount(root, st, a, back, staged) {
 		const src0 = a?.source || 'manual';
-		const own = (k, v) => !a || v.source == 'manual' || (a.sources?.[k] || src0) == 'manual';
+		/* what this router offers in a call (codecs, DTMF) stays the owner's
+		 * on a TR-069 account too: saving one makes that field manual, and
+		 * the ACS can then no longer change it */
+		const LOCAL = [ 'codec', 'dtmf_mode' ];
+		const own = (k, v) => !a || v.source == 'manual' || LOCAL.indexOf(k) >= 0 || (a.sources?.[k] || src0) == 'manual';
 		const lockable = [ 'enabled', 'registrar', 'registrar_port', 'proxy', 'proxy_port', 'outbound_proxy', 'outbound_proxy_port', 'domain',
 			'user', 'auth_user', 'password', 'display_name', 'transport', 'ip_version', 'expiry', 'codec', 'dtmf_mode' ];
 		const f = new set.Form(() => lock());
@@ -286,7 +290,7 @@ return baseclass.extend({
 		dom.content(root, set.editor({
 			title: a ? (a.display_name || a.user || _('Account %s').format(a.instance || a.id)) : _('Add SIP Account'),
 			creating: !a,
-			note: a?.source == 'tr069' ? _('Provisioned by your provider over TR-069 (account %s). Fields owned by TR-069 are read-only.').format(a.id) : null,
+			note: a?.source == 'tr069' ? _('Provisioned by your provider over TR-069 (account %s). Fields owned by TR-069 are read-only; the codecs and DTMF are yours to set.').format(a.id) : null,
 			form: f,
 			back: back,
 			saved: back,
