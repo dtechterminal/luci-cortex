@@ -370,16 +370,28 @@ const ponDev = (gs) => gs?.netdev || PON_DEV;
 const isPon = (dev) => /^pon[0-9]*$/.test(String(dev || '').split('.')[0]);
 
 /* cortex.gpon status -> one word: no-rxinit, halted, registered, signal,
- * no-light or starting (in that order of priority); null without status */
+ * no-light or starting (in that order of priority); null without status.
+ * The one reader of the status words: onu.state (O1..O7, O5 = registered),
+ * sync and the g2425g-fibre service phase (starting, registering, up,
+ * no-signal, no-rxinit, halted). Halted is the ONU's flag (halted) or the
+ * service's phase; the driver reports O1 while halted. */
 function fibreState(gs) {
 	if (!gs) return null;
 	if (gs.service?.phase == 'no-rxinit') return 'no-rxinit';
-	if (gs.halted) return 'halted';
+	if (gs.halted || gs.service?.phase == 'halted') return 'halted';
 	if (gs.onu?.state == 'O5') return 'registered';
 	if (gs.sync == 'locked') return 'signal';
 	if (gs.service?.phase == 'no-signal' || gs.los) return 'no-light';
 
 	return 'starting';
+}
+
+/* the fibre service's last message while it works towards registration;
+ * null once it is up (its message then still names the registration) */
+function fibreNote(gs) {
+	const s = gs?.service;
+
+	return s?.last && s.phase != 'up' ? s.last : null;
 }
 
 /* the fibre stack is installed: the router says so (fibre_service), or,
@@ -549,7 +561,7 @@ return baseclass.extend({
 	splitList, isMainTable,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
 	SIGNAL_TIERS, signalLevel,
-	PON_DEV, ponDev, isPon, fibreState, fibreInstalled,
+	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
 	HHMM, vHHMM, ago, fmtMs, fmtCallDur, phoneLabel, CALL_DIR, callIcon,
 	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
 	FP_CDN: FP_BASE, ispLogo, RRD_DIR, rrdPath,

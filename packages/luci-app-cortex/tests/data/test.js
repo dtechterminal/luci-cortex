@@ -29,6 +29,9 @@ eq(mod.signalLevel(-55), { word: 'Excellent', tone: 'ok' }, 's1'); eq(mod.signal
 eq(mod.fibreState({ onu: { state: 'O5' }, halted: true }), 'halted', 'fs halt'); eq(mod.fibreState({ onu: { state: 'O5' } }), 'registered', 'fs reg');
 eq(mod.fibreState({ sync: 'locked' }), 'signal', 'fs sig'); eq(mod.fibreState({ los: true }), 'no-light', 'fs los'); eq(mod.fibreState({ service: { phase: 'no-rxinit' }, onu: { state: 'O5' } }), 'no-rxinit', 'fs rx');
 eq(mod.fibreState({}), 'starting', 'fs start'); eq(mod.fibreState(null), null, 'fs null'); eq(mod.fibreInstalled({ fibre_service: true }), true, 'fi');
+eq(mod.fibreState({ service: { phase: 'halted' } }), 'halted', 'fs halt phase'); eq(mod.fibreState({ service: { phase: 'no-signal' } }), 'no-light', 'fs nosig');
+eq(mod.fibreNote({ service: { phase: 'registering', last: 'arm refused: x' } }), 'arm refused: x', 'fn'); eq(mod.fibreNote({ service: { phase: 'up', last: 'registered' } }), null, 'fn up');
+eq(mod.fibreNote({ service: { phase: 'starting' } }), null, 'fn none'); eq(mod.fibreNote(null), null, 'fn null'); eq(mod.fibreNote({}), null, 'fn nosvc');
 eq(mod.ponDev({ netdev: 'pon1' }), 'pon1', 'pondev'); eq(mod.ponDev(null), 'pon0', 'pondev0'); eq(mod.isPon('pon0.100'), true, 'ispon');
 eq(mod.isMainTable('254'), true, 'mt'); eq(mod.isMainTable(''), true, 'mt2'); eq(mod.isMainTable('100'), false, 'mt3');
 eq(mod.HHMM.test('3:00'), true, 'hh1'); eq(mod.HHMM.test('24:00'), false, 'hh2'); eq(mod.vHHMM(' 03:00 '), null, 'vhh');
