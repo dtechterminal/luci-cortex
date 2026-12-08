@@ -36,3 +36,4 @@ validate: (v) => v.length >= 8 && v.length <= 64 ? null : _('Use 8 to 64 charact
 return v == null || v == '1' || v == 'true' || v == 'on';
 uloop.interval(30000, timed('traffic', sample_traffic));
 for i in br-lan lan1 lan2 lan3 lan4; do
+const devsec = uci.sections('network', 'device').filter((d) => d.name == (lan.device || 'br-lan'))[0];

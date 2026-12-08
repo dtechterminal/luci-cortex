@@ -3,6 +3,7 @@
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.vlanui as vui';
 
 /*
  * Cortex topology: a top-down tree, internet -> upstream gateway -> this
@@ -207,7 +208,7 @@ return view.extend({
 		/* the WAN port is the uplink, drawn as the line above the router: it
 		   is a node under it only when it is repurposed as a LAN port (a
 		   member of the LAN bridge) */
-		const brPorts = Object.values(s.netcfg || {}).filter((d) => d['.type'] == 'device' && d.name == 'br-lan').flatMap((d) => L.toArray(d.ports));
+		const brPorts = vui.fromSnap(s)?.bridge.ports || [];
 		const isUplink = (p) => (p.role == 'wan' || p.device == s.uplink?.port) && brPorts.indexOf(p.device) < 0;
 		const wanPort = s.ports.filter(isUplink)[0];
 
