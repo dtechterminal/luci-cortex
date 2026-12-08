@@ -43,11 +43,11 @@ import { CLASSES, ICONS, valid_icon, valid_class, icon_for, icon_class } from 'c
 import { normmac, clean, is_private_mac } from 'cortex.clientid.wire';
 import * as fp from 'cortex.clientid.fingerprint';
 import { read_override, apply_override } from 'cortex.clientid.override';
+import { RUNDIR, CLIENTS as DATA, RATES, icons_on } from 'cortex.clientid.state';
+import { SAMPLE_S } from 'cortex.clientid.history';
 
-const DATA = '/tmp/cortex-clientid/clients.json';
-const RATES = '/tmp/cortex-clientid/rates.json';
 const CONFIG = '/etc/config/cortex';
-const CATALOG = '/tmp/cortex-clientid/' + fp.PICKER_INDEX;
+const CATALOG = RUNDIR + '/' + fp.PICKER_INDEX;
 let catalog_index = null, catalog_stamp = null;
 
 function catalog() {
@@ -63,14 +63,14 @@ function catalog() {
 }
 
 /* the collector's live per-MAC rates; null when it has not sampled
-   nlbwmon in the last 90 s (stopped, or nlbwmon missing) */
+   nlbwmon in the last three periods (stopped, or nlbwmon missing) */
 function rates() {
 	let r = null;
 
 	try { r = json(readfile(RATES) ?? 'null'); }
 	catch (e) { r = null; }
 
-	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 90) ? r.rates : null;
+	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 3 * SAMPLE_S) ? r.rates : null;
 }
 
 function override_section(mac) {
@@ -153,9 +153,7 @@ function apply_alias(e, a) {
 function device_icons(c) {
 	c.load('cortex');
 
-	const v = c.get('cortex', 'ui', 'device_icons');
-
-	return v == null || v == '1' || v == 'true' || v == 'on';
+	return icons_on(c.get('cortex', 'ui', 'device_icons'));
 }
 
 function daemon_call(method, args) {

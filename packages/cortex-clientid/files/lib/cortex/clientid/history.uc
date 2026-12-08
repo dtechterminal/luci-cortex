@@ -16,6 +16,11 @@
 // seconds of the last slot have been sampled so far.
 'use strict';
 
+// how often the collector samples nlbwmon, in seconds (nlbwmon's own
+// refresh); the daemon's timer, the rate age here and in rpcd, and the
+// Clients page text (checked by the tests) follow it
+export const SAMPLE_S = 30;
+
 export const RANGES = {
 	'1h': { step: 60, n: 60, key: 'f' },
 	'1d': { step: 300, n: 288, key: 'c' }
@@ -189,9 +194,9 @@ export function query(h, mac, range) {
  * Live rates from the same counters: st keeps the last different reading
  * per MAC. rows are [ mac, rx_bytes, tx_bytes, conns ], now in seconds.
  * Returns MAC -> { conns, rx, tx, down, up } with down/up in bit/s from
- * the last two different readings (nlbwmon refreshes every 30 s, so the
- * rates are coarse); null until a MAC has two, 0 when nothing changed for
- * more than 65 s. The only copy of this rule: the UI reads the result.
+ * the last two different readings (nlbwmon refreshes every SAMPLE_S, so
+ * the rates are coarse); null until a MAC has two, 0 when nothing changed
+ * for more than two periods (and 5 s). The only copy of this rule: the UI reads the result.
  */
 export function rates(st, now, rows, max_macs) {
 	const out = {};
@@ -218,7 +223,7 @@ export function rates(st, now, rows, max_macs) {
 
 		const q = st[mac];
 
-		if (q.rate && now - q.t < 65) {
+		if (q.rate && now - q.t < 2 * SAMPLE_S + 5) {
 			e.down = q.rate[0];
 			e.up = q.rate[1];
 		}

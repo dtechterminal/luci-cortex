@@ -12,6 +12,7 @@ import * as oui from 'cortex.clientid.oui';
 import * as cls from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
+import * as st from 'cortex.clientid.state';
 import * as choice from 'cortex.clientid.override';
 import { be16, ip4bytes, normmac, is_private_mac, clean } from 'cortex.clientid.wire';
 
@@ -735,6 +736,33 @@ section('fingerprint');
 		fs.unlink(tmp + '/' + f);
 
 	fs.rmdir(tmp);
+}
+
+/* ------------------------------------------------------------ single sources */
+
+section('single sources');
+{
+	const pkg = replace(sourcepath(0, true), /\/tests$/, '');
+	const ui = pkg + '/../luci-app-cortex/htdocs/luci-static/resources';
+	const data = fs.readfile(ui + '/cortex/data.js') ?? '';
+	const clients = fs.readfile(ui + '/view/cortex/clients.js') ?? '';
+
+	eq(trim(fs.readfile(pkg + '/files/cortex-clientid.keep') ?? ''), st.PERSIST, 'the keep file keeps state.PERSIST');
+	eq(match(data, /const FP_BASE = '([^']+)'/)?.[1], fp.CDN, 'data.js FP_BASE is fingerprint.uc CDN');
+
+	/* the object literal, up to its closing brace (regexes stop at line ends) */
+	const at = index(data, 'const CLASS_GROUP = {');
+	const blk = at < 0 ? '' : substr(data, at, index(substr(data, at), '}'));
+	const groups = {};
+
+	for (let m in match(blk, /([a-z]+): '([a-z]+)'/g))
+		groups[m[1]] = m[2];
+
+	eq(groups, fp.GROUP, 'data.js CLASS_GROUP is fingerprint.uc GROUP');
+	eq(+(match(clients, /Sampled every ([0-9]+) seconds/)?.[1]), hist.SAMPLE_S, 'Clients page text names history.uc SAMPLE_S');
+
+	eq([ st.icons_on(null), st.icons_on('1'), st.icons_on('on'), st.icons_on('true'), st.icons_on('0'), st.icons_on('') ],
+		[ true, true, true, true, false, false ], 'device icons default on');
 }
 
 /* ------------------------------------------------------------ done */
