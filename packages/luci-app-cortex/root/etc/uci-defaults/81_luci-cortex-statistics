@@ -19,6 +19,11 @@ uci -q get luci_statistics.collectd >/dev/null || exit 0
 # pattern yet), so a fibre uplink gets its history after an upgrade too.
 UPLINKS='/^(pppoe-|pon[0-9]|wg|usbwan|(lan|wan|eth)[0-9]*[.][0-9])/'
 
+# the LAN ports, as the board names them (board.json, written by board.d
+# at first boot: lan1 lan2 lan3 lan4 here), one list for the match below
+# and for the list written on a first install
+LAN_PORTS=$(echo $(jsonfilter -q -i /etc/board.json -e '@.network.lan.ports[*]'))
+
 # MIN/MAX archives next to AVERAGE: the dashboard's "Peak throughput"
 # reads MAX, which RRASingle=1 (the OpenWrt default) never writes. About
 # 3x the RRD size in RAM (a few MB). Existing files keep their layout until
@@ -34,7 +39,7 @@ if [ "$(uci -q get luci_statistics.collectd.cortex_defaults)" = 1 ]; then
 	ifs=" $(uci -q get luci_statistics.collectd_interface.Interfaces) "
 	case "$ifs" in
 	*" $UPLINKS "*) ;;
-	*" br-lan lan1 lan2 lan3 lan4 "*)
+	*" br-lan $LAN_PORTS "*)
 		[ "$(uci -q get luci_statistics.collectd_interface.IgnoreSelected)" = 1 ] ||
 			{ uci add_list luci_statistics.collectd_interface.Interfaces="$UPLINKS"; uci commit luci_statistics; } ;;
 	esac
@@ -53,7 +58,7 @@ if [ -f /usr/lib/collectd/interface.so ]; then
 		uci -q get luci_statistics.collectd_interface >/dev/null ||
 			uci set luci_statistics.collectd_interface=statistics
 		uci -q delete luci_statistics.collectd_interface.Interfaces
-		for i in br-lan lan1 lan2 lan3 lan4 \
+		for i in br-lan $LAN_PORTS \
 			$(uci -q get network.wan.device) $(uci -q get network.wan6.device) \
 			"$UPLINKS" '/^phy[0-9]+-/' '/^wlan[0-9]/'; do
 			case " $added " in *" $i "*) continue ;; esac

@@ -1,4 +1,6 @@
+# the custom logo and favicon (cortex-brand.uc DIR; checked by tests/health)
 /www/luci-static/cortex-custom/
 # setup wizard state (cortex.setup.done), so an upgrade never reopens it
 /etc/config/cortex
+# the hourly health check (cortex.health LOG; checked by tests/health)
 /etc/cortex/health.log

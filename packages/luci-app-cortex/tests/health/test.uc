@@ -1,4 +1,4 @@
-// cortex.health: line format, parser and the keep list
+// cortex.health: line format, parser; keep.d/luci-app-cortex: the files it must keep
 'use strict';
 
 import { readfile } from 'fs';
@@ -30,6 +30,12 @@ eq(type(TARGET.name) == 'string' && match(TARGET.host, /^[0-9.]+$/) != null && T
 
 const keep = split(readfile(PKG + '/root/lib/upgrade/keep.d/luci-app-cortex') ?? '', '\n');
 eq(index(keep, LOG) >= 0, true, 'keep.d/luci-app-cortex keeps LOG');
+
+/* and the custom logo directory of cortex-brand.uc (DIR) */
+const brand = readfile(PKG + '/root/usr/share/rpcd/ucode/cortex-brand.uc') ?? '';
+const dir = match(brand, /const DIR = '([^']+)'/)?.[1];
+
+eq(dir != null && index(keep, dir + '/') >= 0, true, 'keep.d/luci-app-cortex keeps cortex-brand.uc DIR');
 
 printf('%d passed, %d failed\n', passed, failed);
 exit(failed ? 1 : 0);
