@@ -1,2 +1,6 @@
 const P = /^(dhcp|wireguard|openvpn)$/;
 const TYPE = { dhcp: 'DHCP', static: _('Static IP') };
+placeholder: '1-4094'
+io.put('firewall', f, 'dest', 'wan');
+const br = vm?.bridge.name || 'br-lan';
+n = `${n.slice(0, 9)}_${i}`;

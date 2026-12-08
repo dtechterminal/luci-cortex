@@ -367,5 +367,38 @@ Object.keys(CASES).forEach((name) => {
 	fail += ok ? 0 : 1;
 });
 
+/* ---- the facts vlan.js keeps its own copies of (it has no dependencies)
+ * must equal cortex/set.js's; and its helpers that need no fixture ---- */
+{
+	const RES = path.join(ROOT, '../../htdocs/luci-static/resources/cortex');
+	const L = { toArray: (v) => v == null ? [] : Array.isArray(v) ? v : String(v).split(/\s+/).filter(Boolean), env: {}, resource: (x) => x };
+	const rpc = { declare: () => () => Promise.resolve(null) };
+	const uci = { sections: () => [], get: () => null };
+	const data = new Function('L', 'baseclass', 'rpc', 'poll', 'uci', '_', 'E', 'document', fs.readFileSync(path.join(RES, 'data.js'), 'utf8'))(
+		L, { extend: (o) => o }, rpc, {}, uci, (x) => x, () => ({}), {});
+	const set = new Function('L', 'baseclass', 'dom', 'uci', 'ui', 'rpc', 'data', '_', 'E', fs.readFileSync(path.join(RES, 'set.js'), 'utf8'))(
+		L, { extend: (o) => o }, {}, uci, {}, rpc, data, (x) => x, () => ({}));
+	const out = [];
+	const want = (name, ok) => out.push([ name, !!ok ]);
+	const io = store(fx('box.uci'));
+
+	want('VID_MIN is set.VLAN_MIN', V.VID_MIN === set.VLAN_MIN);
+	want('VID_MAX is set.VLAN_MAX', V.VID_MAX === set.VLAN_MAX);
+	want('ZONE_MAX is set.ZONE_NAME_MAX', V.ZONE_MAX === set.ZONE_NAME_MAX);
+	want('WAN_ZONE is set.WAN_ZONE', V.WAN_ZONE === set.WAN_ZONE);
+	want('lanBridge: the lan bridge', V.lanBridge(io)?.name == V.LAN_BRIDGE && V.lanBridge(io)?.type == 'bridge');
+
+	/* zone names stay within fw4's limit however many clash */
+	for (let i = 0; i < 12; i++) io.named('firewall', 'zone', `z${i}`, { name: V.zoneName(io, 'guestnetwork', null) });
+	const names = io.sections('firewall', 'zone').map((z) => z.name).filter((n) => /^net_/.test(n));
+	want('zone names: 12 distinct', new Set(names).size == 12);
+	want(`zone names: at most ${V.ZONE_MAX} characters (${names.filter((n) => n.length > V.ZONE_MAX).join(' ')})`, names.every((n) => n.length <= V.ZONE_MAX));
+
+	const bad = out.filter((x) => !x[1]);
+	console.log(`${bad.length ? 'FAIL' : 'ok  '} shared facts and helpers`);
+	bad.forEach((x) => console.log(`     - ${x[0]}`));
+	fail += bad.length ? 1 : 0;
+}
+
 console.log(fail ? `${fail} case(s) failed` : 'all cases passed');
 process.exit(fail ? 1 : 0);

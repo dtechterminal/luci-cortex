@@ -160,7 +160,7 @@ return view.extend({
 	globals() {
 		const lanz = uci.sections('firewall', 'zone').filter((z) => z.name == 'lan')[0];
 		const posture = lanz ? (lanz.forward == 'ACCEPT' && lanz.input == 'ACCEPT' ? 'allow' : 'block') : 'allow';
-		const br = uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == 'br-lan')[0] || {};
+		const br = vlan.lanBridge(vui.io) || {};
 		const stp = br.stp == '1' ? 'stp' : 'off';
 		const dis = (t) => ({ 'disabled': '', 'data-tip': t });
 		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
@@ -210,7 +210,9 @@ return view.extend({
 		const allow = vm ? vm.bridge.ports.filter((p) => vm.ports[p].mode == 'all').map((p) => data.portLabel(p)) : [];
 		const vVlan = (v, all) => {
 			if (!v) return null;
-			if (!/^\d+$/.test(v) || +v < 1 || +v > 4094) return _('Enter 2-4094.');
+			const bad = set.vVlan(v);
+
+			if (bad) return bad;
 			if (+v == (vm?.defVid ?? 1)) return _('VLAN %d is the Default network.').format(+v);
 			if (used.indexOf(+v) >= 0) return vm.netOf(+v) ? _('VLAN %d is used by %s.').format(+v, label(vm.netOf(+v).name)) : _('VLAN %d is already set up on the LAN bridge.').format(+v);
 			if (n && n == sess && String(v) != String(vidNow ?? '') && !all.override) return _('This browser reaches the router through this network; changing its VLAN would cut this page off.');
@@ -406,7 +408,7 @@ return view.extend({
 		const bits = +m[2], net = (set.ip2n(m[1]) & ((0xffffffff << (32 - bits)) >>> 0)) >>> 0;
 		const put = set.put;
 		const vm = vlan.model(vui.io);
-		const br = vm?.bridge.name || 'br-lan';
+		const br = vm?.bridge.name || vlan.LAN_BRIDGE;
 		const oldVid = vm?.nets.filter((x) => x.name == n && !x.def)[0]?.vid ?? null;
 		const newVid = v.vlan ? +v.vlan : null;
 

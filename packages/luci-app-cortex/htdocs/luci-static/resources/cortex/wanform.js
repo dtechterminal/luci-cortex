@@ -425,8 +425,8 @@ return baseclass.extend({
 			{ show: (v) => v.port == PON && !tx });
 		f.check('ponok', _('Fibre WAN'), r.port == PON, _('I understand: this connection stays down until fibre support is installed.'), { show: (v) => v.port == PON && !tx });
 		f.check('tagged', _('VLAN ID'), r.tagged, _('My provider supplied a VLAN ID'));
-		f.input('vlan', '', r.vlan, { show: (v) => v.tagged, placeholder: '1-4094',
-			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') }).ctl.setAttribute('aria-label', _('VLAN ID'));
+		f.input('vlan', '', r.vlan, { show: (v) => v.tagged, placeholder: `${set.VLAN_MIN}-${set.VLAN_MAX}`,
+			validate: (v) => set.vVlan(v) }).ctl.setAttribute('aria-label', _('VLAN ID'));
 
 		/* a second PPPoE session or DHCP lease on this port/VLAN (wan.shared) */
 		const sess = E('span', {});
