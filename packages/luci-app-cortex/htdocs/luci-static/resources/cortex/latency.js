@@ -614,6 +614,8 @@ return baseclass.extend({
 	history: (target, range) => callHistory(target, range),
 	/* level(t) -> good, fair, poor or none; label(level) -> its word */
 	fmt: { ms, pct, level, label: (l) => LEVEL[l] },
+	/* the grades in ms: good up to GOOD, fair up to FAIR */
+	GOOD, FAIR,
 
 	/*
 	 * Settings › Internet: interval and targets, applied at once.

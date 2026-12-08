@@ -467,13 +467,10 @@ function fmtDateTime(sec, o) {
 	return dtf.format(new Date((+sec + (tz ?? 0)) * 1000));
 }
 
-/* "1000" -> "GbE", the way link speeds are usually abbreviated */
+/* a link speed in Mbit/s, the owner's way: "1 GbE", "2.5 GbE", "100 Mbps" */
 function linkSpeed(mbps) {
 	if (!(mbps > 0)) return null;
-	if (mbps >= 10000) return `${mbps / 1000} GbE`;
-	if (mbps > 1000) return `${+(mbps / 1000).toFixed(3)} GbE`;
-	if (mbps == 1000) return 'GbE';
-	if (mbps == 100) return 'FE';
+	if (mbps >= 1000) return `${+(mbps / 1000).toFixed(3)} GbE`;
 
 	return `${mbps} Mbps`;
 }
