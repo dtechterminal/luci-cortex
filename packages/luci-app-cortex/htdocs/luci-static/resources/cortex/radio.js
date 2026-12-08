@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require uci';
+'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.chanai as chanai';
 
@@ -15,7 +16,7 @@
  * Apache License 2.0.
  */
 
-const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
+/* "VHT80" -> "80" */
 const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
 const on = (v) => v == '1' || v === true;
 
@@ -29,8 +30,26 @@ const RSSI_DEF = -80;
    unset (the driver's regulatory maximum). */
 const STEP = { high: 0, medium: 6, low: 12 };
 
+/* the htmode family a radio is configured in: VHT when iwinfo lists it, else HT */
 function famOf(modes) {
 	return [ 'VHT', 'HT' ].filter((p) => modes.some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
+}
+
+/*
+ * The widths a radio can be set to, as htmode suffixes in order: iwinfo's
+ * htmodes of the radio's family, 160 only when w160 (the phy check passed),
+ * and the configured width (htmode) always, so saving never changes it
+ * silently. -> [ '20', '40', '80' ]
+ */
+function widths(modes, htmode, w160) {
+	const fam = famOf(modes);
+	const cur = widthOf(htmode);
+	const out = modes.filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))
+		.filter((w) => +w <= 80 || (w == '160' && w160) || w == cur);
+
+	if (cur && out.indexOf(cur) < 0) out.push(cur);
+
+	return out.sort((a, b) => a - b);
 }
 
 function level(powers, preset) {
@@ -54,13 +73,14 @@ function presetOf(powers, d) {
 }
 
 return baseclass.extend({
-	BAND: BAND,
+	BAND: data.BAND,
+	widthOf: widthOf,
+	famOf: famOf,
+	widths: widths,
 
 	/* every wifi-device with its band (wireless must be loaded) */
 	devices(rinfo) {
-		return uci.sections('wireless', 'wifi-device').map((d) => Object.assign({}, d, {
-			band: d.band || rinfo?.[d['.name']]?.config?.band || (/^11a/.test(d.hwmode) ? '5g' : '2g')
-		}));
+		return uci.sections('wireless', 'wifi-device').map((d) => Object.assign({}, d, { band: data.bandOf(d, rinfo) }));
 	},
 
 	/* -> Promise of { name: { freqs, powers } } for every radio */
@@ -90,10 +110,7 @@ return baseclass.extend({
 		const isDfs = (c) => d.band == '5g' && chanai.isDfs(ai, c.channel, c.mhz);
 
 		/* widths: the radio's own family, 160 only when the phy check allows it */
-		const widths = modes.filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))
-			.filter((w) => +w <= 80 || (w == '160' && caps?.w160.available) || w == curW);
-		if (curW && widths.indexOf(curW) < 0) widths.push(curW);
-		widths.sort((a, b) => a - b);
+		const ws = widths(modes, d.htmode, caps?.w160.available);
 
 		/* channels: DFS ones only with usable radar detection; the saved one stays */
 		const chans = [ [ 'auto', _('Auto') ] ].concat(fl.filter((c) => dfsOk || !isDfs(c)).map((c) => [ String(c.channel), String(c.channel) ]));
@@ -103,10 +120,10 @@ return baseclass.extend({
 		const preset = presetOf(powers, d);
 		const rssi = d.rssi_reject_assoc_rssi;
 
-		f.head(BAND[d.band] || name, { cls: 'u-rad-band' });
-		if (widths.length > 1)
-			f.chips(k('width'), _('Channel Width'), curW || widths[0], widths.map((w) => [ w, w ]), { cls: 'u-rad-w', show: (v) => v[k('tx')] != 'off' });
-		f.select(k('channel'), _('Channel'), d.channel || 'auto', chans, { cls: widths.length > 1 ? 'u-rad-ch' : null, show: (v) => v[k('tx')] != 'off' });
+		f.head(data.BAND[d.band] || name, { cls: 'u-rad-band' });
+		if (ws.length > 1)
+			f.chips(k('width'), _('Channel Width'), curW || ws[0], ws.map((w) => [ w, w ]), { cls: 'u-rad-w', show: (v) => v[k('tx')] != 'off' });
+		f.select(k('channel'), _('Channel'), d.channel || 'auto', chans, { cls: ws.length > 1 ? 'u-rad-ch' : null, show: (v) => v[k('tx')] != 'off' });
 		f.chips(k('tx'), _('Transmit Power'), preset, [
 			[ 'auto', _('Auto') ], [ 'high', _('High') ], [ 'medium', _('Medium') ], [ 'low', _('Low') ], [ 'custom', _('Custom') ], [ 'off', _('Disabled') ]
 		].filter(([ v ]) => powers.length || [ 'auto', 'custom', 'off' ].indexOf(v) >= 0), {

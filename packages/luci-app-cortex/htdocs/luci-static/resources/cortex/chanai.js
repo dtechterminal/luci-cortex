@@ -34,11 +34,14 @@ const callOptimize = rpc.declare({ object: 'cortex.chanai', method: 'optimize', 
 const callApply = rpc.declare({ object: 'cortex.chanai', method: 'apply', params: [ 'radio', 'plan_id', 'force' ], expect: { '': {} } });
 const callDismiss = rpc.declare({ object: 'cortex.chanai', method: 'dismiss', params: [ 'radio', 'plan_id' ], expect: { '': {} } });
 
-const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
-
-/* Licence-exempt 5 GHz ends here (IN: G.S.R. 1048(E)); the daemon applies
-   the same edge. No block may reach past it, so never 160 MHz at 163. */
+/* Fallbacks for when the daemon does not send these (Channel AI missing
+ * or older): the source is cortex-chanai's chanai.uc.
+ * Licence-exempt 5 GHz ends here (IN: G.S.R. 1048(E)), chanai.uc
+ * BAND_EDGE; status sends each radio's band_edge. No block may reach
+ * past it, so never 160 MHz at 163. */
 const BAND_EDGE = { IN: 5875 };
+/* the 2.4 GHz channels that do not overlap, chanai.uc DEFAULT_2G; status sends default_2g */
+const DEFAULT_2G = [ 1, 6, 11 ];
 
 const STATE = {
 	disabled: _('Radio off'),
@@ -122,18 +125,8 @@ function act(p) {
 		.catch((e) => ({ ok: false, error: 'unavailable', message: e?.message }));
 }
 
-function ago(t) {
-	if (!t) return null;
-
-	const s = Math.max(0, Date.now() / 1000 - t);
-	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-	if (s < 60) return _('just now');
-	if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
-	if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
-
-	return rtf.format(-Math.round(s / 86400), 'day');
-}
+/* data.js's (reached through cortex.ui) */
+const ago = (t) => cui.ago(t);
 
 /* the router's offset from UTC in seconds (status.tz_offset), or null:
    then the browser's own time zone is used */
@@ -165,12 +158,7 @@ function full(t) {
 	return new Intl.DateTimeFormat(undefined, Object.assign({ dateStyle: 'medium', timeStyle: 'medium' }, o)).format(d);
 }
 
-/* "1 MB", "500 KB" */
-function bytes(n) {
-	n = +n || 0;
-
-	return n >= 1000000 ? `${+(n / 1000000).toFixed(1)} MB` : `${Math.round(n / 1000)} KB`;
-}
+const bytes = (n) => cui.fmtBytes(n);
 
 const pct = (v) => v == null ? '-' : `${Math.round(v * 100)}%`;
 const dbm = (v) => v == null ? '-' : `${Math.round(v)} dBm`;
@@ -185,8 +173,8 @@ function span(chans) {
 }
 
 return baseclass.extend({
-	BAND: BAND,
-	BAND_EDGE: BAND_EDGE,
+	BAND: cui.BAND,
+	DEFAULT_2G: DEFAULT_2G,
 	STATE: STATE,
 	REASON: REASON,
 	TRIGGER: TRIGGER,
@@ -268,9 +256,26 @@ return baseclass.extend({
 	/* DFS channels may be used: only when the daemon says so */
 	dfsOk: (r) => r?.dfs?.available === true,
 
+	/* 160 MHz may be used: the daemon's check passed and iwinfo lists a
+	   160 MHz mode (without htmodes, the daemon's word alone) */
+	w160Ok: (r, htmodes) => r?.width160?.available === true &&
+		(!htmodes?.length || htmodes.some((m) => /^(VHT|HE|EHT)160$/.test(m))),
+
+	/* the top of the licence-exempt 5 GHz band in MHz, or null: the
+	   daemon's per-radio band_edge (null there means none), else the
+	   fallback table by country */
 	edge(r, country) {
+		if (r && 'band_edge' in r) return r.band_edge ?? null;
+
 		return BAND_EDGE[r?.country || country] || null;
 	},
+
+	/* the non-overlapping 2.4 GHz channels: status default_2g, else the fallback */
+	default2g: (st) => Array.isArray(st?.default_2g) && st.default_2g.length ? st.default_2g : DEFAULT_2G,
+
+	/* 5 GHz block starts per width from status (blocks_5g), or null: then
+	   data.block5() uses its fallback */
+	blocks: (st) => obj(st?.blocks_5g),
 
 	/*
 	 * The radio's DFS and 160 MHz limits as plain lines, computed from the

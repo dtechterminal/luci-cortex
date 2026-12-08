@@ -2,6 +2,8 @@
 // re-exports): the module is loaded the way LuCI loads it, with stubs.
 // node test.js path/to/data.js
 'use strict';
+/* LuCI's String.prototype.format, enough for %s and %d */
+String.prototype.format = function (...a) { let i = 0; return this.replace(/%[sd]/g, () => String(a[i++])); };
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const L = { toArray: (v) => v == null ? [] : Array.isArray(v) ? v : String(v).split(/\s+/).filter(Boolean), env: {}, resource: (x) => x };
@@ -34,4 +36,49 @@ eq(mod.rrdPath('h', 'eth0'), '/tmp/rrd/h/interface-eth0/if_octets.rrd', 'rrd'); 
 eq(mod.fmtDateTime(0, { tz: 0, format: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } }), '00:00', 'dt');
 eq(mod.classes.length, 14, 'classes'); eq(mod.kindName('router'), 'Router', 'kind');
 eq(mod.fmtKbit(50000), '50.0 Mbps', 'kbit'); eq(mod.fmtMbit(null), '-', 'mbit0');
+
+/* cortex/set.js re-exports and its own shared rules */
+if (process.argv[3]) {
+	const TE = class { encode(s) { return Buffer.from(String(s)); } };
+	global.TextEncoder = global.TextEncoder || TE;
+	const set = new Function('L', 'baseclass', 'dom', 'uci', 'ui', 'rpc', 'data', '_', 'E', fs.readFileSync(process.argv[3], 'utf8'))(
+		L, { extend: (o) => o }, {}, { sections: () => [] }, {}, { declare: () => () => Promise.resolve(null) }, mod, (s) => s, () => ({}));
+	/* set.js keeps an interim copy of the IPv4 helpers (see set.js): it must match data.js */
+	eq(set.IP4.source, mod.IP4.source, 'set.IP4 is data.IP4');
+	for (const a of [ '192.0.2.1', '0.0.0.0', '255.255.255.255', '256.0.0.1', '01.2.3.4', '1.2.3', '', null, '2001:db8::1' ])
+		eq(set.ip2n(a), mod.ip2n(a), `set.ip2n(${a})`);
+	for (const n of [ 0, 3221225985, 4294967295 ]) eq(set.n2ip(n), mod.n2ip(n), `set.n2ip(${n})`);
+	for (const a of [ '2001:db8::1', '::', 'fe80::1:2', '1:2:3:4:5:6:7:8', '1::2::3' ]) eq(set.v6expand(a), mod.v6expand(a), `set.v6expand(${a})`);
+	for (const b of [ 0, 8, 24, 31, 32 ]) eq(set.bits2mask(b), mod.n2ip(mod.maskOf(b)), `bits2mask(${b})`);
+	eq(set.isLocalProto('static'), true, 'static is local'); eq(set.isLocalProto('none'), true, 'none local'); eq(set.isLocalProto(undefined), true, 'unset local');
+	eq(set.isLocalProto('pppoe'), false, 'pppoe'); eq(set.isLocalProto('amneziawg'), false, 'awg'); eq(set.isLocalProto('vxlan'), false, 'vxlan');
+	eq(set.vSSID('x'.repeat(32)), null, 'ssid 32'); eq(set.vSSID('x'.repeat(33)) != null, true, 'ssid 33'); eq(set.vSSID('') != null, true, 'ssid empty');
+	eq(set.vPSK('a'.repeat(64).replace(/a/g, 'f'), 'psk2'), null, 'raw psk'); eq(set.vPSK('f'.repeat(64), 'sae') != null, true, 'raw psk on sae');
+	eq(set.vPSK('12345678', 'sae'), null, 'psk 8'); eq(set.vPSK('1234567', 'psk2') != null, true, 'psk 7');
+	eq(set.vVlan('4094'), null, 'vid'); eq(set.vVlan('0') != null, true, 'vid0'); eq(set.vMtu(''), null, 'mtu empty'); eq(set.vMtu('9001') != null, true, 'mtu max');
+	eq(set.dhcpPool(100, {}), { first: 200, size: 150, last: 349 }, 'pool'); eq(set.dhcpOpts(mod.ip2n('192.0.2.0'), '192.0.2.10', '192.0.2.19'), { start: '10', limit: '10' }, 'opts');
+	eq(set.bits2mask(24), '255.255.255.0', 'bits2mask'); eq(set.bits2mask(0), '0.0.0.0', 'bits2mask0');
+	eq(set.subnet.call(set, { ipaddr: '192.0.2.77', netmask: '255.255.255.0' }), '192.0.2.0/24', 'subnet');
+	eq(set.nextIfName('wg', [ 'wg0', 'wg1' ]), 'wg2', 'nextIfName'); eq(set.isOpen('owe'), true, 'owe open'); eq(set.personal('sae'), true, 'sae personal');
+	eq(set.enc({ encryption: 'psk2+ccmp' }), 'psk2', 'enc'); eq(set.vCountry('IN'), null, 'cc'); eq(set.vCountry('', true) != null, true, 'cc req');
+}
+
+/* cortex/radio.js widths and cortex/chanai.js fallbacks */
+if (process.argv[5]) {
+	const B = { extend: (o) => o };
+	const cui = { BAND: mod.BAND, ago: mod.ago, fmtBytes: mod.fmtBytes };
+	const ch = new Function('L', 'baseclass', 'rpc', 'ui', 'cui', '_', 'E', fs.readFileSync(process.argv[5], 'utf8'))(
+		L, B, { declare: () => () => Promise.resolve(null) }, {}, cui, (s) => s, () => ({}));
+	const radio = new Function('L', 'baseclass', 'uci', 'data', 'set', 'chanai', '_', 'E', fs.readFileSync(process.argv[4], 'utf8'))(
+		L, B, { sections: () => [ { '.name': 'radio0', hwmode: '11g' }, { '.name': 'radio1', hwmode: '11a' } ] }, mod, {}, ch, (s) => s, () => ({}));
+	const modes = [ 'HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'VHT160' ];
+	eq(radio.widths(modes, 'VHT80', false), [ '20', '40', '80' ], 'widths'); eq(radio.widths(modes, 'VHT160', false), [ '20', '40', '80', '160' ], 'widths keeps current');
+	eq(radio.widths(modes, null, true), [ '20', '40', '80', '160' ], 'widths 160'); eq(radio.widths([ 'HT20', 'HT40' ], 'HT40', true), [ '20', '40' ], 'widths HT');
+	eq(radio.devices().map((d) => d.band), [ '2g', '5g' ], 'devices band'); eq(radio.BAND, mod.BAND, 'radio BAND');
+	eq(ch.BAND, mod.BAND, 'chanai BAND'); eq(ch.default2g({ default_2g: [ 1, 5, 9, 13 ] }), [ 1, 5, 9, 13 ], 'default2g'); eq(ch.default2g(null), [ 1, 6, 11 ], 'default2g fallback');
+	eq(ch.edge({ band_edge: null, country: 'IN' }), null, 'edge: daemon says none'); eq(ch.edge({ country: 'IN' }), 5875, 'edge: old daemon'); eq(ch.edge(null, 'IN'), 5875, 'edge: no daemon');
+	eq(ch.w160Ok({ width160: { available: true } }, [ 'VHT80' ]), false, 'w160 not listed'); eq(ch.w160Ok({ width160: { available: true } }, null), true, 'w160 no htmodes');
+	eq(ch.w160Ok({ width160: { available: true } }, [ 'VHT160' ]), true, 'w160'); eq(ch.fmt.ago(0), null, 'chanai ago');
+}
+
 console.log(process.exitCode ? 'FAIL cortex/data.js helpers' : 'ok   cortex/data.js helpers');
