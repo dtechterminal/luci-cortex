@@ -1,6 +1,7 @@
 // rpcd ucode plugin: object "cortex.latency".
 //
 //   status                     -> { running, interval, updated, max, defaults,
+//                                   intervals, tcp_port,
 //                                   targets: [{ id, name, host, enabled, method,
 //                                     address, probe (icmp|tcp), error, current,
 //                                     avg, min, max, jitter, loss, spark: [[t, ms, loss%]],
@@ -26,8 +27,8 @@ import { cursor } from 'uci';
 import * as lat from 'cortex.latency';
 
 const CONF = 'cortex-latency';
-const RUN = '/tmp/cortex-latency';
-const ICONS = '/etc/cortex/latency-icons';
+const RUN = lat.RUN_DIR;
+const ICONS = lat.ICON_DIR;
 const BIN = '/usr/sbin/cortex-latency';
 
 function readjson(path) {
@@ -53,7 +54,7 @@ function config(c) {
 
 	return {
 		enabled: s.enabled != '0',
-		interval: lat.check_interval(s.interval ?? 60) ?? 60,
+		interval: lat.interval_of(s.interval),
 		targets: slice(out, 0, lat.MAX_TARGETS)
 	};
 }
@@ -102,6 +103,8 @@ const methods = {
 				updated: st.updated,
 				max: lat.MAX_TARGETS,
 				defaults: lat.DEFAULTS,
+				intervals: lat.INTERVALS,
+				tcp_port: lat.TCP_PORT,
 				targets: map(cfg.targets, (t) => {
 					/* the daemon's data only while it is for this host */
 					const d = ts[t.id]?.host == t.host ? ts[t.id] : null;

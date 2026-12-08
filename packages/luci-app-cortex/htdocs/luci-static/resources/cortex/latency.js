@@ -37,8 +37,25 @@ const callRefresh = rpc.declare({ object: 'cortex.latency', method: 'refresh_ico
 /* UniFi-like thresholds: latency in ms, then loss in percent can only make it worse */
 const GOOD = 50, FAIR = 150;
 const LEVEL = { good: _('Good'), fair: _('Fair'), poor: _('Poor'), none: _('No data') };
-const METHOD_LONG = { icmp: _('ICMP echo (ping)'), tcp: _('TCP handshake to port 443 (the host does not answer ping)') };
-const PALETTE = [ '#006eff', '#38cc65', '#f5a524', '#a354e3', '#44c6fd', '#f0383b' ];
+/* The router's choices (cortex-latency latency.uc, sent in cortex.latency
+ * status); these are only for a router that does not send them yet, and
+ * the cortex-latency tests check they are the same. */
+const FALLBACK = { intervals: [ 30, 60, 120, 300 ], interval: 60, max: 6, tcp_port: 443 };
+let known = FALLBACK;
+/* the last status's choices, with the fallbacks for what it leaves out */
+function learn(st) {
+	if (st)
+		known = { intervals: Array.isArray(st.intervals) && st.intervals.length ? st.intervals : FALLBACK.intervals,
+			interval: st.interval || FALLBACK.interval, max: st.max || FALLBACK.max, tcp_port: st.tcp_port || FALLBACK.tcp_port };
+
+	return st;
+}
+const methodLong = (m) => m == 'tcp' ? _('TCP handshake to port %d (the host does not answer ping)').format(known.tcp_port) :
+	m == 'icmp' ? _('ICMP echo (ping)') : m;
+/* the letter avatars' colours: the theme's */
+const PALETTE = [ 'var(--u-blue)', 'var(--u-green)', 'var(--u-orange)', 'var(--u-up)', 'var(--u-down)', 'var(--u-red)' ];
+/* favicons being fetched: look again every ms, at most tries times */
+const ICON_POLL = { ms: 2000, tries: 20 };
 
 function level(t) {
 	if (t.current == null)
@@ -52,21 +69,11 @@ function level(t) {
 	return l;
 }
 
-const ms = (v) => v == null ? '-' : `${v < 10 ? (+v).toFixed(1) : Math.round(v)} ms`;
+const ms = (v) => data.fmtMs(v);
 const num = (v) => v == null ? '-' : String(v < 10 ? (+v).toFixed(1) : Math.round(v));
 const pct = (v) => v == null ? '-' : `${v > 0 && v < 10 ? (+v).toFixed(1) : Math.round(v)}%`;
 
-function ago(t) {
-	if (!t) return '-';
-
-	const s = Math.max(0, Date.now() / 1000 - t);
-	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-	if (s < 45) return _('just now');
-	if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
-
-	return rtf.format(-Math.round(s / 3600), 'hour');
-}
+const ago = (t) => data.ago(t, '-');
 
 /* ---- favicons: data: URIs, cached by modification time ---- */
 
@@ -113,7 +120,8 @@ function avatar(t) {
 
 /* ---- validation (the router checks again) ---- */
 
-const IP4 = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/;
+/* an IPv4 address (data.IP4) without leading zeros, as the router's valid_host() takes it */
+const ip4 = (h) => data.IP4.test(h) && !/(^|\.)0[0-9]/.test(h);
 
 function vName(v) {
 	if (!v) return _('Enter a name.');
@@ -129,24 +137,24 @@ function vHost(v) {
 	if (!h) return _('Enter a host name or IP address.');
 	if (/^[a-z][a-z0-9+.-]*:\/\//.test(h) || /[\/?#@\s]/.test(h))
 		return _('Enter just the host, like example.com: no http://, path or spaces.');
-	if (/^[^:]+:\d+$/.test(h)) return _('Leave out the port: TCP probes always use port 443.');
+	if (/^[^:]+:\d+$/.test(h)) return _('Leave out the port: TCP probes always use port %d.').format(known.tcp_port);
 	if (h.length > 253) return _('This name is too long.');
 
 	if (/^[\d.]+$/.test(h))
-		return IP4.test(h) && h.split('.').every((o) => +o <= 255) ? null : _('Enter a valid IPv4 address.');
+		return ip4(h) ? null : _('Enter a valid IPv4 address.');
 
 	if (h.indexOf(':') >= 0) {
 		const parts = h.split('::');
 		const groups = h.split(':').filter((g) => g !== '');
 
-		return /^[0-9a-f:.]+$/.test(h) && parts.length <= 2 && groups.length <= 8 && groups.every((g) => g.length <= 4 || IP4.test(g)) &&
+		return /^[0-9a-f:.]+$/.test(h) && parts.length <= 2 && groups.length <= 8 && groups.every((g) => g.length <= 4 || ip4(g)) &&
 			(parts.length == 2 || groups.length == 8 || /\./.test(h)) ? null : _('Enter a valid IPv6 address.');
 	}
 
 	const labels = h.split('.');
 
 	if (labels.length < 2) return _('Enter a full name, like example.com.');
-	if (!labels.every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) || /^\d+$/.test(labels[labels.length - 1]))
+	if (!labels.every((l) => data.HOSTNAME.test(l)) || /^\d+$/.test(labels[labels.length - 1]))
 		return _('Use letters, digits, dots and hyphens only.');
 
 	return null;
@@ -161,7 +169,7 @@ const Editor = baseclass.extend({
 	__init__(st, o) {
 		this.o = o || {};
 		this.st = st;
-		this.max = st.max || 6;
+		this.max = learn(st).max || known.max;
 		this.rows = (st.targets || []).map((t) => ({ id: t.id, name: t.name, host: t.host, enabled: t.enabled !== false, method: t.method, saved: t }));
 		this.list = E('div', { 'class': 'u-lat-elist' });
 		this.msg = E('div', { 'class': 'u-lat-emsg', 'role': 'status', 'aria-live': 'polite' });
@@ -170,7 +178,7 @@ const Editor = baseclass.extend({
 
 		if (this.o.interval) {
 			this.interval = E('select', { 'class': 'cbi-input-select', 'id': 'u-lat-int' },
-				[ 30, 60, 120, 300 ].map((s) => E('option', { 'value': String(s), 'selected': s == (st.interval || 60) ? '' : null },
+				known.intervals.map((s) => E('option', { 'value': String(s), 'selected': s == known.interval ? '' : null },
 					[ s < 60 ? _('Every %d seconds').format(s) : s == 60 ? _('Every minute') : _('Every %d minutes').format(s / 60) ])));
 		}
 
@@ -334,15 +342,11 @@ const Editor = baseclass.extend({
 
 const Widget = baseclass.extend({
 	__init__(o) {
-		let r = null;
-
 		this.o = o || {};
 		/* D05: UniFi's console row under Throughput; it opens the full section */
 		this.bar = E('button', { 'type': 'button', 'class': 'u-dlat', 'hidden': '', 'click': () => this.o.open?.() });
 
-		try { r = JSON.parse(localStorage.getItem('cortex.lat.range')); } catch (e) {}
-
-		this.range = r == '24h' ? '24h' : '1h';
+		this.range = data.store('cortex.lat.range') == '24h' ? '24h' : '1h';
 		this.open = {};
 		this.rows = {};
 		this.hist = {};
@@ -371,7 +375,7 @@ const Widget = baseclass.extend({
 			'aria-label': id == '1h' ? _('Last hour') : _('Last 24 hours'),
 			'click': () => {
 				this.range = id;
-				try { localStorage.setItem('cortex.lat.range', JSON.stringify(id)); } catch (e) {}
+				data.store('cortex.lat.range', id);
 				this.drawCap();
 				this.loadHist().then(() => this.draw());
 			}
@@ -389,7 +393,7 @@ const Widget = baseclass.extend({
 	},
 
 	refresh() {
-		return callStatus().then((st) => {
+		return callStatus().then(learn).then((st) => {
 			if (!st || !Array.isArray(st.targets))
 				return false;
 
@@ -402,8 +406,8 @@ const Widget = baseclass.extend({
 				/* favicons being fetched: look again soon */
 				window.clearTimeout(this.timer);
 
-				if (st.targets.some((t) => t.icon?.state == 'pending') && this.fast++ < 20)
-					this.timer = window.setTimeout(() => this.refresh(), 2000);
+				if (st.targets.some((t) => t.icon?.state == 'pending') && this.fast++ < ICON_POLL.tries)
+					this.timer = window.setTimeout(() => this.refresh(), ICON_POLL.ms);
 				else
 					this.fast = 0;
 
@@ -474,7 +478,7 @@ const Widget = baseclass.extend({
 		if (!r || r.host != t.host) {
 			const det = E('div', { 'class': 'u-lat-det', 'id': `u-lat-d-${t.id}`, 'hidden': '' });
 			const c = chart.create({ title: _('Latency to %s').format(t.name), height: 32, pad: 2, fmt: ms,
-				series: [ { label: _('Latency'), cls: 'lat' } ], time: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } });
+				series: [ { label: _('Latency'), cls: 'lat' } ], time: data.DATETIME });
 
 			c.node.classList.add('u-cx-spark');
 
@@ -540,7 +544,7 @@ const Widget = baseclass.extend({
 				[ _('Jitter'), ms(t.jitter) ],
 				[ _('Packet Loss'), pct(t.loss) ],
 				[ _('Status'), LEVEL[level(t)] ],
-				[ _('Method'), t.probe ? METHOD_LONG[t.probe] : '-' ],
+				[ _('Method'), t.probe ? methodLong(t.probe) : '-' ],
 				[ _('Address'), t.address || '-' ],
 				[ _('Last Probe'), ago(t.last) ]
 			].map(([ k, v ]) => E('div', {}, [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))),
@@ -610,8 +614,11 @@ const Widget = baseclass.extend({
 
 return baseclass.extend({
 	widget: (o) => new Widget(o),
-	status: () => callStatus().then((s) => Array.isArray(s?.targets) ? s : null).catch(() => null),
-	fmt: { ms, pct, level },
+	status: () => callStatus().then((s) => Array.isArray(s?.targets) ? learn(s) : null).catch(() => null),
+	/* a target's history (raw: the caller handles errors) */
+	history: (target, range) => callHistory(target, range),
+	/* level(t) -> good, fair, poor or none; label(level) -> its word */
+	fmt: { ms, pct, level, label: (l) => LEVEL[l] },
 
 	/*
 	 * Settings › Internet: interval and targets, applied at once.
@@ -627,13 +634,13 @@ return baseclass.extend({
 		/* follow the icon fetch, then redraw the rows with the new favicons */
 		const watch = () => {
 			window.clearTimeout(timer);
-			callStatus().then((s) => syncIcons(s.targets || []).then(() => {
+			callStatus().then(learn).then((s) => syncIcons(s.targets || []).then(() => {
 				ed.st = s;
 				ed.rows.forEach((r) => { r.saved = (s.targets || []).filter((t) => t.id == r.id)[0] || r.saved; });
 				ed.draw();
 
-				if ((s.targets || []).some((t) => t.icon?.state == 'pending') && tries++ < 20)
-					timer = window.setTimeout(watch, 2000);
+				if ((s.targets || []).some((t) => t.icon?.state == 'pending') && tries++ < ICON_POLL.tries)
+					timer = window.setTimeout(watch, ICON_POLL.ms);
 				else {
 					const bad = (s.targets || []).filter((t) => t.icon?.state == 'failed');
 
@@ -651,7 +658,7 @@ return baseclass.extend({
 		syncIcons(st.targets || []).then(() => ed.draw());
 
 		dom.content(wrap, [
-			set.info(_('The dashboard shows the latency from this router to these hosts, below the throughput chart. Hosts that do not answer ping (ICMP) are measured by the time a TCP connection to port 443 takes. Icons are fetched by the router from each site. Changes apply at once.')),
+			set.info(_('The dashboard shows the latency from this router to these hosts, below the throughput chart. Hosts that do not answer ping (ICMP) are measured by the time a TCP connection to port %d takes. Icons are fetched by the router from each site. Changes apply at once.').format((learn(st), known.tcp_port))),
 			ed.node,
 			E('div', { 'class': 'u-sacts u-lat-sacts' }, [ save ])
 		]);

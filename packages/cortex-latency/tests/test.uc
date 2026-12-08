@@ -289,6 +289,43 @@ if (fake) {
 	}
 }
 
+/* ---- single sources: the copies latency.uc's choices and defaults have ---- */
+{
+	const pkg = replace(sourcepath(0, true), /\/tests$/, '');
+	const conf = split(fs.readfile(`${pkg}/files/cortex-latency.config`) ?? '', '\n');
+	const targets = [], commented = {};
+	let cur = null;
+
+	for (let l in conf) {
+		let m = match(l, /^config target '([^']+)'/);
+
+		if (m) {
+			push(targets, cur = { id: m[1] });
+			continue;
+		}
+		if (match(l, /^config /))
+			cur = null;
+		if ((m = match(l, /^[ \t]+option ([a-z_]+) '([^']*)'/)) && cur)
+			cur[m[1]] = m[2] == '1' && m[1] == 'enabled' ? true : m[2];
+		if ((m = match(l, /^[ \t]+#option ([a-z_]+) '([^']*)'/)))
+			commented[m[1]] = +m[2];
+	}
+
+	eq(targets, lat.DEFAULTS, 'config: the shipped targets are DEFAULTS');
+	eq(commented, { interval: lat.DEFAULT_INTERVAL, count: lat.COUNT.def, icon_max_age: lat.ICON_MAX_AGE.def }, 'config: the commented defaults are latency.uc\'s');
+	eq(trim(fs.readfile(`${pkg}/files/cortex-latency.keep`) ?? ''), `${lat.ICON_DIR}/`, 'keep file: ICON_DIR');
+	eq([ lat.interval_of(null), lat.interval_of('120'), lat.interval_of('45') ], [ 60, 120, 60 ], 'interval_of: default and choices');
+	eq([ lat.count_of(null), lat.count_of('9'), lat.count_of('0'), lat.count_of('x'), lat.count_of('2') ], [ 3, 5, 3, 3, 2 ], 'count_of: default and range');
+	eq([ lat.icon_max_age_of(null), lat.icon_max_age_of('0'), lat.icon_max_age_of('999') ], [ 7, 0, 365 ], 'icon_max_age_of: default and range');
+
+	/* the web UI's fallbacks (for a router that does not send them yet) */
+	const js = fs.readfile(`${pkg}/../luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js`) ?? '';
+	const fb = match(js, /const FALLBACK = \{ intervals: \[([0-9, ]+)\], interval: ([0-9]+), max: ([0-9]+), tcp_port: ([0-9]+) \}/);
+
+	eq(fb ? [ map(split(fb[1], ','), (x) => +x), +fb[2], +fb[3], +fb[4] ] : null,
+		[ lat.INTERVALS, lat.DEFAULT_INTERVAL, lat.MAX_TARGETS, lat.TCP_PORT ], 'latency.js FALLBACK is latency.uc\'s');
+}
+
 fs.popen(`rm -rf '${tmp}'`)?.close();
 
 print(`cortex.latency: ${pass} passed, ${fail} failed\n`);

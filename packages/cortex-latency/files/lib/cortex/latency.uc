@@ -20,10 +20,22 @@
 import * as fs from 'fs';
 import * as socket from 'socket';
 
+// The package's choices and defaults, one copy: the daemon, rpcd (which
+// sends them to the web UI in cortex.latency status) and the CLI read them
+// here; cortex-latency.config only names them in comments (checked by the
+// tests), the targets it ships are DEFAULTS (checked too).
 export const MAX_TARGETS = 6;
-export const INTERVALS = [ 30, 60, 120, 300 ];
+export const INTERVALS = [ 30, 60, 120, 300 ];		/* seconds between cycles */
+export const DEFAULT_INTERVAL = 60;
 export const METHODS = [ 'auto', 'icmp', 'tcp' ];
 export const TCP_PORT = 443;
+/* probes per target per cycle, and days before a favicon is fetched again */
+export const COUNT = { def: 3, min: 1, max: 5 };
+export const ICON_MAX_AGE = { def: 7, min: 0, max: 365 };
+/* the daemon's files: status and history in RAM, favicons on flash (kept
+   over sysupgrade: cortex-latency.keep, checked by the tests) */
+export const RUN_DIR = '/tmp/cortex-latency';
+export const ICON_DIR = '/etc/cortex/latency-icons';
 export const HIST_KEEP = 1440;		/* one day at one-minute cycles */
 export const SPARK = 60;		/* status sparkline: the last hour */
 export const ICON_MAX = 102400;		/* bytes */
@@ -241,6 +253,19 @@ export function check_interval(v) {
 	v = +v;
 
 	return v in INTERVALS ? v : null;
+}
+
+/* the settings with their defaults and ranges (uci strings or numbers) */
+export function interval_of(v) {
+	return check_interval(v ?? DEFAULT_INTERVAL) ?? DEFAULT_INTERVAL;
+}
+
+export function count_of(v) {
+	return max(COUNT.min, min(COUNT.max, +(v ?? COUNT.def) || COUNT.def));
+}
+
+export function icon_max_age_of(v) {
+	return max(ICON_MAX_AGE.min, min(ICON_MAX_AGE.max, +(v ?? ICON_MAX_AGE.def)));
 }
 
 /* ---------------------------------------------------------------------
@@ -560,7 +585,7 @@ function noise() {
  * one. Returns { rtts: [ms|null...], error }.
  */
 export function probe_icmp(addr, v6, count, tmo, gap) {
-	count ??= 3;
+	count ??= COUNT.def;
 	tmo ??= 1000;
 	gap ??= 100;
 
@@ -638,7 +663,7 @@ export function probe_icmp(addr, v6, count, tmo, gap) {
  * { rtts: [ms|null...], error }.
  */
 export function probe_tcp(addr, port, count, tmo, gap) {
-	count ??= 3;
+	count ??= COUNT.def;
 	tmo ??= 1500;
 	gap ??= 100;
 

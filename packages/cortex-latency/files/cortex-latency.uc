@@ -24,7 +24,7 @@ import * as lat from 'cortex.latency';
 
 const CONF = 'cortex-latency';
 
-const opt = { run: '/tmp/cortex-latency', icons: '/etc/cortex/latency-icons' };
+const opt = { run: lat.RUN_DIR, icons: lat.ICON_DIR };
 const args = [];
 
 for (let i = 0; i < length(ARGV); i++) {
@@ -58,9 +58,9 @@ function log(msg) {
 function settings_of(s) {
 	return {
 		enabled: s?.enabled != '0' && s?.enabled !== false,
-		interval: lat.check_interval(s?.interval ?? 60) ?? 60,
-		count: max(1, min(5, +(s?.count ?? 3) || 3)),
-		icon_max_age: max(0, min(365, +(s?.icon_max_age ?? 7))),
+		interval: lat.interval_of(s?.interval),
+		count: lat.count_of(s?.count),
+		icon_max_age: lat.icon_max_age_of(s?.icon_max_age),
 		v6: s?.ipv6 != '0'
 	};
 }
@@ -466,7 +466,7 @@ else if (cmd == 'probe') {
 		exit(2);
 	}
 
-	const r = measure({ host, method: opt.method ?? 'auto' }, { skip: 0 }, settings_of({ count: opt.count ?? 3 }));
+	const r = measure({ host, method: opt.method ?? 'auto' }, { skip: 0 }, settings_of({ count: opt.count }));
 
 	out({ host, address: r.address, method: r.method, error: r.error, ...r.rec });
 	exit(0);
