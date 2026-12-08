@@ -283,6 +283,8 @@ export function parse_chanlist(v) {
  * The user's channel plan: wireless.<radio> "channels" / "channel_list"
  * (aliases, which win, as wifi-scripts' validate.uc resolves them) or
  * "chanlist". Items are "36", "36 40" or "36-48". -> sorted ints, [] = all.
+ * Settings > WiFi reads the staged plan with the same rule (set/wifi.js
+ * planOf()); tests/run.sh checks that both agree.
  */
 export function plan_from_uci(sec) {
 	const v = sec?.channels ?? sec?.channel_list ?? sec?.chanlist;

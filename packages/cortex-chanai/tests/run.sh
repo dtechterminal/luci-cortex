@@ -31,6 +31,40 @@ echo "== scorer, planner, engine"
 echo "== glue: sys env, CLI, rpcd plugin (stub modules)"
 "$UCODE" -S -L "$here/stubs/*.uc" $LIBS -D FIXTURES="$here/fixtures" -D TMP="$tmp" -D PKG="$pkg" "$here/glue.uc"
 
+echo "== channel plan: the web UI's planOf() reads a plan like plan_from_uci()"
+# Settings > WiFi parses the staged wireless config itself (set/wifi.js
+# planOf): both must give the same channels for the same options.
+wifi=$top/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/wifi.js
+cat > "$tmp/plans.uc" <<'UC'
+import * as ai from 'cortex.chanai';
+const cases = [ { chanlist: '36' }, { chanlist: '36 40' }, { chanlist: '36-48' }, { chanlist: [ '1,6 11' ] },
+	{ chanlist: '36-400' }, { chanlist: ' 52 , 56 ' }, { chanlist: 'x 36 4a 7-' }, { chanlist: [ '149-161', '36' ] },
+	{ channels: '1', chanlist: '6' }, { channel_list: '149-161', chanlist: '36' }, { channels: [ '36', '44-48' ], channel_list: '1' }, {} ];
+print(sprintf('%J\n', map(cases, (c) => ({ sec: c, plan: ai.plan_from_uci(c) }))));
+UC
+"$UCODE" -S $LIBS "$tmp/plans.uc" > "$tmp/plans.json"
+if command -v node >/dev/null && [ -f "$wifi" ]; then
+	cat > "$tmp/plans.js" <<'JS'
+const fs = require('fs');
+const [ , , wifi, cases ] = process.argv;
+const src = /^function planOf\(sec\) \{[\s\S]*?^\}/m.exec(fs.readFileSync(wifi, 'utf8'));
+if (!src) { console.log('FAIL planOf() not found in set/wifi.js'); process.exit(1); }
+/* LuCI's L.toArray */
+const L = { toArray: (x) => x == null ? [] : Array.isArray(x) ? x : typeof x == 'object' ? [ x ] : (String(x).trim() ? String(x).trim().split(/\s+/) : []) };
+const planOf = new Function('L', `${src[0]}; return planOf;`)(L);
+let bad = 0;
+for (const c of JSON.parse(fs.readFileSync(cases, 'utf8'))) {
+	const got = JSON.stringify(planOf(c.sec)), want = JSON.stringify(c.plan);
+	if (got != want) { bad++; console.log(`FAIL ${JSON.stringify(c.sec)}: planOf ${got}, plan_from_uci ${want}`); }
+}
+console.log(`${JSON.parse(fs.readFileSync(cases, 'utf8')).length - bad} plans the same, ${bad} different`);
+process.exit(bad ? 1 : 0);
+JS
+	node "$tmp/plans.js" "$wifi" "$tmp/plans.json"
+else
+	echo "node or set/wifi.js not found: skipped"
+fi
+
 echo "== daemon CLI on the stub router"
 cli() { CHANAI_STUB=$tmp/stub.json CHANAI_STUB_LOG=$tmp/stub.log "$UCODE" -S -L "$here/stubs/*.uc" $LIBS "$pkg/files/cortex-chanai.uc" "$@"; }
 cli optimize radio1 --run "$tmp/d" > "$tmp/q.json"
