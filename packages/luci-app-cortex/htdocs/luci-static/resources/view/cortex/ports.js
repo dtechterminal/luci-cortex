@@ -16,7 +16,7 @@
 function speedName(p) {
 	if (!p.up || !p.speed) return null;
 
-	return p.speed >= 1000 ? (p.speed == 1000 ? 'GbE' : `${p.speed / 1000} GbE`) : p.speed == 100 ? 'FE' : `${p.speed} Mbps`;
+	return data.linkSpeed(p.speed);
 }
 
 function tone(p) {
@@ -345,7 +345,7 @@ return view.extend({
 				series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
 				fmt: (v) => data.fmtRate(v),
 				empty: [ _('Needs More Data'), _('Port history is recorded once a minute by the statistics service and kept in RAM until the next reboot.') ],
-				load: (range) => chart.rrd(`/tmp/rrd/${host}/interface-${p.device}/if_octets.rrd`, range).then((d) => {
+				load: (range) => chart.rrd(data.rrdPath(host, p.device), range).then((d) => {
 					if (!d) return null;
 
 					/* a LAN port transmits what its client downloads */
