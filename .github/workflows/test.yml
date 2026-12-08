@@ -46,15 +46,16 @@ jobs:
             echo "FWTOOL=$H/hostpkg/bin/fwtool"
           } >> "$GITHUB_ENV"
 
+      # cortex-common and every other cortex-* package
       - name: cortex-* packages
         run: |
           for t in packages/cortex-*/tests/run.sh; do
             echo "::group::$t"; sh "$t"; echo "::endgroup::"
           done
 
-      - name: luci-app-cortex (brand, vlan, wan, ssot)
+      - name: luci-app-cortex (brand, vlan, wan, ssot, data)
         run: |
-          for t in brand vlan wan ssot; do
+          for t in brand vlan wan ssot data; do
             echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
           done
 

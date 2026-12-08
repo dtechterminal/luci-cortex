@@ -1,0 +1,6 @@
+const BAND = { '2g': '2.4 GHz', '5g': '5 GHz' };
+const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)$/;
+const el = document.createElementNS(NS, tag);
+const DOC = 'https://github.com/dtechterminal/g2425g-openwrt#x';
+if ([ 'downloading', 'verifying', 'installing' ].includes(p)) return;
+export function spread(seed, n) {
