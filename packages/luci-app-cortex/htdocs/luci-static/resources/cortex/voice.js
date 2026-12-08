@@ -70,16 +70,54 @@ const pending = {
 	onchange: null
 };
 
-/* in the default order of preference (g2425g-voice DEFAULT_CODECS): HD
- * first, G.711 last; the codec picker keeps the account's own order */
-const DEFAULT_CODECS = [ 'evs', 'amrwb', 'amr', 'alaw', 'ulaw' ];
-const CODECS = [ [ 'evs', 'EVS (HD+)' ], [ 'amrwb', 'AMR-WB (HD)' ], [ 'amr', 'AMR-NB' ], [ 'alaw', 'G.711 A-law' ], [ 'ulaw', 'G.711 µ-law' ], [ 'g722', 'G.722' ], [ 'g729', 'G.729' ], [ 'g726', 'G.726' ], [ 'gsm', 'GSM' ], [ 'ilbc', 'iLBC' ], [ 'opus', 'Opus' ] ];
-const DTMF = [ [ 'rfc4733', _('RFC 4733 (RTP events)') ], [ 'inband', _('In-band audio') ], [ 'info', _('SIP INFO') ], [ 'auto', _('Automatic') ] ];
-const REGIONS = { at: 'Austria', au: 'Australia', be: 'Belgium', bg: 'Bulgaria', br: 'Brazil', ch: 'Switzerland', cl: 'Chile', cn: 'China', cz: 'Czechia',
-	de: 'Germany', dk: 'Denmark', ee: 'Estonia', es: 'Spain', fi: 'Finland', fr: 'France', gr: 'Greece', hu: 'Hungary', il: 'Israel', in: 'India', it: 'Italy',
-	jp: 'Japan', lt: 'Lithuania', mx: 'Mexico', my: 'Malaysia', nl: 'Netherlands', no: 'Norway', nz: 'New Zealand', ph: 'Philippines', pl: 'Poland',
-	pt: 'Portugal', ru: 'Russia', se: 'Sweden', sg: 'Singapore', th: 'Thailand', tw: 'Taiwan', uk: 'United Kingdom', us: 'United States',
-	'us-old': 'United States (old)', ve: 'Venezuela', za: 'South Africa' };
+/* Codecs, providers, tone regions and account options come from the
+ * router (cortex.voice status: catalog, g2425g-voice voice.uc catalog());
+ * this file keeps only how an option is worded. An older router without
+ * a catalog still gets its codecs (status.codecs) and the account options. */
+const DTMF_TEXT = { rfc4733: _('RFC 4733 (RTP events)'), inband: _('In-band audio'), info: _('SIP INFO'), auto: _('Automatic') };
+const IPV_TEXT = { auto: _('Automatic'), 4: 'IPv4', 6: 'IPv6' };
+
+function catalog(st) {
+	const c = st?.catalog;
+
+	if (c?.codecs) return c;
+
+	return {
+		codecs: Object.keys(st?.codecs || {}).map((id) => ({ id, name: id, label: id, installed: st.codecs[id] })),
+		default: [], auto: [], providers: [], regions: [], max_accounts: 4,
+		transports: [ 'udp', 'tcp', 'tls' ], ip_versions: [ 'auto', '4', '6' ], dtmf_modes: Object.keys(DTMF_TEXT)
+	};
+}
+
+/* codec ids -> "A, B, then C" by short name (G.711 once, for A-law and µ-law) */
+function codecOrder(cat, ids) {
+	const names = [];
+
+	(ids || []).forEach((id) => {
+		const n = cat.codecs.find((c) => c.id == id)?.name || id;
+
+		if (names.indexOf(n) < 0) names.push(n);
+	});
+
+	return names.length == 1 ? _('%s only').format(names[0]) : names.length ? _('%s, then %s').format(names.slice(0, -1).join(', '), names[names.length - 1]) : '';
+}
+
+/* a tone region's country, in the browser's language */
+let countryNames;
+function regionText(r) {
+	try { countryNames ??= new Intl.DisplayNames(undefined, { type: 'region' }); } catch (e) { countryNames = null; }
+
+	let n = r.iso;
+	try { n = countryNames?.of(r.iso) || r.iso; } catch (e) {}
+
+	return r.id == 'us-old' ? _('%s (old)').format(n) : n;
+}
+
+/* [ [ id, "Country (id)" ] ] by country name */
+function regionList(st) {
+	return catalog(st).regions.map((r) => [ r.id, regionText(r) ]).sort((x, y) => x[1].localeCompare(y[1])).map(([ k, n ]) => [ k, `${n} (${k})` ]);
+}
+
 const MODES = [ [ 'off', _('Off') ], [ 'voice-only', _('Voice only') ], [ 'provision', _('VoIP, Internet and IPTV') ], [ 'full', _('Full') ] ];
 /* Settings > Management: what the router takes from the ISP's ACS */
 const POLICIES = [ [ 'provision', _('VoIP, Internet and IPTV settings only (recommended)') ], [ 'voice-only', _('Phone service only, refuse everything else') ],
@@ -187,8 +225,10 @@ function card(f, save) {
 return baseclass.extend({
 	status: () => set.quiet(callStatus(), null).then((r) => r && r.voice ? r : null),
 
-	/* tone regions, and the two settings the setup wizard stages in this session */
-	REGIONS: REGIONS,
+	/* tone regions ([ [ id, label ] ], [ { id, iso } ]) of a status, and the
+	 * two settings the setup wizard stages in this session */
+	regionList: regionList,
+	regions: (st) => catalog(st).regions,
 	setService: (enabled) => callService({ enabled: !!enabled }),
 	setRegion: (region) => callVoice({ region: region }),
 
@@ -229,7 +269,7 @@ return baseclass.extend({
 				[ _('Registration'), (a) => { const [ ok, t ] = a.enabled == '1' ? regText(a.registration) : [ false, _('Disabled') ]; return set.status(ok, t); } ],
 				[ '', (a) => staged[a.id] ? set.chip(_('Staged'), '') : a.errors?.length ? E('span', { 'class': 'u-chip bad', 'title': a.errors.join(', ') }, [ _('Incomplete') ]) : '' ]
 			], rows, edit, _('No SIP account.')),
-			set.links([ rows.length < 4 ? [ _('Add Account'), () => edit(null) ] : null ])
+			set.links([ rows.length < catalog(st).max_accounts ? [ _('Add Account'), () => edit(null) ] : null ])
 		];
 	},
 
@@ -272,26 +312,41 @@ return baseclass.extend({
 			f.check('clear_password', '', false, _('Remove the saved password'), { show: (v) => own('password', v) && !v.password });
 
 		f.input('display_name', _('Display Name'), a?.display_name || '');
-		f.radios('transport', _('Transport'), a?.transport || 'udp', [ [ 'udp', 'UDP' ], [ 'tcp', 'TCP' ], [ 'tls', 'TLS' ] ]);
+		const cat = catalog(st);
+
+		f.radios('transport', _('Transport'), a?.transport || cat.transports[0], cat.transports.map((t) => [ t, t.toUpperCase() ]));
 		/* codec "auto" (the default): the router picks the order by provider;
 		 * the list below is the owner's own order when it is off */
 		const auto0 = !a?.codec || a.codec[0] == 'auto';
 		const off = a?.offer;
-		const ORDER = { tataplay: _('G.711 only'), jio: _('EVS, AMR-WB, AMR-NB, then G.711'), airtel: _('EVS, AMR-WB, AMR-NB, then G.711') };
-		const now = off?.auto && off.codecs?.length ? _('Now: %s').format(off.codecs.map((c) => (CODECS.find((x) => x[0] == c) || [ c, c ])[1]).join(', ')) : null;
+		const label = (id) => cat.codecs.find((c) => c.id == id)?.label || id;
+		const prov = cat.providers.find((p) => p.id == off?.provider);
+		const now = off?.auto && off.codecs?.length ? _('Now: %s').format(off.codecs.map(label).join(', ')) : null;
+		/* providers with the same order share a sentence: "Jio and Airtel: ..." */
+		const orders = [];
+
+		cat.providers.forEach((p) => {
+			const o = codecOrder(cat, p.codecs), g = orders.find((x) => x.o == o);
+
+			g ? g.names.push(p.label) : orders.push({ o, names: [ p.label ] });
+		});
+
+		const byProvider = orders.map((g) => _('%s: %s.').format(g.names.length > 1 ? _('%s and %s').format(g.names.slice(0, -1).join(', '), g.names[g.names.length - 1]) : g.names[0], g.o));
+
+		if (cat.auto.length) byProvider.push(_('Other providers: %s.').format(codecOrder(cat, cat.auto)));
 		f.check('codec_auto', _('Codecs'), auto0,
-			off?.auto && off.provider ? _('Automatic: %s (%s)').format(off.provider_label || off.provider, ORDER[off.provider] || '') : _('Automatic (by provider)'), {
+			off?.auto && off.provider ? _('Automatic: %s (%s)').format(off.provider_label || prov?.label || off.provider, codecOrder(cat, prov?.codecs)) : _('Automatic (by provider)'), {
 			toggle: true,
-			help: [ _('Jio and Airtel: EVS (when installed), AMR-WB, AMR-NB, then G.711. Tata Play Fiber: G.711 only. Other providers: AMR-WB, AMR-NB, then G.711. The provider is known from the server name or from the ISP of the connection.'), now ].filter(Boolean).join(' ') });
+			help: byProvider.concat([ _('Codecs that are not installed are left out. The provider is known from the server name or from the ISP of the connection.'), now ]).filter(Boolean).join(' ') });
 		/* a codec whose module the installed voice add-on lacks is still
 		 * selectable but the router leaves it out of calls */
 		const missing = _('not installed');
-		f.order('codec', '', auto0 ? DEFAULT_CODECS : a.codec,
-			CODECS.map(([ v, t ]) => [ v, t, st.codecs && st.codecs[v] === false ? missing : null ]), {
+		f.order('codec', '', auto0 ? cat.default : a.codec,
+			cat.codecs.map((c) => [ c.id, c.label, c.installed === false ? missing : null ]), {
 			show: (v) => !v.codec_auto,
 			help: _('Offered in this order on every call; the other side takes the first one it supports. Use the arrows to reorder. EVS and AMR are the VoLTE/IMS codecs (EVS and AMR-WB give HD voice through the Web Phone); µ-law and A-law work with every provider.'),
 			validate: (v, all) => all.codec_auto || v.length ? null : _('Pick at least one codec.') });
-		f.select('dtmf_mode', _('DTMF'), a?.dtmf_mode || 'rfc4733', DTMF);
+		f.select('dtmf_mode', _('DTMF'), a?.dtmf_mode || cat.dtmf_modes[0], cat.dtmf_modes.map((d) => [ d, DTMF_TEXT[d] || d ]));
 		f.fold(_('Advanced'));
 		f.input('registrar_port', _('Registrar Port'), a?.registrar_port || '', { adv: true, placeholder: '5060', validate: port });
 		f.input('proxy', _('Proxy'), a?.proxy || '', { adv: true });
@@ -299,7 +354,7 @@ return baseclass.extend({
 		f.input('outbound_proxy', _('Outbound Proxy'), a?.outbound_proxy || '', { adv: true });
 		f.input('outbound_proxy_port', _('Outbound Proxy Port'), a?.outbound_proxy_port || '', { adv: true, placeholder: '5060', validate: port });
 		f.input('domain', _('Domain'), a?.domain || '', { adv: true, placeholder: _('Same as Registrar') });
-		f.radios('ip_version', _('IP Version'), a?.ip_version || 'auto', [ [ 'auto', _('Automatic') ], [ '4', 'IPv4' ], [ '6', 'IPv6' ] ], { adv: true,
+		f.radios('ip_version', _('IP Version'), a?.ip_version || 'auto', cat.ip_versions.map((v) => [ v, IPV_TEXT[v] || v ]), { adv: true,
 			help: _('Automatic uses IPv6 when the registrar (or outbound proxy) is an IPv6 address or a name with only IPv6 addresses.') });
 		f.input('expiry', _('Registration Expiry'), a?.expiry || '3600', { adv: true, placeholder: '3600', helpPopover: true, help: _('Seconds.'),
 			validate: (v) => !v || /^\d+$/.test(v) ? null : _('Seconds, e.g. 3600.') });
@@ -512,10 +567,11 @@ return baseclass.extend({
 	line(st) {
 		const ln = (st.lines || [])[0] || { id: 'line0' };
 		const f = new set.Form();
-		const regions = Object.keys(REGIONS).sort((x, y) => REGIONS[x].localeCompare(REGIONS[y])).map((k) => [ k, `${REGIONS[k]} (${k})` ]);
+		const cur = st.voice.region || 'us';
+		const regions = regionList(st);
 
 		f.text(_('Port'), `${_('Phone port')} 1 · ${ln.device || 'EN75XX/0'}`);
-		f.select('region', _('Tone Region'), st.voice.region || 'us', regions, { help: _('Dial tone, ringback and busy tones of this country.') });
+		f.select('region', _('Tone Region'), cur, regions.length ? regions : [ [ cur, cur ] ], { help: _('Dial tone, ringback and busy tones of this country.') });
 		f.input('callerid_name', _('Caller ID Name'), ln.callerid_name || '', { help: _('Sent with outgoing calls where the provider allows it.') });
 		f.input('callerid_number', _('Caller ID Number'), ln.callerid_number || '', { validate: (v) => !v || /^\+?[0-9*#]{1,32}$/.test(v) ? null : _('Digits, optionally starting with +.') });
 		f.select('outgoing_account', _('Outgoing Account'), ln.outgoing_account || '', [ [ '', _('First enabled account') ] ].concat((st.accounts || []).map((a) => [ a.id, a.display_name || userText(a) || a.id ])));

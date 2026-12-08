@@ -120,8 +120,8 @@ const ui = { menu: { load: () => Promise.resolve({}) }, changes: { init: () => P
 const data = { icon: () => null, portLabel: (d) => String(d || '').toUpperCase(), useStyles: () => Promise.resolve(), load: () => Promise.resolve(null) };
 const view = { extend: (p) => Base.extend(p) };
 const tasks = [];
-const REGIONS = { in: 'India', de: 'Germany', uk: 'United Kingdom', us: 'United States' };
-const voice = { REGIONS, status: () => null, setService: (on) => { tasks.push([ 'phone', on ]); return { ok: true }; },
+const REGIONS = [ { id: 'de', iso: 'DE' }, { id: 'in', iso: 'IN' }, { id: 'uk', iso: 'GB' }, { id: 'us', iso: 'US' }, { id: 'us-old', iso: 'US' } ];
+const voice = { regions: (st) => st?.catalog?.regions || [], regionList: (st) => (st?.catalog?.regions || []).map((r) => [ r.id, `${r.iso} (${r.id})` ]), status: () => null, setService: (on) => { tasks.push([ 'phone', on ]); return { ok: true }; },
 	setRegion: (r) => { tasks.push([ 'region', r ]); return { ok: true }; } };
 const upd = { isDev: (st) => st?.installed?.flavour != 'release', status: () => null,
 	setSettings: (e, a, t) => { tasks.push([ 'update', e, a, t ]); return { ok: true }; } };
@@ -187,7 +187,7 @@ function loadResults(st) {
 		{ radios: [] }, { enabled: false }, { software: true, hardware: true, hardware_driver: true },
 		{ installed: { flavour: 'release' }, settings: { enabled: true, auto_install: false, time: '04:00' } },
 		{ enabled: false, interval: 'daily', hours: 6, weekday: 0, time: '03:00' },
-		Object.assign({ voice: { region: '' }, service: { installed: true, enabled: false, firmware_missing: [] } }, st.cwmp ? { cwmp: st.cwmp } : {}),
+		Object.assign({ voice: { region: '' }, service: { installed: true, enabled: false, firmware_missing: [] }, catalog: { regions: REGIONS } }, st.cwmp ? { cwmp: st.cwmp } : {}),
 		0,
 		st.gst || null,
 		[ { iso3166: 'IN', country: 'India' }, { iso3166: 'DE', country: 'Germany' } ] ];
@@ -215,7 +215,7 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(w.strength('abcdefgh12') == 1, 'strength: two kinds under 12 is weak');
 	check(w.strength('Tr0ub4dor&3xyz!') == 3, 'strength: mixed 15 characters is good');
 	check(w.strength('Correct Horse Battery 9') == 4, 'strength: long and mixed is strong');
-	check(w.regionOf('IN') == 'in' && w.regionOf('GB') == 'uk' && w.regionOf('ZZ') == null, 'tone region from country');
+	check(w.regionOf('IN', REGIONS) == 'in' && w.regionOf('GB', REGIONS) == 'uk' && w.regionOf('us', REGIONS) == 'us' && w.regionOf('ZZ', REGIONS) == null && w.regionOf('IN') == null, 'tone region from country');
 }
 
 /* ---- 2. a fresh release router, every step confirmed ---- */

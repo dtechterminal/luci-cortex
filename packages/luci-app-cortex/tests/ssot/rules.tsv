@@ -1,0 +1,4 @@
+'(evs|amrwb|amr|ulaw|alaw|g722|g729|g726|gsm|ilbc|opus)'	codec ids and their order: g2425g-voice voice.uc CODEC_TABLE, sent as cortex.voice status catalog.codecs
+(EVS|AMR-WB|AMR-NB|G\.711)[^'"`]*, then 	a provider's codec order: voice.uc PROVIDERS and AUTO_CODECS, sent as catalog.providers and catalog.auto
+\b(Czechia|Lithuania|Venezuela)\b	tone regions: voice.uc REGIONS, sent as catalog.regions; country names come from Intl.DisplayNames
+REGIONS *[:=] *[{[]	tone regions: voice.uc REGIONS, sent as catalog.regions

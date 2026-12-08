@@ -109,11 +109,12 @@ function browserZone() {
 	try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; }
 }
 
-/* the phone port's tone region for a country code, when there is one */
-function regionOf(country) {
-	const c = String(country || '').toLowerCase();
+/* the phone port's tone region for a country code, when there is one;
+ * regions: [ { id, iso } ] (cortex.voice status catalog) */
+function regionOf(country, regions) {
+	const c = String(country || '').toUpperCase();
 
-	return c == 'gb' ? 'uk' : (voice.REGIONS?.[c] ? c : null);
+	return (regions || []).find((r) => r.iso == c && r.id != 'us-old')?.id || null;
 }
 
 function inSubnet(ip, net, bits) {
@@ -875,14 +876,14 @@ return view.extend({
 			}
 		};
 
-		const regions = Object.keys(voice.REGIONS || {}).sort((x, y) => voice.REGIONS[x].localeCompare(voice.REGIONS[y])).map((k) => [ k, `${voice.REGIONS[k]} (${k})` ]);
+		const regions = this.vs ? voice.regionList(this.vs) : [];
 		const missing = this.vs?.service?.firmware_missing || [];
 		const phone = {
 			id: 'phone', icon: 'phone', label: _('Phone'),
 			title: _('Phone line'),
 			intro: _('Plug an ordinary telephone into the router\'s phone port to make calls over the Internet. Calls go through an account from a phone (SIP) provider, which you add under Settings › Phone after setup.'),
 			when: () => !!this.vs,
-			defaults: () => ({ service: c.phone, region: c.region || regionOf(this.val('region')?.country || c.country) || 'us' }),
+			defaults: () => ({ service: c.phone, region: c.region || regionOf(this.val('region')?.country || c.country, voice.regions(this.vs)) || 'us' }),
 			build: (f, d) => {
 				if (missing.length)
 					f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
@@ -892,7 +893,7 @@ return view.extend({
 					f.check('service', _('Phone service'), d.service, _('Run the phone service, now and at every start'), { toggle: true, icon: 'phone-call',
 						help: _('Off: the phone port stays silent and uses no resources. Turn it on if you plan to connect a phone.') });
 
-				f.select('region', _('Tone region'), d.region, regions, {
+				f.select('region', _('Tone region'), d.region, regions.length ? regions : [ [ d.region, d.region ] ], {
 					help: _('The dial, ringing and busy tones your phone plays. Pick your country so they sound familiar.') });
 			},
 			stage: (v) => {
@@ -903,7 +904,7 @@ return view.extend({
 			},
 			review: (v) => [
 				v.service != null && c.phone != null && !!v.service != c.phone ? [ _('Phone service'), v.service ? _('On') : _('Off') ] : null,
-				v.region && v.region != c.region ? [ _('Tone region'), voice.REGIONS[v.region] || v.region ] : null
+				v.region && v.region != c.region ? [ _('Tone region'), (regions.find((r) => r[0] == v.region) || [ , v.region ])[1] ] : null
 			].filter(Boolean)
 		};
 

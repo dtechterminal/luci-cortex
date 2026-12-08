@@ -52,9 +52,9 @@ jobs:
             echo "::group::$t"; sh "$t"; echo "::endgroup::"
           done
 
-      - name: luci-app-cortex (brand, vlan, wan)
+      - name: luci-app-cortex (brand, vlan, wan, ssot)
         run: |
-          for t in brand vlan wan; do
+          for t in brand vlan wan ssot; do
             echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
           done
 
