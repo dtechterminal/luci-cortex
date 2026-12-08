@@ -4,3 +4,5 @@ return d.name == (lan?.device || 'br-lan');
 uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n).forEach(drop);
 const zs = uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(name) >= 0);
 const l = String(v || '').split(/[ \t\r\n,]+/);
+if (gs.service?.phase == 'no-signal' || gs.los) return _('No light');
+registered: st.onu?.state === 'O5',

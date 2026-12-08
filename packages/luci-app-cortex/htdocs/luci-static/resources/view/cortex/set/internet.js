@@ -584,8 +584,8 @@ return view.extend({
 				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (above) or pick Fibre in the setup wizard.') ]) ]) :
 			st && t.tx && /calibrated/.test(st.service?.last ?? '') ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 				_('The laser stays off: the optics hold no transmitter calibration, and the router could not load it from this unit\'s factory data (see the system log for "TX calibration"). Booting the stock firmware once loads it; then come back to OpenWrt.') ]) ]) :
-			st && t.tx ? set.info(st.service?.last && st.service.phase != 'up'
-				? _('The ONU driver is loaded but not registered with the provider (%s). Fibre service: %s').format(t.onu, st.service.last)
+			st && t.tx ? set.info(data.fibreNote(st)
+				? _('The ONU driver is loaded but not registered with the provider (%s). Fibre service: %s').format(t.onu, data.fibreNote(st))
 				: _('The ONU driver is loaded but not registered with the provider (%s).').format(t.onu)) :
 			st?.service ? set.info(_('The fibre service is starting (%s).').format(st.service.last || st.service.phase)) :
 			st ? set.info(_('The fibre service is off. It starts when the WAN is on the fibre port: pick Fibre in the setup wizard, or put the WAN on the fibre port above.')) : '',
