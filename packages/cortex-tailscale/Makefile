@@ -7,10 +7,17 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-tailscale
 PKG_VERSION:=1.0
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=Apache-2.0
 
 include $(INCLUDE_DIR)/package.mk
+
+# install paths and the kept state directory, from files/env.sh (the
+# scripts source the installed copy)
+ts_env=$(shell sed -n 's|^$(1)=||p' ./files/env.sh)
+TS_INSTALLER:=$(call ts_env,TS_INSTALLER)
+TS_KEEPER:=$(call ts_env,TS_KEEPER)
+TS_STATE_DIR:=$(call ts_env,TS_STATE_DIR)
 
 define Package/cortex-tailscale
   SECTION:=net
@@ -25,24 +32,25 @@ endef
 
 define Package/cortex-tailscale/conffiles
 /etc/config/cortex-tailscale
-/etc/tailscale/
+$(TS_STATE_DIR)/
 endef
 
 define Build/Compile
 endef
 
 define Package/cortex-tailscale/install
-	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/etc/uci-defaults $(1)/usr/libexec \
-		$(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d $(1)/lib/upgrade/keep.d
+	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/etc/uci-defaults $(1)$(dir $(TS_INSTALLER)) $(1)$(dir $(TS_KEEPER)) \
+		$(1)/usr/share/cortex-tailscale $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d $(1)/lib/upgrade/keep.d
+	$(INSTALL_DATA) ./files/env.sh $(1)/usr/share/cortex-tailscale/env.sh
 	$(INSTALL_BIN) ./files/tailscale.init $(1)/etc/init.d/tailscale
 	$(INSTALL_CONF) ./files/cortex-tailscale.config $(1)/etc/config/cortex-tailscale
 	$(INSTALL_BIN) ./files/uci-defaults $(1)/etc/uci-defaults/60-cortex-tailscale
-	$(INSTALL_BIN) ./files/installer.sh $(1)/usr/libexec/cortex-tailscale
-	$(INSTALL_BIN) ./files/keep.sh $(1)/usr/libexec/cortex-tailscale-keep
+	$(INSTALL_BIN) ./files/installer.sh $(1)$(TS_INSTALLER)
+	$(INSTALL_BIN) ./files/keep.sh $(1)$(TS_KEEPER)
 	$(INSTALL_BIN) ./files/keep.uci-defaults $(1)/etc/uci-defaults/59-cortex-tailscale-keep
 	$(INSTALL_DATA) ./files/rpcd-cortex-tailscale.uc $(1)/usr/share/rpcd/ucode/cortex-tailscale.uc
 	$(INSTALL_DATA) ./files/acl-cortex-tailscale.json $(1)/usr/share/rpcd/acl.d/cortex-tailscale.json
-	echo /etc/tailscale/ > $(1)/lib/upgrade/keep.d/cortex-tailscale
+	echo $(TS_STATE_DIR)/ > $(1)/lib/upgrade/keep.d/cortex-tailscale
 endef
 
 define Package/cortex-tailscale/postinst

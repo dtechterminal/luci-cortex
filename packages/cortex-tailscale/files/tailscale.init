@@ -1,6 +1,6 @@
 #!/bin/sh /etc/rc.common
 # tailscaled from the official static build (installed by cortex-tailscale
-# or "tailscale update"). State in /etc/tailscale, kept across sysupgrade.
+# or "tailscale update"). State in $TS_STATE_DIR, kept across sysupgrade.
 # The binaries are not in the image: after a firmware upgrade the service
 # reinstalls the latest release by itself (in the background, once online).
 
@@ -8,31 +8,31 @@ START=90
 STOP=10
 USE_PROCD=1
 
-BIN=/usr/sbin/tailscaled
+. /usr/share/cortex-tailscale/env.sh
 
 start_service() {
 	local enabled port fw
 	config_load cortex-tailscale
 	config_get_bool enabled main enabled 1
-	config_get port main port 41641
-	config_get fw main fw_mode nftables
+	config_get port main port "$TS_PORT"
+	config_get fw main fw_mode "$TS_FW_MODE"
 	[ "$enabled" = 1 ] || return 0
 
-	if [ ! -x "$BIN" ]; then
+	if [ ! -x "$TS_DAEMON" ]; then
 		[ "$(uci -q get cortex-tailscale.main.installed)" = 1 ] &&
-			/usr/libexec/cortex-tailscale install --background --reason=reinstall
+			"$TS_INSTALLER" install --background --reason=reinstall
 		return 0
 	fi
 
-	mkdir -p /etc/tailscale /var/run/tailscale
-	/usr/sbin/tailscaled --cleanup >/dev/null 2>&1
+	mkdir -p "$TS_STATE_DIR" "$TS_SOCKET_DIR"
+	"$TS_DAEMON" --cleanup >/dev/null 2>&1
 
 	procd_open_instance
-	procd_set_param command "$BIN" \
-		--state=/etc/tailscale/tailscaled.state \
-		--statedir=/etc/tailscale \
-		--socket=/var/run/tailscale/tailscaled.sock \
-		--port="$port" --tun=tailscale0
+	procd_set_param command "$TS_DAEMON" \
+		--state="$TS_STATE" \
+		--statedir="$TS_STATE_DIR" \
+		--socket="$TS_SOCKET_DIR/tailscaled.sock" \
+		--port="$port" --tun="$TS_DEV"
 	procd_set_param env TS_DEBUG_FIREWALL_MODE="$fw" HOME=/root
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
@@ -42,12 +42,12 @@ start_service() {
 	# a new login is saved for factory resets (keep on): soon after the
 	# start, then hourly by cron (a write only when the state changed)
 	[ "$(uci -q get cortex-tailscale.main.keep)" = 1 ] &&
-		( sleep 120; /usr/libexec/cortex-tailscale-keep save ) >/dev/null 2>&1 &
+		( sleep 120; "$TS_KEEPER" save ) >/dev/null 2>&1 &
 	return 0
 }
 
 stop_service() {
-	[ -x "$BIN" ] && "$BIN" --cleanup >/dev/null 2>&1
+	[ -x "$TS_DAEMON" ] && "$TS_DAEMON" --cleanup >/dev/null 2>&1
 }
 
 service_triggers() {
