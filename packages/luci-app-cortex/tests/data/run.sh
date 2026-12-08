@@ -1,0 +1,8 @@
+#!/bin/sh
+# Host test of the shared helpers of cortex/data.js (needs node; skipped without it).
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+pkg=$(dirname "$(dirname "$here")")
+res=$pkg/htdocs/luci-static/resources/cortex
+if ! command -v node >/dev/null 2>&1; then echo "skip cortex/data.js helpers (no node)"; exit 0; fi
+node "$here/test.js" "$res/data.js"

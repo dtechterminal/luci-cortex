@@ -51,6 +51,8 @@ const callList = rpc.declare({ object: 'file', method: 'list', params: [ 'path' 
 const callUci = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], expect: { 'values': {} } });
 const callRead = rpc.declare({ object: 'file', method: 'read', params: [ 'path', 'base64' ], expect: { 'data': '' } });
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
+/* the ISP behind the WAN address (cortex.isp, package luci-app-cortex) */
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
 /* Client identification (package cortex-clientid), when installed. */
 const callIdent = rpc.declare({ object: 'cortex.clientid', method: 'list', expect: { '': {} } });
@@ -132,12 +134,9 @@ function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
 
-const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
-const LL6_RE = /^fe80:/i;
-
 /* IPv6 order: global first, then ULA, link-local last. */
 function rank6(a) {
-	return LL6_RE.test(a) ? 2 : /^f[cd]/i.test(a) ? 1 : 0;
+	return isLinkLocal(a) ? 2 : isULA(a) ? 1 : 0;
 }
 
 /* Adds addresses once. odhcpd's DHCPv6 leases carry them as host routes
@@ -150,17 +149,6 @@ function addAddrs(list, addrs) {
 		if (a && list.indexOf(a) < 0)
 			list.push(a);
 	});
-}
-
-function bandOf(radio) {
-	const band = radio?.config?.band;
-	const freq = radio?.iwinfo?.frequency;
-
-	if (band == '6g' || freq > 5900) return '6 GHz';
-	if (band == '5g' || freq > 4900) return '5 GHz';
-	if (band == '60g') return '60 GHz';
-
-	return '2.4 GHz';
 }
 
 /* Parse /sys/class/net/<bridge>/brforward (struct __fdb_entry, 16 bytes). */
@@ -205,8 +193,241 @@ function guessKind(name, wireless) {
 	return wireless ? 'phone' : 'generic';
 }
 
-/* "1000" -> "GbE" the way link speeds are usually abbreviated. */
-function speedName(mbps) {
+/* ------------------------------------------------------------------
+ * Facts and helpers every module shares, one copy each. data.js is the
+ * bottom of the require graph (only baseclass, rpc, poll and uci), so any
+ * cortex module can use them; tests/ssot guards the copies.
+ * ------------------------------------------------------------------ */
+
+/* IPv4 dotted quad (0-255 each), IPv6 (loose: a colon, an optional
+ * IPv4 tail), MAC (either case), host name (one RFC 1123 label) */
+const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
+const IP6 = /^[0-9a-fA-F:]*:[0-9a-fA-F:.]*$/;
+const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
+const HOSTNAME = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+
+/* "192.0.2.1" -> 3221225985, or null: the one IPv4 parser */
+function ip2n(ip) {
+	return IP4.test(ip) ? String(ip).split('.').reduce((n, o) => n * 256 + +o, 0) : null;
+}
+
+function n2ip(n) {
+	return [ n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255 ].join('.');
+}
+
+/* prefix length -> netmask as a number (0 -> 0) */
+const maskOf = (bits) => bits > 0 ? (0xffffffff << (32 - Math.min(32, bits))) >>> 0 : 0;
+
+/* the network number of an address (string or number) at a prefix length, or null */
+function netOf(ip, bits) {
+	const n = typeof ip == 'number' ? ip : ip2n(ip);
+
+	return n == null ? null : (n & maskOf(bits)) >>> 0;
+}
+
+/* is the IPv4 address in "a.b.c.d/n"? (/0 matches everything) */
+function inCidr(ip, cidr) {
+	const m = /^([0-9.]+)\/([0-9]{1,2})$/.exec(String(cidr || ''));
+	const n = typeof ip == 'number' ? ip : ip2n(ip);
+
+	return !!m && n != null && +m[2] <= 32 && ip2n(m[1]) != null && netOf(n, +m[2]) == netOf(m[1], +m[2]);
+}
+
+/* "2001:db8::1" -> "2001:db8:0:0:0:0:0:1" (eight groups), or '' */
+function v6expand(a) {
+	const h = String(a || '').split('::');
+
+	if (h.length > 2) return '';
+
+	const l = h[0] ? h[0].split(':') : [], r = h.length == 2 && h[1] ? h[1].split(':') : [];
+	const fill = h.length == 2 ? 8 - l.length - r.length : 0;
+
+	if (fill < 0 || l.length + fill + r.length != 8) return '';
+
+	return l.concat(Array(fill).fill('0'), r).join(':');
+}
+
+/* IPv6 kinds by prefix: link-local fe80::/10, unique local fc00::/7 */
+const isLinkLocal = (a) => /^fe[89ab][0-9a-f]:/i.test(String(a || ''));
+const isULA = (a) => /^f[cd][0-9a-f]{2}:/i.test(String(a || ''));
+
+/* IPv4 address (string or number) in 100.64.0.0/10, the shared address
+ * space of carrier-grade NAT (and of Tailscale's tailnet) */
+const isCGNAT = (ip) => inCidr(ip, '100.64.0.0/10');
+
+/* not reachable from the Internet: this network (0/8), RFC 1918,
+ * CGNAT, loopback and link-local */
+const PRIVATE4 = [ '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16' ];
+const isPrivate4 = (ip) => PRIVATE4.some((c) => inCidr(ip, c));
+
+/* Tailscale's address ranges (its own choice, fixed in tailscaled) */
+const TAILNET4 = '100.64.0.0/10';
+const TAILNET6 = 'fd7a:115c:a1e0::/48';
+function isTailnet(ip) {
+	const g = v6expand(ip).split(':').map((x) => parseInt(x, 16));
+
+	return inCidr(ip, TAILNET4) || (g[0] == 0xfd7a && g[1] == 0x115c && g[2] == 0xa1e0);
+}
+
+/* "a, b c" / [ 'a b', 'c' ] -> [ 'a', 'b', 'c' ] (UCI lists and typed fields) */
+const splitList = (v) => L.toArray(v).join(' ').split(/[ \t\r\n,]+/).filter(Boolean);
+
+/* a routing table that is the main one: unset, 'main' or 254 */
+const isMainTable = (t) => t == null || t === '' || [ 'main', '254' ].indexOf(String(t)) >= 0;
+
+/* Wi-Fi bands: id -> label. The labels are not translated: the dashboard
+ * stores the label as a preference and setup builds SSID suffixes from it. */
+const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
+
+/* frequency in MHz -> band id, with the cut-offs of cortex-chanai's
+ * band_of() (chanai.uc): below 3000 MHz 2.4 GHz, below 5930 5 GHz */
+function freqBand(mhz) {
+	const f = +mhz;
+
+	if (!(f > 0)) return null;
+	if (f > 45000) return '60g';
+
+	return f < 3000 ? '2g' : f < 5930 ? '5g' : '6g';
+}
+
+/* a UCI wifi-device's band id: its band option, else what luci-rpc
+ * getWirelessDevices (rinfo) says, else 11a hwmode = 5 GHz */
+function bandOf(d, rinfo) {
+	return d?.band || rinfo?.[d?.['.name']]?.config?.band || (/^11a/.test(d?.hwmode || '') ? '5g' : '2g');
+}
+
+/* a getWirelessDevices radio's band id: the config band or the frequency */
+function radioBand(radio) {
+	const band = radio?.config?.band;
+	const f = freqBand(radio?.iwinfo?.frequency);
+
+	if (band == '6g' || f == '6g') return '6g';
+	if (band == '5g' || f == '5g') return '5g';
+	if (band == '60g') return '60g';
+
+	return '2g';
+}
+
+/* 5 GHz bonding blocks: the first channel of each block per width, as
+ * cortex-chanai's BLOCKS_5G (chanai.uc); a fallback when it is not sent */
+const CH5_BLOCKS = {
+	40: [ 36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157, 165, 173 ],
+	80: [ 36, 52, 100, 116, 132, 149, 165 ],
+	160: [ 36, 100, 149 ]
+};
+
+/* the [ first, last ] channel of the block a 5 GHz channel is in at a width, or null */
+function block5(ch, width, blocks) {
+	const n = (+width || 20) / 20;
+
+	if (n == 1) return [ +ch, +ch ];
+
+	const s = ((blocks || CH5_BLOCKS)[width] || []).filter((x) => ch >= x && ch <= x + 4 * (n - 1) && (ch - x) % 4 == 0)[0];
+
+	return s != null ? [ s, s + 4 * (n - 1) ] : null;
+}
+
+/* Wi-Fi signal grades: [ at least dBm, word, tone ]; below the last is Poor */
+const SIGNAL_TIERS = [ [ -60, _('Excellent'), 'ok' ], [ -70, _('Good'), 'ok' ], [ -80, _('Fair'), 'warn' ] ];
+
+function signalLevel(dbm) {
+	if (dbm == null || dbm === '' || !isFinite(+dbm)) return null;
+
+	const t = SIGNAL_TIERS.filter(([ min ]) => +dbm >= min)[0];
+
+	return t ? { word: t[1], tone: t[2] } : { word: _('Poor'), tone: 'bad' };
+}
+
+/* The fibre (GPON) netdev. The router names it in cortex.gpon status
+ * (netdev) when it knows; the kernel driver calls it pon0. */
+const PON_DEV = 'pon0';
+const ponDev = (gs) => gs?.netdev || PON_DEV;
+const isPon = (dev) => /^pon[0-9]*$/.test(String(dev || '').split('.')[0]);
+
+/* cortex.gpon status -> one word: no-rxinit, halted, registered, signal,
+ * no-light or starting (in that order of priority); null without status */
+function fibreState(gs) {
+	if (!gs) return null;
+	if (gs.service?.phase == 'no-rxinit') return 'no-rxinit';
+	if (gs.halted) return 'halted';
+	if (gs.onu?.state == 'O5') return 'registered';
+	if (gs.sync == 'locked') return 'signal';
+	if (gs.service?.phase == 'no-signal' || gs.los) return 'no-light';
+
+	return 'starting';
+}
+
+/* the fibre stack is installed: the router says so (fibre_service), or,
+ * on firmware older than that field, it reports an ONU or the service,
+ * or the g2425g-fibre config exists (uci must be loaded for that) */
+function fibreInstalled(gs) {
+	return !!(gs?.fibre_service || gs?.onu || gs?.service || uci.get('g2425g-fibre', 'main'));
+}
+
+/* "HH:MM" or "H:MM", 00:00-23:59: the rule of cortex-common parse_time() */
+const HHMM = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/;
+const vHHMM = (v) => HHMM.test(String(v ?? '').trim()) ? null : _('Enter a time (HH:MM).');
+
+/* how long ago a Unix time was, in words; `empty` when there is none */
+function ago(t, empty) {
+	if (!t) return empty === undefined ? null : empty;
+
+	const s = Math.max(0, Date.now() / 1000 - t);
+	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+
+	if (s < 60) return _('just now');
+	if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
+	if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+
+	return rtf.format(-Math.round(s / 86400), 'day');
+}
+
+/* a latency: one decimal under 10 ms */
+const fmtMs = (v, empty) => v == null || v === '' ? (empty ?? '-') : `${+v < 10 ? (+v).toFixed(1) : Math.round(+v)} ms`;
+
+/* a call's length: m:ss, h:mm:ss from an hour */
+function fmtCallDur(s) {
+	s = Math.max(0, Math.floor(+s || 0));
+	const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+
+	return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+/* call log: the phone a call was on (g2425g-voice call records: device) */
+const PHONE_NAMES = { webphone: _('Web Phone'), softphone: _('LAN softphone') };
+
+function phoneLabel(dev) {
+	const m = /^line([0-9]+)$/.exec(String(dev || ''));
+
+	if (m) return +m[1] > 0 ? `${_('Phone port')} ${+m[1] + 1}` : _('Phone port');
+
+	return PHONE_NAMES[dev] || dev;
+}
+
+/* call log: direction -> icon (missed: an incoming call not answered) */
+const CALL_DIR = { in: 'phone-incoming', missed: 'phone-missed', out: 'phone-outgoing', internal: 'phone' };
+const callIcon = (c) => c?.direction == 'in' ? (c.answered ? CALL_DIR.in : CALL_DIR.missed) :
+	c?.direction == 'internal' ? CALL_DIR.internal : CALL_DIR.out;
+
+/* date and time formats: in the browser's time zone, or in router time
+ * with tz = the router's offset from UTC in seconds */
+const DATETIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+const TIMEOFDAY = { hour: 'numeric', minute: '2-digit' };
+const dtfCache = {};
+
+function fmtDateTime(sec, o) {
+	if (sec == null || sec === '' || !isFinite(+sec)) return '';
+
+	const tz = o?.tz;
+	const opts = Object.assign({}, o?.format || DATETIME, tz != null ? { timeZone: 'UTC' } : {});
+	const key = JSON.stringify(opts);
+	const dtf = dtfCache[key] ??= new Intl.DateTimeFormat(undefined, opts);
+
+	return dtf.format(new Date((+sec + (tz ?? 0)) * 1000));
+}
+
+/* "1000" -> "GbE", the way link speeds are usually abbreviated */
+function linkSpeed(mbps) {
 	if (!(mbps > 0)) return null;
 	if (mbps >= 10000) return `${mbps / 1000} GbE`;
 	if (mbps > 1000) return `${(mbps / 1000).toFixed(1).replace(/\.0$/, '')} GbE`;
@@ -216,13 +437,95 @@ function speedName(mbps) {
 	return `${mbps} Mbps`;
 }
 
-function ip4num(ip) {
-	const m = String(ip || '').match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+/* Device classes: the names (picker order), and the icon group of each,
+ * as cortex-clientid's fingerprint.uc GROUP has them */
+const CLASS_NAME = {
+	phone: _('Phone'), tablet: _('Tablet'), laptop: _('Laptop'), desktop: _('Desktop'), tv: _('TV'), streaming: _('Streaming'),
+	speaker: _('Speaker'), console: _('Game Console'), printer: _('Printer'), camera: _('Camera'), iot: _('Smart Home'),
+	watch: _('Watch'), server: _('Server'), network: _('Network Device')
+};
+const KIND = Object.assign({}, CLASS_NAME, { router: _('Router'), generic: _('Device') });
+const CLASS_GROUP = {
+	phone: 'handheld', tablet: 'handheld', watch: 'watch', laptop: 'computer', desktop: 'computer', server: 'computer',
+	tv: 'media', streaming: 'media', speaker: 'media', console: 'console', printer: 'printer', camera: 'camera',
+	network: 'network', iot: 'iot'
+};
 
-	return m ? (((+m[1] << 24) >>> 0) + (+m[2] << 16) + (+m[3] << 8) + (+m[4])) : null;
+/* ISP logos (by AS number), as the UniFi app shows them */
+const ASN_LOGO = 'https://static.ui.com/asn/';
+const ispLogo = (asn) => +asn > 0 ? `${ASN_LOGO}${+asn}_101x101.png` : null;
+
+/* collectd's RAM-backed RRD files */
+const RRD_DIR = '/tmp/rrd';
+const rrdPath = (host, dev, plugin, file) => `${RRD_DIR}/${host}/${plugin || 'interface'}-${dev}/${file || 'if_octets'}.rrd`;
+
+/* The project's GitHub repository (owner/name). The updater's repo
+ * (cortex.update status: repo) can point at a fork; documentation links
+ * leave it out so they stay on the project's own pages. */
+const REPO_FALLBACK = 'dtechterminal/g2425g-openwrt';
+const repoUrl = (path, st) => `https://github.com/${st?.repo || REPO_FALLBACK}${path || ''}`;
+
+/* the Phone settings page (Settings > Hardware > Phone) */
+const PHONE_PAGE = 'admin/settings/hardware/phone';
+
+/* a stylesheet of cortex/, once per page: resolves once it has loaded */
+function loadCss(name) {
+	const have = document.querySelector(`link[data-cortex-${name}]`);
+
+	if (have)
+		return have.cxReady || Promise.resolve();
+
+	const link = E('link', { 'rel': 'stylesheet', 'href': `${L.resource(`cortex/${name}.css`)}?v=${L.env.resource_version}`, [`data-cortex-${name}`]: '' });
+
+	link.cxReady = new Promise((resolve) => {
+		link.onload = link.onerror = () => resolve();
+	});
+	document.head.appendChild(link);
+
+	return link.cxReady;
 }
 
+/* SVG elements and browser-wide settings (localStorage, JSON) */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgEl(tag, attrs) {
+	const el = document.createElementNS(SVG_NS, tag);
+
+	Object.keys(attrs || {}).forEach((k) => el.setAttribute(k, attrs[k]));
+
+	return el;
+}
+
+function store(key, val) {
+	try {
+		if (val === undefined)
+			return JSON.parse(localStorage.getItem(key));
+
+		localStorage.setItem(key, JSON.stringify(val));
+	}
+	catch (e) {}
+
+	return null;
+}
+
+/* a status chip: cls off, info, ok, warn or bad (styles: app.css .u-chip) */
+const chip = (t, cls) => E('span', { 'class': `u-chip${cls ? ` ${cls}` : ''}` }, [ t ]);
+
 return baseclass.extend({
+	/* shared facts and helpers (see the block above) */
+	IP4, IP6, MAC, HOSTNAME, MAC_RE: MAC,
+	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
+	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
+	splitList, isMainTable,
+	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
+	SIGNAL_TIERS, signalLevel,
+	PON_DEV, ponDev, isPon, fibreState, fibreInstalled,
+	HHMM, vHHMM, ago, fmtMs, fmtCallDur, phoneLabel, CALL_DIR, callIcon,
+	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
+	FP_CDN: FP_BASE, ispLogo, RRD_DIR, rrdPath,
+	REPO_FALLBACK, repoUrl, PHONE_PAGE,
+	svgEl, store, chip,
+
 	fmtBytes(n) {
 		n = +n || 0;
 		const u = [ 'B', 'KB', 'MB', 'GB', 'TB' ];
@@ -232,6 +535,10 @@ return baseclass.extend({
 
 		return `${n >= 100 || i == 0 ? n.toFixed(0) : n.toFixed(1)} ${u[i]}`;
 	},
+
+	/* a rate given in Mbit/s or kbit/s, with fmtRate's units; '-' when unknown or 0 */
+	fmtMbit(m) { return +m > 0 ? this.fmtRate(+m * 1e6) : '-'; },
+	fmtKbit(k) { return +k > 0 ? this.fmtRate(+k * 1e3) : '-'; },
 
 	fmtRate(bps) {
 		bps = +bps || 0;
@@ -243,10 +550,12 @@ return baseclass.extend({
 		return `${bps >= 100 || i == 0 ? bps.toFixed(0) : bps.toFixed(1)} ${u[i]}`;
 	},
 
-	fmtDuration(s) {
+	/* "3d 4h", "2h 5m", "7m", "40s"; o.long: every part, "3d 4h 5m 6s" */
+	fmtDuration(s, o) {
 		s = Math.max(0, Math.floor(+s || 0));
 		const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
 
+		if (o?.long) return `${d ? `${d}d ` : ''}${d || h ? `${h}h ` : ''}${m}m ${s % 60}s`;
 		if (d) return `${d}d ${h}h`;
 		if (h) return `${h}h ${m}m`;
 		if (m) return `${m}m`;
@@ -286,6 +595,12 @@ return baseclass.extend({
 	radios: () => quiet(shared('wireless', callWireless), {}),
 	info() { return quiet(callInfo(), {}); },
 	devStatus(name) { return quiet(callDevStatus(name), null); },
+	/* luci-rpc network devices and DHCP leases, file.exec (raw: the caller handles errors) */
+	netDevices: () => quiet(shared('devices', callDevices), {}),
+	leases: () => quiet(callLeases(), {}),
+	exec: (cmd, args) => callExec(cmd, args),
+	/* cortex.isp status, or dflt when it fails */
+	isp: (dflt) => quiet(callIsp(), dflt),
 
 	kick(ifname, mac) {
 		return rpc.declare({
@@ -405,11 +720,13 @@ return baseclass.extend({
 					name: name,
 					up: !!r.up,
 					disabled: !!r.disabled || !!r.config?.disabled,
-					band: bandOf(r),
+					band: BAND[radioBand(r)],
+					bandId: radioBand(r),
 					channel: r.config?.channel,
 					htmode: r.config?.htmode,
 					txpower: r.iwinfo?.txpower ?? null,
 					hwmodes: r.iwinfo?.hwmodes_text ?? null,
+					htmodes: r.iwinfo?.htmodes ?? null,
 					ifaces: []
 				};
 
@@ -445,7 +762,9 @@ return baseclass.extend({
 					if (x.channel) w.radio.channel = x.channel;
 					if (x.txpower != null) w.radio.txpower = x.txpower;
 					if (x.hwmodes_text) w.radio.hwmodes = x.hwmodes_text;
-					if (x.frequency > 4900 && !w.radio.band.indexOf('2.4')) w.radio.band = x.frequency > 5900 ? '6 GHz' : '5 GHz';
+					/* no band in the config: the channel's frequency tells */
+					const fb = freqBand(x.frequency);
+					if (fb && fb != '2g' && w.radio.bandId == '2g') { w.radio.bandId = fb; w.radio.band = BAND[fb]; }
 				});
 
 				return { radios, wifaces };
@@ -514,7 +833,7 @@ return baseclass.extend({
 			 * e.g. a fibre ISP's voice VLAN) is never the uplink: netifd
 			 * lists its default route, but only traffic from its own
 			 * address uses it */
-			const own = (t) => t != null && t !== '' && [ 'main', '254' ].indexOf(String(t)) < 0;
+			const own = (t) => !isMainTable(t);
 			const routes = own(cfg.ip4table) ? [] : (i.route || []).filter((r) => r.target == '0.0.0.0' && r.mask == 0);
 
 			/* netifd does not list a static interface's gateway as a route */
@@ -553,9 +872,8 @@ return baseclass.extend({
 		}
 
 		/* the IPv4 subnets of the WAN interfaces: [ network, prefix length ] */
-		const ip4n = (a) => String(a).split('.').reduce((n, o) => n * 256 + (+o), 0);
-		const inNet = (a, net, bits) => bits > 0 && Math.floor(ip4n(a) / 2 ** (32 - bits)) == Math.floor(net / 2 ** (32 - bits));
-		const wanNets = wans.flatMap((i) => (i['ipv4-address'] || []).map((x) => [ ip4n(x.address), +x.mask ]))
+		const inNet = (a, net, bits) => bits > 0 && net != null && netOf(a, bits) === netOf(net, bits);
+		const wanNets = wans.flatMap((i) => (i['ipv4-address'] || []).map((x) => [ ip2n(x.address), +x.mask ]))
 			.filter(([ , bits ]) => bits >= 8 && bits < 32);
 
 		const touch = (mac) => {
@@ -563,7 +881,7 @@ return baseclass.extend({
 
 			/* One device per MAC; entries without a usable MAC (incomplete
 			 * neighbours, blank leases) never create a device. */
-			if (!MAC_RE.test(mac) || own[mac] || mac == '00:00:00:00:00:00' || mac == 'FF:FF:FF:FF:FF:FF')
+			if (!MAC.test(mac) || own[mac] || mac == '00:00:00:00:00:00' || mac == 'FF:FF:FF:FF:FF:FF')
 				return null;
 
 			return (clients[mac] ??= { mac: mac, ipaddrs: [], ip6addrs: [], wireless: null, lease: null });
@@ -622,15 +940,15 @@ return baseclass.extend({
 		const subnets = [];
 
 		d.ifaces.forEach((i) => (i['ipv4-address'] || []).forEach((a) => {
-			const n = ip4num(a.address), bits = +a.mask;
+			const n = ip2n(a.address), bits = +a.mask;
 
 			if (n != null && bits > 0 && i.interface != 'loopback')
-				subnets.push({ name: i.interface, net: (n >>> (32 - bits)), bits });
+				subnets.push({ name: i.interface, net: netOf(n, bits), bits });
 		}));
 
 		const nets = (ip) => {
-			const n = ip4num(ip);
-			const s = (n == null) ? null : subnets.filter((x) => (n >>> (32 - x.bits)) == x.net)[0];
+			const n = ip2n(ip);
+			const s = (n == null) ? null : subnets.filter((x) => netOf(n, x.bits) == x.net)[0];
 
 			return s ? netLabel(s.name) : null;
 		};
@@ -643,14 +961,14 @@ return baseclass.extend({
 			const port = d.fdb[mac];
 
 			c.ip6addrs.sort((a, b) => rank6(a) - rank6(b));
-			c.ip = c.ipaddrs[0] || c.ip6addrs.filter((a) => !LL6_RE.test(a))[0] || c.ip6addrs[0] || '';
+			c.ip = c.ipaddrs[0] || c.ip6addrs.filter((a) => !isLinkLocal(a))[0] || c.ip6addrs[0] || '';
 
 			/* A MAC known only by an IPv6 link-local address, with no IPv4,
 			 * lease, hostname or Wi-Fi association, says nothing about which
 			 * device it is: often another interface or randomised MAC of a
 			 * host that is already listed. Keep it out of the device list. */
 			c.llonly = !c.ipaddrs.length && !c.lease && !c.lease6 && !c.name && !c.wireless &&
-				c.ip6addrs.every((a) => LL6_RE.test(a));
+				c.ip6addrs.every((a) => isLinkLocal(a));
 			c.port = c.wireless ? null : port?.port;
 			c.gateway = !!(gw && c.ipaddrs.indexOf(gw) >= 0);
 
@@ -689,7 +1007,7 @@ return baseclass.extend({
 
 			c.vendor = this.vendorOf(id, mac);
 			c.network = nets(c.ip);
-			c.tech = c.wireless ? c.wireless.iface.radio.band : speedName(pdev?.speed);
+			c.tech = c.wireless ? c.wireless.iface.radio.band : linkSpeed(pdev?.speed);
 			c.experience = this.experience(c, pdev);
 			c.rx_bytes = nl ? nl.rx : null;
 			c.tx_bytes = nl ? nl.tx : null;
@@ -786,8 +1104,13 @@ return baseclass.extend({
 	},
 
 	/* Glyph names a client can be given, in picker order. */
-	classes: [ 'phone', 'tablet', 'laptop', 'desktop', 'tv', 'streaming', 'speaker', 'console', 'printer', 'camera', 'iot', 'watch', 'server', 'network' ],
+	classes: Object.keys(CLASS_NAME),
 	classGlyph: (cls) => CLASS_GLYPH[cls] || 'generic',
+	CLASS_NAME: CLASS_NAME,
+	CLASS_GROUP: CLASS_GROUP,
+	KIND: KIND,
+	/* a class or glyph id -> its name (Device when unknown) */
+	kindName: (id) => KIND[id] || KIND.generic,
 
 	/* A note, vendor and model (strings, '' clears them) are kept across
 	   updates that omit them; vendor and model left undefined keep the
@@ -932,11 +1255,7 @@ return baseclass.extend({
 	 */
 	experience(c, link) {
 		if (c.wireless) {
-			const s = c.signal;
-
-			if (s == null) return null;
-
-			return s >= -60 ? _('Excellent') : s >= -70 ? _('Good') : s >= -80 ? _('Fair') : _('Poor');
+			return signalLevel(c.signal)?.word ?? null;
 		}
 
 		if (link && link.carrier !== false && link.speed > 0)
@@ -947,9 +1266,8 @@ return baseclass.extend({
 
 	/* Icons come from the theme sprite (luci-theme-cortex is a dependency). */
 	icon(name, cls) {
-		const ns = 'http://www.w3.org/2000/svg';
-		const svg = document.createElementNS(ns, 'svg');
-		const use = document.createElementNS(ns, 'use');
+		const svg = document.createElementNS(SVG_NS, 'svg');
+		const use = document.createElementNS(SVG_NS, 'use');
 		const base = L.env.resource.replace(/\/resources\/?$/, '/cortex');
 
 		svg.setAttribute('class', cls || 'cx-icon');
@@ -963,25 +1281,16 @@ return baseclass.extend({
 	/* The views' stylesheet; resolves once it has loaded, so views do not
 	   flash unstyled. */
 	useStyles() {
-		const have = document.querySelector('link[data-cortex-app]');
-
-		if (have)
-			return have.cxReady || Promise.resolve();
-
-		const link = E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/app.css')}?v=${L.env.resource_version}`, 'data-cortex-app': '' });
-
-		link.cxReady = new Promise((resolve) => {
-			link.onload = link.onerror = () => resolve();
-		});
-
 		/* Another theme is active: use the light fallback tokens. */
-		if (!getComputedStyle(document.documentElement).getPropertyValue('--u-blue'))
+		if (!document.querySelector('link[data-cortex-app]') && !getComputedStyle(document.documentElement).getPropertyValue('--u-blue'))
 			document.body.classList.add('u-fallback');
-		document.head.appendChild(link);
 
-		return link.cxReady;
+		return loadCss('app');
 	},
 
+	loadCss: loadCss,
+
+	/* a separate scale from SIGNAL_TIERS on purpose: four bars, not words */
 	signalBars(dbm) {
 		const q = (dbm == null) ? 0 : (dbm >= -55 ? 4 : dbm >= -65 ? 3 : dbm >= -73 ? 2 : dbm >= -82 ? 1 : 0);
 
