@@ -407,17 +407,16 @@ return baseclass.extend({
 	/* passphrase: 8-63 bytes, or 64 hex digits where that is a raw PSK */
 	vPSK: (v, e) => (RAW_PSK.indexOf(e) >= 0 && /^[a-fA-F0-9]{64}$/.test(v || '')) || (utf8len(v) >= 8 && utf8len(v) <= 63) ? null :
 		_('Enter a password of 8–63 bytes.'),
-	vVlan: (v) => /^[0-9]+$/.test(String(v ?? '')) && +v >= VLAN_MIN && +v <= VLAN_MAX ? null : _('Enter a VLAN ID from 1 to 4094.'),
+	vVlan: (v) => /^[0-9]+$/.test(String(v ?? '')) && +v >= VLAN_MIN && +v <= VLAN_MAX ? null : _('Enter a VLAN ID from %d to %d.').format(VLAN_MIN, VLAN_MAX),
 	vMtu: (v) => !v || (/^[0-9]+$/.test(v) && +v >= MTU_MIN && +v <= MTU_MAX) ? null : _('Enter %d-%d.').format(MTU_MIN, MTU_MAX),
-	vAdminPw: (v) => String(v ?? '').length >= ADMIN_PW_MIN ? null : _('Use at least 8 characters.'),
+	vAdminPw: (v) => String(v ?? '').length >= ADMIN_PW_MIN ? null : _('Use at least %d characters.').format(ADMIN_PW_MIN),
 	vHost: (v, opt) => (opt && !v) || data.HOSTNAME.test(v || '') ? null : _('Letters, digits and hyphens (not at the start or end), up to 63 characters.'),
 	/* an ISO 3166 country code; empty is fine unless required */
 	vCountry: (v, req) => (!v && !req) || /^[A-Z]{2}$/.test(v || '') ? null : _('Use a two-letter code, e.g. DE.'),
 
+	/* set.css and app.css: resolves once both have loaded (or failed) */
 	useStyles() {
-		data.loadCss('set');
-
-		return data.useStyles();
+		return Promise.all([ data.loadCss('set'), data.useStyles() ]);
 	},
 
 	/* luci getTimezones, iwinfo's country list (asked of each radio in
@@ -678,7 +677,8 @@ return baseclass.extend({
 		return uci.sections('network', 'interface').filter((s) => zn.indexOf(s['.name']) >= 0 && WAN_PROTO.test(s.proto || ''));
 	},
 
-	/* "lan" + the taken names -> the first free "lan1", "lan2", ... (prefix0 when start is 0) */
+	/* "lan" + the taken names (a Set, an array, or else uci network) -> the
+	   first free "lan0", "lan1", ... from start (default 0) */
 	nextIfName(prefix, taken, start) {
 		const has = (n) => taken ? (taken.has ? taken.has(n) : taken.indexOf(n) >= 0) : !!uci.get('network', n);
 

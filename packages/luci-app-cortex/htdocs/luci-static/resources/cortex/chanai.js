@@ -43,6 +43,10 @@ const BAND_EDGE = { IN: 5875 };
 /* the 2.4 GHz channels that do not overlap, chanai.uc DEFAULT_2G; status sends default_2g */
 const DEFAULT_2G = [ 1, 6, 11 ];
 
+/* iwinfo htmodes that mean 160 MHz: the one copy of the 'listed' half of
+   the 160 MHz rule (w160Ok(), caps()) */
+const has160 = (modes) => (modes || []).some((m) => /^(VHT|HE|EHT)160$/.test(m));
+
 const STATE = {
 	disabled: _('Radio off'),
 	off: _('Channel AI off'),
@@ -259,7 +263,7 @@ return baseclass.extend({
 	/* 160 MHz may be used: the daemon's check passed and iwinfo lists a
 	   160 MHz mode (without htmodes, the daemon's word alone) */
 	w160Ok: (r, htmodes) => r?.width160?.available === true &&
-		(!htmodes?.length || htmodes.some((m) => /^(VHT|HE|EHT)160$/.test(m))),
+		(!htmodes?.length || has160(htmodes)),
 
 	/* the top of the licence-exempt 5 GHz band in MHz, or null: the
 	   daemon's per-radio band_edge (null there means none), else the
@@ -291,7 +295,7 @@ return baseclass.extend({
 			return null;
 
 		const modes = iw?.htmodes || [];
-		const listed = modes.some((m) => /^(VHT|HE|EHT)160$/.test(m));
+		const listed = has160(modes);
 		const dfsChans = (r?.channels || []).filter((c) => c.dfs).map((c) => c.channel);
 		const label = dfsChans.length ? _('DFS channels (%s)').format(span(dfsChans)) : _('DFS channels');
 		const country = r?.country || '?';
