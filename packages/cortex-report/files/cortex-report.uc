@@ -8,7 +8,7 @@
 // processes, every interface, routes and rules, the firewall, Wi-Fi, the
 // SSH (dropbear, host keys, authorized-key types, firewall), the
 // hardware NAT, the fibre (ONU, optics, OMCI), the phone (service, Asterisk,
-// generated SIP config, optionally a 10-second SIP trace), TR-069, the
+// generated SIP config, optionally a short SIP trace: rep.SIP_TRACE_S), TR-069, the
 // Cortex services, the installed packages, all UCI settings (sensitive
 // options masked), the system log, the kernel log and the previous boot's
 // kernel log (pstore). cortex.report (lib) redacts it all; see there.
@@ -26,7 +26,7 @@ import * as rep from 'cortex.report';
 
 const MAX = 900 * 1024;
 
-let out_dir = '/tmp/cortex-report';
+let out_dir = rep.OUT_DIR;
 let sip_trace = false;
 let cmd = ARGV[0];
 
@@ -45,8 +45,8 @@ fs.mkdir(out_dir, 0700);
 function state(st, extra) {
 	let s = { state: st, time: time(), ...(extra ?? {}) };
 
-	fs.writefile(`${out_dir}/state.json.tmp`, sprintf('%J\n', s));
-	fs.rename(`${out_dir}/state.json.tmp`, `${out_dir}/state.json`);
+	fs.writefile(`${out_dir}/${rep.STATE_FILE}.tmp`, sprintf('%J\n', s));
+	fs.rename(`${out_dir}/${rep.STATE_FILE}.tmp`, `${out_dir}/${rep.STATE_FILE}`);
 }
 
 let conn = ubusmod.connect();
@@ -127,14 +127,21 @@ function main() {
 
 	let red = rep.redactor(secrets);
 
+	/* other packages' facts: from their modules when installed */
+	let upd = rep.module_facts('update');
+	let FW = rep.fw_paths(rep.module_facts('voice'), rep.module_facts('cwmp'));
+	let bj;
+
+	try { bj = json(fs.readfile('/etc/board.json') ?? 'null'); } catch (e) { bj = null; }
+
 	/* ---- the report ---- */
-	let rel = file('/etc/g2425g-release');
+	let rel = file(upd?.release_file ?? '/etc/g2425g-release');
 	let board = conn?.call('system', 'board', {});
 
 	phase('system');
 	section('report', `made ${trim(run('date -u'))} by /usr/libexec/cortex-report${sip_trace ? ' (with a SIP trace)' : ''}\n` +
 		`${trim(rel)}\nmodel ${board?.model ?? '?'}, kernel ${board?.kernel ?? '?'}, ${board?.release?.description ?? ''} ${board?.release?.revision ?? ''}`);
-	push(sum, `Firmware: ${join(' ', map(filter(split(trim(rel), '\n'), (l) => match(l, /^(RELEASE|BUILD|COMMIT|DATE)=/)), (l) => replace(l, /['"]/g, ''))) || trim(rel)}`);
+	push(sum, `Firmware: ${rep.firmware_line(upd, rel)}`);
 	push(sum, `Model: ${board?.model ?? '?'}, kernel ${board?.kernel ?? '?'}`);
 	let up = trim(run('uptime'));
 	push(sum, `Uptime: ${up}`);
@@ -173,7 +180,7 @@ function main() {
 	section('rules', run('ip -4 rule; ip -6 rule'));
 	section('neighbours', run('ip neigh'));
 	section('bridges', run('brctl show'));
-	section('ports', run('for p in lan1 lan2 lan3 lan4 wan eth0 pon0; do [ -e /sys/class/net/$p ] || continue; echo "--- $p"; ethtool $p 2>&1 | grep -E "Speed|Duplex|Link detected|Auto-negotiation"; done'));
+	section('ports', run(`for p in ${join(' ', rep.report_ports(bj, fs.lsdir('/sys/class/net/br-lan/brif'), FW.pon))}; do [ -e /sys/class/net/$p ] || continue; echo "--- $p"; ethtool $p 2>&1 | grep -E "Speed|Duplex|Link detected|Auto-negotiation"; done`));
 	section('conntrack', run('cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max'));
 	section('firewall (nftables)', run('nft list ruleset'));
 	phase('ssh');
@@ -221,8 +228,9 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 
 	phase('phone');
 	section('phone (cortex.voice)', call('cortex.voice', 'status'));
-	section('phone (FXS)', run('/etc/init.d/g2425g-fxs info; cat /var/run/g2425g-fxs.state 2>/dev/null'));
-	section('phone (service state)', files('/var/run/g2425g-voice', /\.json$/));
+	/* info prints g2425g-fxs's state file too (state: lines) */
+	section('phone (FXS)', run('/etc/init.d/g2425g-fxs info'));
+	section('phone (service state)', files(FW.voice_state, /\.json$/));
 
 	let ast = (run('pidof asterisk') != '');
 
@@ -237,7 +245,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 		/* the generated config: passwords never leave (and the redactor knows them) */
 		let gen = '';
 		for (let n in [ 'pjsip.conf', 'rtp.conf', 'extensions.conf', 'en75xx.conf', 'modules.conf', 'http.conf', 'logger.conf', 'cli.conf' ]) {
-			let t = fs.readfile(`/var/etc/g2425g-voice/asterisk/${n}`);
+			let t = fs.readfile(`${FW.etc_dir}/${n}`);
 
 			if (t == null) continue;
 			t = join('\n', map(split(t, '\n'), (l) => match(l, /^[ \t]*(password|md5_cred|secret)[ \t]*=/) ? replace(l, /=.*$/, '=<redacted>') : l));
@@ -250,7 +258,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 
 	push(sum, ast ? `Phone: Asterisk running; ${join('; ', filter(map(split(run("asterisk -rx 'pjsip show registrations'"), '\n'),
 		(l) => match(l, /(Registered|Unregistered|Rejected|Failed|Stopped)/) && !match(l, /Objects found|^ *<|^ *=/) ? trim(replace(l, /  +/g, ' ')) : null), length)) || 'no registrations'}` :
-		(access('/usr/sbin/asterisk') ? 'Phone: Asterisk installed, not running' : 'Phone: no Asterisk (voice add-on not installed)'));
+		(access(FW.asterisk) ? 'Phone: Asterisk installed, not running' : 'Phone: no Asterisk (voice add-on not installed)'));
 	{
 		let vs = conn?.call('cortex.voice', 'status', {});
 		let wp = vs?.webphone;
@@ -272,11 +280,11 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 		fs.unlink(t);
 		run("asterisk -rx 'logger add channel cortex-siptrace verbose,notice,warning,error'; asterisk -rx 'core set verbose 3'; " +
 			"asterisk -rx 'pjsip set logger on'; asterisk -rx 'pjsip send register *all'");
-		sleep(10000);
+		sleep(rep.SIP_TRACE_S * 1000);
 		run("asterisk -rx 'pjsip set logger off'; asterisk -rx 'logger remove channel cortex-siptrace'; asterisk -rx 'core set verbose 0'");
 		/* 'logger off' also ended the phone service's call trace: start it again */
 		run('[ -x /usr/libexec/g2425g-voice/calllog ] && /usr/libexec/g2425g-voice/calllog trace');
-		section('phone (SIP trace, 10 s after re-registering)', fs.readfile(t) ?? '(no trace)');
+		section(`phone (SIP trace, ${rep.SIP_TRACE_S} s after re-registering)`, fs.readfile(t) ?? '(no trace)');
 		fs.unlink(t);
 		section('asterisk registrations after the trace', run("asterisk -rx 'pjsip show registrations'"));
 	}
@@ -286,13 +294,13 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 	 * SDP included. Newest 96 KB, and first the lines that say which codec
 	 * each side offered and which one the call got, and how each request
 	 * was answered. */
-	section('phone (call codecs and answers)', run("cat /var/log/asterisk/calltrace.log.1 /var/log/asterisk/calltrace.log 2>/dev/null | " +
+	section('phone (call codecs and answers)', run(`cat ${FW.call_trace}.1 ${FW.call_trace} 2>/dev/null | ` +
 		"grep -E '<--- (Received|Transmitting) SIP|^(INVITE|ACK|BYE|CANCEL|UPDATE|PRACK) sip|^SIP/2.0 [0-9]{3}|^m=audio|^a=rtpmap|^a=fmtp|^Reason:' | tail -n 400"));
-	section('phone (call trace)', run('cat /var/log/asterisk/calltrace.log.1 /var/log/asterisk/calltrace.log 2>/dev/null | tail -c 98304') ||
+	section('phone (call trace)', run(`cat ${FW.call_trace}.1 ${FW.call_trace} 2>/dev/null | tail -c 98304`) ||
 		'(empty: no call since the phone service started, or g2425g-voice.main.call_trace=0)');
 
 	phase('tr069');
-	section('TR-069', run('/etc/init.d/g2425g-cwmp show') + files('/var/run/g2425g-cwmp', /\.json$/));
+	section('TR-069', run('/etc/init.d/g2425g-cwmp show') + files(FW.cwmp_state, /\.json$/));
 
 	phase('cortex');
 	section('latency', call('cortex.latency', 'status'));
@@ -327,10 +335,10 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 	let summary = red.text(join('\n', sum)) + '\n' +
 		`Hidden in the report: ${join(', ', map(sort(keys(red.counts)), (k) => `${k} ${red.counts[k]}`)) || 'nothing'}\n`;
 
-	fs.writefile(`${out_dir}/summary.txt`, summary);
-	fs.writefile(`${out_dir}/report.txt.tmp`, hdr + '\n===== summary =====\n' + summary + text);
-	fs.chmod(`${out_dir}/report.txt.tmp`, 0600);
-	fs.rename(`${out_dir}/report.txt.tmp`, `${out_dir}/report.txt`);
+	fs.writefile(`${out_dir}/${rep.SUMMARY_FILE}`, summary);
+	fs.writefile(`${out_dir}/${rep.REPORT_FILE}.tmp`, hdr + '\n===== summary =====\n' + summary + text);
+	fs.chmod(`${out_dir}/${rep.REPORT_FILE}.tmp`, 0600);
+	fs.rename(`${out_dir}/${rep.REPORT_FILE}.tmp`, `${out_dir}/${rep.REPORT_FILE}`);
 
 	state('done', { size: length(hdr + summary + text), counts: red.counts, sip_trace });
 }
