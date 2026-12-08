@@ -22,47 +22,39 @@ const GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)'
 	[ 4, 'WiFi 4', 'var(--u-orange)' ], [ 0, _('Legacy'), 'var(--u-t4)' ] ];
 
 /* Application card: the six largest, then the rest */
-const APP_COLOURS = [ '#006eff', '#1d9bf0', '#56c3ff', '#38cc65', '#b5d334', '#f5c524' ];
-const KIND = {
-	phone: _('Phone'), tablet: _('Tablet'), laptop: _('Laptop'), desktop: _('Desktop'), tv: _('TV'), streaming: _('Streaming'),
-	speaker: _('Speaker'), console: _('Game Console'), printer: _('Printer'), camera: _('Camera'), iot: _('Smart Home'),
-	watch: _('Watch'), server: _('Server'), network: _('Network Device'), router: _('Router'), generic: _('Device')
-};
-/* channels of the strip; a radio's width covers the aligned block around its primary */
+/* (the first and fourth are the theme's blue and green) */
+const APP_COLOURS = [ 'var(--u-blue)', '#1d9bf0', '#56c3ff', 'var(--u-green)', '#b5d334', '#f5c524' ];
+/* channels of the strip, by band label (data.BAND); a radio's width covers
+   the aligned block around its primary (data.block5) */
 const CHANNELS = {
-	'2.4 GHz': [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 ],
-	'5 GHz': [ 36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165 ]
-};
-const BLOCKS = {
-	40: [ [ 36, 40 ], [ 44, 48 ], [ 52, 56 ], [ 60, 64 ], [ 100, 104 ], [ 108, 112 ], [ 116, 120 ], [ 124, 128 ], [ 132, 136 ], [ 140, 144 ], [ 149, 153 ], [ 157, 161 ] ],
-	80: [ [ 36, 48 ], [ 52, 64 ], [ 100, 112 ], [ 116, 128 ], [ 132, 144 ], [ 149, 161 ] ],
-	160: [ [ 36, 64 ], [ 100, 128 ] ]
+	[data.BAND['2g']]: [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 ],
+	[data.BAND['5g']]: [ 36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165 ]
 };
 
-/* Phone Calls widget: a call's icon and line */
-const PHONES = { line0: _('Phone port'), webphone: _('Web Phone'), softphone: _('LAN softphone') };
-
+/* Phone Calls widget: a call's icon and line (names, icons and the
+   length from data.js, as on the Phone page) */
 function callRow(c) {
 	const missed = c.status == 'missed';
-	const icon = c.direction == 'in' ? (missed ? 'phone-missed' : 'phone-incoming') : c.direction == 'out' ? 'phone-outgoing' : 'phone';
-	const s = Math.max(0, c.duration | 0);
-	const dur = c.answered ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : missed ? _('Missed') : _('Not answered');
+	const icon = c.direction == 'in' ? (missed ? data.CALL_DIR.missed : data.CALL_DIR.in) : c.direction == 'out' ? data.CALL_DIR.out : data.CALL_DIR.internal;
+	const dur = c.answered ? data.fmtCallDur(c.duration) : missed ? _('Missed') : _('Not answered');
 	const d = new Date(c.time * 1000);
 	const today = d.toDateString() == new Date().toDateString();
 
 	return E('div', { 'class': `u-dcall${missed ? ' missed' : ''}`, 'data-tip': d.toLocaleString() }, [
 		cui.icon(icon),
 		E('span', { 'class': 'u-dcall-n' }, [ c.name || c.number || _('Unknown'), c.name && c.number ? E('small', {}, [ c.number ]) : '' ]),
-		E('span', { 'class': 'u-dcall-d' }, [ c.device ? `${PHONES[c.device] || c.device} · ${dur}` : dur ]),
-		E('span', { 'class': 'u-dcall-t' }, [ today ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) :
+		E('span', { 'class': 'u-dcall-d' }, [ c.device ? `${data.phoneLabel(c.device)} · ${dur}` : dur ]),
+		E('span', { 'class': 'u-dcall-t' }, [ today ? data.fmtDateTime(c.time, { format: data.TIMEOFDAY }) :
 			d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) ])
 	]);
 }
 
-/* experience from the median signal of a group of clients */
+/* experience from the median signal of a group of clients (the grades
+   of data.signalLevel, as on the Clients page) */
 function experience(sig) {
-	return sig == null ? [ '', '-' ] : sig >= -67 ? [ 'u-dok', _('Excellent') ] : sig >= -72 ? [ 'u-dok', _('Good') ] :
-		sig >= -80 ? [ 'u-dwarn', _('Fair') ] : [ 'u-bad', _('Poor') ];
+	const l = data.signalLevel(sig);
+
+	return l ? [ l.tone == 'bad' ? 'u-bad' : `u-d${l.tone}`, l.word ] : [ '', '-' ];
 }
 
 /* a ring of segments [ [ value, colour ], ... ] with a figure in the middle */
@@ -149,7 +141,7 @@ return baseclass.extend({
 			}
 		});
 		const l = hidden.has(2) ? null : d.detail.lat?.[i];
-		const ms = (v) => v == null ? '—' : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
+		const ms = (v) => data.fmtMs(v, '—');
 		[ [ _('Avg. Latency'), ms(l?.[0]) ], [ _('Min. Latency'), ms(l?.[1]) ], [ _('Max. Latency'), ms(l?.[2]) ],
 			[ _('Packet Loss'), l?.[3] == null ? '—' : `${+l[3].toFixed(1)}%` ] ].forEach(([ label, value ]) => rows.push({ label, value, cls: l ? 'lat' : '' }));
 		const title = time == null ? '' : Number.isFinite(start) && date.formatRange ? date.formatRange(start, time) : date.format(time);
@@ -172,7 +164,7 @@ return baseclass.extend({
 				s.clients.filter((c) => c.online).forEach((c) => {
 					const prod = v.devIcons && c.dev?.name;
 					const key = prod ? `d:${prod}` : c.vendor ? `v:${c.vendor}:${c.kind}` : `k:${c.kind}`;
-					const e = g[key] ||= { n: 0, c, label: prod || (c.vendor ? `${c.vendor} ${KIND[c.kind] || ''}`.trim() : KIND[c.kind] || KIND.generic) };
+					const e = g[key] ||= { n: 0, c, label: prod || (c.vendor ? `${c.vendor} ${data.KIND[c.kind] || ''}`.trim() : data.kindName(c.kind)) };
 
 					e.n++;
 				});
@@ -242,7 +234,7 @@ return baseclass.extend({
 					return '';
 
 				const more = E('a', { 'href': L.url('admin/settings/phone'), 'aria-label': _('Call log') }, [
-					c.missed ? E('span', { 'class': 'u-chip bad' }, [ c.missed == 1 ? _('1 missed') : _('%d missed').format(c.missed) ]) : '', cui.icon('chevron-right') ]);
+					c.missed ? data.chip(c.missed == 1 ? _('1 missed') : _('%d missed').format(c.missed), 'bad') : '', cui.icon('chevron-right') ]);
 
 				return box(N.calls, c.calls.length ? E('div', { 'class': 'u-dcalls' }, c.calls.map(callRow)) :
 					E('div', { 'class': 'u-wempty sm' }, [ _('No calls yet') ]), more, 'u-w-half u-dcallsw');
@@ -255,7 +247,7 @@ return baseclass.extend({
 				radios.forEach((r) => {
 					const ai = (v.chanai?.radios || []).filter((x) => x.name == r.name)[0];
 					const ch = +(ai?.channel ?? r.channel) || 0, width = +(ai?.width || (/(\d+)$/.exec(r.htmode || '') || [])[1] || 20);
-					const blk = r.band == '5 GHz' ? (BLOCKS[width] || []).filter(([ a, z ]) => ch >= a && ch <= z)[0] : null;
+					const blk = r.band == data.BAND['5g'] ? data.block5(ch, width, v.chanai?.blocks_5g) : null;
 					const tip = `${r.band} · ${_('Ch %d').format(ch)} · ${_('%d MHz').format(width)}${ai?.ext_busy != null ? ` · ${_('%d%% used by other networks').format(Math.round(ai.ext_busy * 100))}` : ''}`;
 
 					if (!ch) return;
@@ -327,10 +319,10 @@ return baseclass.extend({
 	 * signal.
 	 */
 	wifiCard(v, keys, wclients, N) {
-		const bands = [ '2.4 GHz', '5 GHz', '6 GHz' ];
+		const bands = [ '2g', '5g', '6g' ].map((b) => data.BAND[b]);
 		const have = (b) => v.snap.radios.some((r) => r.band == b);
 		const saved = cui.store('cortex.dash.band');
-		const band = v.band ||= have(saved) ? saved : bands.filter(have)[1] || bands.filter(have)[0] || '5 GHz';
+		const band = v.band ||= have(saved) ? saved : bands.filter(have)[1] || bands.filter(have)[0] || data.BAND['5g'];
 		const cl = wclients.filter((c) => c.wireless.iface?.radio?.band == band);
 		const n = cl.length;
 		const pct = (k) => n ? Math.round(k / n * 100) : null;

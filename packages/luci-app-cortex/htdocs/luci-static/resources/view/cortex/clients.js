@@ -19,17 +19,19 @@ const EXP_TIP = _('Estimate, not a measurement: wired clients are rated by their
 
 function ip6Of(c) {
 	const l = (c.ip6addrs || []).filter(Boolean);
-	return l.find((a) => /^[23]/.test(a)) || l.find((a) => /^f[cd]/i.test(a)) || l[0] || null;
+	return l.find((a) => /^[23]/.test(a)) || l.find(data.isULA) || l[0] || null;
 }
 
 function ipKey(ip) {
-	const m = String(ip || '').match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-
-	return m ? ((+m[1] << 24) >>> 0) + (+m[2] << 16) + (+m[3] << 8) + (+m[4]) : String(ip || '');
+	return data.ip2n(ip) ?? String(ip || '');
 }
 
+/* the tone of an experience word: data.SIGNAL_TIERS has the words and
+   tones, anything else rated (Poor) is bad */
 function expTone(e) {
-	return e == _('Excellent') || e == _('Good') ? 'u-ok' : e == _('Fair') ? 'u-warn' : e ? 'u-bad' : '';
+	const t = data.SIGNAL_TIERS.filter((x) => x[1] == e)[0];
+
+	return t ? `u-${t[2]}` : e ? 'u-bad' : '';
 }
 
 function rate(v, cls, arrow) {
@@ -50,23 +52,22 @@ const GROUPS = [
 
 const NO_HISTORY = _('Last-seen history is kept only for this browser session; the router keeps no client history.');
 
-const CLASS_NAME = {
-	phone: _('Phone'), tablet: _('Tablet'), laptop: _('Laptop'), desktop: _('Desktop'), tv: _('TV'), streaming: _('Streaming'),
-	speaker: _('Speaker'), console: _('Game Console'), printer: _('Printer'), camera: _('Camera'), iot: _('Smart Home'),
-	watch: _('Watch'), server: _('Server'), network: _('Network Device')
-};
+const CLASS_NAME = data.CLASS_NAME;
 
+/* icon picker categories: [ group, title, classes ]; the classes of each
+   group come from data.CLASS_GROUP (cortex-clientid's fingerprint.uc GROUP,
+   checked by the cortex-clientid tests) */
 const ICON_CATEGORIES = [
-	[ 'handheld', _('Phones & Tablets'), [ 'phone', 'tablet' ] ],
-	[ 'computer', _('Computers'), [ 'laptop', 'desktop', 'server' ] ],
-	[ 'watch', _('Watches'), [ 'watch' ] ],
-	[ 'media', _('TV & Audio'), [ 'tv', 'streaming', 'speaker' ] ],
-	[ 'console', _('Game Consoles'), [ 'console' ] ],
-	[ 'printer', _('Printers'), [ 'printer' ] ],
-	[ 'camera', _('Cameras'), [ 'camera' ] ],
-	[ 'network', _('Network Devices'), [ 'network' ] ],
-	[ 'iot', _('Smart Home'), [ 'iot' ] ]
-];
+	[ 'handheld', _('Phones & Tablets') ],
+	[ 'computer', _('Computers') ],
+	[ 'watch', _('Watches') ],
+	[ 'media', _('TV & Audio') ],
+	[ 'console', _('Game Consoles') ],
+	[ 'printer', _('Printers') ],
+	[ 'camera', _('Cameras') ],
+	[ 'network', _('Network Devices') ],
+	[ 'iot', _('Smart Home') ]
+].map(([ id, title ]) => [ id, title, Object.keys(data.CLASS_GROUP).filter((k) => data.CLASS_GROUP[k] == id) ]);
 
 function canLoadDeviceImages(devices) {
 	const urls = devices.slice(0, 2).map((d) => data.devImage({ id: d.dev_id }, 48)?.src).filter(Boolean);
@@ -660,10 +661,10 @@ return view.extend({
 			const ip = ipIn.value.trim();
 			const dns = dnsOn.checked ? dnsIn.value.trim() : '';
 
-			if (!/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(ip))
+			if (!data.IP4.test(ip))
 				return bad(_('Enter a valid IPv4 address.'));
 
-			if (dns && !/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(dns))
+			if (dns && !data.HOSTNAME.test(dns))
 				return bad(_('Letters, digits and hyphens; up to 63 characters.'));
 
 			const taken = uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h !== host)[0];
