@@ -483,7 +483,7 @@ return baseclass.extend({
 	store: store,
 	svgEl: svgEl,
 	parseLog: parseLog,
-	chip: (t, cls) => data.chip(t, cls),
+	chip: (t, cls, attrs) => data.chip(t, cls, attrs),
 	/* data.js's, for modules that reach data.js through this one */
 	BAND: data.BAND,
 	ago: (t, empty) => data.ago(t, empty),

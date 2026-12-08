@@ -16,7 +16,6 @@
 .u-upd-links { margin: 8px 0 4px; font-size: 13px; }
 .u-upd-bar { height: 6px; margin: 8px 0 12px; overflow: hidden; border-radius: 3px; background: var(--u-n03, rgba(0, 0, 0, .08)); }
 .u-upd-fill { height: 100%; background: var(--u-blue, #006eff); transition: width .3s; }
-.u-upd .u-chip.warn { background: rgba(var(--u-orange-rgb, 245, 165, 36), .15); color: var(--u-t1, inherit); }
 .u-upd-set { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .u-upd-set .u-fhelp { margin: 0 0 4px 24px; max-width: 520px; }
 .u-upd-time { width: 80px; margin-left: 8px; }
