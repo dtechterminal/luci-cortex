@@ -1,0 +1,35 @@
+// cortex.health: line format, parser and the keep list
+'use strict';
+
+import { readfile } from 'fs';
+import { LOG, TARGET, format, parse } from 'cortex.health';
+
+let failed = 0, passed = 0;
+
+function eq(got, want, what) {
+	const g = sprintf('%J', got), w = sprintf('%J', want);
+
+	if (g == w) {
+		passed++;
+	}
+	else {
+		failed++;
+		warn(sprintf('FAIL %s\n   got:  %s\n   want: %s\n', what, g, w));
+	}
+}
+
+eq(format(3600, 'wan', 12.345), '3600 wan 12.3', 'format: ms with one decimal');
+eq(format(3600, 'wan', null), '3600 wan down', 'format: down');
+eq(parse('3600 wan 12.3'), [ 3600, 'wan', 12.3 ], 'parse: a measured hour');
+eq(parse('3600 wan_b down'), [ 3600, 'wan_b', null ], 'parse: down');
+eq(parse(format(7200, 'wwan', 4)), [ 7200, 'wwan', 4.0 ], 'parse(format())');
+eq(parse('3600 wan'), null, 'parse: too few fields');
+eq(parse('3600 w-an 1'), null, 'parse: not an interface name');
+eq(parse(''), null, 'parse: empty');
+eq(type(TARGET.name) == 'string' && match(TARGET.host, /^[0-9.]+$/) != null && TARGET.count > 0, true, 'target: name, address, count');
+
+const keep = split(readfile(PKG + '/root/lib/upgrade/keep.d/luci-app-cortex') ?? '', '\n');
+eq(index(keep, LOG) >= 0, true, 'keep.d/luci-app-cortex keeps LOG');
+
+printf('%d passed, %d failed\n', passed, failed);
+exit(failed ? 1 : 0);
