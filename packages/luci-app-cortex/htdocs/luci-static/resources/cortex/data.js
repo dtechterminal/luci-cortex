@@ -375,9 +375,13 @@ function ago(t, empty) {
 	const s = Math.max(0, Date.now() / 1000 - t);
 	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
+	/* the unit comes from the rounded value: 59.5 minutes is "1 hour ago",
+	   not "60 minutes ago" */
+	const m = Math.round(s / 60), h = Math.round(s / 3600);
+
 	if (s < 60) return _('just now');
-	if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
-	if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+	if (m < 60) return rtf.format(-m, 'minute');
+	if (h < 24) return rtf.format(-h, 'hour');
 
 	return rtf.format(-Math.round(s / 86400), 'day');
 }
