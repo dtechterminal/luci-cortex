@@ -75,13 +75,14 @@ not send it yet:
   the PPE switch files and FXS driver paths. The firmware owns these facts.
   They are duplicated there too and must be changed together, with a test
   on a router (see the firmware `AGENTS.md`).
-- Latency grades: `latency.js` grades fair above 50 ms, while the dashboard
-  health bar warns above 35 ms, a value chosen on purpose. This needs an
-  owner decision before it is merged.
-- The VPN protocol regexes in `fw.js` and `set/routing.js`: whether GRE and
-  VXLAN count as VPN is an owner decision.
 - `cortex-isp` (Cloudflare) and the firmware's IMS ISP lookup (Team Cymru)
-  are separate lookups.
+  are separate lookups, on purpose (owner, 2026-12-08).
+
+Owner decisions of 2026-12-08, now one value each:
+- Latency is good up to `latency.js` GOOD (50 ms); the dashboard health bar
+  uses it too.
+- VPN means `set.VPN_PROTO`. GRE and VXLAN are tunnels, not VPNs.
+- Link speeds read "1 GbE", "2.5 GbE", "100 Mbps" (`data.js` linkSpeed()).
 
 ## 2. Tests
 

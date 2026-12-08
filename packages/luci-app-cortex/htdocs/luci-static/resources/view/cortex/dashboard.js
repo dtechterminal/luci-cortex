@@ -730,7 +730,8 @@ return view.extend({
 	/*
 	 * The health line under the chart: one row per WAN, one cell per hour
 	 * of the chart's span, from the hourly health check (cortex.health
-	 * TARGET, a few pings through that WAN): green up to 35 ms, yellow above, red when
+	 * TARGET, a few pings through that WAN): green up to latency.GOOD (50 ms),
+	 * yellow above, red when
 	 * the WAN was down or nothing answered, blank for the hours the router
 	 * was off (no check ran). Kept on flash for 31 days.
 	 */
@@ -759,7 +760,7 @@ return view.extend({
 				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ data.netLabel(wan) ]),
 				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
 					const has = t in by, ms = by[t];
-					const cls = !has ? 'none' : ms == null ? 'bad' : ms > 35 ? 'warn' : '';
+					const cls = !has ? 'none' : ms == null ? 'bad' : ms > latency.GOOD ? 'warn' : '';
 					const what = !has ? _('No check (router off)') : ms == null ? _('Down or no Internet') : target ? _('%d ms to %s').format(Math.round(ms), target) : _('%d ms').format(Math.round(ms));
 
 					return E('i', { 'class': cls, 'data-tip': `${name} · ${data.fmtDateTime(t)} · ${what}` });

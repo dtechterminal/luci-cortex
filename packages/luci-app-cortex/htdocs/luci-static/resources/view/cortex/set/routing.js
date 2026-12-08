@@ -19,10 +19,9 @@
  * public under the Apache License 2.0.
  */
 
-/* routes through these count as VPN routes: the VPNs and the unencrypted
-   tunnels. Kept apart from set.VPN_PROTO (zone labels) until the owner
-   decides whether gre/vxlan are VPNs (SSOT finding 87). */
-const VPN = /^(wireguard|openvpn|l2tp|pptp|vpnc|openconnect|strongswan|gre|gretap|grev6|vxlan)$/;
+/* routes through these count as VPN routes: set.VPN_PROTO. GRE and VXLAN
+   are plain tunnels, not VPNs (owner, 2026-12-08). */
+const VPN = set.VPN_PROTO;
 const SKIP = /^(local|broadcast|anycast|multicast|nat)$/;
 const TYPES = [ [ 'all', _('All Routes') ], [ 'connected', _('Connected') ], [ 'static', _('Static') ], [ 'pbr', _('Policy Based') ], [ 'vpn', _('VPN') ] ];
 const TNAME = Object.fromEntries(TYPES);
