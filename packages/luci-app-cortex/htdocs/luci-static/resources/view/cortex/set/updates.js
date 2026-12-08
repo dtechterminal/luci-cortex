@@ -2,7 +2,6 @@
 'require view';
 'require dom';
 'require ui';
-'require rpc';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.update as upd';
@@ -15,9 +14,6 @@
  * cortex/update.js. Settings are staged and applied with Apply Changes.
  * Licensed to the public under the Apache License 2.0.
  */
-
-const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params: [ 'force' ] });
-const sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
 
 /* "03:00" -> "3 AM" */
 function hourLabel(t) {
@@ -50,8 +46,10 @@ return view.extend({
 
 		const dev = upd.isDev(st);
 		const sv = st.settings || {};
-		const t0 = /^\d{1,2}:\d{2}$/.test(sv.time || '') ? sv.time.padStart(5, '0') : '03:00';
 		const hours = Array.from({ length: 24 }, (x, h) => `${String(h).padStart(2, '0')}:00`);
+		/* the router always sends a valid time (its default is cortex.update
+		   DEFAULT_TIME); the first hour only stands in for a broken reply */
+		const t0 = data.HHMM.test(sv.time || '') ? sv.time.padStart(5, '0') : hours[0];
 		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
 
 		if (hours.indexOf(t0) < 0) hours.push(t0);
@@ -85,8 +83,7 @@ return view.extend({
 		[ auto, time, daily ].forEach((n) => n.addEventListener('change', sync));
 		sync();
 
-		const p = st.progress;
-		const busy = p && [ 'downloading', 'verifying', 'installing' ].indexOf(p.phase) >= 0;
+		const busy = upd.isBusy(st);
 		const status = st.checking ? E('span', { 'class': 'u-muted' }, [ _('Checking…') ]) :
 			busy ? E('span', {}, [ _('Installing') ]) :
 			st.available ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => upd.show(st) }, [ st.compare == 'upgrade' ? _('Update Available') : _('Install %s').format(st.latest.tag) ]) :
@@ -120,10 +117,7 @@ return view.extend({
 	check(b) {
 		b.disabled = true;
 
-		const t0 = Date.now();
-		const poll = () => upd.status().then((s) => s?.checking && Date.now() - t0 < 25000 ? sleep(1000).then(poll) : s);
-
-		return callCheck(true).then(() => sleep(800)).then(poll).then((s) => { if (s) this.st = s; this.draw(); })
+		return upd.checkNow().then((s) => { if (s) this.st = s; this.draw(); })
 			.catch((e) => ui.addNotification(null, E('p', {}, [ e.message ])))
 			.finally(() => { b.disabled = false; });
 	},

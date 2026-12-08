@@ -34,7 +34,7 @@
 // file's contents except through the fixed choices above.
 'use strict';
 
-import { readfile, writefile, rename, unlink, access, stat } from 'fs';
+import { readfile, writefile, rename, unlink, access, stat, popen } from 'fs';
 import { cursor } from 'uci';
 
 /* the host tests point this at a fixture tree; rpcd never sets it */
@@ -54,14 +54,33 @@ function size(p) {
 	return stat(P(p))?.size ?? 0;
 }
 
-/* the rule of /lib/g2425g/flavour.sh: an SSH key in the read-only image */
+/*
+ * The image's flavour, from the firmware's /lib/g2425g/flavour.sh (the
+ * one place its rule lives): dev or release, null off the G-2425G. It is
+ * fixed when the image is built, so rpcd asks once.
+ */
+let flavour_cache = null;
+
 function flavour() {
-	if (!access(P('/lib/g2425g/flavour.sh')))
+	const sh = P('/lib/g2425g/flavour.sh');
+
+	if (!access(sh))
 		return null;
+	if (flavour_cache != null)
+		return flavour_cache;
 
-	const k = stat(P('/rom/etc'))?.type == 'directory' ? '/rom/etc/dropbear/authorized_keys' : '/etc/dropbear/authorized_keys';
+	const p = popen(`. '${replace(sh, "'", "'\\''")}' && g2425g_flavour`);
+	const out = trim((p ? p.read('all') : '') ?? '');
 
-	return size(k) > 0 ? 'dev' : 'release';
+	p?.close();
+
+	if (!(out in [ 'dev', 'release' ]))
+		return null;
+	/* the tests switch fixtures under one rpcd instance */
+	if (!ROOT)
+		flavour_cache = out;
+
+	return out;
 }
 
 function password_set() {

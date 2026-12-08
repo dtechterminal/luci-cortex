@@ -22,11 +22,17 @@
 const callStatus = rpc.declare({ object: 'cortex.report', method: 'status', expect: { '': {} } });
 const callGenerate = rpc.declare({ object: 'cortex.report', method: 'generate', params: [ 'sip_trace' ], expect: { '': {} } });
 
+/* the SIP trace's length: cortex.report status sends it (cortex.report
+   SIP_TRACE_S); the fallback is for a router that does not yet */
+const SIP_TRACE_FALLBACK = 10;
+const sipSeconds = (st) => +st?.sip_trace_seconds > 0 ? +st.sip_trace_seconds : SIP_TRACE_FALLBACK;
+
 const PHASES = {
 	start: _('Starting…'), system: _('System'), network: _('Network'), ssh: _('SSH'), wifi: _('WiFi'), offload: _('Hardware NAT'),
-	fibre: _('Fibre'), phone: _('Phone'), 'sip-trace': _('Phone: 10-second SIP trace'), tr069: _('TR-069'),
+	fibre: _('Fibre'), phone: _('Phone'), tr069: _('TR-069'),
 	cortex: _('Services and packages'), settings: _('Settings'), logs: _('Logs'), redacting: _('Hiding private details')
 };
+const phaseLabel = (st) => st.phase == 'sip-trace' ? _('Phone: %d-second SIP trace').format(sipSeconds(st)) : PHASES[st.phase];
 
 const KINDS = { mac: _('MAC addresses'), v4: _('public IPv4'), cgnat: _('carrier IPv4'), v6: _('IPv6'), ll: _('link-local IPv6'),
 	ula: _('local IPv6'), phone: _('phone numbers'), email: _('e-mail addresses'), id: _('user names and IDs'), secret: _('passwords and keys'),
@@ -128,7 +134,7 @@ return baseclass.extend({
 			E('p', {}, [ _('The router collects its status, settings and logs (fibre, internet, WiFi, SSH, phone, hardware NAT, TR-069, system and kernel logs) into one text file. That takes about a minute; the router keeps working.') ]),
 			E('p', {}, [ _('Before the file leaves the router it hides addresses, MAC addresses, phone numbers, user names, passwords, WiFi names, serial numbers and device names. GitHub issues are public, so read the file before you attach it.') ]),
 			E('label', { 'class': 'u-fcheck' }, [ trace, E('span', {}, [
-				_('Include a 10-second phone (SIP) trace'), ' ', E('span', { 'class': 'u-muted' }, [ _('for phone problems: the phone line registers again once') ]) ]) ]),
+				_('Include a %d-second phone (SIP) trace').format(sipSeconds(st)), ' ', E('span', { 'class': 'u-muted' }, [ _('for phone problems: the phone line registers again once') ]) ]) ]),
 			st.ready ? E('p', { 'class': 'u-muted' }, [ _('A report from %s is ready.').format(new Date(st.time * 1000).toLocaleString()), ' ',
 				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { this.openTab(); this.done(body, close, st, true); } }, [ _('Use it') ]) ]) : '',
 			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': close }, [ _('Cancel') ]), make ])
@@ -150,7 +156,7 @@ return baseclass.extend({
 			L.resolveDefault(callStatus(), {}).then((st) => {
 				if (this.stop) return;
 				if (st.busy && Date.now() - t0 < 300000) {
-					dom.content(phase, PHASES[st.phase] || st.phase || '…');
+					dom.content(phase, phaseLabel(st) || st.phase || '…');
 					return window.setTimeout(poll, 2000);
 				}
 				if (st.ready) return this.done(body, close, st, true);
@@ -195,7 +201,7 @@ return baseclass.extend({
 		}
 
 		dom.content(body, [
-			E('p', {}, [ _('The report is ready (%d KB). Hidden: %s.').format(Math.round((st.size || 0) / 1024), hidden(st.counts)) ]),
+			E('p', {}, [ _('The report is ready (%s). Hidden: %s.').format(data.fmtBytes(st.size || 0), hidden(st.counts)) ]),
 			E('ol', {}, [
 				E('li', {}, [ _('Download the report and read it.') ]),
 				E('li', {}, [ _('Open a GitHub issue (it opens with the summary below), describe the problem and drag the downloaded file into it.') ])
