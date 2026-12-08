@@ -254,7 +254,7 @@ return view.extend({
 			stInterval: sched?.interval,
 			stHours: String(sched?.hours ?? ''),
 			stWeekday: String(sched?.weekday ?? 0),
-			stTime: sched?.time || '03:00',
+			stTime: sched?.time,
 			ssh: db ? db.enable != '0' : null,
 			adblock: uci.get('adblock-fast', 'config') ? uci.get('adblock-fast', 'config', 'enabled') == '1' : null,
 			upnp: uci.get('upnpd', 'config') ? uci.get('upnpd', 'config', 'enabled') == '1' : null,
