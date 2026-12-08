@@ -316,6 +316,33 @@ eq(ai.window_pos({ start: 1380, end: 60, len: 120 }, 90), null, 'outside after 0
 eq(ai.check_settings({ window_start: '3am' }).error, 'window_start', 'bad time rejected');
 eq(ai.check_settings({}).enabled, true, 'default on');
 
+/* the ranges: each bound is allowed, a step past it is refused */
+for (let k, l in ai.LIMITS) {
+	eq([ ai.check_settings({ [k]: l[0] }).error, ai.check_settings({ [k]: l[1] }).error ], [ null, null ], `${k}: ${l[0]} and ${l[1]} allowed`);
+	eq([ ai.check_settings({ [k]: l[0] - 0.001 }).error, ai.check_settings({ [k]: l[1] + 0.001 }).error ], [ k, k ], `${k}: outside refused`);
+	ok(ai.DEFAULTS[k] >= l[0] && ai.DEFAULTS[k] <= l[1], `${k}: the default is in range`);
+}
+
+/* the shipped config states the defaults, active or commented (#option) */
+const PKGDIR = `${FX}/../..`;
+let nconf = 0;
+
+for (let l in split(fs.readfile(`${PKGDIR}/files/cortex-chanai.config`), '\n')) {
+	const m = match(l, /^[ \t]*#?option ([a-z_0-9]+) '([^']*)'$/);
+
+	if (!m) continue;
+	nconf++;
+	eq(ai.check_settings({ [m[1]]: m[2] })[m[1]], ai.check_settings({})[m[1]], `config: ${m[1]} '${m[2]}' is the default`);
+}
+
+ok(nconf >= 10, `config: ${nconf} options checked`);
+eq(trim(fs.readfile(`${PKGDIR}/files/cortex-chanai.keep`)), ai.PERSIST, 'keep.d names the persisted history');
+
+/* the facts status sends the UI */
+eq([ ai.band_edge('IN'), ai.band_edge('DE'), ai.band_edge(null) ], [ 5875, null, null ], 'band edge by country');
+eq(ai.BLOCKS_5G['160'], [ 36, 100, 149 ], 'the 160 MHz block starts');
+eq(map([ 2412, 2999, 3000, 5180, 5925, 5930, 5955 ], ai.band_of), [ '2g', '2g', '5g', '5g', '5g', '6g', '6g' ], 'band cut-offs (data.js freqBand)');
+
 /* ------------------------------------------------------------------ */
 section('engine');
 
@@ -447,6 +474,8 @@ ok(F.rs().ext_busy > 0.4, `current channel external busy ${F.rs().ext_busy}`);
 eq(F.rs().dfs.reason, 'no_radar_detection', 'status: DFS not available, reason');
 eq(F.rs().width160.available, false, 'status: no 160');
 ok(!length(filter(F.rs().channels, (c) => c.usable && c.dfs)), 'status: no usable DFS chip');
+eq([ F.rs().busy, F.rs().band_edge ], [ false, 5875 ], 'status: not busy; the IN band edge');
+eq([ F.status.default_2g, F.status.blocks_5g ], [ ai.DEFAULT_2G, ai.BLOCKS_5G ], 'status: the 2.4 GHz channels and the 5 GHz blocks');
 
 /* the nightly run: scan, plan, CSA, post-checks, ok */
 F = fake({ settings: { remember_channel: '1' } });
@@ -697,6 +726,7 @@ F.after_csa = (args) => {
 F.run_until(slot + 600);
 eq(length(F.csa_log), 1, 'moved; the post-check failed during a call: no switch-back yet');
 eq([ F.rs().state, F.rs().reason, F.rs().job?.stage ], [ 'rollback', 'call_active', 'rollback_pending' ], 'status: switch-back waits for the call');
+eq(F.rs().busy, true, 'status: busy while the switch-back waits');
 eq(length(hist_of(F, 'move', 'deferred')), 1, 'history: switch-back deferred (once)');
 eq(hist_of(F, 'move', 'deferred')[0].reason, 'call_active', 'deferred because of the call');
 eq(length(hist_of(F, 'move', 'rolled_back')), 0, 'not rolled back during the call');

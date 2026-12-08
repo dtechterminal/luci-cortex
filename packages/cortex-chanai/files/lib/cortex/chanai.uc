@@ -48,6 +48,29 @@ export const DEFAULTS = {
 	survey_interval: 60
 };
 
+/* the ranges check_settings() allows, [ lo, hi ] inclusive; rpcd
+ * get_settings sends them as limits, and the Channel AI page validates
+ * its fields with them (bytes are typed there in KB, ratios in %) */
+export const LIMITS = {
+	min_gain: [ 0.05, 0.9 ],
+	stay_bonus: [ 0, 0.5 ],
+	busy_bytes: [ 10000, 10000000000 ],
+	call_bytes: [ 1000, 10000000000 ],
+	max_stations: [ 0, 512 ],
+	min_sta_ratio: [ 0, 1 ]
+};
+
+/* the radio states in which a job (scan, move, check, switch-back) runs;
+ * status sends each radio's busy flag from them */
+export const BUSY_STATES = [ 'scanning', 'confirming', 'applying', 'checking', 'rollback' ];
+
+/* the uci config, the run directory (RAM: status, requests, history) and
+ * the history kept over reboots and upgrades (cortex-chanai.keep names
+ * the same file; the host tests check it) */
+export const CONF = 'cortex-chanai';
+export const RUN = '/var/run/cortex-chanai';
+export const PERSIST = '/etc/cortex/chanai-history.jsonl';
+
 export const CSA_COUNT = 10;		/* beacons before the switch */
 export const CHECK_1 = 60;		/* post-checks after a move, s */
 export const CHECK_2 = 300;
@@ -72,14 +95,26 @@ export const PERSIST_CAP = 200;
  * have passed on any radio this firmware supports */
 export const VERIFIED_160 = false;
 
-/* IN (G.S.R. 1048(E)): licence-exempt 5 GHz ends at 5875 MHz */
-const BAND_EDGE = { IN: 5875 };
+/* IN (G.S.R. 1048(E)): licence-exempt 5 GHz ends at 5875 MHz; status
+ * sends each radio's edge (band_edge), cortex/chanai.js keeps a fallback */
+export const BAND_EDGE = { IN: 5875 };
 
-const BLOCKS_5G = {
+/* the top of licence-exempt 5 GHz in a country, in MHz, or null (none) */
+export function band_edge(country) {
+	return BAND_EDGE[country] ?? null;
+}
+
+/* 5 GHz bonding blocks: the first channel of each block per width; status
+ * sends them as blocks_5g (cortex/data.js CH5_BLOCKS is the UI's fallback) */
+export const BLOCKS_5G = {
 	'40': [ 36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157, 165, 173 ],
 	'80': [ 36, 52, 100, 116, 132, 149, 165 ],
 	'160': [ 36, 100, 149 ]
 };
+
+/* frequency cut-offs in MHz: below F_2G_TOP is 2.4 GHz, below F_5G_TOP
+ * 5 GHz, above 6 GHz (cortex/data.js freqBand() uses the same) */
+const F_2G_TOP = 3000, F_5G_TOP = 5930;
 
 /* nl80211_chan_width -> MHz */
 const NL_WIDTH = [ 20, 20, 40, 80, 8080, 160 ];
@@ -112,7 +147,7 @@ export function freq2chan(f) {
 	if (f == 2484) return 14;
 	if (f >= 2407 && f < 2484) return int((f - 2407) / 5);
 	if (f == 5935) return 2;
-	if (f > 5000 && f < 5930) return int((f - 5000) / 5);
+	if (f > 5000 && f < F_5G_TOP) return int((f - 5000) / 5);
 	if (f > 5950 && f <= 7125) return int((f - 5950) / 5);
 
 	return null;
@@ -121,7 +156,7 @@ export function freq2chan(f) {
 export function band_of(f) {
 	f = +f;
 
-	return f < 3000 ? '2g' : (f < 5930 ? '5g' : '6g');
+	return f < F_2G_TOP ? '2g' : (f < F_5G_TOP ? '5g' : '6g');
 }
 
 export function chan2freq(ch, band) {
@@ -326,7 +361,7 @@ export function width160_state(phy) {
 
 	const fl = {};
 	const rw160 = 160 in (phy?.radar_widths ?? []);
-	const edge = BAND_EDGE[phy?.country] ?? 99999;
+	const edge = band_edge(phy?.country) ?? 99999;
 	const reasons = [], blocks = [];
 	let legal = 0;
 
@@ -364,7 +399,9 @@ export function width160_state(phy) {
 	};
 }
 
-const DEFAULT_2G = [ 1, 6, 11 ];
+/* the 2.4 GHz channels that do not overlap; status sends them as
+ * default_2g (cortex/chanai.js keeps a fallback) */
+export const DEFAULT_2G = [ 1, 6, 11 ];
 
 /*
  * Does the 2.4 GHz 1/6/11 rule apply? Yes, unless the user allowed
@@ -400,7 +437,7 @@ export function candidates(ctx) {
 	const fl = {};
 	const plan = ctx.plan ?? [];
 	const ds = dfs_state(ctx, w, ctx.dfs);
-	const edge = BAND_EDGE[ctx.country] ?? 99999;
+	const edge = band_edge(ctx.country) ?? 99999;
 	const channels = [], blocks = [];
 	const bd = band == '2g' && band_default_2g(plan, ctx.overlap_2g);
 
@@ -942,18 +979,12 @@ export function check_settings(s) {
 		return { error: 'window_end', message: 'window_end must be HH:MM' };
 	if (out.window_start == out.window_end)
 		return { error: 'window_end', message: 'the window must not be empty' };
-	if (!(out.min_gain >= 0.05 && out.min_gain <= 0.9))
-		return { error: 'min_gain', message: 'min_gain must be 0.05 to 0.9' };
-	if (!(out.stay_bonus >= 0 && out.stay_bonus <= 0.5))
-		return { error: 'stay_bonus', message: 'stay_bonus must be 0 to 0.5' };
-	if (!(out.busy_bytes >= 10000))
-		return { error: 'busy_bytes', message: 'busy_bytes must be at least 10000' };
-	if (!(out.call_bytes >= 1000))
-		return { error: 'call_bytes', message: 'call_bytes must be at least 1000' };
-	if (!(out.max_stations >= 0 && out.max_stations <= 512))
-		return { error: 'max_stations', message: 'max_stations must be 0 to 512' };
-	if (!(out.min_sta_ratio >= 0 && out.min_sta_ratio <= 1))
-		return { error: 'min_sta_ratio', message: 'min_sta_ratio must be 0 to 1' };
+	for (let k in [ 'min_gain', 'stay_bonus', 'busy_bytes', 'call_bytes', 'max_stations', 'min_sta_ratio' ]) {
+		const l = LIMITS[k];
+
+		if (!(out[k] >= l[0] && out[k] <= l[1]))
+			return { error: k, message: `${k} must be ${l[0]} to ${l[1]}` };
+	}
 
 	out.survey_interval = clamp(int(out.survey_interval), 30, 600);
 

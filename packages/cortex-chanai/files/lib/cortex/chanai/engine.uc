@@ -29,8 +29,6 @@
 
 import * as ai from 'cortex.chanai';
 
-const ACTIVE = [ 'scanning', 'confirming', 'applying', 'checking', 'rollback' ];
-
 export function create(env, saved) {
 	const S = {
 		radios: {},
@@ -924,10 +922,12 @@ export function create(env, saved) {
 		const s = last_sample(r);
 		const aa = ai.auto_allowed(S.history, name, env.now());
 		const pl = r.plan && r.plan.expires >= env.now() ? r.plan : null;
-
-		return {
+		const state = !info?.up ? 'disabled' : (!info.enabled_ai ? 'excluded' : (pl && r.state == 'idle' ? 'proposed' : r.state));
+		const out = {
 			name: name, band: info?.band ?? (p?.band), up: !!info?.up, enabled_ai: !!info?.enabled_ai,
-			state: !info?.up ? 'disabled' : (!info.enabled_ai ? 'excluded' : (pl && r.state == 'idle' ? 'proposed' : r.state)),
+			state: state,
+			/* a job is running: the UI offers no Optimize Now meanwhile */
+			busy: !!r.job || (state in ai.BUSY_STATES),
 			reason: r.reason, ifname: info?.ifnames?.[0], phy: info?.phy,
 			channel: r.cur?.channel, freq: r.cur?.freq, center_freq1: r.cur?.center_freq1,
 			/* a radio that is off: its configured width */
@@ -957,6 +957,13 @@ export function create(env, saved) {
 			samples: map(slice(r.samples, -60), (x) => [ x.t, x.ext, x.noise, x.stations ]),
 			last_move: aa.last, next_auto_move: aa.next
 		};
+
+		/* the top of licence-exempt 5 GHz for the phy's country (null:
+		 * none); without a phy the UI falls back to the uci country */
+		if (p)
+			out.band_edge = ai.band_edge(p.country);
+
+		return out;
 	}
 
 	function status(infos) {
@@ -976,6 +983,8 @@ export function create(env, saved) {
 				slot: sprintf('%02d:%02d', int(w.slot / 60), w.slot % 60) },
 			call: S.calls ? { active: S.calls.active, known: S.calls.known, t: S.calls.t } : null,
 			last_flash: S.last_flash || null,
+			/* the channel facts the UI would otherwise copy */
+			default_2g: ai.DEFAULT_2G, blocks_5g: ai.BLOCKS_5G,
 			radios: out
 		};
 	}

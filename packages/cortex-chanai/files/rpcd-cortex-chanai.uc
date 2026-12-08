@@ -3,7 +3,8 @@
 //
 //   status       { radio? }                  -> status (the daemon's status.json)
 //   history      { range?: 24h|7d, radio?, limit? } -> { events: [ newest first ] }
-//   get_settings                             -> settings
+//   get_settings                             -> settings (with the defaults filled
+//                                               in) and limits: { key: [ lo, hi ] }
 //   set_settings { enabled?, nightly?, nightly_apply?, window_start?, window_end?,
 //                  remember_channel?, radios?: { name: bool }, min_gain?: "0.2",
 //                  stay_bonus?: "0.15", busy_bytes?: int, call_bytes?: int,
@@ -27,10 +28,11 @@ import { cursor } from 'uci';
 import * as ai from 'cortex.chanai';
 
 const ubus = connect();
-const CONF = 'cortex-chanai';
-/* host tests point the plugin at fixture paths (ucode -D) */
-const RUN = global.CHANAI_RUN ?? '/var/run/cortex-chanai';
-const PERSIST = global.CHANAI_PERSIST ?? '/etc/cortex/chanai-history.jsonl';
+/* cortex.chanai's paths (not cortex.chanai.sys: that loads nl80211 and
+ * opens syslog); host tests point the plugin at fixture paths (ucode -D) */
+const CONF = ai.CONF;
+const RUN = global.CHANAI_RUN ?? ai.RUN;
+const PERSIST = global.CHANAI_PERSIST ?? ai.PERSIST;
 
 const STALE = 300;	/* status older than this: the daemon is not running */
 
@@ -187,7 +189,6 @@ const NUMS = [ 'min_gain', 'stay_bonus', 'busy_bytes', 'call_bytes', 'max_statio
 const BOOLS = [ 'enabled', 'nightly', 'nightly_apply', 'remember_channel' ];
 /* written only when given or already set, like the thresholds */
 const OPT_BOOLS = [ 'overlap_2g' ];
-const BUSY = [ 'scanning', 'confirming', 'applying', 'checking', 'rollback' ];
 
 const methods = {
 	status: {
@@ -202,6 +203,9 @@ const methods = {
 			st.overlap_2g ??= s.overlap_2g;
 			st.busy_bytes ??= s.busy_bytes;
 			st.max_stations ??= s.max_stations;
+			/* also when the daemon has not written a status yet */
+			st.default_2g ??= ai.DEFAULT_2G;
+			st.blocks_5g ??= ai.BLOCKS_5G;
 
 			if (!st.running) {
 				st.nightly = s.nightly;
@@ -217,6 +221,7 @@ const methods = {
 					r.reason = null;
 					r.plan = null;
 					r.job = null;
+					r.busy = false;
 				}
 
 			if (req.args?.radio)
@@ -237,8 +242,8 @@ const methods = {
 
 			const lim = +(a.limit ?? 0);
 
-			if (!(lim >= 0 && lim <= 500))
-				return { ok: false, error: 'limit must be 0 to 500' };
+			if (!(lim >= 0 && lim <= ai.HISTORY_CAP))
+				return { ok: false, error: `limit must be 0 to ${ai.HISTORY_CAP}` };
 
 			let h = read_json(`${RUN}/history.json`);
 
@@ -274,7 +279,7 @@ const methods = {
 			const w = ai.window_slot(s, null);
 
 			return {
-				...s, radios: radios,
+				...s, radios: radios, limits: ai.LIMITS,
 				dfs: false, dfs_locked: true,
 				defer_on_call: true, defer_on_busy: true,
 				slot: st?.window?.slot ?? null,
@@ -355,7 +360,7 @@ const methods = {
 			const st = status_now();
 			const r = radio_of(st, a.radio);
 
-			if (r.job || r.state in BUSY)
+			if (r.job || r.state in ai.BUSY_STATES)
 				return { ok: false, error: 'busy' };
 			if (r.scan?.supported === false)
 				return { ok: false, error: 'scan_unsupported' };

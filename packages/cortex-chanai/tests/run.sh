@@ -18,7 +18,7 @@ done
 UCODE=${UCODE:-$wrt/staging_dir/hostpkg/bin/ucode}
 [ -x "$UCODE" ] || UCODE=$(command -v ucode || true)
 [ -n "$UCODE" ] || { echo "no host ucode: build the OpenWrt host tools or set UCODE" >&2; exit 1; }
-LIBS="-L $pkg/files/lib/*.uc -L $top/packages/cortex-speedtest/files/lib/*.uc"
+LIBS="-L $pkg/files/lib/*.uc -L $top/packages/cortex-speedtest/files/lib/*.uc -L $top/packages/cortex-common/files/lib/*.uc"
 SO="$wrt/staging_dir/hostpkg/lib/ucode"
 [ -d "$SO" ] && LIBS="$LIBS -L $SO/*.so"
 
