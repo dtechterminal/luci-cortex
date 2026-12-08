@@ -23,32 +23,15 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
-const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
-const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
-const callInfo = rpc.declare({ object: 'system', method: 'info', expect: { '': {} } });
-const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+/* time zones, the radios' country list, the password and restart calls:
+ * cortex/set.js; system info and cortex.isp status: cortex/data.js */
 const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
-const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
-
-/* the regulatory countries the radios know: any radio will do, but one may list nothing */
-function countries() {
-	return set.quiet(uci.load('wireless'), null).then(() => {
-		const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
-		const next = (i) => i >= radios.length ? Promise.resolve([]) :
-			set.quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
-
-		return next(0);
-	});
-}
-
-const mb = (n) => n >= 1073741824 ? _('%.2f GB').format(n / 1073741824) : _('%d MB').format(Math.round(n / 1048576));
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
-			null, countries(), null, set.quiet(callInfo(), {}), data.board(), voice.status(),
-			set.quiet(callIsp(), {}), report.available() ]);
+		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
+			null, set.countries(), null, data.info(), data.board(), voice.status(),
+			data.isp({}), report.available() ]);
 	},
 
 	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport ]) {
@@ -66,7 +49,7 @@ return view.extend({
 		this.info = info || {};
 		this.board = board || {};
 		this.voice = vs;
-		this.countries = (cl || []).filter((c) => c?.iso3166 && c.iso3166 != '00');
+		this.countries = cl || [];
 		this.root = E('div', { 'class': 'u-set u-mgmt' });
 		this.draw();
 		window.addEventListener('hashchange', () => this.jump());
@@ -112,9 +95,9 @@ return view.extend({
 		const out = [
 			head(_('RAM')),
 			bar(m.total, [ [ 'u-mem-used', used ], [ 'u-mem-cache', cache ] ]),
-			key([ [ 'u-mem-used', _('Used %s').format(mb(used)) ],
-				[ 'u-mem-free', cache ? _('Free %s (%s of it cache)').format(mb(avail), mb(cache)) : _('Free %s').format(mb(avail)) ],
-				[ '', _('Total %s').format(mb(m.total)) ] ])
+			key([ [ 'u-mem-used', _('Used %s').format(data.fmtBytes(used)) ],
+				[ 'u-mem-free', cache ? _('Free %s (%s of it cache)').format(data.fmtBytes(avail), data.fmtBytes(cache)) : _('Free %s').format(data.fmtBytes(avail)) ],
+				[ '', _('Total %s').format(data.fmtBytes(m.total)) ] ])
 		];
 
 		if (r?.total) {
@@ -122,7 +105,7 @@ return view.extend({
 
 			out.push(head(_('Storage')),
 				bar(total, [ [ 'u-mem-used', rused ] ]),
-				key([ [ 'u-mem-used', _('Used %s').format(mb(rused)) ], [ 'u-mem-free', _('Free %s').format(mb(free)) ], [ '', _('Total %s').format(mb(total)) ] ]));
+				key([ [ 'u-mem-used', _('Used %s').format(data.fmtBytes(rused)) ], [ 'u-mem-free', _('Free %s').format(data.fmtBytes(free)) ], [ '', _('Total %s').format(data.fmtBytes(total)) ] ]));
 		}
 
 		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, out, null, 'mgmt-mem');
@@ -137,7 +120,7 @@ return view.extend({
 		 * disagree show '*' until a country is picked, which then goes to all */
 		const radios = uci.sections('wireless', 'wifi-device');
 		const ccs = [ ...new Set(radios.map((d) => d.country || '')) ];
-		const cl = this.countries.map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]);
+		const cl = set.countryChoices(this.countries);
 		const cc = ccs.length > 1 ? (cl.length ? '*' : '') : ccs[0] || '';
 		const lang = uci.get('luci', 'main') ? uci.get('luci', 'main', 'lang') || 'auto' : null;
 		const langs = Object.entries(Object.assign({ en: 'English' }, uci.get('luci', 'languages'))).filter(([ k ]) => k[0] != '.');
@@ -146,7 +129,7 @@ return view.extend({
 
 		if (sys.zonename && zn.indexOf(sys.zonename) < 0) zn.unshift(sys.zonename);
 
-		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
+		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => set.vHost(v) });
 		f.select('zonename', _('Location / Time Zone'), sys.zonename || 'UTC', zn.map((z) => [ z, z.replace(/_/g, ' ') ]));
 		if (radios.length && cl.length)
 			f.select('country', _('Country/Region'), cc, [ [ '', _('Not set') ] ].concat(cc == '*' ? [ [ cc, _('Different on each radio') ] ] : [],
@@ -154,7 +137,7 @@ return view.extend({
 				{ help: _('Sets the WiFi radio rules (channels and transmit power) on every radio.') });
 		else if (radios.length)
 			f.input('country', _('Country/Region'), cc, { placeholder: 'IN',
-				validate: (v) => !v || /^[A-Z]{2}$/.test(v) ? null : _('Use a two-letter code, e.g. DE.') });
+				validate: (v) => set.vCountry(v) });
 		if (lang != null)
 			f.select('lang', _('Language'), lang, [ [ 'auto', _('Same as this browser') ] ].concat(langs));
 		f.check('ntp', _('Network Time Protocol (NTP)'), ntp.enabled != '0', _('Auto'));
@@ -259,12 +242,12 @@ return view.extend({
 		const pmsg = E('div', { 'class': 'u-acts-msg', 'role': 'status' });
 		const leds = uci.sections('system', 'led').length;
 
-		pf.input('pw', _('New Password'), '', { password: true, validate: (v) => v.length >= 8 ? null : _('Use at least 8 characters.') });
+		pf.input('pw', _('New Password'), '', { password: true, validate: (v) => set.vAdminPw(v) });
 		pf.input('pw2', _('Confirm Password'), '', { password: true, validate: (v, a) => v == a.pw ? null : _('The passwords do not match.') });
 		pf.text('', E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => {
 			if (!pf.validate()) return;
 
-			callSetPassword('root', pf.values().pw).then((ok) => {
+			set.setPassword('root', pf.values().pw).then((ok) => {
 				dom.content(pmsg, ok ? _('Password set. Log in with it from now on.') : _('The password could not be set.'));
 				pmsg.className = `u-acts-msg ${ok ? 'u-ok' : 'u-bad'}`;
 			});
@@ -294,7 +277,8 @@ return view.extend({
 		af.check('ispOn', _('ISP lookup'), this.ispOn, _('Show the name and logo of your Internet provider'), {
 			help: _('The router asks Cloudflare (speed.cloudflare.com) once a day, and when the Internet connection changes, for the AS number of its public address, and names it from a built-in list of Indian providers. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
 		});
-		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. SVG or PNG, up to 64 KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.') });
+		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. %s, up to %d KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.')
+			.format(brand.LOGO_TYPES.map((t) => t.toUpperCase()).join(_(' or ')), brand.LOGO_MAX / 1024) });
 
 		return [
 			this.row(_('Password'), [
@@ -336,7 +320,7 @@ return view.extend({
 			ui.showModal(_('Restart the router?'), [
 				E('p', {}, [ _('The router restarts now. Every device loses its connection for about two minutes.') ]),
 				E('div', { 'class': 'button-row' }, [ cancel,
-					E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => callReboot().then((r) => {
+					E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => set.reboot().then((r) => {
 						if (r != 0) throw new Error(_('The reboot command failed with code %d').format(r));
 
 						ui.showModal(_('Rebooting…'), [ E('p', { 'class': 'spinning' }, [ _('Waiting for the router to come back…') ]) ]);
