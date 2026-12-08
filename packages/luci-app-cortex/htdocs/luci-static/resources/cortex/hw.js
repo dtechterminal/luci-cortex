@@ -133,7 +133,7 @@ return baseclass.extend({
 
 		return [
 			{ state: or(f?.installed, 'next'), title: _('Phone port software'), href: n('81-what-ships'),
-				text: _('Drivers, the g2425g-fxs service and a test tool, off by default. Part of the next firmware.') },
+				text: _('Drivers, the g2425g-fxs service and a test tool, shipped in the firmware.') },
 			{ state: or(dtOn, f?.installed ? 'next' : 'owner'), title: _('Firmware with the phone port enabled'), href: n('84-build-an-fxs-capable-image-step-1-build-host-only'),
 				text: _('A private build with the PCM, CSI and SLIC device-tree nodes switched on.') },
 			{ state: or(fwOk, 'owner'), title: _('Voice chip firmware files'), href: n('83-firmware-never-committed-never-downloaded'),

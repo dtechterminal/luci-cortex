@@ -52,10 +52,18 @@ return view.extend({
 			vs ? voice.bar() : '',
 			set.box(_('Phone Hardware Status'), 'phone', f?.installed ? this.status(f) : [
 				E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [
-					f ? _('Phone support arrives with the next firmware update. This firmware does not include the phone port software (g2425g-fxs), so the port is not used.')
+					f ? _('This firmware does not include the phone port software (g2425g-fxs), so the port is not used.')
 						: _('The phone port status is not available.')
 				]) ])
 			], notes, 'phone-status'),
+			/* without this the SIP, line and web phone boxes just vanish
+			 * when cortex.voice fails, and the page looks half built */
+			vs ? '' : set.box(_('Phone Service'), 'power', [
+				E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+					_('The phone service did not answer, so SIP accounts and line settings cannot be shown.'), ' ',
+					_('Reload this page to try again.')
+				]) ])
+			], null, 'phone-service'),
 			vs?.service?.installed ? set.box(_('Phone Service'), 'power', voice.service(vs), null, 'phone-service') : '',
 			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
 			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',

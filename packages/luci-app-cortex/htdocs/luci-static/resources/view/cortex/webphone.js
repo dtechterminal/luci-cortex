@@ -41,7 +41,12 @@ function fmtTime(s) {
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), voice.webLogin().catch((e) => ({ ok: false, error: e.message })) ]);
+		return Promise.all([ set.useStyles(), voice.webLogin().catch((e) => {
+			/* an RPC error is a stack trace, not something to show: keep
+			 * it for the console and say it plainly on the page */
+			console.warn('webphone_login:', e);
+			return { ok: false, failed: true };
+		}) ]);
 	},
 
 	render([ , login ]) {
@@ -72,8 +77,10 @@ return view.extend({
 	offline(login) {
 		return set.box(_('Web Phone'), 'phone-call', [
 			E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
-				login?.error || _('The web phone is not available.'), ' ',
-				_('Turn it on under Settings › Phone › Web Phone, then open this page again.')
+				...(login?.failed ? [ _('The router did not answer.'), ' ', _('Reload this page to try again.') ] : [
+					login?.error || _('The web phone is not available.'), ' ',
+					_('Turn it on under Settings › Phone › Web Phone, then open this page again.')
+				])
 			]) ]),
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [
 				E('a', { 'class': 'btn cbi-button-action', 'href': L.url('admin/settings/hardware/phone') }, [ _('Open Phone settings') ])
