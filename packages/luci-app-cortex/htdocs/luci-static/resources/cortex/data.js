@@ -508,8 +508,9 @@ function store(key, val) {
 	return null;
 }
 
-/* a status chip: cls off, info, ok, warn or bad (styles: app.css .u-chip) */
-const chip = (t, cls) => E('span', { 'class': `u-chip${cls ? ` ${cls}` : ''}` }, [ t ]);
+/* a status chip: cls off, info, ok, warn or bad (styles: app.css .u-chip);
+   attrs: more attributes, e.g. { title } (not 'class') */
+const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
 return baseclass.extend({
 	/* shared facts and helpers (see the block above) */

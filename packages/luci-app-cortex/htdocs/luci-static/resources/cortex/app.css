@@ -23,6 +23,17 @@ body.u-fallback {
  * ================================================================== */
 
 .u-glyph { width: 20px; height: 20px; stroke-width: 1.25; color: var(--u-t3); }
+/* status chip (data.chip, cui.chip, set.chip): the one .u-chip block.
+   No variant: blue (on, in use); off: grey; info, ok, warn, bad: tinted.
+   The theme styles only LuCI's .label; the -rgb fallbacks are for
+   body.u-fallback (tests/data/tokens.js checks them). */
+.u-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; background: var(--u-blue-tint); color: var(--u-blue); font-size: 11px; line-height: 16px; white-space: nowrap; vertical-align: middle; }
+.u-chip.off { background: var(--u-n02); color: var(--u-t3); }
+.u-chip.info { background: var(--u-blue-tint); color: var(--u-blue); }
+.u-chip.ok { background: rgba(var(--u-green-rgb, 56, 204, 101), .14); color: var(--u-green); }
+.u-chip.warn { background: rgba(var(--u-orange-rgb, 245, 165, 36), .16); color: var(--u-orange); }
+.u-chip.bad { background: rgba(var(--u-red-rgb, 240, 56, 59), .12); color: var(--u-red); }
+
 /* device images from ui.com take the glyph's box (cui.client) */
 img.u-dimg { flex: none; object-fit: contain; }
 .u-tile img.u-dimg-l { width: 64px; height: 64px; }
