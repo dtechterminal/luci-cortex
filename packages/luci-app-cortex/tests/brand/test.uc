@@ -83,5 +83,34 @@ check(refused(many + '</svg>'), 'refused: too many comments');
 
 check(plugin.logo_set.call({ args: { type: 'png', data: b64enc('not a png') } })?.error == 'Not a PNG image.', 'png magic checked');
 
+/*
+ * The logo rules have one home (cortex-brand.uc MAX, TYPES, DIR); the web
+ * UI (cortex/brand.js) and the theme header keep documented copies that
+ * must agree. The product-photo model pattern is in brand.js and sysauth.ut.
+ */
+if (length(ARGV) > 1) {
+	const read = (f) => require('fs').readfile(f) ?? '';
+	const js = read(ARGV[1]), hdr = read(ARGV[2]), auth = read(ARGV[3]);
+	const lst = (s) => map(match(s ?? '', /'[a-z]+'/g) ?? [], (m) => trim(m[0], "'"));
+	const info = plugin.logo.call({});
+
+	check(info.max == 65536 && join(',', info.types) == 'svg,png', `logo method sends max and types: ${sprintf('%J', info)}`);
+	check(plugin.logo_set.call({ args: { type: 'gif', data: b64enc('x') } })?.error == 'Use an SVG or PNG image.', 'other types refused');
+	check(index(plugin.logo_set.call({ args: { type: 'png', data: b64enc(sprintf('%65537s', '')) } })?.error ?? '', 'larger than 64 KB') > 0, 'size limit message');
+
+	const jmax = match(js, /const LOGO_MAX = ([0-9]+) \* ([0-9]+);/);
+	check(jmax && +jmax[1] * +jmax[2] == info.max, 'brand.js LOGO_MAX is the router\'s');
+	check(sprintf('%J', lst(match(js, /const LOGO_TYPES = (\[[^\]]*\])/)?.[1])) == sprintf('%J', info.types), 'brand.js LOGO_TYPES is the router\'s');
+	check(sprintf('%J', lst(match(hdr, /cxlogo_types = (\[[^\]]*\])/)?.[1])) == sprintf('%J', info.types), 'header.ut logo types are the router\'s');
+
+	const dir = match(read(ARGV[0]), /const DIR = '[^']*\/([^\/']+)';/)?.[1];
+	check(dir && match(js, /const CUSTOM_DIR = '([^']+)';/)?.[1] == dir, `brand.js CUSTOM_DIR is ${dir}`);
+	check(dir && match(hdr, /const cxcustom = '([^']+)'/)?.[1] == dir, `header.ut cxcustom is ${dir}`);
+
+	const pjs = match(js, /const PHOTO_MODEL = \/([^\/]+)\//)?.[1];
+	const put = match(auth, /match\(board\.model \?\? '', \/([^\/]+)\//)?.[1];
+	check(pjs && pjs == put, `photo model pattern: brand.js ${pjs}, sysauth.ut ${put}`);
+}
+
 printf('%d passed, %d failed\n', passed, failed);
 exit(failed ? 1 : 0);

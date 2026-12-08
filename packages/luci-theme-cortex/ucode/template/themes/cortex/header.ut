@@ -31,8 +31,11 @@
 	   then the theme's shipped wordmark, then the built-in glyph tile. The
 	   URL carries the file's mtime so a new upload shows at once; the width
 	   follows the image's aspect ratio at the CSS height. */
+	/* the custom files' web directory and the logo types in order of
+	   preference: cortex-brand.uc DIR and TYPES (tests/brand checks) */
+	const cxcustom = 'cortex-custom', cxlogo_types = [ 'svg', 'png' ];
 	const cxbrand = ((root) => {
-		for (let c in [ [ `${root}/cortex-custom/logo.svg`, 'svg' ], [ `${root}/cortex-custom/logo.png`, 'png' ], [ `${media}/brand-logo.svg`, 'svg' ] ]) {
+		for (let c in [ ...map(cxlogo_types, (t) => [ `${root}/${cxcustom}/logo.${t}`, t ]), [ `${media}/brand-logo.svg`, 'svg' ] ]) {
 			const st = fs.stat(docroot + c[0]);
 
 			if (st?.type != 'file' || !st.size)
@@ -55,7 +58,7 @@
 
 			ratio = ratio < 1 ? 1 : (ratio > 8 ? 8 : ratio);
 
-			return { url: `${c[0]}?v=${st.mtime}-${st.size}`, svg: c[1] == 'svg', r: sprintf('%.3f', ratio), custom: index(c[0], '/cortex-custom/') >= 0 };
+			return { url: `${c[0]}?v=${st.mtime}-${st.size}`, svg: c[1] == 'svg', r: sprintf('%.3f', ratio), custom: index(c[0], `/${cxcustom}/`) >= 0 };
 		}
 
 		return null;
@@ -66,7 +69,7 @@
 		cx_out.v = cxv;
 	}
 
-	const cxfav = fs.stat(`${docroot}${replace(media, /\/[^\/]*$/, '')}/cortex-custom/favicon.svg`);
+	const cxfav = fs.stat(`${docroot}${replace(media, /\/[^\/]*$/, '')}/${cxcustom}/favicon.svg`);
 
 	/* Modules this page will L.require, found by following the 'require'
 	   lines from luci.js's own (ui, rpc, form), the menu script and the
@@ -298,7 +301,7 @@
 		<link rel="preload" href="{{ media }}/fonts/GoogleSans-Latin.woff2?v=14.000" as="font" type="font/woff2" crossorigin>
 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
 		{% if (cxfav?.type == 'file'): %}
-		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/cortex-custom/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
+		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/{{ cxcustom }}/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
 		{% else %}
 		<link rel="icon" href="{{ media }}/favicon.ico?v={{ cxv }}" sizes="16x16 32x32 48x48" type="image/x-icon">
 		{% endif %}
