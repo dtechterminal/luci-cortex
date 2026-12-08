@@ -3,6 +3,7 @@
 'require dom';
 'require ui';
 'require rpc';
+'require cortex.data as data';
 
 /*
  * Firmware updates, UniFi style: an "Update Available" popup with the
@@ -31,9 +32,16 @@ const callSetSettings = rpc.declare({ object: 'cortex.update', method: 'set_sett
 
 const SEEN = 'cortex.update.popup';
 
+/* progress phases while an update is under way (cortex-update progress.json) */
+const BUSY = [ 'downloading', 'verifying', 'installing' ];
+const isBusy = (st) => !!st?.progress && BUSY.indexOf(st.progress.phase) >= 0;
+
+/* the release notes' section the popup shows; the firmware CI writes
+   this heading (ci/build.sh changelog()) */
+const NOTES_HEADING = "## What's new";
+
 function useStyles() {
-	if (!document.querySelector('link[data-cortex-update]'))
-		document.head.appendChild(E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/update.css')}?v=${L.env.resource_version}`, 'data-cortex-update': '' }));
+	return data.loadCss('update');
 }
 const sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
 
@@ -137,10 +145,12 @@ function render(blocks, El) {
 		El('p', {}, span(b.c)));
 }
 
-/* the release body's "What's new" section, or all of it */
+/* the release body's NOTES_HEADING section, or all of it */
+const NOTES_RE = new RegExp(`^##[ \\t]+${NOTES_HEADING.replace(/^#+[ \t]*/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^\\n]*\\n([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'm');
+
 function whatsNew(body) {
 	const s = String(body ?? '');
-	const m = /^##[ \t]+What's new[^\n]*\n([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/m.exec(s);
+	const m = NOTES_RE.exec(s);
 
 	return m ? m[1].trim() : s.trim();
 }
@@ -153,21 +163,8 @@ function date(iso) {
 	return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
 }
 
-function ago(sec) {
-	if (!sec) return _('Never');
-
-	const s = Math.max(0, Math.round(Date.now() / 1000 - sec));
-
-	if (s < 60) return _('Just now');
-	if (s < 3600) return _('%d min ago').format(Math.round(s / 60));
-	if (s < 86400) return _('%d h ago').format(Math.round(s / 3600));
-
-	return new Date(sec * 1000).toLocaleString();
-}
-
-function mb(n) {
-	return n ? _('%.1f MB').format(n / 1048576) : '';
-}
+const ago = (sec) => data.ago(sec, _('Never'));
+const mb = (n) => n ? data.fmtBytes(n) : '';
 
 function installedLabel(st) {
 	return st?.installed?.release || st?.installed?.revision || _('Unknown version');
@@ -350,10 +347,25 @@ return baseclass.extend({
 	parse: parse,
 	render: render,
 	whatsNew: whatsNew,
+	NOTES_HEADING: NOTES_HEADING,
+	BUSY: BUSY,
+	isBusy: isBusy,
 
 	/* -> status, or null without the backend */
 	status() {
 		return L.resolveDefault(callStatus(), null).then((s) => s?.installed ? s : null);
+	},
+
+	/* the status call as it is: a rejection reaches the caller */
+	rawStatus: () => callStatus(),
+
+	/* "Check now": ask GitHub, then wait (up to 25 s) until the check is
+	   done -> the new status (null without the backend) */
+	checkNow() {
+		const t0 = Date.now();
+		const poll = () => this.status().then((s) => s?.checking && Date.now() - t0 < 25000 ? sleep(1000).then(poll) : s);
+
+		return callCheck(true).then(() => sleep(800)).then(poll);
 	},
 
 	/*
@@ -381,7 +393,7 @@ return baseclass.extend({
 			const tag = st?.latest?.tag;
 
 			if (!st?.available || !tag || st.dismissed == tag || seen == tag) return;
-			if (st.progress && [ 'downloading', 'verifying', 'installing' ].indexOf(st.progress.phase) >= 0) return;
+			if (isBusy(st)) return;
 			if (document.body.classList.contains('modal-overlay-active')) return;
 
 			try { sessionStorage.setItem(SEEN, tag); } catch (e) {}
@@ -418,14 +430,7 @@ return baseclass.extend({
 			dom.content(msg, [ _('Checking…') ]);
 			msg.className = 'u-acts-msg';
 
-			const t0 = Date.now();
-			const poll = () => this.status().then((s) => {
-				if (s?.checking && Date.now() - t0 < 25000)
-					return sleep(1000).then(poll);
-				return s;
-			});
-
-			return callCheck(true).then(() => sleep(800)).then(poll).then((s) => redraw?.(s))
+			return this.checkNow().then((s) => redraw?.(s))
 				.catch((e) => { dom.content(msg, [ e.message ]); msg.className = 'u-acts-msg u-bad'; })
 				.finally(() => { b.disabled = false; });
 		};
@@ -438,8 +443,8 @@ return baseclass.extend({
 		const smsg = E('span', { 'class': 'u-acts-msg', 'role': 'status' });
 		const sync = () => { time.disabled = !enabled.checked; auto.disabled = dev || !enabled.checked; };
 		const save = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
-			if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(time.value.trim())) {
-				dom.content(smsg, [ _('Enter a time (HH:MM).') ]);
+			if (data.vHHMM(time.value)) {
+				dom.content(smsg, [ data.vHHMM(time.value) ]);
 				smsg.className = 'u-acts-msg u-bad';
 				return;
 			}
@@ -458,7 +463,7 @@ return baseclass.extend({
 		return E('div', { 'class': 'u-slot u-upd' }, [
 			head,
 			E('div', { 'class': 'u-slot-kv' }, [
-				kv(_('Installed'), [ installedLabel(st), ' ', E('span', { 'class': `u-chip${dev ? ' warn' : ''}` }, [ dev ? _('dev build') : _('release') ]) ]),
+				kv(_('Installed'), [ installedLabel(st), ' ', data.chip(dev ? _('dev build') : _('release'), dev ? 'warn' : '') ]),
 				kv(_('Latest release'), st.latest ? [ st.latest.tag, st.latest.published ? ` · ${date(st.latest.published)}` : '' ].join('') : '-'),
 				kv(_('Last check'), ago(st.last_check)),
 				st.progress?.phase == 'ready' ? kv(_('Downloaded'), _('%s, verified').format(st.progress.tag)) : ''
