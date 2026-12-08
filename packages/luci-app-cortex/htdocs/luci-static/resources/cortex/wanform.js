@@ -23,8 +23,8 @@
  * so. Licensed to the public under the Apache License 2.0.
  */
 
-/* the fibre port's network device (GPON datapath plan) */
-const PON = 'pon0';
+/* the fibre port's network device: cortex/data.js */
+const PON = data.PON_DEV;
 
 /* Dynamic DNS: Cloudflare (ddns-scripts-cloudflare), and the providers whose
    API token also proves a domain to acme.sh: [ dnsapi hook, its variable ] */
@@ -44,14 +44,13 @@ function saveFile(name, text) {
 	window.setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
-const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
 const HEX = /^[0-9a-f]{2}([:-]?[0-9a-f]{2})*$/i;
 const INT = /^\d+$/;
 const OPT4 = /^(\d{1,3}|0x[0-9a-f]{1,2}|[a-z][a-z0-9]*):\S+$/i;
 const OPT6 = /^(\d{1,5}|0x[0-9a-f]{1,4}|[a-z][a-z0-9]*):\S+$/i;
 const CODES4 = [ [ '43', 'Vendor-Specific' ], [ '77', 'User Class' ], [ '124', 'V-I Vendor Class' ], [ '125', 'V-I Vendor-Specific' ] ];
 const CODES6 = [ [ '15', 'User Class' ], [ '16', 'Vendor Class' ], [ '17', 'Vendor-Specific' ], [ '39', 'Client FQDN' ] ];
-const words = (v) => String(v || '').split(/[\s,]+/).filter(Boolean);
+const words = data.splitList;
 
 function ip6(a) {
 	if (!/^[0-9a-f:.]+$/i.test(a || '') || (a.match(/::/g) || []).length > 1)
@@ -342,9 +341,8 @@ return baseclass.extend({
 		const ifs = (this.ifs || []).filter((i) => n && [ n, `${n}6`, `${n}_6` ].indexOf(i.interface) >= 0 && i.up);
 		const a4 = ifs.flatMap((i) => i['ipv4-address'] || []).map((a) => a.address);
 		const a6 = ifs.flatMap((i) => (i['ipv6-address'] || []).concat(i['ipv6-prefix-assignment'] || [])).map((a) => a.address);
-		const priv4 = (a) => /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.)/.test(a);
 		const glob6 = (a) => /^[23][0-9a-f]{3}:/i.test(a || '');
-		return { v4: a4.find((a) => !priv4(a)) || null, v6: a6.find(glob6) || null, addr: a4[0] || null };
+		return { v4: a4.find((a) => !data.isPrivate4(a)) || null, v6: a6.find(glob6) || null, addr: a4[0] || null };
 	},
 
 	/* the certificate of hostname h goes (acme), and the web page returns to
@@ -396,8 +394,8 @@ return baseclass.extend({
 			const box = c1500.ctl.querySelector('input');
 			const v = f.values();
 
-			if (box.checked !== last) mtu.set(box.checked ? '1500' : (v.mtu == '1500' ? '' : v.mtu));
-			else if (ppp(v)) box.checked = v.mtu == '1500';
+			if (box.checked !== last) mtu.set(box.checked ? wan.PPPOE_MTU : (v.mtu == wan.PPPOE_MTU ? '' : v.mtu));
+			else if (ppp(v)) box.checked = v.mtu == wan.PPPOE_MTU;
 			last = box.checked;
 			/* opening Manual only shows the fields; Auto resets them (save()) */
 			if (v.advmode == 'manual') adv.init = JSON.stringify('manual');
@@ -445,7 +443,7 @@ return baseclass.extend({
 		f.check('macclone', _('MAC Address Clone'), !!r.macaddr, _('Use a different MAC address on this port'), { show: man });
 		f.input('macaddr', '', r.macaddr, { show: (v) => man(v) && v.macclone, placeholder: 'aa:bb:cc:dd:ee:ff',
 			help: _('Often the address of the router your provider registered.'),
-			validate: (v) => MAC.test(v) && !(parseInt(v, 16) & 1) && !/^(00:){5}00$/.test(v) ? null : _('Enter a unicast MAC address, such as 02:11:22:33:44:55.') })
+			validate: (v) => data.MAC.test(v) && !(parseInt(v, 16) & 1) && !/^(00:){5}00$/.test(v) ? null : _('Enter a unicast MAC address, such as 02:11:22:33:44:55.') })
 			.ctl.setAttribute('aria-label', _('MAC Address'));
 
 		if (this.have.sqm) {
@@ -474,7 +472,7 @@ return baseclass.extend({
 			this.ddns(f, n, man);
 
 		const mtu = f.input('mtu', _('MTU'), r.mtu, { show: (v) => { mtu.ctl.placeholder = ppp(v) ? '1492' : '1500'; return man(v); },
-			validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 9200) ? null : _('Enter 576-9200.') });
+			validate: (v) => set.vMtu(v) });
 
 		/* Auto MTU: the largest packet that crosses the path unfragmented
 		   (cortex.wan mtu_probe), measured on the running connection */
@@ -567,7 +565,7 @@ return baseclass.extend({
 
 		/* Auto: the Advanced settings at their defaults (Dynamic DNS stays) */
 		if (v.advmode == 'auto')
-			v = Object.assign({}, v, { macclone: false, mtu: v.mtu1500 && v.proto == 'pppoe' ? '1500' : '', service: '', ac: '', hostuniq: '',
+			v = Object.assign({}, v, { macclone: false, mtu: v.mtu1500 && v.proto == 'pppoe' ? wan.PPPOE_MTU : '', service: '', ac: '', hostuniq: '',
 				lcpfail: '5', lcpint: '1', lcpadaptive: true, demand: '', padiattempts: '', paditimeout: '', pppdopts: '',
 				hostname: '', vendorid: '', clientid: '', sqm: false, upnp: false });
 

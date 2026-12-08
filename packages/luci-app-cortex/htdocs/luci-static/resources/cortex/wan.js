@@ -38,6 +38,11 @@
 
 /* the upstream protocols and the wan zone are cortex/set.js's */
 const WAN_PROTO = set.WAN_PROTO;
+/* PPPoE at the full 1500 bytes (RFC 4638): the connection's MTU, and the
+   frames its port (and VLAN) must carry: 1500 + 8 bytes of PPPoE header.
+   UCI keeps both as strings. */
+const PPPOE_MTU = '1500', PPPOE_DEV_MTU = '1508';
+const is1500 = (s) => s?.proto == 'pppoe' && s.mtu == PPPOE_MTU;
 const KEYS = {
 	static: [ 'ipaddr', 'netmask', 'gateway' ],
 	pppoe: [ 'username', 'password', 'ipv6', 'reqprefix', 'service', 'ac', 'host_uniq', 'keepalive', 'keepalive_adaptive', 'demand',
@@ -77,6 +82,7 @@ function putEq(sid, opt, val, def) {
 
 return baseclass.extend({
 	WAN_PROTO: WAN_PROTO,
+	PPPOE_MTU, PPPOE_DEV_MTU, is1500,
 	dnsServers: dnsServers,
 
 	wanZone: () => set.wanZone(),
@@ -259,7 +265,7 @@ return baseclass.extend({
 			user: s?.username || '', pass: s?.password || '',
 			/* a session's random MAC is not a clone */
 			macaddr: mv ? (mv.cortex_auto == '1' ? '' : mv.macaddr || '') : this.devSec(s?.device)?.macaddr || s?.macaddr || '',
-			mtu: s?.mtu || '', mtu1500: ppp && s.mtu == '1500',
+			mtu: s?.mtu || '', mtu1500: ppp && s.mtu == PPPOE_MTU,
 			service: s?.service || '', ac: s?.ac || '', hostuniq: s?.host_uniq || '',
 			lcpfail: ka[0] ?? '5', lcpint: ka[1] ?? (ka.length ? '5' : '1'), lcpadaptive: s?.keepalive_adaptive != '0',
 			demand: s?.demand || '', padiattempts: s?.padi_attempts || '', paditimeout: s?.padi_timeout || '', pppdopts: s?.pppd_options || '',
@@ -386,9 +392,9 @@ return baseclass.extend({
 		}
 
 		/* MTU; "Use 1500 MTU" over PPPoE needs 1508-byte frames on the port */
-		const now1500 = ppp && (v.mtu1500 !== undefined ? !!v.mtu1500 : String(val('mtu')) == '1500');
+		const now1500 = ppp && (v.mtu1500 !== undefined ? !!v.mtu1500 : String(val('mtu')) == PPPOE_MTU);
 
-		if (ch('mtu', 'mtu1500')) putEq(name, 'mtu', now1500 ? '1500' : v.mtu);
+		if (ch('mtu', 'mtu1500')) putEq(name, 'mtu', now1500 ? PPPOE_MTU : v.mtu);
 
 		const newDevs = now1500 ? this.mtuDevs(dev) : [];
 
@@ -581,11 +587,11 @@ return baseclass.extend({
 			const sid = sec?.['.name'] || uci.add('network', 'device');
 
 			if (!sec) set.put('network', sid, 'name', d);
-			if (!(+uci.get('network', sid, 'mtu') >= 1508)) set.put('network', sid, 'mtu', '1508');
+			if (!(+uci.get('network', sid, 'mtu') >= +PPPOE_DEV_MTU)) set.put('network', sid, 'mtu', PPPOE_DEV_MTU);
 			return;
 		}
 
-		if (!sec || sec.mtu != '1508' || this.wans().some((w) => w['.name'] != self && w.proto == 'pppoe' && w.mtu == '1500' && this.mtuDevs(w.device).indexOf(d) >= 0))
+		if (!sec || sec.mtu != PPPOE_DEV_MTU || this.wans().some((w) => w['.name'] != self && is1500(w) && this.mtuDevs(w.device).indexOf(d) >= 0))
 			return;
 
 		if (Object.keys(sec).some((k) => k[0] != '.' && k != 'name' && k != 'mtu'))
@@ -610,7 +616,7 @@ return baseclass.extend({
 		const al = this.alias(n);
 		const mv = this.mvSec(s?.device);
 
-		if (s?.proto == 'pppoe' && s.mtu == '1500')
+		if (is1500(s))
 			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, false, n));
 		if (this.companion(n)?.ours) this.drop(`${n}6`);
 		if (al) this.drop(al['.name']);

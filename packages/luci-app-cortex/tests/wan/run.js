@@ -326,5 +326,35 @@ t('subnet and DHCP pool helpers answer as the inline code did', () => {
 	eq(set.DHCP_DEFAULTS.leasetime, '12h', 'lease time');
 });
 
+/* PPPoE at 1500 bytes (RFC 4638): the connection's MTU and 1508-byte
+ * frames on its port and VLAN, from wan.PPPOE_MTU / PPPOE_DEV_MTU */
+t('PPPoE 1500 MTU sets and releases the 1508 devices', () => {
+	const { wan, net, uci } = world([ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'lan4.7', username: 'u', password: 'p' } ]);
+	const devMtu = (d) => uci.sections('network', 'device').filter((x) => x.name == d)[0]?.mtu;
+
+	eq([ wan.PPPOE_MTU, wan.PPPOE_DEV_MTU, +wan.PPPOE_DEV_MTU - +wan.PPPOE_MTU ], [ '1500', '1508', 8 ], 'constants');
+	const v = wan.read(net('wan'));
+
+	eq(v.mtu1500, false, 'off at first');
+	v.mtu1500 = true;
+	wan.save('wan', v, [ 'lan4' ]);
+	eq([ net('wan').mtu, devMtu('lan4'), devMtu('lan4.7') ], [ '1500', '1508', '1508' ], 'set');
+	eq([ wan.read(net('wan')).mtu1500, wan.is1500(net('wan')) ], [ true, true ], 'read back');
+
+	const w = wan.read(net('wan'));
+	w.mtu1500 = false; w.mtu = '';
+	wan.save('wan', w, [ 'lan4' ]);
+	eq([ net('wan').mtu, devMtu('lan4'), devMtu('lan4.7') ], [ undefined, undefined, undefined ], 'released');
+});
+
+t('a larger MTU on the port is kept', () => {
+	const { wan, net, uci } = world([ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'lan4', mtu: '1500' },
+		{ '.name': 'd4', '.type': 'device', name: 'lan4', mtu: '9000' } ]);
+
+	wan.remove('wan', [ 'lan4' ]);
+	eq(uci.sections('network', 'device')[0]?.mtu, '9000', 'jumbo MTU untouched');
+	eq(net('wan'), null, 'removed');
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
