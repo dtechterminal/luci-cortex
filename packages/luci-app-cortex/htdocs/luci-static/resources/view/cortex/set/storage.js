@@ -20,15 +20,13 @@ const callEject = rpc.declare({ object: 'cortex.nas', method: 'eject', params: [
 
 const FS = { ext4: 'ext4', ext3: 'ext3', ext2: 'ext2', vfat: 'FAT32', exfat: 'exFAT', ntfs3: 'NTFS', ntfs: 'NTFS', fuseblk: 'NTFS' };
 
-function bytes(n) {
-	if (n == null) return '-';
+const bytes = (n) => n == null ? '-' : data.fmtBytes(n);
 
-	const u = [ 'B', 'KB', 'MB', 'GB', 'TB' ];
-	let i = 0;
-
-	while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
-	return `${n >= 100 || i == 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
-}
+/* The access modes and password length are the router's (cortex-nas
+ * nas.uc, sent in cortex.nas status); these are only for a router that
+ * does not send them yet, and the cortex-nas tests check they are the same. */
+const FALLBACK = { access_modes: [ 'password', 'guest' ], pw_min: 8, pw_max: 64 };
+const ACCESS = { password: _('Password'), guest: _('Anyone on the LAN (no password)') };
 
 return view.extend({
 	load() {
@@ -114,11 +112,15 @@ return view.extend({
 			]) ];
 
 		f.check('enabled', _('Enable'), !!st.enabled, _('Share the USB disks on the LAN (SMB)'));
-		f.select('access', _('Access'), st.access, [ [ 'password', _('Password') ], [ 'guest', _('Anyone on the LAN (no password)') ] ],
+		const modes = Array.isArray(st.access_modes) ? st.access_modes : FALLBACK.access_modes;
+		const lo = st.pw_min ?? FALLBACK.pw_min, hi = st.pw_max ?? FALLBACK.pw_max;
+
+		f.select('access', _('Access'), st.access, modes.map((m) => [ m, ACCESS[m] || m ]),
 			{ show: (v) => v.enabled });
 		f.text(_('User Name'), st.username, { show: (v) => v.enabled && v.access == 'password' });
 		f.input('password', _('Password'), st.password, { password: true, show: (v) => v.enabled && v.access == 'password',
-			validate: (v) => v.length >= 8 && v.length <= 64 ? null : _('Use 8 to 64 characters.') });
+			/* the router also refuses control characters */
+			validate: (v) => v.length >= lo && v.length <= hi && !/[\x00-\x1f\x7f]/.test(v) ? null : _('Use %d to %d characters.').format(lo, hi) });
 		f.check('readonly', _('Read-only'), !!st.readonly, _('Clients can read files but not change them'), { show: (v) => v.enabled });
 		f.refresh();
 
