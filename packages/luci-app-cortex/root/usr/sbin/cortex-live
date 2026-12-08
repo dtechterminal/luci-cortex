@@ -6,7 +6,7 @@
 // subscribed (uhttpd forwards a subscription per browser tab from
 // GET /ubus/subscribe/cortex.live, after checking the session's ACL), it
 // sends a "rates" notification every PERIOD ms:
-//   { t: <router monotonic ms>, d: { <netdev>: [ rx_bytes, tx_bytes ], ... } }
+//   { t: <router monotonic ms>, period: PERIOD, d: { <netdev>: [ rx_bytes, tx_bytes ], ... } }
 // The browser computes the rates from consecutive samples using t, so the
 // spacing is the router's, not the network's. With no subscriber it does
 // nothing but wait. "sample" returns one sample on request (the polling
@@ -43,7 +43,7 @@ function sample() {
 			d[n] = [ +rx, +tx ];
 	}
 
-	return { t: now_ms(), d };
+	return { t: now_ms(), period: PERIOD, d };
 }
 
 uloop.init();
