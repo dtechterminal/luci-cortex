@@ -223,20 +223,34 @@ function digest(resp, method, uri, user, password, cnonce) {
 	return `${proxy ? 'Proxy-Authorization' : 'Authorization'}: ${v}`;
 }
 
-/* resolves once ICE gathering is complete, or after ms (the LAN answers fast) */
-function gathered(pc, ms) {
+const hasCandidate = (pc) => /\r?\na=candidate:/.test(pc.localDescription?.sdp || '');
+
+/*
+ * Resolves once ICE gathering is complete, or after ms (the LAN answers
+ * fast) when the description holds a candidate by then; without one it
+ * waits for the first, up to max ms in all. Asterisk takes no trickled
+ * candidates: an offer or answer sent without any gives a call that
+ * connects with no audio ("ICE not completed").
+ */
+function gathered(pc, ms, max) {
 	return new Promise((resolve) => {
 		if (pc.iceGatheringState == 'complete') return resolve();
 
-		const t = setTimeout(done, ms);
+		const t0 = Date.now();
+		const t = setTimeout(soft, ms), tmax = setTimeout(done, max);
 
+		function soft() { if (hasCandidate(pc)) done(); }
 		function done() {
 			clearTimeout(t);
+			clearTimeout(tmax);
 			pc.removeEventListener('icegatheringstatechange', check);
+			pc.removeEventListener('icecandidate', cand);
 			resolve();
 		}
 		function check() { if (pc.iceGatheringState == 'complete') done(); }
+		function cand() { if (Date.now() - t0 >= ms && hasCandidate(pc)) done(); }
 		pc.addEventListener('icegatheringstatechange', check);
+		pc.addEventListener('icecandidate', cand);
 	});
 }
 
@@ -276,7 +290,9 @@ class Call {
 		const d = kind == 'offer' ? await this.pc.createOffer() : await this.pc.createAnswer();
 
 		await this.pc.setLocalDescription(d);
-		await gathered(this.pc, 3000);
+		await gathered(this.pc, 3000, 10000);
+		if (!hasCandidate(this.pc))
+			throw new Error('the browser gave no network address for the call audio (a privacy setting or extension that blocks WebRTC?)');
 		return this.pc.localDescription.sdp;
 	}
 
@@ -642,7 +658,7 @@ class UA {
 			c.offer = await c.localSdp('offer');
 		}
 		catch (e) {
-			c.end(`microphone: ${e.message}`);
+			c.end(/network address/.test(e.message) ? e.message : `microphone: ${e.message}`);
 			return c;
 		}
 
