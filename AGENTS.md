@@ -1,0 +1,159 @@
+# Working on luci-cortex
+
+Instructions for anyone, human or AI agent, who changes this repository.
+luci-cortex is the Cortex web UI for OpenWrt routers:
+- `luci-app-cortex` holds the LuCI JavaScript views, shared JS modules and
+  rpcd ucode backends.
+- `luci-theme-cortex` is the theme.
+- The `cortex-*` service packages (speed test, latency, Channel AI,
+  multi-WAN, NAS, client id, Tailscale, AmneziaWG, updates, reports) and
+  `cortex-common` (shared ucode helpers) complete the feed.
+
+The firmware for the Nokia G-2425G,
+[g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt), pins this
+feed by commit in `configs/feeds.conf`. The phone, TR-069 and fibre
+services live there, and its `AGENTS.md` has the router-side rules.
+
+## 1. Single source of truth
+
+Every fact lives in one place: a list, a default, a limit, a path, a port,
+a label, a regex or a helper. Everything else reads it from there. Do not
+type it out a second time, in JS, ucode, shell, CSS or UI text.
+
+### Where facts live
+
+| Kind of fact | Its one home |
+|---|---|
+| Shared UI facts and helpers: band names, IPv4/IPv6/MAC/hostname checks, CIDR maths, tailnet and private ranges, formatters (`fmtBytes`, `fmtRate`, `ago`, `fmtMs`, `fmtCallDur`, `fmtDateTime`, `linkSpeed`), signal tiers, fibre state, `pon0`, network and port names (`netLabel`, `portLabel`), repo URL, `chip`, `store`, `svgEl` | `htdocs/luci-static/resources/cortex/data.js` (import nothing heavier than baseclass/rpc/poll/uci into it) |
+| Settings rules: protocol lists (`WAN_PROTO`, `VPN_PROTO`, `EDITABLE_PROTO`, `PROTO_LABEL`), WAN zone, zone name limit, DHCP defaults, VLAN/MTU bounds, admin password minimum, WiFi security names and sets (`SEC_NAME`, `PERSONAL_SEC`, `OPEN_ENC`), `Form` | `cortex/set.js` |
+| A service's choices, defaults and limits | that service's ucode module, e.g. `cortex-multiwan/files/lib/cortex/multiwan.uc` or `cortex-latency/.../latency.uc`, sent to the UI in its rpcd `status` |
+| Helpers several ucode packages share: `router_seed`, `spread`, `parse_time`, crontab helpers, public resolvers, probe targets | `packages/cortex-common/files/lib/cortex/common.uc` (`import * as common from 'cortex.common'`, plus `+cortex-common` in `DEPENDS`) |
+| Facts the router owns: voice codecs, providers, regions, phone number rules, TR-069 modes and limits, fibre status | the firmware (`g2425g-voice` `voice.uc`, `cortex.gpon`), sent in `cortex.voice status` (`catalog`, `cwmp`) and `cortex.gpon status` |
+| Theme colours | the tokens in `luci-theme-cortex/.../cascade.css`; JS and app CSS use `var(--u-...)` |
+| WireGuard IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell) and `cortex/wg.js`, checked against each other |
+
+The guard rules are the complete index: about 250 rules in
+`packages/luci-app-cortex/tests/ssot/rules.tsv` and `rules.d/*.tsv`.
+Column 2 of each rule says where its fact lives. Read them before adding a
+constant.
+
+### Fallbacks for older routers and packages
+
+This feed ships separately from the firmware, and packages can be installed
+one at a time. When the UI reads a value from a router or service that may
+not send it yet:
+
+- Keep one named fallback in the module that reads it, for example
+  `FALLBACK` in `cortex/voice.js`, `cortex/latency.js` and
+  `cortex/speedtest.js`, or `LIMITS_OLD` in `cortex/multiwan.js`.
+- Merge the router's answer over the fallback. Fill in only the fields the
+  router did not send.
+- Add a host test that checks the fallback against the backend's value
+  (see `cortex-latency/tests/test.uc` and `cortex-multiwan/tests/test.uc`),
+  and list the file as the rule's allowed owner.
+
+### The guard: `tests/ssot/run.sh`
+
+- Each rule is one line, separated by TABs:
+  1. the pattern (ERE)
+  2. where the fact lives
+  3. the files allowed to hold it (path suffixes, `,` or `|`)
+  4. the scope: empty or `ui` for the UI's `.js`/`.ut`, `all` for
+     everything the packages install, or path globs
+  5. a sample copy
+
+  An empty column followed by a filled one is written `-`.
+- Put new rules in `rules.d/<topic>.tsv`, so parallel branches never edit
+  the same file. Planted copies go in `rules.d/<topic>.plant`, one per line;
+  each must be caught.
+- Equality checks for copies that must stay go in `rules.d/<topic>.sh`.
+- CI runs the guard on every push and pull request.
+
+### Copies that are still duplicated on purpose
+
+- `cortex-hw.uc` reads the `ri` factory record and `/proc/mtd`, and names
+  the PPE switch files and FXS driver paths. The firmware owns these facts.
+  They are duplicated there too and must be changed together, with a test
+  on a router (see the firmware `AGENTS.md`).
+- Latency grades: `latency.js` grades fair above 50 ms, while the dashboard
+  health bar warns above 35 ms, a value chosen on purpose. This needs an
+  owner decision before it is merged.
+- The VPN protocol regexes in `fw.js` and `set/routing.js`: whether GRE and
+  VXLAN count as VPN is an owner decision.
+- `cortex-isp` (Cloudflare) and the firmware's IMS ISP lookup (Team Cymru)
+  are separate lookups.
+
+## 2. Tests
+
+Run these before every commit, from the top of the repo:
+
+```sh
+H=<openwrt>/staging_dir/hostpkg
+export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
+for t in brand vlan wan ssot data voice vpn health hw; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
+sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
+```
+
+- `cortex-update` also needs `FWTOOL`. The setup and some data tests need
+  `node`.
+- Syntax-check every changed view or module. LuCI JS files are not plain
+  modules, so use:
+
+  ```sh
+  node -e 'const fs=require("fs");for(const f of process.argv.slice(1))new Function(fs.readFileSync(f,"utf8"))' FILES
+  ```
+
+- Browser tests with fake RPC replies must block every host except
+  127.0.0.1, so a faked call can never reach a real router.
+- Compare the visible text of the views before and after a change. Every
+  difference must be intended and listed in the pull request.
+
+## 3. UI conventions
+
+- Plain words: "VoIP", "LAN 1", "WiFi", "Fibre". Network and port names go
+  through `data.netLabel()` and `data.portLabel()`; never upper-case an
+  interface name by hand.
+- Never show a raw RPC error or stack trace. Log it with `console.warn` and
+  show a plain sentence, such as "The router did not answer. Reload this
+  page to try again."
+- Empty states and failures say what happened. A box does not silently
+  disappear.
+- JS and CSS are not minified (jsmin breaks nested template literals; see
+  the Makefile), so comments ship. Keep them short.
+- A ucode module used by another package needs that package in `DEPENDS`.
+  A new rpcd method needs its ACL entry in `root/usr/share/rpcd/acl.d`.
+- ucode notes:
+  - Use ES modules.
+  - No `\s \d \w` inside `[...]`.
+  - musl caps regex repeats at 255.
+
+## 4. Data hygiene (this repo is public)
+
+- No passwords, phone numbers, SIP domains, WAN addresses, serial numbers
+  or real ISP account data. That covers code, fixtures, screenshots, tests
+  and commit messages.
+- Fixtures use documentation values only: `192.0.2.x`, `198.51.100.x`,
+  `203.0.113.x`, `2001:db8::/32`, `example.net`.
+- Scan the staged diff before every commit:
+
+  ```sh
+  git diff --cached | grep '^+' | grep -nE '[0-9]{10,}|192\.168\.56|172\.17\.|10\.255\.|100\.(8|9)[0-9]\.|2402:e280'
+  ```
+
+  Then add any provider-specific names or account ids you work with to that
+  pattern.
+
+## 5. Commits and pull requests
+
+- Branches are `ssot/<topic>`, `perf/<topic>`, `ui/<topic>`, `fix/<topic>` or
+  `feat/<topic>`. Open one pull request per coherent topic. Never push to
+  `main`. Merge with rebase.
+- Commit messages have a short plain-English subject. The body says what
+  changed and why. AI agents end the message with a `Co-Authored-By:`
+  trailer naming the model.
+- Any change to a package's shipped files bumps that package's
+  `PKG_RELEASE`. For `luci-app-cortex`, one bump per batch of merged
+  features is enough.
+- After a merge, the firmware repo bumps its luci-cortex pin
+  (`configs/feeds.conf`) in its own pull request.
