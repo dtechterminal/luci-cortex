@@ -7,7 +7,8 @@
 //                                  jitter, server, iface, gateway, live: {down, up}, ... }
 //   cancel                    -> { ok }
 //   history      { limit? }   -> { results: [ newest first ] }
-//   get_schedule              -> { enabled, interval, hours, time, weekday, cron }
+//   get_schedule              -> { enabled, interval, hours, time, weekday, cron,
+//                                  choices: { intervals, hours, defaults } }
 //   set_schedule { enabled, interval: daily|weekly|hours, hours?, time?, weekday? }
 //                             -> { ok, staged } | { ok: false, error, fields }
 //
@@ -25,8 +26,8 @@ import * as st from 'cortex.speedtest';
 
 const ubus = connect();
 const CONF = 'cortex-speedtest';
-const RUN = '/tmp/cortex-speedtest';
-const HISTORY = '/etc/cortex/speedtest.jsonl';
+const RUN = st.RUN_DIR;
+const HISTORY = st.HISTORY;
 
 function alive(pid) {
 	const cmd = pid > 0 ? readfile(`/proc/${pid}/cmdline`) : null;
@@ -108,10 +109,10 @@ const methods = {
 		call: function(req) {
 			const lim = +(req.args?.limit ?? 0);
 
-			if (!(lim >= 0 && lim <= 100))
-				return { ok: false, error: 'limit must be 0 to 100' };
+			if (!(lim >= 0 && lim <= st.HISTORY_MAX))
+				return { ok: false, error: `limit must be 0 to ${st.HISTORY_MAX}` };
 
-			return { results: reverse(st.history_read(HISTORY, lim || 100)) };
+			return { results: reverse(st.history_read(HISTORY, lim || st.HISTORY_MAX)) };
 		}
 	},
 
@@ -121,7 +122,8 @@ const methods = {
 			const s = schedule(c);
 			const e = st.cron_entry({ ...s, enabled: true }, st.router_seed());
 
-			return { ...s, minute: e?.minute, hour: e?.hour, cron: s.enabled ? e?.line : null };
+			return { ...s, minute: e?.minute, hour: e?.hour, cron: s.enabled ? e?.line : null,
+				choices: { intervals: st.INTERVALS, hours: st.HOURS, defaults: st.SCHEDULE_DEFAULTS } };
 		}
 	},
 

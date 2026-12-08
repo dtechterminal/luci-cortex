@@ -44,23 +44,18 @@ const PHASE = {
 const ENGINE = { kernel: _('kernel'), userspace: _('userspace'), mixed: _('mixed') };
 const engine = (e) => e ? (ENGINE[e] || e) : null;
 
-const mbps = (v) => v == null ? '-' : `${v >= 100 ? Math.round(v) : (+v).toFixed(1)} Mbps`;
+const mbps = (v) => v == null ? '-' : data.fmtMbit(v);
 const short = (v) => v == null ? '-' : String(v >= 100 ? Math.round(v) : (+v).toFixed(1));
+const ago = (t) => data.ago(t);
+const when = (t) => data.fmtDateTime(t);
 
-function ago(t) {
-	const s = Math.max(0, Date.now() / 1000 - t);
-	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-	if (s < 60) return _('just now');
-	if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
-	if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
-
-	return rtf.format(-Math.round(s / 86400), 'day');
-}
-
-function when(t) {
-	return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(t * 1000));
-}
+/* The schedule's choices and defaults are the router's (cortex-speedtest
+ * speedtest.uc, sent in get_schedule: choices); these are only for a
+ * router that does not send them yet, and the cortex-speedtest tests
+ * check they are the same. */
+const FALLBACK = { intervals: [ 'daily', 'weekly', 'hours' ], hours: [ 1, 2, 3, 4, 6, 8, 12 ],
+	defaults: { enabled: false, interval: 'daily', hours: 6, time: '03:00', weekday: 0 } };
+const REPEAT = { daily: _('Every day'), weekly: _('Every week'), hours: _('Every few hours') };
 
 function server(s) {
 	if (!s) return null;
@@ -243,21 +238,23 @@ return baseclass.extend({
 	 */
 	settings(set, sched, hist, onStaged) {
 		const f = new set.Form();
+		const ch = sched.choices || FALLBACK;
+		const dflt = Object.assign({}, FALLBACK.defaults, ch.defaults);
 		const time = sched.time;
 		const msg = E('span', { 'class': 'u-ebar-msg' });
 		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
 		const pad = (n) => String(n).padStart(2, '0');
 
 		f.check('enabled', _('Automatic Speed Test'), !!sched.enabled, _('Run a speed test on a schedule'));
-		f.select('interval', _('Repeat'), sched.interval || 'daily', [ [ 'daily', _('Every day') ], [ 'weekly', _('Every week') ], [ 'hours', _('Every few hours') ] ],
+		f.select('interval', _('Repeat'), sched.interval || dflt.interval, (ch.intervals || FALLBACK.intervals).map((i) => [ i, REPEAT[i] || i ]),
 			{ show: (v) => v.enabled });
-		f.select('weekday', _('Day'), String(sched.weekday ?? 0), DAYS.map((d, i) => [ String(i), d ]), { show: (v) => v.enabled && v.interval == 'weekly' });
+		f.select('weekday', _('Day'), String(sched.weekday ?? dflt.weekday), DAYS.map((d, i) => [ String(i), d ]), { show: (v) => v.enabled && v.interval == 'weekly' });
 		f.input('time', _('Time'), time, { type: 'time', show: (v) => v.enabled && v.interval != 'hours',
 			help: sched.minute != null && sched.hour != null && sched.interval != 'hours' ?
 				_('Starts at %s:%s, a few minutes after the chosen time, so routers do not all test at once.').format(pad(sched.hour), pad(sched.minute)) :
 				_('Starts up to 14 minutes after the chosen time, so routers do not all test at once.'),
-			validate: (v) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? null : _('Enter a time (HH:MM).') });
-		f.select('hours', _('Every'), String(sched.hours || 6), [ 1, 2, 3, 4, 6, 8, 12 ].map((h) => [ String(h), h == 1 ? _('hour') : _('%d hours').format(h) ]),
+			validate: data.vHHMM });
+		f.select('hours', _('Every'), String(sched.hours || dflt.hours), (ch.hours || FALLBACK.hours).map((h) => [ String(h), h == 1 ? _('hour') : _('%d hours').format(h) ]),
 			{ show: (v) => v.enabled && v.interval == 'hours',
 				help: sched.minute != null && sched.interval == 'hours' ? _('At %s minutes past the hour.').format(sched.minute) : null });
 

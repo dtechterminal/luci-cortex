@@ -44,7 +44,7 @@ define Package/cortex-speedtest
   CATEGORY:=Network
   TITLE:=Internet speed test (speedtest.net servers) for Cortex
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uci \
-	+curl +rpcd +rpcd-mod-ucode
+	+curl +rpcd +rpcd-mod-ucode +cortex-common
   PKGARCH:=all
 endef
 
@@ -91,13 +91,10 @@ endef
 
 define Package/cortex-speedtest/prerm
 #!/bin/sh
-# drop our crontab line
-[ -n "$${IPKG_INSTROOT}" ] || {
-	f=/etc/crontabs/root
-	if [ -f $$f ] && grep -q '# cortex-speedtest' $$f; then
-		grep -v '# cortex-speedtest' $$f | crontab -
-	fi
-}
+# drop our crontab line (speedtest.uc knows its marker and takes the
+# crontab lock every cortex package takes)
+[ -n "$${IPKG_INSTROOT}" ] || \
+	ucode -e "import { crontab_update } from 'cortex.speedtest'; crontab_update(null);" >/dev/null 2>&1
 exit 0
 endef
 

@@ -17,6 +17,7 @@
 
 import * as fs from 'fs';
 import * as socket from 'socket';
+import * as common from 'cortex.common';
 
 export const REQ_BYTES = 25000000;	/* one DOWNLOAD / UPLOAD request */
 export const CHUNK = 32768;		/* upload send size */
@@ -120,49 +121,40 @@ export function live_rate(samples, win) {
  * schedule -> crontab line
  * ------------------------------------------------------------------ */
 
+/* the crontab line's marker (the package's prerm removes the line with
+   crontab_update(null), so it names it only here) */
 export const TAG = '# cortex-speedtest';
+/* the schedule's choices and defaults: check_schedule() applies them,
+   cortex.speedtest get_schedule sends them to the web UI (choices), and
+   cortex-speedtest.config names the defaults (checked by the tests) */
+export const INTERVALS = [ 'daily', 'weekly', 'hours' ];
 export const HOURS = [ 1, 2, 3, 4, 6, 8, 12 ];
-/* the shipped default of uci cortex-speedtest.schedule.time (keep the .config in step) */
 export const DEFAULT_TIME = '03:00';
+export const SCHEDULE_DEFAULTS = { enabled: false, interval: 'daily', hours: 6, time: DEFAULT_TIME, weekday: 0 };
+/* the engine's defaults (uci cortex-speedtest.engine) */
+export const ENGINE_DEFAULTS = { streams: 4, duration: 10, mode: 'auto' };
+export const ENGINE_MODES = [ 'auto', 'kernel', 'userspace' ];
+/* the state files: the running test in RAM, the results on flash (kept
+   over sysupgrade: cortex-speedtest.keep, checked by the tests) */
+export const RUN_DIR = '/tmp/cortex-speedtest';
+export const HISTORY = '/etc/cortex/speedtest.jsonl';
+export const HISTORY_MAX = 100;
 
-/* the per-router seed: the first MAC that is set and not all zeros, or null */
-export function router_seed(netdir) {
-	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
-		const m = trim(fs.readfile(`${netdir ?? '/sys/class/net'}/${d}/address`) ?? '');
-
-		if (m != '' && m != '00:00:00:00:00:00') return m;
-	}
-
-	return null;
-}
-
-/* stable 0..n-1 from a per-router seed (MAC), so routers spread out */
-export function spread(seed, n) {
-	let h = 5381;
-
-	for (let i = 0; i < length(seed ?? ''); i++)
-		h = ((h * 33) ^ ord(seed, i)) & 0x7fffffff;
-
-	return h % n;
-}
-
-export function parse_time(t) {
-	const m = match(t ?? '', /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
-
-	return m ? [ +m[1], +m[2] ] : null;
-}
+/* the per-router seed, spread and HH:MM: cortex.common's, one copy for
+   cortex-speedtest and cortex-update */
+export const router_seed = common.router_seed, spread = common.spread, parse_time = common.parse_time;
 
 /* validated schedule: { enabled, interval, hours, time, weekday } or error string */
 export function check_schedule(s) {
 	const out = {
 		enabled: s?.enabled === true || s?.enabled == '1',
-		interval: s?.interval ?? 'daily',
-		hours: +(s?.hours ?? 6),
-		time: s?.time ?? DEFAULT_TIME,
-		weekday: +(s?.weekday ?? 0)
+		interval: s?.interval ?? SCHEDULE_DEFAULTS.interval,
+		hours: +(s?.hours ?? SCHEDULE_DEFAULTS.hours),
+		time: s?.time ?? SCHEDULE_DEFAULTS.time,
+		weekday: +(s?.weekday ?? SCHEDULE_DEFAULTS.weekday)
 	};
 
-	if (!(out.interval in [ 'daily', 'weekly', 'hours' ]))
+	if (!(out.interval in INTERVALS))
 		return { error: 'interval', message: 'interval must be daily, weekly or hours' };
 	if (out.interval == 'hours' && !(out.hours in HOURS))
 		return { error: 'hours', message: `hours must be one of ${join(', ', HOURS)}` };
@@ -216,61 +208,16 @@ export function cron_entry(s, seed, cmd) {
 
 /* crontab text with our line replaced (or removed when line is null) */
 export function crontab_merge(text, line) {
-	const keep = filter(split(text ?? '', '\n'), (l) => l != '' && index(l, TAG) < 0);
-
-	if (line) push(keep, line);
-
-	return length(keep) ? join('\n', keep) + '\n' : '';
+	return common.crontab_merge(text, line, TAG);
 }
 
 /*
- * Put our line into root's crontab (or take it out when line is null).
- * cortex-update rewrites the same file: both take the same lock directory,
- * read the file again inside it and hand the result to `crontab -` on
- * stdin (no staging file). A holder that died leaves a lock older
- * than 30 s, which is removed and taken over; after 5 s without the lock
- * (50 tries 100 ms apart, also when a stale lock cannot be removed) the
- * write goes ahead anyway. SIGPIPE is ignored while writing, so a crontab
- * that exits without reading makes the write fail (ok false) instead of
- * killing this process with the lock still held. path, install and
- * lockdir are for tests. Returns { changed, ok }.
+ * Put our line into root's crontab (or take it out when line is null),
+ * under the lock every cortex package takes: cortex.common crontab_update.
+ * path, install and lockdir are for tests. Returns { changed, ok }.
  */
 export function crontab_update(line, path, install, lockdir) {
-	path ??= '/etc/crontabs/root';
-	install ??= 'crontab -';
-	lockdir ??= '/var/lock/cortex-crontab.lock';
-
-	let locked = false;
-
-	for (let i = 0; i < 50 && !(locked = fs.mkdir(lockdir, 0700)); i++) {
-		/* a stale lock that was removed is retried at once */
-		if (time() - (fs.stat(lockdir)?.mtime ?? time()) > 30 && fs.rmdir(lockdir))
-			continue;
-
-		sleep(100);
-	}
-
-	const old = fs.readfile(path) ?? '';
-	const text = crontab_merge(old, line);
-	let ok = true;
-
-	if (text != old) {
-		fs.mkdir(replace(path, /\/[^\/]*$/, ''));
-
-		const p = fs.popen(install, 'w');
-
-		/* after popen, so the crontab command keeps the default action */
-		const pipe = signal('PIPE');
-
-		signal('PIPE', 'ignore');
-		ok = p != null && p.write(text) != null;
-		ok = (p?.close() == 0) && ok;
-		signal('PIPE', pipe ?? 'default');
-	}
-
-	if (locked) fs.rmdir(lockdir);
-
-	return { changed: text != old, ok: ok };
+	return common.crontab_update(line, TAG, path, install, lockdir);
 }
 
 /* ---------------------------------------------------------------------
@@ -298,7 +245,7 @@ export function history_append(path, rec, cap) {
 
 	push(all, rec);
 
-	const keep = slice(all, -(cap ?? 100));
+	const keep = slice(all, -(cap ?? HISTORY_MAX));
 	const dir = replace(path, /\/[^\/]*$/, '');
 
 	if (dir != path) fs.mkdir(dir);
@@ -550,9 +497,12 @@ export function transfer(kind, conns, dur, tick, payload) {
  * the upload from kernel pages. Here we only poll its byte counters.
  * ------------------------------------------------------------------ */
 
+/* the module's interface: src/cortex_speedtest.h (CST_DEV_NAME,
+   CST_IOC_TYPE, CST_NR_*), checked against these by the tests */
 export const KDEV = '/dev/cortex-speedtest';
-export const KIOC = 0xCE;		/* ioctl type, see src/cortex_speedtest.c */
-const K_STREAM = 1, K_START = 2, K_STOP = 3, K_STATS = 4, K_STATS_LEN = 1024;
+export const KIOC = 0xCE;
+export const KNR = { stream: 1, start: 2, stop: 3, stats: 4 };
+const K_STREAM = KNR.stream, K_START = KNR.start, K_STOP = KNR.stop, K_STATS = KNR.stats, K_STATS_LEN = 1024;
 
 /*
  * A driver for the module's device, or null (absent, not root, busy).
