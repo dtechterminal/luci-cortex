@@ -509,7 +509,12 @@ return baseclass.extend({
 				store('cortex.fold', on);
 			};
 
-			fold(!!store('cortex.fold'));
+			/* phones keep the column (G11), but a 277 px column leaves a
+			   390 px screen about 110 px of table: until the user picks,
+			   start folded there (one tap on the handle opens it) */
+			const saved = store('cortex.fold');
+
+			document.body.classList.toggle('u-fold', saved == null ? !!window.matchMedia?.('(max-width: 768px)').matches : !!saved);
 			document.body.appendChild(E('button', {
 				'class': 'u-fold-btn',
 				'type': 'button',
