@@ -27,7 +27,7 @@ define Package/cortex-update
   CATEGORY:=Utilities
   TITLE:=Firmware updates from GitHub releases for Cortex
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci \
-	+curl +ca-bundle +fwtool +rpcd +rpcd-mod-ucode
+	+curl +ca-bundle +fwtool +rpcd +rpcd-mod-ucode +cortex-common
   PKGARCH:=all
 endef
 
@@ -38,6 +38,7 @@ define Package/cortex-update/description
  Automatic installation is opt-in and only for release builds.
 endef
 
+# the files kept over sysupgrade (the only list: no keep.d file repeats it)
 define Package/cortex-update/conffiles
 /etc/config/cortex-update
 endef
@@ -46,7 +47,7 @@ define Build/Compile
 endef
 
 define Package/cortex-update/install
-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config $(1)/lib/upgrade/keep.d \
+	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config \
 		$(1)/usr/share/ucode/cortex $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d \
 		$(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/cortex-update.uc $(1)/usr/sbin/cortex-update
@@ -55,7 +56,6 @@ define Package/cortex-update/install
 	$(INSTALL_DATA) ./files/lib/cortex/update.uc $(1)/usr/share/ucode/cortex/update.uc
 	$(INSTALL_DATA) ./files/rpcd-cortex-update.uc $(1)/usr/share/rpcd/ucode/cortex-update.uc
 	$(INSTALL_DATA) ./files/acl-cortex-update.json $(1)/usr/share/rpcd/acl.d/cortex-update.json
-	$(INSTALL_DATA) ./files/cortex-update.keep $(1)/lib/upgrade/keep.d/cortex-update
 	$(INSTALL_BIN) ./files/uci-defaults/50-cortex-update-repo $(1)/etc/uci-defaults/50-cortex-update-repo
 endef
 
@@ -67,12 +67,10 @@ endef
 
 define Package/cortex-update/prerm
 #!/bin/sh
-# drop our crontab line
+# drop our crontab line (update.uc knows its marker and takes the crontab
+# lock every cortex package takes)
 [ -n "$${IPKG_INSTROOT}" ] || {
-	f=/etc/crontabs/root
-	if [ -f $$f ] && grep -q '# cortex-update' $$f; then
-		grep -v '# cortex-update' $$f | crontab -
-	fi
+	ucode -e "import { crontab_update } from 'cortex.update'; crontab_update(null);" >/dev/null 2>&1
 	/etc/init.d/cortex-update disable
 }
 exit 0

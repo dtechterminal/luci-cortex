@@ -10,7 +10,7 @@ top=$(cd "$pkg/../.." && pwd)
 UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
 [ -x "$UCODE" ] || UCODE=$(command -v ucode)
 FWTOOL=${FWTOOL:-$top/openwrt/staging_dir/host/bin/fwtool}
-LIBS="-L $pkg/files/lib/*.uc -L $top/openwrt/staging_dir/hostpkg/lib/ucode/*.so"
+LIBS="-L $pkg/files/lib/*.uc -L $pkg/../cortex-common/files/lib/*.uc -L $top/openwrt/staging_dir/hostpkg/lib/ucode/*.so"
 
 "$UCODE" -S $LIBS "$here/test.uc"
 
@@ -54,7 +54,7 @@ printf 'MemAvailable:   300 kB\n' > "$tmp/mem-low"
 # how the CLI runs itself in the background (no globs through the shell)
 cat > "$tmp/self" <<EOF
 #!/bin/sh
-exec "$UCODE" -S -L '$pkg/files/lib/*.uc' -L '$top/openwrt/staging_dir/hostpkg/lib/ucode/*.so' "$pkg/files/cortex-update.uc" "\$@"
+exec "$UCODE" -S -L '$pkg/files/lib/*.uc' -L '$pkg/../cortex-common/files/lib/*.uc' -L '$top/openwrt/staging_dir/hostpkg/lib/ucode/*.so' "$pkg/files/cortex-update.uc" "\$@"
 EOF
 chmod +x "$tmp/self"
 
