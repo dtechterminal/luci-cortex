@@ -1,5 +1,5 @@
 // Smoke test of the setup wizard (view/cortex/setup.js) with gjs: the real
-// cortex/set.js, cortex/wan.js, cortex/chanai.js and the view are compiled
+// cortex/data.js, set.js, radio.js, wan.js, chanai.js and the view are compiled
 // as Function bodies, the way LuCI loads them, against stub LuCI objects
 // (uci, rpc, view, baseclass, the Cortex backends). No DOM: it checks the
 // step list, the defaults, what each step stages in UCI and the review.
@@ -117,10 +117,14 @@ const uciProxy = new Proxy({}, { get: (t, k) => typeof uci[k] == 'function' ? uc
 const rpc = { declare: () => () => Promise.resolve({}) };
 const dom = { content() {}, append() {} };
 const ui = { menu: { load: () => Promise.resolve({}) }, changes: { init: () => Promise.resolve(), apply() {} } };
-const data = { icon: () => null, portLabel: (d) => /^pon\d*$/.test(d) ? 'Fibre' : String(d || '').toUpperCase(), useStyles: () => Promise.resolve(), load: () => Promise.resolve(null) };
+/* the real data.js (the shared facts and helpers), minus what needs the
+   DOM or the router; port names stay short ("LAN1") for the checks below */
+const dataReal = load('cortex/data.js', { baseclass: Base, rpc, poll: { add: () => null }, uci: uciProxy });
+const data = Object.assign(Object.create(dataReal), { icon: () => null, portLabel: (d) => /^pon\d*$/.test(d) ? 'Fibre' : String(d || '').toUpperCase(),
+	useStyles: () => Promise.resolve(), load: () => Promise.resolve(null) });
 const view = { extend: (p) => Base.extend(p) };
 const tasks = [];
-const REGIONS = [ { id: 'de', iso: 'DE' }, { id: 'in', iso: 'IN' }, { id: 'uk', iso: 'GB' }, { id: 'us', iso: 'US' }, { id: 'us-old', iso: 'US' } ];
+const REGIONS = [ { id: 'de', iso: 'DE' }, { id: 'in', iso: 'IN' }, { id: 'uk', iso: 'GB' }, { id: 'us', iso: 'US' }, { id: 'us-old', iso: 'US', alias: 'us' } ];
 const voice = { regions: (st) => st?.catalog?.regions || [], regionList: (st) => (st?.catalog?.regions || []).map((r) => [ r.id, `${r.iso} (${r.id})` ]), status: () => null, setService: (on) => { tasks.push([ 'phone', on ]); return { ok: true }; },
 	setRegion: (r) => { tasks.push([ 'region', r ]); return { ok: true }; } };
 const upd = { isDev: (st) => st?.installed?.flavour != 'release', status: () => null,
@@ -137,9 +141,10 @@ const chanai = Object.assign(Object.create(Object.getPrototypeOf(chanaiReal)), c
 	setSettings: (o) => { tasks.push([ 'chanai', o ]); return Promise.resolve({ ok: true }); }
 });
 const wan = load('cortex/wan.js', { baseclass: Base, uci: uciProxy, set, vlan, vui });
+const radio = load('cortex/radio.js', { baseclass: Base, uci: uciProxy, data, set, chanai });
 const tzc = load('cortex/tzcountry.js', { baseclass: Base });
 function wizard() {
-	return load('view/cortex/setup.js', { view, dom, uci: uciProxy, ui, rpc, request: {}, data, set, hw, wan, vui, chanai, upd, speedtest, voice, tzc });
+	return load('view/cortex/setup.js', { view, dom, uci: uciProxy, ui, rpc, request: {}, data, set, hw, wan, vui, chanai, radio, upd, speedtest, voice, tzc });
 }
 
 /* ---- fixtures ---- */
@@ -215,6 +220,7 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(w.strength('abcdefgh12') == 1, 'strength: two kinds under 12 is weak');
 	check(w.strength('Tr0ub4dor&3xyz!') == 3, 'strength: mixed 15 characters is good');
 	check(w.strength('Correct Horse Battery 9') == 4, 'strength: long and mixed is strong');
+	check(w.regionOf('US', [ { id: 'us-old', iso: 'US', alias: 'us' }, { id: 'us', iso: 'US' } ]) == 'us', 'tone region: an alias is never the pick');
 	check(w.regionOf('IN', REGIONS) == 'in' && w.regionOf('GB', REGIONS) == 'uk' && w.regionOf('us', REGIONS) == 'us' && w.regionOf('ZZ', REGIONS) == null && w.regionOf('IN') == null, 'tone region from country');
 }
 
@@ -240,6 +246,7 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(d('region').country == 'IN', 'country from the radios');
 	check(d('phone').region == 'in', `tone region from the country (${d('phone').region})`);
 	check(d('updates').upd === true && d('updates').auto === false, 'update checks on, auto install as before');
+	check(d('updates').utime == '04:00' && d('updates').stime == '03:00' && d('updates').hours == '6', `update and speed test times are the router's (${d('updates').utime}, ${d('updates').stime})`);
 
 	confirm(w, 'password', {});
 	w.pwDone = true;
@@ -327,6 +334,15 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(sec('network', 'lan').gateway == '192.168.1.1' && JSON.stringify(sec('network', 'lan').dns) == '["192.168.1.1"]', 'gateway mode: LAN gateway and DNS');
 	check(sec('dhcp', 'lan').ignore == '1' && sec('dhcp', 'lan').start == '100', 'gateway mode: DHCP off, the local step leaves it');
 	check(sec('network', 'wan') == null, 'gateway mode: no wan');
+
+	/* a network above 128.0.0.0 (the default 192.168.1.0/24): the offset
+	   from the network number is unsigned (a signed one gave a start above 4 billion) */
+	uci = new Uci(FRESH);
+	const h = wizard();
+	h.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE }));
+	confirm(h, 'local', { dhcp: true, start: '192.168.1.50', end: '192.168.1.99' });
+	h.stageAll();
+	check(sec('dhcp', 'lan').start == '50' && sec('dhcp', 'lan').limit == '50', `DHCP range on 192.168.1.0/24 (${sec('dhcp', 'lan').start}+${sec('dhcp', 'lan').limit})`);
 }
 
 /* ---- 3b. fibre (GPON): the provider's VLAN prefilled, the fibre service on ---- */

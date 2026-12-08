@@ -11,6 +11,7 @@
 'require cortex.wan as wan';
 'require cortex.vlanui as vui';
 'require cortex.chanai as chanai';
+'require cortex.radio as radio';
 'require cortex.update as upd';
 'require cortex.speedtest as speedtest';
 'require cortex.voice as voice';
@@ -48,22 +49,19 @@
 const callStatus = rpc.declare({ object: 'cortex.setup', method: 'status', expect: { '': {} } });
 const callDone = rpc.declare({ object: 'cortex.setup', method: 'set_done', params: [ 'state' ], expect: { '': {} } });
 const callPpe = rpc.declare({ object: 'cortex.setup', method: 'set_ppe', params: [ 'enabled' ], expect: { '': {} } });
-const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
-const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
-const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
-const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
+/* the time zones, the country list, the password and the restart are
+   cortex/set.js's (Settings > Management uses the same) */
 
 /* sessionStorage: what the ready screen needs after LuCI reloads the page */
 const RESULT = 'cortex.setup.result';
 
-const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
+const BAND = data.BAND;
+/* the first is the default for a network without a passphrase yet */
 const SEC = [
 	[ 'sae-mixed', _('WPA2/WPA3 Personal (recommended)') ],
 	[ 'psk2', _('WPA2 Personal (for older devices)') ],
 	[ 'sae', _('WPA3 Personal (newer devices only)') ]
 ];
-const HOST = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
-const TIME = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const MASKS = [
 	[ '24', _('255.255.255.0 (up to 253 devices)') ],
 	[ '23', _('255.255.254.0 (up to 509 devices)') ],
@@ -71,7 +69,7 @@ const MASKS = [
 	[ '16', _('255.255.0.0 (up to 65533 devices)') ]
 ];
 const STRENGTH = [
-	[ _('Too short'), _('Use at least 8 characters.') ],
+	[ _('Too short'), _('Use at least %d characters.').format(set.ADMIN_PW_MIN) ],
 	[ _('Weak'), _('Easy to guess. Use a longer password, or mix words, numbers and symbols.') ],
 	[ _('Fair'), _('A longer password, or one with more kinds of characters, is safer.') ],
 	[ _('Good'), _('Hard to guess.') ],
@@ -79,16 +77,15 @@ const STRENGTH = [
 ];
 
 const on = (v) => v == '1' || v === true;
-const personal = (e) => e == 'psk2' || e == 'sae-mixed' || e == 'sae';
-const enc = (s) => String(s?.encryption || 'none').split('+')[0];
-const bytes = (s) => new TextEncoder().encode(String(s ?? '')).length;
+const personal = set.personal;
+const enc = set.enc;
 const pad = (n) => String(n).padStart(2, '0');
 
 /* 0 (too short) .. 4 (strong): length, kinds of characters, the obvious ones */
 function strength(pw) {
 	pw = String(pw || '');
 
-	if (pw.length < 8)
+	if (pw.length < set.ADMIN_PW_MIN)
 		return 0;
 
 	const kinds = [ /[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/ ].filter((r) => r.test(pw)).length;
@@ -109,19 +106,17 @@ function browserZone() {
 }
 
 /* the phone port's tone region for a country code, when there is one;
- * regions: [ { id, iso } ] (cortex.voice status catalog) */
+ * regions: [ { id, iso, alias } ] (cortex.voice status catalog; an alias,
+ * an older variant of another region, is never the pick: on a router that
+ * does not mark them yet the region itself comes first in the list) */
 function regionOf(country, regions) {
 	const c = String(country || '').toUpperCase();
 
-	return (regions || []).find((r) => r.iso == c && r.id != 'us-old')?.id || null;
+	return (regions || []).find((r) => r.iso == c && !r.alias)?.id || null;
 }
 
-function inSubnet(ip, net, bits) {
-	const n = set.ip2n(ip), b = set.ip2n(net);
-	const m = bits ? (0xffffffff << (32 - bits)) >>> 0 : 0;
-
-	return n != null && b != null && ((n & m) >>> 0) == ((b & m) >>> 0);
-}
+/* is ip on the network net/bits? */
+const inSubnet = (ip, net, bits) => data.inCidr(ip, `${net}/${bits}`);
 
 return view.extend({
 	/* pure helpers, also used by the host smoke test */
@@ -134,7 +129,7 @@ return view.extend({
 			set.useStyles(),
 			set.quiet(callStatus(), null),
 			set.loadOpt([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd', 'g2425g-fibre', 'g2425g-omci' ]),
-			set.quiet(callTimezones(), {}),
+			set.timezones(),
 			set.radios(),
 			set.ports(),
 			set.ifaces(),
@@ -147,14 +142,9 @@ return view.extend({
 			voice.status(),
 			set.pending(),
 			set.quiet(hw.gponStatus(), null)
-		]).then((r) => {
-			/* any radio will do, but one may be down (a wedged chip lists nothing): try each */
-			const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
-			const next = (i) => i >= radios.length ? Promise.resolve([]) :
-				set.quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
-
-			return next(0).then((countries) => r.concat([ countries ]));
-		});
+		/* the radios' country list once wireless is loaded (each radio is
+		   tried: a wedged one lists nothing) */
+		]).then((r) => set.countries().then((countries) => r.concat([ countries ])));
 	},
 
 	/*
@@ -166,20 +156,20 @@ return view.extend({
 		const lan = uci.get('network', 'lan');
 		const cidr = lan?.proto == 'static' ? set.cidr(lan) : null;
 		const [ lanIp, lanBits ] = (cidr || '').split('/');
-		const dhcp = uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == 'lan')[0];
+		const dhcp = set.dhcpOf('lan');
 		const fwd = uci.sections('firewall', 'defaults')[0];
 		const br = uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == (lan?.device || 'br-lan'))[0];
 		const globals = uci.sections('network', 'globals')[0];
 		const langs = uci.get('luci', 'languages') || {};
 		const ping = uci.sections('firewall', 'rule').filter((r) => r.name == 'Allow-Ping')[0];
 		const db = uci.sections('dropbear', 'dropbear')[0];
-		const w = wan.wans().filter((s) => /^(dhcp|static|pppoe)$/.test(s.proto))[0] || null;
+		const w = wan.wans().filter((s) => set.EDITABLE_PROTO.indexOf(s.proto) >= 0)[0] || null;
 
 		this.st = st || null;
 		this.first = st ? !st.done : false;
 		this.pwRequired = st ? !st.password_set : false;
 		this.zones = zones || {};
-		this.countries = (countries || []).filter((c) => c?.iso3166 && c.iso3166 != '00');
+		this.countries = countries || [];
 		this.rinfo = radios || {};
 		this.portList = (ports || []).map((p) => p.device).filter(Boolean);
 		this.live = {};
@@ -194,10 +184,8 @@ return view.extend({
 		this.pendingBefore = pending || 0;
 		/* fibre: the GPON stack is installed, and what the provider set up */
 		this.gst = gst || null;
-		this.fibreOk = !!(uci.get('g2425g-fibre', 'main') || this.gst?.fibre_service);
-		this.radios = uci.sections('wireless', 'wifi-device').map((d) => Object.assign({}, d, {
-			band: d.band || this.rinfo[d['.name']]?.config?.band || (/^11a/.test(d.hwmode) ? '5g' : '2g')
-		}));
+		this.fibreOk = data.fibreInstalled(this.gst);
+		this.radios = radio.devices(this.rinfo);
 		this.dhcpSid = dhcp?.['.name'] || null;
 		this.fwSid = fwd?.['.name'] || null;
 		this.brSid = br?.['.name'] || null;
@@ -208,7 +196,8 @@ return view.extend({
 		this.dev = st?.flavour == 'dev';
 		this.ppe = st?.ppe || { driver: false, active: false, next: null, recovered: false };
 
-		const net = cidr ? set.ip2n(lanIp) & ((0xffffffff << (32 - +lanBits)) >>> 0) : null;
+		const net = cidr ? data.netOf(lanIp, +lanBits) : null;
+		const pool = net != null && dhcp ? set.dhcpPool(net, dhcp) : null;
 		const aps = this.radios.map((d) => this.apOf(d['.name']));
 		const companion = w ? uci.get('network', `${w['.name']}6`) : null;
 		const [ wport, wvid ] = String(w?.device || '').split('.');
@@ -239,14 +228,14 @@ return view.extend({
 			lanGw: lan?.gateway || '',
 			lanDns: L.toArray(lan?.dns).join(' '),
 			dhcpOn: !!dhcp && dhcp.ignore != '1',
-			dhcpStart: net != null && dhcp ? set.n2ip(net + (+dhcp.start || 100)) : '',
-			dhcpEnd: net != null && dhcp ? set.n2ip(net + (+dhcp.start || 100) + (+dhcp.limit || 150) - 1) : '',
+			dhcpStart: pool ? set.n2ip(pool.first) : '',
+			dhcpEnd: pool ? set.n2ip(pool.last) : '',
 			wifiOn: this.radios.some((d, i) => !on(d.disabled) && aps[i] && !on(aps[i].disabled)),
 			wifiSplit: new Set(aps.filter(Boolean).map((s) => s.ssid)).size > 1,
 			ssid: aps.filter(Boolean)[0]?.ssid || 'OpenWrt',
 			ssids: Object.fromEntries(this.radios.map((d, i) => [ d['.name'], aps[i]?.ssid || '' ])),
 			wkey: aps.filter((s) => s && personal(enc(s)))[0]?.key || '',
-			wenc: personal(enc(aps.filter(Boolean)[0])) ? enc(aps.filter(Boolean)[0]) : 'sae-mixed',
+			wenc: personal(enc(aps.filter(Boolean)[0])) ? enc(aps.filter(Boolean)[0]) : SEC[0][0],
 			bands: this.radios.filter((d, i) => !on(d.disabled) && aps[i] && !on(aps[i].disabled)).map((d) => d['.name']),
 			chanai: aiSettings ? !!aiSettings.enabled : null,
 			offload: fwd?.flow_offloading == '1',
@@ -258,10 +247,12 @@ return view.extend({
 			region: vs?.voice?.region || '',
 			updOn: !!us?.settings?.enabled,
 			updAuto: !!us?.settings?.auto_install && !upd.isDev(us),
-			updTime: us?.settings?.time || '04:00',
+			/* the router fills its settings in (cortex.update status
+			   settings.time, cortex.speedtest get_schedule) */
+			updTime: us?.settings?.time,
 			stOn: !!sched?.enabled,
-			stInterval: sched?.interval || 'daily',
-			stHours: String(sched?.hours || 6),
+			stInterval: sched?.interval,
+			stHours: String(sched?.hours ?? ''),
 			stWeekday: String(sched?.weekday ?? 0),
 			stTime: sched?.time || '03:00',
 			ssh: db ? db.enable != '0' : null,
@@ -320,8 +311,8 @@ return view.extend({
 				};
 
 				f.input('pw', _('New password'), '', { password: true, trim: false,
-					help: _('At least 8 characters. A few unrelated words make a long password that is easy to remember.'),
-					validate: (v) => (!v && !this.pwRequired) || v.length >= 8 ? null : _('Use at least 8 characters.') });
+					help: _('At least %d characters. A few unrelated words make a long password that is easy to remember.').format(set.ADMIN_PW_MIN),
+					validate: (v) => !v && !this.pwRequired ? null : set.vAdminPw(v) });
 				f.text(_('Strength'), meter, { show: (v) => !!v.pw });
 				f.input('pw2', _('Confirm password'), '', { password: true, trim: false,
 					validate: (v, a) => v == a.pw ? null : _('The passwords do not match.') });
@@ -331,7 +322,7 @@ return view.extend({
 				if (!v.pw)
 					return null;
 
-				return callSetPassword('root', v.pw).then((ok) => {
+				return set.setPassword('root', v.pw).then((ok) => {
 					if (!ok)
 						throw new Error(_('The password could not be set.'));
 
@@ -346,7 +337,7 @@ return view.extend({
 
 		const zoneList = Object.keys(this.zones).sort();
 		const bz = this.browserZone();
-		const clist = this.countries.map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]);
+		const clist = set.countryChoices(this.countries);
 		/* the country suggestion when none is set: from this browser's time zone
 		 * (a far better hint than its language: en-GB is common in India), else
 		 * from the router's own time zone once someone has set one */
@@ -386,7 +377,7 @@ return view.extend({
 							help: help, validate: (v) => v ? null : _('Select the country the router is in.') });
 					else
 						f.input('country', _('Country'), d.country, { placeholder: 'IN', help: help,
-							validate: (v) => /^[A-Z]{2}$/.test(v) ? null : _('Enter a two-letter country code, e.g. IN or DE.') });
+							validate: (v) => set.vCountry(v, true) });
 				}
 
 				f.select('zonename', _('Time zone'), d.zonename, zoneList.map((z) => [ z, z.replace(/_/g, ' ') ]), {
@@ -420,14 +411,15 @@ return view.extend({
 			build: (f, d) => {
 				f.input('hostname', _('Router name'), d.hostname, {
 					help: _('Letters, digits and hyphens, up to 63 characters, e.g. home-router. Devices on your network can also reach this page at http://NAME.lan.'),
-					validate: (v) => HOST.test(v) ? null : _('Use letters, digits and hyphens (not at the start or end), up to 63 characters.') });
+					validate: (v) => set.vHost(v) });
 			},
 			stage: (v) => { if (this.sysSid) set.put('system', this.sysSid, 'hostname', v.hostname); },
 			review: (v) => [ keepLine(_('Router name'), c.hostname, v.hostname) ].filter(Boolean)
 		};
 
 		const guarded = (p) => p && p !== c.wport && this.snap ? vui.wanGuard(this.snap, p) : null;
-		const isPon = (p) => /^pon\d/.test(p || '');
+		const isPon = data.isPon;
+		const pon = data.ponDev(this.gst);
 		const ports = new Set(this.portList.filter((p) => !isPon(p)));
 		if (c.wport && !isPon(c.wport)) ports.add(c.wport);
 		const portUp = (p) => this.snap?.ports?.find((x) => x.device === p)?.up;
@@ -444,16 +436,20 @@ return view.extend({
 		const byIsp = (v) => isFibre(v) && waiting && v.login == 'isp';
 		const isNet = (v) => isPort(v) || (isFibre(v) && !byIsp(v));
 		const plabel = (p) => data.portLabel(p);
+		/* a connection in the review: the wizard's names of set.EDITABLE_PROTO */
+		const summary = (proto, addr) => ({ dhcp: _('Automatic (DHCP)'), pppoe: set.PROTO_LABEL.pppoe, static: _('Static IP %s').format(addr) })[proto];
 		/* the provider's Internet service as OMCI set it up (VLAN, type) */
 		const pw = this.gst?.provider_wan || null;
 		const pvid = pw?.vid ? String(pw.vid) : '';
 		const fibreVid = isPon(c.wport) ? c.wvid : pvid;
 		const gs = this.gst;
-		const fibreState = !gs ? _('Unknown') :
-			gs.onu?.state == 'O5' ? _('Registered with your provider') :
-			gs.sync == 'locked' ? _('Signal received, not registered with your provider yet') :
-			gs.service?.phase == 'no-signal' || gs.los ? _('No light: check that the fibre cable is plugged in') :
-			_('Starting (%s)').format(gs.service?.last || gs.service?.phase || gs.onu_state || '-');
+		/* cortex.gpon status read by data.fibreState(); the other states
+		   (starting, no-rxinit, halted) show what the service is at */
+		const fibreState = !gs ? _('Unknown') : {
+			registered: _('Registered with your provider'),
+			signal: _('Signal received, not registered with your provider yet'),
+			'no-light': _('No light: check that the fibre cable is plugged in')
+		}[data.fibreState(gs)] || _('Starting (%s)').format(gs.service?.last || gs.service?.phase || gs.onu_state || '-');
 
 		const internet = {
 			id: 'internet', icon: 'cable', label: _('Internet'),
@@ -484,12 +480,16 @@ return view.extend({
 				if (isp)
 					f.text(_('Provider'), prov.done || !waiting ? _('%s (set up over the fibre)').format(isp) : _('%s (detected on the fibre)').format(isp), { show: isFibre });
 				if (waiting) {
-					const mins = Math.max(1, Math.round((prov.interval || 300) / 60));
+					/* how often the router asks the provider meanwhile (g2425g-voice
+					   CWMP_WAIT_INTERVAL: status cwmp.provision_wait, older
+					   routers provisioning.interval) */
+					const wait = this.vs?.cwmp?.provision_wait ?? prov.interval;
+					const mins = Math.max(1, Math.round(wait / 60));
 
 					f.cards('login', _('Your Internet login'), d.login, [
 						[ 'isp', _('Ask customer care to push the configuration'),
 							(isp ? _('Call %s customer care and ask them to push the configuration to your router.').format(isp) : _('Call your provider\'s customer care and ask them to push the configuration to your router.')) +
-							' ' + _('The router checks every %d minutes and finishes by itself; nothing else to do here.').format(mins), 'phone-call' ],
+							(wait ? ' ' + _('The router checks every %d minutes and finishes by itself; nothing else to do here.').format(mins) : ''), 'phone-call' ],
 						[ 'own', _('Enter the details yourself'), _('Your provider gave you a PPPoE user name and password.'), 'key-round' ]
 					], { show: isFibre });
 				}
@@ -516,13 +516,11 @@ return view.extend({
 					validate: (v) => wan.dnsServers(v).every((ip) => set.IP4.test(ip)) ? null : _('Enter IPv4 addresses.') });
 				f.check('tagged', _('VLAN'), d.tagged, _('My provider gave me a VLAN ID'), { toggle: true, icon: 'tag', show: isPort,
 					help: _('Some fibre providers send the Internet on a numbered VLAN. Leave this off unless your provider gave you a VLAN ID.') });
-				f.input('vlan', _('VLAN ID'), d.vlan, { show: (v) => isPort(v) && v.tagged,
-					validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
+				f.input('vlan', _('VLAN ID'), d.vlan, { show: (v) => isPort(v) && v.tagged, validate: set.vVlan });
 				f.check('ftagged', _('VLAN'), d.ftagged, _('The Internet runs on a VLAN'), { toggle: true, icon: 'tag', show: (v) => isFibre(v) && !byIsp(v),
 					help: pvid ? _('Your provider set up VLAN %s for the Internet over the fibre. Keep it unless your provider told you otherwise.').format(pvid)
 						: _('Most fibre providers carry the Internet on a VLAN. Its ID is on your old fibre box\'s WAN page or comes from your provider.') });
-				f.input('fvlan', _('VLAN ID'), d.fvlan, { show: (v) => isFibre(v) && !byIsp(v) && v.ftagged,
-					validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') });
+				f.input('fvlan', _('VLAN ID'), d.fvlan, { show: (v) => isFibre(v) && !byIsp(v) && v.ftagged, validate: set.vVlan });
 
 				f.input('gwaddr', _('Main router address'), d.gwaddr, { show: (v) => v.mode == 'gw', placeholder: '192.168.1.1',
 					help: c.lanStatic ? _('The address of the router that connects your network to the Internet. It must be on this router\'s network (%s/%s).').format(c.lanIp, c.lanBits) : null,
@@ -544,7 +542,7 @@ return view.extend({
 					const fib = v.mode == 'fibre';
 
 					wan.save(n, {
-						port: fib ? 'pon0' : v.port, tagged: fib ? v.ftagged : v.tagged, vlan: fib ? v.fvlan : v.vlan, proto: v.proto,
+						port: fib ? pon : v.port, tagged: fib ? v.ftagged : v.tagged, vlan: fib ? v.fvlan : v.vlan, proto: v.proto,
 						address: v.address, netmask: v.netmask, gateway: v.gateway, user: v.user, pass: v.pass,
 						dnsmode: v.proto == 'static' ? 'auto' : (c.wdns || c.wan?.peerdns == '0' ? 'manual' : 'auto'),
 						dns: v.proto == 'static' ? v.dns : c.wdns,
@@ -579,10 +577,9 @@ return view.extend({
 						: _('Fibre · set up by your provider; your login arrives once customer care pushes the configuration') ] ];
 				if (v.mode == 'port' || v.mode == 'fibre') {
 					const fib = v.mode == 'fibre';
-					const [ port, tagged, vid ] = fib ? [ 'pon0', v.ftagged, v.fvlan ] : [ v.port, v.tagged, v.vlan ];
-					const what = { dhcp: _('Automatic (DHCP)'), pppoe: 'PPPoE', static: _('Static IP %s').format(v.address) }[v.proto];
-					const line = `${what} · ${plabel(port)}${tagged ? ` · VLAN ${vid}` : ''}`;
-					const was = c.wan ? `${{ dhcp: _('Automatic (DHCP)'), pppoe: 'PPPoE', static: _('Static IP %s').format(c.waddr) }[c.wproto]} · ${plabel(c.wport)}${c.wvid ? ` · VLAN ${c.wvid}` : ''}` : null;
+					const [ port, tagged, vid ] = fib ? [ pon, v.ftagged, v.fvlan ] : [ v.port, v.tagged, v.vlan ];
+					const line = `${summary(v.proto, v.address)} · ${plabel(port)}${tagged ? ` · VLAN ${vid}` : ''}`;
+					const was = c.wan ? `${summary(c.wproto, c.waddr)} · ${plabel(c.wport)}${c.wvid ? ` · VLAN ${c.wvid}` : ''}` : null;
 
 					return line == was && v.user == c.wuser && v.pass == c.wpass && v.gateway == c.wgw && v.dns == c.wdns ? [] :
 						[ [ _('Internet'), line ] ].concat(!fib && guarded(v.port) ? [ [ _('Warning'), _('This browser is connected through that port and loses access.') ] ] : []);
@@ -601,10 +598,12 @@ return view.extend({
 			}
 		};
 
+		/* the widest channel a radio may use: radio.widths() of its htmodes
+		   (its own HT/VHT family, 160 MHz only when the phy check passes) */
 		const ok80 = (d) => {
 			const modes = this.rinfo[d['.name']]?.iwinfo?.htmodes || [];
 			const caps = chanai.caps(chanai.radio(this.ai, d['.name']), this.rinfo[d['.name']]?.iwinfo, d.band, !!this.ai);
-			const widths = modes.map((m) => +(/(\d+)$/.exec(m) || [])[1]).filter((x) => x && (x <= 80 || caps?.w160.available));
+			const widths = radio.widths(modes, null, caps?.w160.available).map(Number);
 
 			return { max: widths.length ? Math.max(...widths) : null, caps };
 		};
@@ -626,7 +625,7 @@ return view.extend({
 			}),
 			build: (f, d) => {
 				const bandName = (r) => BAND[this.radios.filter((x) => x['.name'] == r)[0]?.band] || r;
-				const ssidOk = (v) => v && bytes(v) <= 32 ? null : _('Enter a name of 1 to 32 bytes.');
+				const ssidOk = set.vSSID;
 
 				f.check('on', _('WiFi'), d.on, _('Broadcast WiFi'), { toggle: true, icon: 'wifi', help: _('Off: only devices on a cable can connect.') });
 				f.cards('split', _('Network names'), d.split, [
@@ -639,7 +638,9 @@ return view.extend({
 					show: (v) => v.on && v.split == 'split' && this.radios.length > 1 && v.bands.includes(r['.name']), validate: ssidOk }));
 				f.input('key', _('WiFi password'), d.key, { show: (v) => v.on, password: true, trim: false,
 					help: _('At least 8 characters. Devices ask for it once, then remember it.'),
-					validate: (v) => (v == c.wkey && /^[a-fA-F0-9]{64}$/.test(v)) || (bytes(v) >= 8 && bytes(v) <= 63) ? null : _('Enter a password of 8 to 63 characters.') });
+					/* a 64-digit hex key (a raw PSK) only as the one already set:
+					   the wizard takes no new one */
+					validate: (v, a) => set.vPSK(v, v == c.wkey ? a.enc : null) });
 				f.multi('bands', _('Bands'), d.bands, this.radios.map((r) => [ r['.name'], bandName(r['.name']) ]), { show: (v) => v.on && this.radios.length > 1,
 					validate: (v) => v.length ? null : _('Select at least one band.') });
 
@@ -736,7 +737,7 @@ return view.extend({
 					help: _('The address of this page on your network. Changing it disconnects every device until it reconnects.'),
 					validate: (v, a) => {
 						if (!set.IP4.test(v)) return _('Enter a valid IPv4 address.');
-						const n = set.ip2n(v), m = (0xffffffff << (32 - +a.mask)) >>> 0;
+						const n = set.ip2n(v), m = data.maskOf(+a.mask);
 						return (n & ~m) == 0 || (n | ~m) >>> 0 == n ? _('This is the network or broadcast address; choose another, e.g. one ending in .1.') : null;
 					} });
 				f.select('mask', _('Network size'), d.mask, MASKS.concat(MASKS.some(([ b ]) => b == d.mask) ? [] : [ [ d.mask, `/${d.mask}` ] ]),
@@ -765,8 +766,8 @@ return view.extend({
 					if (!set.IP4.test(v.address) || (v.address == last[0] && v.mask == last[1]))
 						return;
 
-					const oldNet = set.ip2n(last[0]) & ((0xffffffff << (32 - +last[1])) >>> 0);
-					const newNet = set.ip2n(v.address) & ((0xffffffff << (32 - +v.mask)) >>> 0);
+					const oldNet = data.netOf(last[0], +last[1]);
+					const newNet = data.netOf(v.address, +v.mask);
 					const size = 2 ** (32 - +v.mask);
 
 					[ 'start', 'end' ].forEach((k) => {
@@ -788,13 +789,15 @@ return view.extend({
 				if (!this.dhcpSid || gwOff())
 					return;
 
-				const net = set.ip2n(v.address) & ((0xffffffff << (32 - +v.mask)) >>> 0);
+				const net = data.netOf(v.address, +v.mask);
 
 				set.put('dhcp', this.dhcpSid, 'ignore', v.dhcp ? null : '1');
 
 				if (v.dhcp && (v.start != c.dhcpStart || v.end != c.dhcpEnd || v.address != c.lanIp || v.mask != c.lanBits)) {
-					set.put('dhcp', this.dhcpSid, 'start', String(set.ip2n(v.start) - net));
-					set.put('dhcp', this.dhcpSid, 'limit', String(set.ip2n(v.end) - set.ip2n(v.start) + 1));
+					const o = set.dhcpOpts(net, v.start, v.end);
+
+					set.put('dhcp', this.dhcpSid, 'start', o.start);
+					set.put('dhcp', this.dhcpSid, 'limit', o.limit);
 				}
 			},
 			review: (v) => [
@@ -880,7 +883,10 @@ return view.extend({
 			title: _('Phone line'),
 			intro: _('Plug an ordinary telephone into the router\'s phone port to make calls over the Internet. Calls go through an account from a phone (SIP) provider, which you add under Settings › Phone after setup.'),
 			when: () => !!this.vs,
-			defaults: () => ({ service: c.phone, region: c.region || regionOf(this.val('region')?.country || c.country, voice.regions(this.vs)) || 'us' }),
+			/* the router's default region (status catalog.tone_default; g2425g-voice
+			   TONE_DEFAULT on a router that does not send it) */
+			defaults: () => ({ service: c.phone, region: c.region || regionOf(this.val('region')?.country || c.country, voice.regions(this.vs)) ||
+				this.vs?.catalog?.tone_default || 'us' }),
 			build: (f, d) => {
 				if (missing.length)
 					f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
@@ -927,7 +933,7 @@ return view.extend({
 							help: _('The router restarts to install, for about three minutes. Leave it off if you prefer to choose when.') });
 					f.input('utime', _('Check time'), d.utime, { type: 'time', show: (v) => v.upd,
 						help: _('A quiet time, for example at night. The router waits a few extra minutes so routers do not all ask at once.'),
-						validate: (v) => TIME.test(v) ? null : _('Enter a time (HH:MM).') });
+						validate: data.vHHMM });
 				}
 
 				if (this.sched) {
@@ -937,8 +943,10 @@ return view.extend({
 					f.select('interval', _('Repeat'), d.interval, [ [ 'daily', _('Every day') ], [ 'weekly', _('Every week') ], [ 'hours', _('Every few hours') ] ], { show: (v) => v.st });
 					f.select('weekday', _('Day'), d.weekday, speedtest.DAYS.map((x, i) => [ String(i), x ]), { show: (v) => v.st && v.interval == 'weekly' });
 					f.input('stime', _('Time'), d.stime, { type: 'time', show: (v) => v.st && v.interval != 'hours',
-						validate: (v) => TIME.test(v) ? null : _('Enter a time (HH:MM).') });
-					f.select('hours', _('Every'), d.hours, [ 1, 2, 3, 4, 6, 8, 12 ].map((h) => [ String(h), h == 1 ? _('hour') : _('%d hours').format(h) ]),
+						validate: data.vHHMM });
+					/* the hours the router takes (get_schedule choices; older
+					   routers: cortex-speedtest's HOURS) */
+					f.select('hours', _('Every'), d.hours, (this.sched.choices?.hours || [ 1, 2, 3, 4, 6, 8, 12 ]).map((h) => [ String(h), h == 1 ? _('hour') : _('%d hours').format(h) ]),
 						{ show: (v) => v.st && v.interval == 'hours' });
 				}
 			},
@@ -1209,7 +1217,7 @@ return view.extend({
 			E('div', { 'class': 'u-form' }, rows.map((r) => E('div', { 'class': 'u-wiz-rrow' }, [
 				E('div', { 'class': 'u-wiz-rhead' }, [
 					E('span', { 'class': 'u-wiz-ric' }, [ data.icon(r.step.icon) ]), E('strong', {}, [ r.step.label ]),
-					E('span', { 'class': `u-chip${r.lines.length ? '' : ' off'}` }, [ r.lines.length ? data.icon('circle-check') : '', r.lines.length ? _('Changes') : r.kept ? _('Default') : _('No changes') ]),
+					set.chip([ r.lines.length ? data.icon('circle-check') : '', r.lines.length ? _('Changes') : r.kept ? _('Default') : _('No changes') ], r.lines.length ? '' : 'off'),
 					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.go(this.steps.indexOf(r.step)) }, [ _('Edit') ])
 				]),
 				r.lines.length ? E('dl', {}, [].concat(...r.lines.map(([ k, v ]) => [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))) : ''
@@ -1355,7 +1363,7 @@ return view.extend({
 			E('p', {}, [ _('Every device loses its connection for about two minutes.') ]),
 			E('div', { 'class': 'button-row' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]),
-				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => callReboot().then((r) => {
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => set.reboot().then((r) => {
 					if (r != 0) throw new Error(_('The restart command failed with code %d').format(r));
 					ui.showModal(_('Restarting…'), [ E('p', { 'class': 'spinning' }, [ _('Waiting for the router to come back…') ]) ]);
 					window.setTimeout(() => ui.awaitReconnect(), 15000);
