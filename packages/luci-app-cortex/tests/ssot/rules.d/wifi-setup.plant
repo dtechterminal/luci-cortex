@@ -1,0 +1,20 @@
+const BUSY = { scanning: 1, confirming: 1, applying: 1 };
+validate: intIn(5, 90, 100)
+updTime: s.time || '04:00',
+const pon = gst?.dev || 'pon0';
+const editable = /^(dhcp|static|pppoe)$/.test(p);
+const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist' });
+validate: (v) => /^[A-Z]{2}$/.test(v) ? null : _('Bad code')
+validate: (v) => v.length >= 8 ? null : _('Too short')
+const e = (w.encryption || '').split('+')[0];
+const wait = prov.interval || 300;
+help: _('SVG or PNG, up to 64 KB.')
+const list = regions.filter((r) => r.id != 'us-old');
+const SPREAD = [ 1, 6, 11 ];
+const RUN = '/var/run/cortex-chanai';
+if (!(lim >= 0 && lim <= 500)) return;
+if (f < 3000) return '2g';
+const host = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+if (!new TextEncoder().encode(v).length) return;
+const PERSIST = '/etc/cortex/chanai-history.jsonl';
+const auto = enc == 'sae-mixed' || enc == 'psk2';
