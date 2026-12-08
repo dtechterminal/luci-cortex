@@ -45,6 +45,35 @@ const byNum = (a, b) => a - b;
 const uniq = (l) => l.filter((x, i) => l.indexOf(x) == i);
 
 const MODES = [ 'all', 'none', 'custom' ];
+
+/*
+ * Facts this module shares with cortex/set.js. It has no dependencies (the
+ * host tests load it alone), so it keeps its own copies, and tests/vlan
+ * checks they equal set.js's: the VLAN ID range (set.VLAN_MIN/VLAN_MAX),
+ * the fw4 zone name length (set.ZONE_NAME_MAX) and the Internet side's
+ * zone (set.WAN_ZONE). The LAN bridge's usual name is the fallback when
+ * the lan interface does not name a bridge.
+ */
+const VID_MIN = 1, VID_MAX = 4094;
+const ZONE_MAX = 11;
+const WAN_ZONE = 'wan';
+const LAN_BRIDGE = 'br-lan';
+const isVid = (v) => +v >= VID_MIN && +v <= VID_MAX;
+
+/*
+ * The LAN bridge: the bridge device the lan interface sits on (directly,
+ * or through an 802.1q device or a "br-lan.N" name), else br-lan if that
+ * is a bridge; its `config device` section, or null.
+ */
+function lanBridge(io) {
+	const devs = io.sections('network', 'device');
+	const lan = io.sections('network', 'interface').filter((s) => s['.name'] == 'lan')[0];
+	const br = (n) => devs.filter((d) => d.name == n && d.type == 'bridge')[0];
+	const lanDev = lan?.device || '';
+	const cand = devs.filter((d) => d.name == lanDev && d.type == '8021q')[0]?.ifname || lanDev.replace(/\.\d+$/, '');
+
+	return br(cand) || br(LAN_BRIDGE) || null;
+}
 const HINT = 'cortex_tagged';	/* per-port "Tagged VLAN Management" choice, on the bridge device */
 
 /*
@@ -57,19 +86,15 @@ const HINT = 'cortex_tagged';	/* per-port "Tagged VLAN Management" choice, on th
 function model(io) {
 	const devs = io.sections('network', 'device');
 	const ifs = io.sections('network', 'interface');
-	const lan = ifs.filter((s) => s['.name'] == 'lan')[0];
 	const vdev = (n) => devs.filter((d) => d.name == n && d.type == '8021q')[0];
-	const isBr = (n) => devs.some((d) => d.name == n && d.type == 'bridge');
-	const lanDev = lan?.device || '';
-	const cand = vdev(lanDev)?.ifname || lanDev.replace(/\.\d+$/, '');
-	const brName = isBr(cand) ? cand : isBr('br-lan') ? 'br-lan' : null;
+	const br = lanBridge(io);
 
-	if (!brName)
+	if (!br)
 		return null;
 
-	const br = devs.filter((d) => d.name == brName && d.type == 'bridge')[0];
+	const brName = br.name;
 	const ports = words(br.ports);
-	const bvs = io.sections('network', 'bridge-vlan').filter((v) => v.device == brName && +v.vlan >= 1 && +v.vlan <= 4094);
+	const bvs = io.sections('network', 'bridge-vlan').filter((v) => v.device == brName && isVid(v.vlan));
 	const filtering = bvs.length > 0 || br.vlan_filtering == '1';
 	const vlans = {};
 
@@ -88,7 +113,7 @@ function model(io) {
 
 		const m = /^(.+)\.(\d+)$/.exec(dev);
 
-		return m && m[1] == brName && +m[2] >= 1 && +m[2] <= 4094 ? +m[2] : null;
+		return m && m[1] == brName && isVid(m[2]) ? +m[2] : null;
 	};
 
 	const bareVid = !filtering ? 1 : (bvs.filter((v) => v.local_pvid == '1')[0] ? +bvs.filter((v) => v.local_pvid == '1')[0].vlan : null);
@@ -332,10 +357,12 @@ function summary(m, port, label) {
  */
 function zoneName(io, net, vid) {
 	const taken = io.sections('firewall', 'zone').map((z) => z.name);
-	let n = vid ? `net_${vid}` : `net_${net}`.slice(0, 11);
+	const base = vid ? `net_${vid}` : `net_${net}`.slice(0, ZONE_MAX);
+	let n = base;
 
+	/* "_2", "_3", ...: cut so the name with its suffix still fits */
 	for (let i = 2; taken.indexOf(n) >= 0; i++)
-		n = `${n.slice(0, 9)}_${i}`;
+		n = `${base.slice(0, ZONE_MAX - 1 - String(i).length)}_${i}`;
 
 	return n;
 }
@@ -359,11 +386,11 @@ function isolate(io, net, zone, o) {
 	io.put('firewall', z, 'output', 'ACCEPT');
 	io.put('firewall', z, 'forward', 'REJECT');
 
-	if (o.internet && io.sections('firewall', 'zone').some((x) => x.name == 'wan')) {
+	if (o.internet && io.sections('firewall', 'zone').some((x) => x.name == WAN_ZONE)) {
 		const f = io.add('firewall', 'forwarding');
 
 		io.put('firewall', f, 'src', zone);
-		io.put('firewall', f, 'dest', 'wan');
+		io.put('firewall', f, 'dest', WAN_ZONE);
 	}
 
 	rule(`Allow-${zone}-DHCP`, { proto: 'udp', dest_port: '67', family: 'ipv4' });
@@ -433,6 +460,8 @@ function netifd(m) {
 }
 
 return baseclass.extend({
+	VID_MIN, VID_MAX, ZONE_MAX, WAN_ZONE, LAN_BRIDGE,
+	lanBridge: lanBridge,
 	HINT: HINT,
 	words: words,
 	parseEntry: parseEntry,
