@@ -1,0 +1,26 @@
+const v = String(wp.port || 8089);
+if (v == '8088') return 'taken';
+validate: (v) => /^\+?[0-9*#]{1,32}$/.test(v)
+f.input('proxy_port', 'Proxy Port', '', { placeholder: '5060' });
+const ival = String(c.acs?.periodic_interval || 3600);
+const pmin = (v) => v.policy == 'full' ? 30 : 300;
+const port = c.connreq?.port || 7547;
+validate: (v) => /^https?:\/\/\S+$/.test(v)
+help: _('the same push again within 6 hours is denied')
+f.radios('id', 'Identity', c.identity?.source || 'ri', []);
+const MODES = [ [ 'off', _('Off') ] ];
+return m && a.offer?.provider == 'tataplay' ? '+91-' + m[1] : u;
+callCalls({ limit: 200 })
+const PHONES = { line0: _('Phone port') };
+return `${m}:${String(s % 60).padStart(2, '0')}`;
+return [ 'phone-missed', 'Missed' ];
+const dev = ln.device || 'EN75XX/0';
+const FWDOC = 'https://github.com/dtechterminal/g2425g-openwrt#x';
+E('a', { 'href': L.url('admin/settings/hardware/phone') });
+const url = `wss://${host}:${this.login.port}/ws`;
+E('span', { 'class': 'u-chip bad' }, [ 'Incomplete' ])
+new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric' })
+_('%d MB').format(Math.round(+r.size / 1048576))
+const ln = (st.lines || [])[0] || { id: 'line0' };
+const cur = st.voice.region || 'us';
+const lockable = [ 'enabled', 'registrar' ];
