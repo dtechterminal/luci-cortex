@@ -1,0 +1,116 @@
+// cortex.common: helpers shared by the cortex-* packages, one copy each.
+//
+//   router_seed, spread   per-router schedule offsets (cortex-speedtest,
+//                         cortex-update; update salts its seed with 'update-')
+//   parse_time            HH:MM (one-digit hours allowed) -> [ h, m ]
+//   CRONTAB_LOCK,         the one lock directory every writer of root's
+//   crontab_merge,        crontab takes, and the locked rewrite
+//   crontab_update
+//   PUBLIC_RESOLVERS      well-known public DNS resolvers (IPv4)
+//   PROBE_TARGETS         the default reachability probe targets
+//
+// Needs only the fs module, so it is unit-tested on the build host.
+// Licensed under the GNU General Public License v2.0 only.
+'use strict';
+
+import * as fs from 'fs';
+
+/* the per-router seed: the first MAC that is set and not all zeros, or null */
+export function router_seed(netdir) {
+	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
+		const m = trim(fs.readfile(`${netdir ?? '/sys/class/net'}/${d}/address`) ?? '');
+
+		if (m != '' && m != '00:00:00:00:00:00') return m;
+	}
+
+	return null;
+}
+
+/* stable 0..n-1 from a per-router seed (MAC), so routers spread out */
+export function spread(seed, n) {
+	let h = 5381;
+
+	for (let i = 0; i < length(seed ?? ''); i++)
+		h = ((h * 33) ^ ord(seed, i)) & 0x7fffffff;
+
+	return h % n;
+}
+
+/* 'H:MM' or 'HH:MM', 00:00-23:59 -> [ h, m ], else null */
+export function parse_time(t) {
+	const m = match(t ?? '', /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
+
+	return m ? [ +m[1], +m[2] ] : null;
+}
+
+/* every writer of root's crontab takes this lock directory */
+export const CRONTAB_LOCK = '/var/lock/cortex-crontab.lock';
+export const CRONTAB = '/etc/crontabs/root';
+
+/* crontab text with the line tagged `tag` replaced (or removed when line is null) */
+export function crontab_merge(text, line, tag) {
+	const keep = filter(split(text ?? '', '\n'), (l) => l != '' && index(l, tag) < 0);
+
+	if (line) push(keep, line);
+
+	return length(keep) ? join('\n', keep) + '\n' : '';
+}
+
+/*
+ * Put our line (tagged `tag`) into root's crontab, or take it out when
+ * line is null. Every writer takes the same lock directory, reads the
+ * file again inside it and hands the result to `crontab -` on stdin (no
+ * staging file). A holder that died leaves a lock older than 30 s, which
+ * is removed and taken over; after 5 s without the lock (50 tries 100 ms
+ * apart, also when a stale lock cannot be removed) the write goes ahead
+ * anyway. SIGPIPE is ignored while writing, so a crontab that exits
+ * without reading makes the write fail (ok false) instead of killing this
+ * process with the lock still held. path, install and lockdir are for
+ * tests. Returns { changed, ok }.
+ */
+export function crontab_update(line, tag, path, install, lockdir) {
+	path ??= CRONTAB;
+	install ??= 'crontab -';
+	lockdir ??= CRONTAB_LOCK;
+
+	let locked = false;
+
+	for (let i = 0; i < 50 && !(locked = fs.mkdir(lockdir, 0700)); i++) {
+		/* a stale lock that was removed is retried at once */
+		if (time() - (fs.stat(lockdir)?.mtime ?? time()) > 30 && fs.rmdir(lockdir))
+			continue;
+
+		sleep(100);
+	}
+
+	const old = fs.readfile(path) ?? '';
+	const text = crontab_merge(old, line, tag);
+	let ok = true;
+
+	if (text != old) {
+		fs.mkdir(replace(path, /\/[^\/]*$/, ''));
+
+		const p = fs.popen(install, 'w');
+
+		/* after popen, so the crontab command keeps the default action */
+		const pipe = signal('PIPE');
+
+		signal('PIPE', 'ignore');
+		ok = p != null && p.write(text) != null;
+		ok = (p?.close() == 0) && ok;
+		signal('PIPE', pipe ?? 'default');
+	}
+
+	if (locked) fs.rmdir(lockdir);
+
+	return { changed: text != old, ok: ok };
+}
+
+/*
+ * Well-known public DNS resolvers (Google, Cloudflare, Quad9, OpenDNS).
+ * cortex-report keeps these unredacted; the reachability probes default
+ * to PROBE_TARGETS, which must stay a subset of this list.
+ */
+export const PUBLIC_RESOLVERS = [ '8.8.8.8', '8.8.4.4', '1.1.1.1', '1.0.0.1', '9.9.9.9', '149.112.112.112',
+	'208.67.222.222', '208.67.220.220' ];
+export const PROBE_TARGETS = [ '1.1.1.1', '8.8.8.8' ];

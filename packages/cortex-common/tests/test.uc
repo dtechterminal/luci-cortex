@@ -1,0 +1,80 @@
+// Host-side tests for cortex.common: seed and spread (golden values equal
+// to what cortex-speedtest and cortex-update computed before the move),
+// HH:MM parsing, the crontab merge and the locked crontab writer.
+'use strict';
+
+import * as fs from 'fs';
+import * as common from 'cortex.common';
+
+let pass = 0, fail = 0;
+
+function ok(c, what) {
+	if (c) pass++;
+	else { fail++; warn(`FAIL ${what}\n`); }
+}
+
+function eq(a, b, what) {
+	ok(sprintf('%J', a) == sprintf('%J', b), `${what}: got ${sprintf('%J', a)}, want ${sprintf('%J', b)}`);
+}
+
+const tmp = getenv('T');
+
+/* router_seed over a fixture /sys/class/net */
+const nd = `${tmp}/net`;
+fs.mkdir(nd);
+eq(common.router_seed(nd), null, 'seed: no interfaces');
+for (let d in [ 'eth0', 'br-lan', 'lan1' ]) fs.mkdir(`${nd}/${d}`);
+fs.writefile(`${nd}/eth0/address`, '00:00:00:00:00:00\n');
+fs.writefile(`${nd}/br-lan/address`, '\n');
+fs.writefile(`${nd}/lan1/address`, '02:00:5e:00:53:01\n');
+eq(common.router_seed(nd), '02:00:5e:00:53:01', 'seed: zero and empty MACs skipped');
+fs.writefile(`${nd}/eth0/address`, '00:11:22:33:44:55\n');
+eq(common.router_seed(nd), '00:11:22:33:44:55', 'seed: eth0 first');
+
+/* spread: golden values of the old speedtest.uc / update.uc bodies */
+eq(common.spread('00:11:22:33:44:55', 15), 11, 'spread 15, seed 1');
+eq(common.spread('00:11:22:33:44:55', 60), 11, 'spread 60, seed 1');
+eq(common.spread('02:00:5e:00:53:01', 15), 3, 'spread 15, seed 2');
+eq(common.spread('02:00:5e:00:53:01', 60), 18, 'spread 60, seed 2');
+eq(common.spread('update-02:00:5e:00:53:01', 15), 10, 'spread 15, update salt');
+eq(common.spread('', 15), 11, 'spread 15, empty seed');
+eq(common.spread(null, 60), 41, 'spread 60, null seed');
+
+/* parse_time */
+eq(common.parse_time('3:00'), [ 3, 0 ], 'time: one-digit hour');
+eq(common.parse_time('03:00'), [ 3, 0 ], 'time: two-digit hour');
+eq(common.parse_time('23:59'), [ 23, 59 ], 'time: last minute');
+eq(common.parse_time('24:00'), null, 'time: 24:00 refused');
+eq(common.parse_time('12:60'), null, 'time: minute 60 refused');
+eq(common.parse_time('3:0'), null, 'time: one-digit minute refused');
+eq(common.parse_time(null), null, 'time: null');
+
+/* crontab_merge */
+const T = '# cortex-x';
+const m1 = common.crontab_merge('1 2 * * * a\n5 3 * * * old # cortex-x\n', `L ${T}`, T);
+eq(m1, `1 2 * * * a\nL ${T}\n`, 'merge: replace');
+eq(common.crontab_merge(m1, `L ${T}`, T), m1, 'merge: idempotent');
+eq(common.crontab_merge('5 3 * * * old # cortex-x\n', null, T), '', 'merge: remove');
+eq(common.crontab_merge('1 2 * * * a # cortex-y\n', null, T), '1 2 * * * a # cortex-y\n', 'merge: other tags kept');
+eq(common.crontab_merge(null, `L ${T}`, T), `L ${T}\n`, 'merge: empty crontab');
+
+/* crontab_update (crontab - replaced by cat) */
+const cf = `${tmp}/crontabs/root`, lk = `${tmp}/lock`, inst = `cat > ${cf}`;
+fs.mkdir(`${tmp}/crontabs`);
+fs.writefile(cf, '1 2 * * * other\n');
+eq(common.crontab_update(`L ${T}`, T, cf, inst, lk), { changed: true, ok: true }, 'crontab: line added');
+eq(fs.readfile(cf), `1 2 * * * other\nL ${T}\n`, 'crontab: other lines kept');
+ok(!fs.access(lk), 'crontab: lock released');
+eq(common.crontab_update(`L ${T}`, T, cf, inst, lk), { changed: false, ok: true }, 'crontab: unchanged, not rewritten');
+fs.mkdir(lk);
+eq(common.crontab_update(null, T, cf, inst, lk), { changed: true, ok: true }, 'crontab: removed past a held lock');
+eq(fs.readfile(cf), '1 2 * * * other\n', 'crontab: line removed');
+fs.rmdir(lk);
+eq(common.crontab_update(`L ${T}`, T, cf, 'exit 3', lk).ok, false, 'crontab: a failing crontab is reported');
+
+/* constants */
+eq(common.CRONTAB_LOCK, '/var/lock/cortex-crontab.lock', 'the shared crontab lock');
+ok(length(filter(common.PROBE_TARGETS, (a) => !(a in common.PUBLIC_RESOLVERS))) == 0, 'probe targets are public resolvers');
+
+print(`cortex-common: ${pass} passed, ${fail} failed\n`);
+exit(fail ? 1 : 0);
