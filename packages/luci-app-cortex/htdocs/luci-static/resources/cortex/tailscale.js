@@ -28,11 +28,34 @@ const callSetIp = rpc.declare({ object: 'cortex.tailscale', method: 'set_ip', pa
 const callKeep = rpc.declare({ object: 'cortex.tailscale', method: 'keep', params: [ 'on' ] });
 const callService = rpc.declare({ object: 'cortex.tailscale', method: 'service', params: [ 'enabled' ] });
 
+/* the network and device cortex-tailscale makes (files/env.sh TS_IFACE,
+   TS_DEV; tests/run.sh of cortex-tailscale checks these) */
+const IFACE = 'tailscale';
+const DEV = 'tailscale0';
+
+/* the input formats rpcd cortex.tailscale accepts: it sends them in status
+   (formats); these are the same patterns, for a router that does not yet */
+const FORMATS = {
+	hostname: data.HOSTNAME.source,
+	auth_key: '^tskey-[A-Za-z0-9-]+$',
+	route: '^[0-9a-fA-F:.]+/[0-9]{1,3}$'
+};
+
 const v4 = (ips) => (ips || []).filter((a) => a.indexOf(':') < 0)[0] || '';
-const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
+const traffic = (rx, tx) => `↓ ${data.fmtBytes(rx)} ↑ ${data.fmtBytes(tx)}`;
 const btn = (label, fn, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': fn }, [ label ]);
 
 return baseclass.extend({
+	IFACE, DEV, FORMATS,
+
+	/* a Tailscale device (tailscale0, or another tun tailscaled was given) */
+	isDev: (d) => String(d || '').indexOf(IFACE) == 0,
+
+	/* a format from status (the router's rule) or FORMATS, as a RegExp */
+	fmt(k) {
+		return new RegExp(this.s?.formats?.[k] || FORMATS[k]);
+	},
+
 	/* host: the page (draw() re-renders it); returns the tab's nodes */
 	render(host) {
 		this.host = host;
@@ -162,7 +185,7 @@ return baseclass.extend({
 		const url = b.auth_url;
 		const name = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': this.s.prefs?.hostname || '', 'placeholder': _('Router hostname'), 'aria-label': _('Device Name') });
 		const key = E('input', { 'type': 'password', 'class': 'cbi-input-password', 'placeholder': 'tskey-auth-…', 'autocomplete': 'off', 'aria-label': _('Auth Key') });
-		const host = () => /^[A-Za-z0-9-]{1,63}$/.test(name.value.trim()) ? name.value.trim() : '';
+		const host = () => this.fmt('hostname').test(name.value.trim()) ? name.value.trim() : '';
 
 		/* the link is asked for once per page view; "New Link" asks again */
 		if (!url && !this.linkAsked) {
@@ -200,7 +223,7 @@ return baseclass.extend({
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Auth Key') ]), E('div', {}, [ key ]) ]),
 			E('div', { 'class': 'u-slinks' }, [ btn(_('Bind with Key'), () => {
 				const k = key.value.trim();
-				if (!/^tskey-[A-Za-z0-9-]+$/.test(k))
+				if (!this.fmt('auth_key').test(k))
 					return ui.addNotification(null, E('p', {}, [ _('An auth key starts with tskey-auth-.') ]), 'danger');
 				return this.act(callLogin(k, host()), _('Binding… the router joins the tailnet in a few seconds.'));
 			}) ])
@@ -222,11 +245,11 @@ return baseclass.extend({
 			{ help: _('Approve it once in the Tailscale admin console.') });
 		f.input('advertise_routes', _('Share Subnets'), (p.advertise_routes || []).join(', '), { placeholder: '192.168.8.0/24',
 			help: _('LAN subnets tailnet devices may reach through this router (subnet router). Approve them in the admin console.'),
-			validate: (v) => !v || v.split(/[\s,]+/).filter(Boolean).every((x) => /^[0-9a-fA-F.:]+\/\d{1,3}$/.test(x)) ? null : _('Enter subnets like 192.168.8.0/24.') });
+			validate: (v) => data.splitList(v).every((x) => this.fmt('route').test(x)) ? null : _('Enter subnets like 192.168.8.0/24.') });
 		f.check('accept_routes', _('Use Shared Subnets'), p.accept_routes, _('Reach subnets other routers share'));
 		f.check('accept_dns', _('Tailscale DNS'), p.accept_dns, _('Use MagicDNS on the router'),
 			{ help: _('Off by default on routers: the router keeps its own DNS for the LAN.') });
-		f.input('hostname', _('Device Name'), p.hostname, { validate: (v) => !v || /^[A-Za-z0-9-]{1,63}$/.test(v) ? null : _('Use letters, digits and hyphens.') });
+		f.input('hostname', _('Device Name'), p.hostname, { validate: (v) => !v || this.fmt('hostname').test(v) ? null : _('Use letters, digits and hyphens.') });
 		f.check('ssh', _('Tailscale SSH'), p.ssh, _('Allow SSH to this router over Tailscale'));
 		f.check('shields_up', _('Shields Up'), p.shields_up, _('Block incoming connections from the tailnet'));
 		f.check('auto_update', _('Auto-Update'), p.auto_update, _('Let Tailscale update itself'));
@@ -235,7 +258,7 @@ return baseclass.extend({
 			if (!f.validate()) return;
 			const v = f.values();
 			return this.act(callSet(v.exit_node, v.exit_node_allow_lan, v.advertise_exit_node,
-				v.advertise_routes.split(/[\s,]+/).filter(Boolean), v.accept_routes, v.accept_dns, v.hostname,
+				data.splitList(v.advertise_routes), v.accept_routes, v.accept_dns, v.hostname,
 				v.shields_up, v.ssh, v.auto_update), _('Tailscale settings applied.'));
 		};
 
@@ -249,10 +272,7 @@ return baseclass.extend({
 
 		f.input('ip', _('Tailscale IPv4'), v4(self.ips), { placeholder: '100.64.0.1',
 			help: _('Give this router another address in your tailnet (100.64.0.0 – 100.127.255.255). Uses the Tailscale API.'),
-			validate: (v) => {
-				const n = set.ip2n(v);
-				return n != null && (n >>> 22) == (set.ip2n('100.64.0.0') >>> 22) ? null : _('Enter an address from 100.64.0.0 to 100.127.255.255.');
-			} });
+			validate: (v) => data.inCidr(v, data.TAILNET4) ? null : _('Enter an address from 100.64.0.0 to 100.127.255.255.') });
 		f.input('key', _('API Access Token'), '', { password: true,
 			placeholder: this.s.api_key ? _('Saved (enter a new one to replace it)') : 'tskey-api-…',
 			help: _('Create one under Settings > Keys in the Tailscale admin console. Stored on the router only and sent only to api.tailscale.com.') });
@@ -336,7 +356,7 @@ return baseclass.extend({
 				[ _('Tailscale IP'), (x) => v4(x.ips) ],
 				[ _('OS'), (x) => x.os || '-' ],
 				[ _('Connection'), (x) => !x.online ? '-' : x.direct ? _('Direct') : x.relay ? _('Relay (%s)').format(x.relay) : '-' ],
-				[ _('Traffic'), (x) => `↓ ${bytes(x.rx)} ↑ ${bytes(x.tx)}` ],
+				[ _('Traffic'), (x) => traffic(x.rx, x.tx) ],
 				[ _('Exit Node'), (x) => x.exit_node ? set.chip(_('In use'), 'ok') : x.exit_node_option ? _('Available') : '-' ]
 			], peers, null, _('No other devices in the tailnet.'))
 		], null, 'ts-devices');

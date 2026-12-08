@@ -21,25 +21,45 @@ const callInst = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances
 
 const KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 
-/* "a.b.c.d/n" -> [ first, size ] of the network, or null */
+/* netifd's protocol name; a server's peers are sections of type
+   wireguard_<iface> (luci-proto-wireguard). cortex-ip6share reads the
+   same names from /usr/share/cortex/ip6plan.sh (tests/vpn checks them). */
+const PROTO = 'wireguard';
+const peerType = (iface) => `${PROTO}_${iface}`;
+
+/* the default listen port, the first one offered to a new server */
+const PORT = 51820;
+
+/* new servers get 192.168.<n>.1/24, from n = SUBNET_FIRST up */
+const SUBNET_FIRST = 7;
+const subnetAt = (n) => `192.168.${n}.1/24`;
+
+/* IPv6 from the LAN's /64 (cortex-ip6share, ip6plan.sh IP6_WG): a client
+   gets <prefix>::f:0:<hex id>, the server <prefix>::f:0:0 */
+const V6_WG = 'f:0';
+
+/* the firewall rule that opens a server's port from the WAN: found again by
+   this name, so servers made by older versions keep theirs */
+const RULE = (n) => `Allow-WireGuard-${n}`;
+
+/* "a.b.c.d/n" (or a bare address, /32) -> [ first, size ] of the network, or null */
 function range(cidr) {
-	const m = /^([\d.]+)(?:\/(\d+))?$/.exec(cidr || '');
-	const n = m && set.ip2n(m[1]);
+	const m = /^([0-9.]+)(?:\/([0-9]+))?$/.exec(cidr || '');
+	const n = m && data.ip2n(m[1]);
 
 	if (n == null || (m[2] != null && +m[2] > 32))
 		return null;
 
 	const b = m[2] == null ? 32 : +m[2];
-	const size = 2 ** (32 - b);
 
-	return [ n - n % size, size ];
+	return [ data.netOf(n, b), 2 ** (32 - b) ];
 }
 
 const overlap = (a, b) => a && b && a[0] < b[0] + b[1] && b[0] < a[0] + a[1];
 
 return baseclass.extend({
-	KEY: KEY,
-	range: range,
+	KEY, PROTO, PORT, SUBNET_FIRST, V6_WG,
+	range, peerType, subnetAt, RULE,
 
 	keys() {
 		return callKeys().then((k) => {
@@ -63,10 +83,11 @@ return baseclass.extend({
 	instances: () => set.quiet(callInst(), {}),
 
 	/* WireGuard interfaces: servers listen on a port, tunnels dial out */
-	all: () => uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard'),
-	servers() { return this.all().filter((s) => s.listen_port); },
+	isServer: (s) => s?.proto == PROTO && !!s.listen_port,
+	all: () => uci.sections('network', 'interface').filter((s) => s.proto == PROTO),
+	servers() { return this.all().filter(this.isServer); },
 	tunnels() { return this.all().filter((s) => !s.listen_port); },
-	peers: (iface) => uci.sections('network', `wireguard_${iface}`),
+	peers: (iface) => uci.sections('network', peerType(iface)),
 	v4: (s) => L.toArray(s?.addresses).filter((a) => a.indexOf(':') < 0)[0] || '',
 	v6: (s) => L.toArray(s?.addresses).filter((a) => a.indexOf(':') >= 0)[0] || '',
 
@@ -74,7 +95,7 @@ return baseclass.extend({
 	net(cidr) {
 		const r = range(cidr);
 
-		return r ? `${set.n2ip(r[0])}/${32 - Math.log2(r[1])}` : null;
+		return r ? `${data.n2ip(r[0])}/${32 - Math.log2(r[1])}` : null;
 	},
 
 	/* error text when cidr overlaps a local network or another VPN */
@@ -90,26 +111,88 @@ return baseclass.extend({
 	},
 
 	freeSubnet() {
-		for (let i = 7; i < 255; i++) {
-			const c = `192.168.${i}.1/24`;
-
-			if (!this.clash(c))
-				return c;
-		}
+		for (let i = SUBNET_FIRST; i < 255; i++)
+			if (!this.clash(subnetAt(i)))
+				return subnetAt(i);
 
 		return '';
 	},
 
-	freeName() {
-		for (let i = 0; ; i++)
-			if (!uci.get('network', `wg${i}`))
-				return `wg${i}`;
+	freeName: () => set.nextIfName('wg'),
+
+	/* is the port taken by a server other than skip? */
+	portUsed(port, skip) {
+		return this.servers().some((s) => s['.name'] != skip && String(s.listen_port) == String(port));
 	},
+
+	/* the first port from PORT up that no server uses */
+	freePort(skip) {
+		let p = PORT;
+
+		while (p < 65535 && this.portUsed(p, skip)) p++;
+
+		return String(p);
+	},
+
+	/* a server's listen port: one port, not taken by another server */
+	vPort(v, skip) {
+		return set.vPort(v, true) || (String(v).indexOf('-') >= 0 ? _('Enter one port.') : null) ||
+			(this.portUsed(v, skip) ? _('Another VPN server uses this port.') : null);
+	},
+
+	/* the server's WAN rule, found by its name */
+	rule: (n) => uci.sections('firewall', 'rule').filter((r) => r.name == RULE(n))[0],
+
+	/*
+	 * Stage a new server (async: it asks the router for a key pair): the
+	 * interface with its key, port and address, its membership of a
+	 * firewall zone (clients are treated like it; default lan, so they
+	 * reach the LAN and, through lan->wan, the Internet) and the rule that
+	 * opens its UDP port from the WAN. Returns the interface name.
+	 */
+	async createServer(o) {
+		const k = await this.keys();
+		const z = uci.sections('firewall', 'zone').filter((x) => x.name == (o.zone || 'lan'))[0];
+		const sid = uci.add('network', 'interface', o.name);
+
+		uci.set('network', sid, 'proto', PROTO);
+		uci.set('network', sid, 'private_key', k.priv);
+		uci.set('network', sid, 'listen_port', String(o.port));
+		if (o.addr) uci.set('network', sid, 'addresses', [ o.addr ]);
+		if (o.mtu) uci.set('network', sid, 'mtu', o.mtu);
+		if (z)
+			uci.set('firewall', z['.name'], 'network', L.toArray(z.network).concat(sid));
+
+		const r = uci.add('firewall', 'rule');
+
+		[ [ 'name', RULE(sid) ], [ 'src', 'wan' ], [ 'proto', 'udp' ], [ 'dest_port', String(o.port) ], [ 'target', 'ACCEPT' ] ]
+			.forEach(([ key, val ]) => uci.set('firewall', r, key, val));
+
+		return sid;
+	},
+
+	/* a server's port, and its WAN rule with it */
+	setPort(name, port) {
+		set.put('network', name, 'listen_port', port);
+		if (this.rule(name)) set.put('firewall', this.rule(name)['.name'], 'dest_port', port);
+	},
+
+	/* stage the removal of a server: its peers, the interface, its WAN rule
+	   and its zone memberships */
+	removeServer(name) {
+		this.peers(name).forEach((p) => uci.remove('network', p['.name']));
+		uci.remove('network', name);
+		if (this.rule(name)) uci.remove('firewall', this.rule(name)['.name']);
+		set.zonesOf(name).forEach((z) => set.put('firewall', z['.name'], 'network', L.toArray(z.network).filter((n) => n != name)));
+	},
+
+	/* a peer's latest handshake (Unix time) as text */
+	handshake: (t) => +(t || 0) ? _('%t ago').format(Math.max(0, Date.now() / 1000 - +t)) : _('Never'),
 
 	/* addresses in the server's subnet already taken (router and peers) */
 	used(srv) {
 		return [ this.v4(srv) ].concat(...this.peers(srv['.name']).map((p) => L.toArray(p.allowed_ips)))
-			.map((a) => set.ip2n(a.split('/')[0])).filter((n) => n != null);
+			.map((a) => data.ip2n(a.split('/')[0])).filter((n) => n != null);
 	},
 
 	/* IPv6 from the LAN's /64 (cortex-ip6share): the LAN's current global
@@ -117,9 +200,9 @@ return baseclass.extend({
 	lanPrefix(ifaces) {
 		const l = (ifaces || []).filter((i) => i.interface == 'lan')[0];
 		const a = (l?.['ipv6-address'] || []).concat(...(l?.['ipv6-prefix-assignment'] || []).map((p) => p['local-address'] ? [ p['local-address'] ] : []))
-			.filter((x) => x.mask == 64 && !/^f[cd]/i.test(x.address))[0];
+			.filter((x) => x.mask == 64 && !data.isULA(x.address))[0];
 
-		return a ? set.v6expand(a.address).split(':').slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':') : '';
+		return a ? data.v6expand(a.address).split(':').slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':') : '';
 	},
 
 	/* the next free cortex_v6_id of a server's peers */
@@ -133,8 +216,10 @@ return baseclass.extend({
 		return null;
 	},
 
-	/* a peer's IPv6 address from the LAN prefix: <prefix>::f:0:<id> */
-	v6addr: (pfx, id) => pfx && id ? `${pfx}::f:0:${(+id).toString(16)}` : '',
+	/* a peer's IPv6 address from the LAN prefix, <prefix>::f:0:<hex id>,
+	   and the server's, <prefix>::f:0:0 ('' without a prefix or id) */
+	v6addr: (pfx, id) => pfx && id ? `${pfx}::${V6_WG}:${(+id).toString(16)}` : '',
+	gw6: (pfx) => pfx ? `${pfx}::${V6_WG}:0` : '',
 
 	nextIp(srv) {
 		const r = range(this.v4(srv));
@@ -142,7 +227,7 @@ return baseclass.extend({
 
 		for (let n = r ? r[0] + 1 : 0; r && n < r[0] + r[1] - 1; n++)
 			if (used.indexOf(n) < 0)
-				return set.n2ip(n);
+				return data.n2ip(n);
 
 		return null;
 	},
