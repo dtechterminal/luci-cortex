@@ -1,10 +1,10 @@
 #!/usr/bin/ucode -S
 // SPDX-License-Identifier: GPL-2.0-only
 //
-// /usr/libexec/cortex-report collect [--sip-trace] [--out DIR]
+// cortex-report (installed as rep.BIN) collect [--sip-trace] [--out DIR]
 //
 // Writes a redacted report of the whole router to DIR/report.txt (default
-// /tmp/cortex-report) for a GitHub issue: firmware and boot slots, memory,
+// rep.OUT_DIR) for a GitHub issue: firmware and boot slots, memory,
 // processes, every interface, routes and rules, the firewall, Wi-Fi, the
 // SSH (dropbear, host keys, authorized-key types, firewall), the
 // hardware NAT, the fibre (ONU, optics, OMCI), the phone (service, Asterisk,
@@ -139,7 +139,7 @@ function main() {
 	let board = conn?.call('system', 'board', {});
 
 	phase('system');
-	section('report', `made ${trim(run('date -u'))} by /usr/libexec/cortex-report${sip_trace ? ' (with a SIP trace)' : ''}\n` +
+	section('report', `made ${trim(run('date -u'))} by ${rep.BIN}${sip_trace ? ' (with a SIP trace)' : ''}\n` +
 		`${trim(rel)}\nmodel ${board?.model ?? '?'}, kernel ${board?.kernel ?? '?'}, ${board?.release?.description ?? ''} ${board?.release?.revision ?? ''}`);
 	push(sum, `Firmware: ${rep.firmware_line(upd, rel)}`);
 	push(sum, `Model: ${board?.model ?? '?'}, kernel ${board?.kernel ?? '?'}`);
