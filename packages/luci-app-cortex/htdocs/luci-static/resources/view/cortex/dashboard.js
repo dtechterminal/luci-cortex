@@ -45,8 +45,6 @@ const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expe
 const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
 /* STREAM: cortex-live's period until its first sample names it (older routers do not) */
 const LIVE = 500, STREAM = 250, SPAN = 20000;
-/* the health target's name, from a router whose cortex.health status does not send it */
-const HEALTH_TARGET = 'Cloudflare';
 /* Internet uptime at least this share of latency probes answered (percent) is healthy */
 const HEALTHY_PCT = 99;
 
@@ -731,8 +729,8 @@ return view.extend({
 
 	/*
 	 * The health line under the chart: one row per WAN, one cell per hour
-	 * of the chart's span, from the hourly Cloudflare check (1.1.1.1, five
-	 * pings through that WAN): green up to 35 ms, yellow above, red when
+	 * of the chart's span, from the hourly health check (cortex.health
+	 * TARGET, a few pings through that WAN): green up to 35 ms, yellow above, red when
 	 * the WAN was down or nothing answered, blank for the hours the router
 	 * was off (no check ran). Kept on flash for 31 days.
 	 */
@@ -747,7 +745,7 @@ return view.extend({
 		const t0 = Math.floor(times[0] / 3600000) * 3600, t1 = Math.floor(times[times.length - 1] / 3600000) * 3600;
 		const hours = [];
 		for (let t = t0; t <= t1; t += 3600) hours.push(t);
-		const target = h?.target || HEALTH_TARGET;
+		const target = h?.target;
 		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
 		const isp = this.isp?.enabled && this.isp.name ? this.isp.name : null;
 
@@ -762,7 +760,7 @@ return view.extend({
 				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
 					const has = t in by, ms = by[t];
 					const cls = !has ? 'none' : ms == null ? 'bad' : ms > 35 ? 'warn' : '';
-					const what = !has ? _('No check (router off)') : ms == null ? _('Down or no Internet') : _('%d ms to %s').format(Math.round(ms), target);
+					const what = !has ? _('No check (router off)') : ms == null ? _('Down or no Internet') : target ? _('%d ms to %s').format(Math.round(ms), target) : _('%d ms').format(Math.round(ms));
 
 					return E('i', { 'class': cls, 'data-tip': `${name} · ${data.fmtDateTime(t)} · ${what}` });
 				}))

@@ -498,8 +498,12 @@ export function transfer(kind, conns, dur, tick, payload) {
  * ------------------------------------------------------------------ */
 
 /* the module's interface: src/cortex_speedtest.h (CST_DEV_NAME,
-   CST_IOC_TYPE, CST_NR_*), checked against these by the tests */
-export const KDEV = '/dev/cortex-speedtest';
+   CST_IOC_TYPE, CST_NR_*) and src/Makefile (obj-m), checked against
+   these by the tests */
+export const KNAME = 'cortex-speedtest';		/* the misc device */
+export const KDEV = '/dev/' + KNAME;
+export const KSYS = '/sys/class/misc/' + KNAME + '/dev';	/* MAJOR:MINOR */
+export const KMOD = 'cortex_speedtest';		/* the kernel module */
 export const KIOC = 0xCE;
 export const KNR = { stream: 1, start: 2, stop: 3, stats: 4 };
 const K_STREAM = KNR.stream, K_START = KNR.start, K_STOP = KNR.stop, K_STATS = KNR.stats, K_STATS_LEN = 1024;

@@ -394,9 +394,13 @@ if (port) {
 	const h = fs.readfile(`${pkg}/src/cortex_speedtest.h`) ?? '';
 	const def = (n) => match(h, regexp(`#define ${n}[ \t]+([^ \t\n]+)`))?.[1];
 
-	eq([ `/dev/${json(def('CST_DEV_NAME') ?? 'null')}`, +def('CST_IOC_TYPE'),
+	eq([ json(def('CST_DEV_NAME') ?? 'null'), +def('CST_IOC_TYPE'),
 		{ stream: +def('CST_NR_STREAM'), start: +def('CST_NR_START'), stop: +def('CST_NR_STOP'), stats: +def('CST_NR_STATS') } ],
-		[ st.KDEV, st.KIOC, st.KNR ], 'ioctl ABI: cortex_speedtest.h is KDEV, KIOC, KNR');
+		[ st.KNAME, st.KIOC, st.KNR ], 'ioctl ABI: cortex_speedtest.h is KNAME, KIOC, KNR');
+	eq([ st.KDEV, st.KSYS ], [ `/dev/${st.KNAME}`, `/sys/class/misc/${st.KNAME}/dev` ], 'KDEV and KSYS are built from KNAME');
+	eq(match(fs.readfile(`${pkg}/src/Makefile`) ?? '', /obj-m[ \t]*\+?=[ \t]*([A-Za-z0-9_]+)\.o/)?.[1], st.KMOD,
+		'src/Makefile builds KMOD');
+	ok(index(fs.readfile(`${pkg}/Makefile`) ?? '', `/src/${st.KMOD}.ko`) >= 0, 'the kernel package ships KMOD');
 	ok(index(fs.readfile(`${pkg}/src/cortex_speedtest.c`) ?? '', '#include "cortex_speedtest.h"') >= 0, 'the module includes the header');
 
 	/* the web UI's fallbacks (for a router that does not send choices yet) */

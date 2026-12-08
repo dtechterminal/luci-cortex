@@ -91,10 +91,10 @@ function kernel_driver() {
 		return st.kernel_open(KDEV);
 
 	if (!fs.access(st.KDEV)) {
-		system('modprobe cortex_speedtest >/dev/null 2>&1');
+		system(`modprobe ${st.KMOD} >/dev/null 2>&1`);
 
 		/* no devtmpfs: make the node from sysfs if hotplug has not yet */
-		const dev = trim(fs.readfile('/sys/class/misc/cortex-speedtest/dev') ?? '');
+		const dev = trim(fs.readfile(st.KSYS) ?? '');
 		const m = match(dev, /^([0-9]+):([0-9]+)$/);
 
 		for (let i = 0; m && !fs.access(st.KDEV) && i < 10; i++)
