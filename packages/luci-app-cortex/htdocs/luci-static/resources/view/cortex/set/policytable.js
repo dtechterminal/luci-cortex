@@ -215,7 +215,7 @@ return view.extend({
 		const f = new set.Form();
 
 		f.input('name', _('Domain Name'), s?.name || '', { placeholder: 'nas.lan', validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$/.test(v) ? null : _('Enter a host name.') });
-		f.input('ip', _('IP Address'), s?.ip || '', { placeholder: '192.168.1.20', validate: (v) => data.IP4.test(v) || data.IP6.test(v) ? null : _('Enter an IPv4 or IPv6 address.') });
+		f.input('ip', _('IP Address'), s?.ip || '', { placeholder: '192.168.1.20', validate: (v) => data.isIp(v) ? null : _('Enter an IPv4 or IPv6 address.') });
 
 		this.host(s, s ? s.name : _('Create DNS Record'), f, (v) => {
 			const sid = s ? s['.name'] : uci.add('dhcp', 'domain');

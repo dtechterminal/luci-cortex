@@ -151,8 +151,10 @@ const voice = { regions: (st) => st?.catalog?.regions || [], regionList: (st) =>
 const upd = { isDev: (st) => st?.installed?.flavour != 'release', status: () => null,
 	setSettings: (e, a, t) => { tasks.push([ 'update', e, a, t ]); return { ok: true }; } };
 const speedtest = { DAYS: [ 'Sunday', 'Monday' ], schedule: () => null, setSchedule: (o) => { tasks.push([ 'speedtest', o ]); return { ok: true }; } };
-const vlan = { model: () => null, write() {} };
-const vui = { io: {}, label: (n) => n, wanGuard: (snap, p) => p == 'lan1' ? 'This browser uses LAN1.' : null };
+/* the real LAN bridge lookup (cortex/vlan.js lanBridge) over the fake uci; no VLAN model */
+const vlanReal = load('cortex/vlan.js', { baseclass: Base });
+const vlan = { model: () => null, write() {}, lanBridge: (io) => vlanReal.lanBridge(io) };
+const vui = { io: { sections: (c, t) => uci.sections(c, t) }, lanBridge: () => vlanReal.lanBridge(vui.io), label: (n) => n, wanGuard: (snap, p) => p == 'lan1' ? 'This browser uses LAN1.' : null };
 const hw = { offload: () => null, gponStatus: () => null };
 
 const set = load('cortex/set.js', { baseclass: Base, dom, uci: uciProxy, ui, rpc, data });

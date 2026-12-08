@@ -48,7 +48,10 @@ function world(sections, mwan, zones) {
 	const code = fs.readFileSync(SRC, 'utf8');
 	/* random bytes: a fixed pattern, so the MAC is known */
 	const crypto = { getRandomValues: (b) => { b.forEach((_, i) => { b[i] = 0x11 * (i + 1); }); return b; } };
-	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', 'crypto', code)({ extend: (o) => o }, uci, set, {}, {}, L, _, crypto);
+	/* the real LAN bridge lookup of cortex/vlan.js, over this uci */
+	const vreal = new Function('baseclass', 'L', '_', fs.readFileSync(path.join(RES, 'cortex/vlan.js'), 'utf8'))({ extend: (o) => o }, L, _);
+	const vlan = { lanBridge: vreal.lanBridge }, vui = { io: { sections: uci.sections } };
+	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', 'crypto', code)({ extend: (o) => o }, uci, set, vlan, vui, L, _, crypto);
 
 	return { wan, set, data, uci, confs, net: (sid) => find('network', sid) || null };
 }
@@ -316,9 +319,14 @@ t('subnet and DHCP pool helpers answer as the inline code did', () => {
 	}
 
 	const net = set.ip2n('192.0.2.0');
-	for (const d of [ {}, { start: '10', limit: '20' }, { start: '', limit: '' }, { start: '0', limit: '0' } ]) {
+	for (const d of [ {}, { start: '10', limit: '20' }, { start: '', limit: '' } ]) {
 		const p = set.dhcpPool(net, d);
 		eq([ p.first, p.size, p.last ], [ net + (+d.start || 100), +d.limit || 150, net + (+d.start || 100) + (+d.limit || 150) - 1 ], `pool ${JSON.stringify(d)}`);
+	}
+	/* a set '0' is kept, as dnsmasq's init keeps it (limit 0: no pool) */
+	{
+		const p = set.dhcpPool(net, { start: '0', limit: '0' });
+		eq([ p.first, p.size ], [ net, 0 ], 'pool start 0 limit 0');
 	}
 	eq(set.dhcpOpts(net, '192.0.2.50', '192.0.2.59'), { start: '50', limit: '10' }, 'opts');
 	eq(set.dhcpOpts(net, '', ''), { start: '100', limit: '150' }, 'opts empty');

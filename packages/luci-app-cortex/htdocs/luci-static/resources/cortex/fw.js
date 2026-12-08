@@ -94,7 +94,7 @@ function family(a) {
 	if (parts.every((x) => data.IP4.test(x)))
 		return mask == null || /^(\d|[12]\d|3[0-2])$/.test(mask) || data.IP4.test(mask) ? 4 : null;
 
-	if (parts.every((x) => data.IP6.test(x)))
+	if (parts.every(data.isIp6))
 		return mask == null || /^(\d|[1-9]\d|1[01]\d|12[0-8])$/.test(mask) ? 6 : null;
 
 	return null;

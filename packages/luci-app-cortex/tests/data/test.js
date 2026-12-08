@@ -11,6 +11,12 @@ const mod = new Function('L', 'baseclass', 'rpc', 'poll', 'uci', '_', 'E', 'docu
 	L, { extend: (o) => o }, { declare: () => () => Promise.resolve(null) }, {}, { get: () => null }, (s) => s, () => ({}), {});
 const eq = (a, b, w) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x != y) { console.log('FAIL', w, x, '!=', y); process.exitCode = 1; } };
 eq(mod.ip2n('192.0.2.1'), 3221225985, 'ip2n'); eq(mod.ip2n('256.1.1.1'), null, 'ip2n bad'); eq(mod.ip4num('10.0.0.1'), 167772161, 'alias');
+/* isIp6: the strict IPv6 check (was wanform.js ip6()); isIp: IPv4 or IPv6 */
+for (const a of [ '2001:db8::1', '::', '::1', 'fe80::1:2', '1:2:3:4:5:6:7:8', '::ffff:192.0.2.1', '2001:DB8::A', '1:2:3:4:5:6:7::', '::2:3:4:5:6:7:8' ])
+	eq(mod.isIp6(a), true, `isIp6 ${a}`);
+for (const a of [ '', null, '1::2::3', 'zzzz::1', '1:2:3:4:5:6:7', '1:2:3:4:5:6:7:8:9', ':1:2:3:4:5:6:7', '1:2:3:4:5:6:7:', '12345::1', '::ffff:256.0.0.1', '192.0.2.1', 'fe80::1%eth0', '[::1]', '2001:db8::/64' ])
+	eq(mod.isIp6(a), false, `isIp6 ${a}`);
+eq([ '192.0.2.1', '2001:db8::1', 'example.net', '' ].map(mod.isIp), [ true, true, false, false ], 'isIp');
 eq(mod.n2ip(3221225985), '192.0.2.1', 'n2ip'); eq(mod.maskOf(24), 0xffffff00, 'mask'); eq(mod.maskOf(0), 0, 'mask0'); eq(mod.maskOf(32), 0xffffffff, 'mask32');
 eq(mod.netOf('192.0.2.77', 24), mod.ip2n('192.0.2.0'), 'netOf'); eq(mod.inCidr('100.100.1.1', mod.TAILNET4), true, 'tailnet4'); eq(mod.inCidr('100.128.0.1', '100.64.0.0/10'), false, 'cgnat out');
 eq(mod.isPrivate4('198.51.100.1'), false, 'public'); eq(mod.isPrivate4('172.31.1.1'), true, 'rfc1918'); eq(mod.isCGNAT('100.64.0.1'), true, 'cgnat');
@@ -50,7 +56,8 @@ if (process.argv[3]) {
 	global.TextEncoder = global.TextEncoder || TE;
 	const set = new Function('L', 'baseclass', 'dom', 'uci', 'ui', 'rpc', 'data', '_', 'E', fs.readFileSync(process.argv[3], 'utf8'))(
 		L, { extend: (o) => o }, {}, { sections: () => [] }, {}, { declare: () => () => Promise.resolve(null) }, mod, (s) => s, () => ({}));
-	/* set.js keeps an interim copy of the IPv4 helpers (see set.js): it must match data.js */
+	/* set.js's address helpers are data.js's */
+	eq([ set.isIp6 === mod.isIp6, set.isIp === mod.isIp, set.ip2n === mod.ip2n, set.v6expand === mod.v6expand ], [ true, true, true, true ], 'set re-exports data.js address helpers');
 	eq(set.IP4.source, mod.IP4.source, 'set.IP4 is data.IP4');
 	for (const a of [ '192.0.2.1', '0.0.0.0', '255.255.255.255', '256.0.0.1', '01.2.3.4', '1.2.3', '', null, '2001:db8::1' ])
 		eq(set.ip2n(a), mod.ip2n(a), `set.ip2n(${a})`);

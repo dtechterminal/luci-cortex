@@ -56,31 +56,12 @@ const CODES4 = [ [ '43', 'Vendor-Specific' ], [ '77', 'User Class' ], [ '124', '
 const CODES6 = [ [ '15', 'User Class' ], [ '16', 'Vendor Class' ], [ '17', 'Vendor-Specific' ], [ '39', 'Client FQDN' ] ];
 const words = data.splitList;
 
-function ip6(a) {
-	if (!/^[0-9a-f:.]+$/i.test(a || '') || (a.match(/::/g) || []).length > 1)
-		return false;
-
-	const g = a.split(':');
-	const v4 = g[g.length - 1].indexOf('.') >= 0 ? g.pop() : null;
-	const dbl = a.indexOf('::') >= 0;
-	const n = g.filter((x) => x !== '').length + (v4 ? 2 : 0);
-
-	if (v4 && !set.IP4.test(v4) || !g.every((x) => /^[0-9a-f]{0,4}$/i.test(x)))
-		return false;
-	if (!dbl && (a[0] == ':' || a[a.length - 1] == ':' || g.some((x) => x === '')))
-		return false;
-	if (dbl && (/^:[^:]/.test(a) || /[^:]:$/.test(a)))
-		return false;
-
-	return dbl ? n <= 7 : n == 8;
-}
-
-const ip6net = (v) => { const m = /^(.+)\/(\d{1,3})$/.exec(v); return !!m && ip6(m[1]) && +m[2] <= 128; };
+const ip6net = (v) => { const m = /^(.+)\/(\d{1,3})$/.exec(v); return !!m && set.isIp6(m[1]) && +m[2] <= 128; };
 const ip4net = (v) => { const m = /^([\d.]+)(?:\/(\d{1,2}))?$/.exec(v); return !!m && set.IP4.test(m[1]) && (m[2] == null || +m[2] <= 32); };
 const rng = (lo, hi) => (v) => !v || INT.test(v) && +v >= lo && +v <= hi ? null : _('Enter a number from %d to %d.').format(lo, hi);
 const vRate = (v) => /^\d+(\.\d{1,3})?$/.test(v) && +v <= 10000 ? null : _('Enter a rate in Mbit/s, up to 10000.');
 const vIp4s = (req) => (v) => (words(v).length || !req) && words(v).every((a) => set.IP4.test(a)) ? null : _('Enter a valid IPv4 address.');
-const vIp6s = (req) => (v) => (words(v).length || !req) && words(v).every(ip6) ? null : _('Enter a valid IPv6 address.');
+const vIp6s = (req) => (v) => (words(v).length || !req) && words(v).every(set.isIp6) ? null : _('Enter a valid IPv6 address.');
 
 return baseclass.extend({
 	have: {},
@@ -559,7 +540,7 @@ return baseclass.extend({
 		f.check('dns6auto', '', r.dns6auto, _('Auto DNS Server'), { show: v6('slaac', 'dhcpv6') });
 		f.input('ip6addr', _('IPv6 Address'), r.ip6addr, { show: v6('static'), placeholder: '2001:db8::2/64',
 			validate: (v) => words(v).length && words(v).every(ip6net) ? null : _('Enter an IPv6 address with prefix length, such as 2001:db8::2/64.') });
-		f.input('ip6gw', _('Gateway'), r.ip6gw, { show: v6('static'), placeholder: '2001:db8::1', validate: (v) => !v || ip6(v) ? null : _('Enter a valid IPv6 address.') });
+		f.input('ip6gw', _('Gateway'), r.ip6gw, { show: v6('static'), placeholder: '2001:db8::1', validate: (v) => !v || set.isIp6(v) ? null : _('Enter a valid IPv6 address.') });
 		f.input('ip6prefix', _('Routed Prefix'), r.ip6prefix, { show: v6('static'), placeholder: '2001:db8:1::/48',
 			validate: (v) => words(v).every(ip6net) ? null : _('Enter an IPv6 prefix, such as 2001:db8:1::/48.') });
 		const dns6 = (v) => v6('static')(v) || v6('slaac', 'dhcpv6')(v) && !v.dns6auto;

@@ -1,0 +1,6 @@
+if (!data.IP6.test(m[1])) return null;
+const ok = (a.match(/::/g) || []).length < 2;
+return d.name == (lan?.device || 'br-lan');
+uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n).forEach(drop);
+const zs = uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(name) >= 0);
+const l = String(v || '').split(/[ \t\r\n,]+/);

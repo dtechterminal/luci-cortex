@@ -143,13 +143,8 @@ function vHost(v) {
 	if (/^[\d.]+$/.test(h))
 		return ip4(h) ? null : _('Enter a valid IPv4 address.');
 
-	if (h.indexOf(':') >= 0) {
-		const parts = h.split('::');
-		const groups = h.split(':').filter((g) => g !== '');
-
-		return /^[0-9a-f:.]+$/.test(h) && parts.length <= 2 && groups.length <= 8 && groups.every((g) => g.length <= 4 || ip4(g)) &&
-			(parts.length == 2 || groups.length == 8 || /\./.test(h)) ? null : _('Enter a valid IPv6 address.');
-	}
+	if (h.indexOf(':') >= 0)
+		return data.isIp6(h) ? null : _('Enter a valid IPv6 address.');
 
 	const labels = h.split('.');
 

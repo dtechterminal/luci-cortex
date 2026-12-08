@@ -49,7 +49,8 @@ const KEYS = {
 		'padi_attempts', 'padi_timeout', 'pppd_options' ],
 	dhcp: [ 'hostname', 'vendorid', 'clientid', 'sendopts' ]
 };
-const dnsServers = (value) => String(value || '').split(/[\s,]+/).filter(Boolean);
+/* a typed list of servers or addresses: "a, b c" -> [ 'a', 'b', 'c' ] */
+const dnsServers = set.splitList;
 const empty = (x) => x == null || x === '' || (Array.isArray(x) && !x.length);
 const same = (a, b) => L.toArray(a).join(' ') === L.toArray(b).join(' ');
 const one = (l) => l.length > 1 ? l : (l[0] || null);
@@ -99,8 +100,9 @@ return baseclass.extend({
 		return all.filter((s) => !owned.has(s['.name']) && String(s.device || '')[0] != '@');
 	},
 
+	/* the LAN bridge's device section (cortex/vlan.js lanBridge()), or null */
 	bridge() {
-		return uci.sections('network', 'device').filter((d) => d.name == 'br-lan')[0];
+		return vlan.lanBridge(vui.io);
 	},
 
 	/*
@@ -247,7 +249,7 @@ return baseclass.extend({
 		const dns = L.toArray(s?.dns);
 		const d4 = ppp || in6 ? dns.filter((a) => a.indexOf(':') < 0) : dns;
 		const d6 = ppp || in6 ? dns.filter((a) => a.indexOf(':') >= 0) : L.toArray(c6?.dns);
-		const ka = String(s?.keepalive || '').split(/[\s,]+/).filter(Boolean);
+		const ka = set.splitList(s?.keepalive);
 		const [ addr, bits ] = proto == 'static' ? (set.cidr(s) || '').split('/') : [];
 		const pd = String((ppp && !c6 ? s?.reqprefix : c6?.reqprefix) || '');
 		let mode = s ? 'off' : 'dhcpv6';

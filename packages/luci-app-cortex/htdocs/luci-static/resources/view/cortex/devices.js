@@ -390,9 +390,8 @@ return view.extend({
 	settingsForm(rad) {
 		const sys = uci.sections('system', 'system')[0] || {};
 		const lan = uci.get('network', 'lan') || {};
-		/* the LAN bridge's device section, found the way cortex/vlan.js does */
-		const brSid = vui.model()?.bridge.sid;
-		const devsec = brSid ? uci.get('network', brSid) : null;
+		/* the LAN bridge's device section (cortex/vlan.js lanBridge()) */
+		const devsec = vui.lanBridge();
 		const f = new set.Form();
 
 		/* The router's own address stays in the Networks editor, which owns

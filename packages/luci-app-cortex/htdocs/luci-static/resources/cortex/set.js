@@ -26,35 +26,12 @@ const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', par
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
 
-/*
- * The address helpers are data.js's (IP4, ip2n, n2ip, v6expand there).
- * These are the same rules, kept here only until the setup wizard's smoke
- * test (tests/setup/smoke.js) loads the real data.js instead of a stub;
- * then they become aliases of data.*. Change both or neither.
- */
-const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
+/* the address helpers are data.js's */
+const IP4 = data.IP4;
+const ip2n = data.ip2n;
+const n2ip = data.n2ip;
+const v6expand = data.v6expand;
 
-function ip2n(ip) {
-	return IP4.test(ip) ? ip.split('.').reduce((n, o) => n * 256 + +o, 0) : null;
-}
-
-function n2ip(n) {
-	return [ n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255 ].join('.');
-}
-
-/* "2001:db8::1" -> "2001:db8:0:0:0:0:0:1" (eight groups), or '' */
-function v6expand(a) {
-	const h = String(a || '').split('::');
-
-	if (h.length > 2) return '';
-
-	const l = h[0] ? h[0].split(':') : [], r = h.length == 2 && h[1] ? h[1].split(':') : [];
-	const fill = h.length == 2 ? 8 - l.length - r.length : 0;
-
-	if (fill < 0 || l.length + fill + r.length != 8) return '';
-
-	return l.concat(Array(fill).fill('0'), r).join(':');
-}
 let nextHelpId = 0;
 
 /*
@@ -77,7 +54,10 @@ const ZONE_NAME_MAX = 11;
 
 const isWanZone = (z) => (typeof z == 'string' ? z : z?.name) == WAN_ZONE;
 const zonesOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0);
-const dhcpsOf = (n) => uci.sections('dhcp', 'dhcp').filter((d) => d.interface == n);
+/* the dhcp sections of network n: those with `option interface n`, and
+   one named after n that has no interface option (networks.js removes
+   that with the network, so every lookup sees the same sections) */
+const dhcpsOf = (n) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n);
 const vIfName = (v) => /^[a-zA-Z0-9_]{1,15}$/.test(v || '') ? null : _('Use 1-15 letters, digits or underscores.');
 
 /* dnsmasq's DHCP pool defaults (OpenWrt), what an empty option means */
@@ -387,7 +367,8 @@ const Form = baseclass.extend({
 return baseclass.extend({
 	Form: Form,
 	IP4: IP4,
-	IP6: data.IP6,
+	isIp6: data.isIp6,
+	isIp: data.isIp,
 	HOST: data.HOSTNAME,
 	ip2n: ip2n,
 	v6expand: v6expand,
@@ -688,9 +669,11 @@ return baseclass.extend({
 	},
 
 	/* DHCP pool of a dhcp section on the network number net:
-	 * { first, size, last } (empty options use DHCP_DEFAULTS) */
+	 * { first, size, last }. An unset or empty option uses DHCP_DEFAULTS;
+	 * a set one is kept, '0' too, as dnsmasq's `config_get start ... 100` does */
 	dhcpPool(net, d) {
-		const first = net + (+d?.start || DHCP_DEFAULTS.start), size = +d?.limit || DHCP_DEFAULTS.limit;
+		const opt = (v, def) => v == null || v === '' || isNaN(+v) ? def : +v;
+		const first = net + opt(d?.start, DHCP_DEFAULTS.start), size = opt(d?.limit, DHCP_DEFAULTS.limit);
 
 		return { first, size, last: first + size - 1 };
 	},

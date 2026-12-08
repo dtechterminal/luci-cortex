@@ -161,7 +161,7 @@ return view.extend({
 		const [ lanIp, lanBits ] = (cidr || '').split('/');
 		const dhcp = set.dhcpOf('lan');
 		const fwd = uci.sections('firewall', 'defaults')[0];
-		const br = uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == (lan?.device || 'br-lan'))[0];
+		const br = vui.lanBridge();
 		const globals = uci.sections('network', 'globals')[0];
 		const langs = uci.get('luci', 'languages') || {};
 		const ping = uci.sections('firewall', 'rule').filter((r) => r.name == 'Allow-Ping')[0];
