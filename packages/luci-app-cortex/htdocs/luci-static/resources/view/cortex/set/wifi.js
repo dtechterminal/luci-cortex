@@ -40,9 +40,9 @@ const on = (v) => v == '1' || v === true;
 const personal = set.personal;
 const widthOf = radio.widthOf;
 
-/* the channels 1, 6, 11 -> "1, 6 and 11" / "1, 6 or 11" */
-const andList = (l) => l.length > 1 ? _('%s and %s').format(l.slice(0, -1).join(', '), l[l.length - 1]) : String(l[0] ?? '');
-const orList = (l) => l.length > 1 ? _('%s or %s').format(l.slice(0, -1).join(', '), l[l.length - 1]) : String(l[0] ?? '');
+/* a list of channels -> "1, 6 and 11" with fmt _('%s and %s'), or
+   "1, 6 or 11" with _('%s or %s') */
+const joinList = (l, fmt) => l.length > 1 ? fmt.format(l.slice(0, -1).join(', '), l[l.length - 1]) : String(l[0] ?? '');
 
 /* The radio's channel plan as wifi-scripts reads it: "channels" and
    "channel_list" are aliases that win over "chanlist" (validate.uc). Items
@@ -359,10 +359,10 @@ return view.extend({
 		if (this.ai?.overlap_2g)
 			return _('Overlapping channels are allowed under Channel AI, so it may use every channel left on.');
 		if (!kept.length && std.length)
-			return _('None of %s is left on, so Channel AI uses the channels you left on, overlapping ones included.').format(andList(def));
+			return _('None of %s is left on, so Channel AI uses the channels you left on, overlapping ones included.').format(joinList(def, _('%s and %s')));
 
-		return off.size ? _('Channel AI uses only %s here: the channels among %s that are left on. Leaving channels out never lets it use overlapping ones.').format(kept.join(', '), andList(def)) :
-			_('Channel AI keeps this radio on %s, which do not overlap.').format(orList(def));
+		return off.size ? _('Channel AI uses only %s here: the channels among %s that are left on. Leaving channels out never lets it use overlapping ones.').format(kept.join(', '), joinList(def, _('%s and %s'))) :
+			_('Channel AI keeps this radio on %s, which do not overlap.').format(joinList(def, _('%s or %s')));
 	},
 
 	/* channels left out of a radio's plan: the unsaved edit, else UCI */
@@ -714,7 +714,7 @@ return view.extend({
 			/* IoT on 2.4 GHz: WiFi 4 only (802.11n, 20 MHz: htmode HT20), which
 			   many smart plugs and bulbs need to join reliably */
 			if (d.band == '2g') f.check('wifi4', _('IoT Mode'), d.htmode == 'HT20', _('Force WiFi 4 (802.11n, 20 MHz)'), {
-				help: _('For smart plugs, bulbs and other IoT devices that fail to join a WiFi 6/7 network. Every network on this radio uses it. For a fixed channel, pick %s above.').format(orList(chanai.default2g(this.ai))) });
+				help: _('For smart plugs, bulbs and other IoT devices that fail to join a WiFi 6/7 network. Every network on this radio uses it. For a fixed channel, pick %s above.').format(joinList(chanai.default2g(this.ai), _('%s or %s'))) });
 			f.chips('width', _('Channel Width (MHz)'), curW || widths[0], widths.map((w) => [ w, w ]), {
 				show: (v) => !v.wifi4,
 				cls: 'u-wf-wch', helpPopover: true, help: _('Available widths depend on the radio, its driver and the radio rules. 160 MHz is offered only when this radio can use it.'),

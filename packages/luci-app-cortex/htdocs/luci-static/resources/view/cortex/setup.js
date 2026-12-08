@@ -76,6 +76,9 @@ const STRENGTH = [
 	[ _('Strong'), _('Very hard to guess.') ]
 ];
 
+/* the phone region on a router whose voice package does not send
+   catalog.tone_default yet (g2425g-voice TONE_DEFAULT): the one copy */
+const TONE_OLD = 'us';
 const on = (v) => v == '1' || v === true;
 const personal = set.personal;
 const enc = set.enc;
@@ -638,9 +641,11 @@ return view.extend({
 					show: (v) => v.on && v.split == 'split' && this.radios.length > 1 && v.bands.includes(r['.name']), validate: ssidOk }));
 				f.input('key', _('WiFi password'), d.key, { show: (v) => v.on, password: true, trim: false,
 					help: _('At least 8 characters. Devices ask for it once, then remember it.'),
-					/* a 64-digit hex key (a raw PSK) only as the one already set:
-					   the wizard takes no new one */
-					validate: (v, a) => set.vPSK(v, v == c.wkey ? a.enc : null) });
+					/* the key the router already uses passes as it is while the
+					   security stays (as on Settings > WiFi), so a 64-character
+					   SAE password or a 64-digit hex key (a raw PSK) is kept; a
+					   changed key gets the shared rule, with no new raw PSK */
+					validate: (v, a) => v && v == c.wkey && a.enc == c.wenc ? null : set.vPSK(v, v == c.wkey ? a.enc : null) });
 				f.multi('bands', _('Bands'), d.bands, this.radios.map((r) => [ r['.name'], bandName(r['.name']) ]), { show: (v) => v.on && this.radios.length > 1,
 					validate: (v) => v.length ? null : _('Select at least one band.') });
 
@@ -883,10 +888,10 @@ return view.extend({
 			title: _('Phone line'),
 			intro: _('Plug an ordinary telephone into the router\'s phone port to make calls over the Internet. Calls go through an account from a phone (SIP) provider, which you add under Settings › Phone after setup.'),
 			when: () => !!this.vs,
-			/* the router's default region (status catalog.tone_default; g2425g-voice
-			   TONE_DEFAULT on a router that does not send it) */
+			/* the router's default region (status catalog.tone_default; TONE_OLD
+			   on a router that does not send it) */
 			defaults: () => ({ service: c.phone, region: c.region || regionOf(this.val('region')?.country || c.country, voice.regions(this.vs)) ||
-				this.vs?.catalog?.tone_default || 'us' }),
+				this.vs?.catalog?.tone_default || TONE_OLD }),
 			build: (f, d) => {
 				if (missing.length)
 					f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
@@ -1208,6 +1213,16 @@ return view.extend({
 		this.go(this.idx + 1);
 	},
 
+	/* set.chip() takes one child: a fragment hands it the icon and the
+	 * label as the chip's own children (its flex gap spaces them) */
+	chipBody(kids) {
+		const f = document.createDocumentFragment();
+
+		dom.append(f, kids);
+
+		return f;
+	},
+
 	reviewBody() {
 		const rows = this.summary();
 		const lan = this.lanChange();
@@ -1217,7 +1232,7 @@ return view.extend({
 			E('div', { 'class': 'u-form' }, rows.map((r) => E('div', { 'class': 'u-wiz-rrow' }, [
 				E('div', { 'class': 'u-wiz-rhead' }, [
 					E('span', { 'class': 'u-wiz-ric' }, [ data.icon(r.step.icon) ]), E('strong', {}, [ r.step.label ]),
-					set.chip([ r.lines.length ? data.icon('circle-check') : '', r.lines.length ? _('Changes') : r.kept ? _('Default') : _('No changes') ], r.lines.length ? '' : 'off'),
+					set.chip(this.chipBody([ r.lines.length ? data.icon('circle-check') : '', r.lines.length ? _('Changes') : r.kept ? _('Default') : _('No changes') ]), r.lines.length ? '' : 'off'),
 					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.go(this.steps.indexOf(r.step)) }, [ _('Edit') ])
 				]),
 				r.lines.length ? E('dl', {}, [].concat(...r.lines.map(([ k, v ]) => [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))) : ''

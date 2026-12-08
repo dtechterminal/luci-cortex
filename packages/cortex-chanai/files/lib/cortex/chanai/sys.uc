@@ -68,16 +68,12 @@ export function seed() {
 	return router_seed();
 }
 
-/* The Asterisk binary: g2425g.voice ASTERISK_BIN when the phone package
- * is installed (it ships with the firmware, not this feed), else its
- * fixed install path. Loaded only when a run or a move is about to start. */
-function asterisk_bin() {
-	let v = null;
-
-	try { v = require('g2425g.voice'); } catch (e) { v = null; }
-
-	return type(v?.ASTERISK_BIN) == 'string' ? v.ASTERISK_BIN : '/usr/sbin/asterisk';
-}
+/* The Asterisk binary: its fixed install path, the one g2425g-voice's
+ * voice.uc also names as ASTERISK_BIN. cortex-chanai cannot import that:
+ * g2425g-voice is not a dependency and ships in the firmware repo, not
+ * this feed, and ucode's require() cannot load an ES module (one that
+ * uses export), so a guarded require would always fall back to this. */
+const ASTERISK_BIN = '/usr/sbin/asterisk';
 
 /* JSON-lines history file -> array (same format as cortex-speedtest's) */
 export function history_read(path) {
@@ -378,12 +374,10 @@ export function create(opts) {
 		},
 
 		calls: function() {
-			const bin = asterisk_bin();
-
-			if (!fs.access(bin, 'x'))
+			if (!fs.access(ASTERISK_BIN, 'x'))
 				return ai.parse_calls(null);
 
-			const p = fs.popen(`${bin} -rx 'core show channels count' 2>&1`);
+			const p = fs.popen(`${ASTERISK_BIN} -rx 'core show channels count' 2>&1`);
 			const out = p ? p.read('all') : '';
 
 			p?.close();

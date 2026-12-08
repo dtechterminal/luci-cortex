@@ -36,7 +36,10 @@ String.prototype.format = function(...args) {
 };
 
 const _ = (s) => s;
-const E = () => { throw new Error('E() called: the DOM is not part of this test'); };
+/* E() throws unless a check sets fakeE: the review step builds plain
+   nodes then, read back the way LuCI's dom.append() renders them */
+let fakeE = null;
+const E = (...a) => { if (fakeE) return fakeE(...a); throw new Error('E() called: the DOM is not part of this test'); };
 const L = {
 	env: { apply_rollback: 90 },
 	toArray(v) {
@@ -115,7 +118,25 @@ function load(rel, deps) {
 let uci;
 const uciProxy = new Proxy({}, { get: (t, k) => typeof uci[k] == 'function' ? uci[k].bind(uci) : uci[k] });
 const rpc = { declare: () => () => Promise.resolve({}) };
-const dom = { content() {}, append() {} };
+const dom = { content() {}, append(n, k) { if (n?.nodeType == 11) n.kids.push(...[].concat(k)); } };
+globalThis.document = { createDocumentFragment: () => ({ nodeType: 11, kids: [] }) };
+
+/* a node's text as dom.append() makes it: a child that is not a node
+   becomes the text `${child}` (an array reads "a,b") */
+function nodeText(n) {
+	const kids = n?.kids;
+
+	if (!Array.isArray(kids)) return n?.nodeType ? nodeText({ kids: [ kids ] }) : String(kids ?? '');
+
+	return kids.map((c) => c?.nodeType ? nodeText(c) : c == null ? '' : `${c}`).join('');
+}
+
+/* the u-chip nodes under n */
+function chipsOf(n, out = []) {
+	if (n?.nodeType == 1 && /(^| )u-chip( |$)/.test(n.attrs?.class || '')) out.push(n);
+	[].concat(n?.kids ?? []).forEach((c) => c?.nodeType ? chipsOf(c, out) : Array.isArray(c) && c.forEach((x) => chipsOf(x, out)));
+	return out;
+}
 const ui = { menu: { load: () => Promise.resolve({}) }, changes: { init: () => Promise.resolve(), apply() {} } };
 /* the real data.js (the shared facts and helpers), minus what needs the
    DOM or the router; port names stay short ("LAN1") for the checks below */
@@ -298,6 +319,21 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(rev.local.lines.length == 0 && !rev.local.kept, 'review: local network unchanged');
 	check(rev.perf.lines.length == 0, 'review: performance unchanged');
 	check(rev.security.lines.length == 1, 'review: ad blocking');
+
+	/* the review step itself: each row's chip reads its word, not an
+	   array turned into text ("[object SVGSVGElement],Changes") */
+	fakeE = (tag, a, k) => (a == null || typeof a != 'object' || Array.isArray(a) || a.nodeType) ?
+		{ nodeType: 1, tag, attrs: {}, kids: a } : { nodeType: 1, tag, attrs: a, kids: k };
+	try {
+		const chips = chipsOf(w.reviewBody()).map(nodeText);
+		const want = w.summary().map((r) => r.lines.length ? 'Changes' : r.kept ? 'Default' : 'No changes');
+
+		check(chips.length == want.length && chips.every((t, i) => t == want[i]), `review: the chips read ${want.join('/')} (${chips.join('/')})`);
+	}
+	catch (e) {
+		check(false, `review: the step renders (${e.message})`);
+	}
+	fakeE = null;
 }
 
 /* ---- 3. LAN address change, gateway mode, keep, PPE off ---- */
