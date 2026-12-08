@@ -20,7 +20,7 @@ uci -q get luci_statistics.collectd >/dev/null || exit 0
 UPLINKS='/^(pppoe-|pon[0-9]|wg|usbwan|(lan|wan|eth)[0-9]*[.][0-9])/'
 
 # the LAN ports, as the board names them (board.json, written by board.d
-# at first boot: lan1 lan2 lan3 lan4 here), one list for the match below
+# at first boot: lan1 to lan4 here), one list for the match below
 # and for the list written on a first install
 LAN_PORTS=$(echo $(jsonfilter -q -i /etc/board.json -e '@.network.lan.ports[*]'))
 
