@@ -4,14 +4,17 @@
 //   gpon        -> { ri: { partition, readable, checksum, vendor_id, model,
 //                          part_number, hardware, ics, variant, serial_masked },
 //                    pon: { supported } }
+//     supported: the fibre netdev (pon0) exists, i.e. the ONU driver runs
 //   gpon_serial -> { serial }      the GPON serial number, on request only
 //   fxs         -> { installed, enabled, boot, mode, dt: {...}, reset_gpios,
 //                    firmware: [names], firmware_missing: [required names
-//                    not in /lib/firmware/airoha-voice; release images ship
-//                    none], modules: { name: loaded }, devices,
+//                    not in the DXS firmware directory; release images ship
+//                    none], modules: { name: loaded } (load order), devices,
 //                    bound: { csi, slic, pcm, dxs },
 //                    last: { mode, result, time, rom, fw, line } | null,
-//                    asterisk, asterisk_running }
+//                    asterisk }
+//     the FXS facts (firmware directory and list, modules, state file,
+//     line devices) come from g2425g-fxs's fxs.env on the router;
 //     bound: which FXS drivers have bound their DT node (the SLIC bridge
 //            binds only when its bring-up stage passed);
 //     last:  the last manual "/etc/init.d/g2425g-fxs load|start": stage,
@@ -51,11 +54,26 @@ const RI_MODEL2 = [ 0x4a, 4 ];		// Mnemonic2
 const RI_VSSN = [ 0x58, 4 ];		// G984Serial: serial bytes 4..7
 
 const DT = '/proc/device-tree';
-/* the DXS blobs the phone port needs (installed by g2425g-fxs) */
-const FXS_FW_DIR = '/lib/firmware/airoha-voice';
-const FXS_FW_LIST = '/usr/share/g2425g-fxs/firmware.list';
+/* The FXS stack's facts, from the firmware (g2425g-fxs installs fxs.env and
+ * the blob list it names). FXS_OLD: the same facts for firmware from before
+ * fxs.env, the one copy this feed keeps (it ships separately). */
+const FXS_ENV = '/usr/share/g2425g-fxs/fxs.env';
+const FXS_OLD = {
+	FW_DIR: '/lib/firmware/airoha-voice',
+	FW_LIST: '/usr/share/g2425g-fxs/firmware.list',
+	FW_NAMES: 'DXS_FW.bin DXS_BBD_IBB12.bin',
+	MODULES: 'en75xx-lec en75xx-pcm en75xx-voice en75xx-isi-spi drv_tapi_dxs en75xx-slic-dxs',
+	STATE_FILE: '/var/run/g2425g-fxs.state',
+	STATE_KEYS: 'mode result time rom fw last',
+	LINE_DEV: '/dev/en75xx-fxs'
+};
+/* g2425g-gpon's shell include: GPON_NETDEV (pon0 on firmware without it) */
+const GPON_SH = '/lib/g2425g/gpon.sh';
+/* the Asterisk binary g2425g-voice installs (voice.uc ASTERISK_BIN; an
+ * rpcd plugin cannot require() that ES module, and the phone service
+ * need not be installed) */
+const ASTERISK_BIN = '/usr/sbin/asterisk';
 const FXS_DT = { pcm: 'pcm@1fbd0000', csi: 'spi@1fbd1000', dxs: 'dxs-fxs' };
-const FXS_MODULES = [ 'en75xx-lec', 'en75xx-pcm', 'en75xx-voice', 'en75xx-isi-spi', 'drv_tapi_dxs', 'en75xx-slic-dxs' ];
 /* driver directory and the device name prefix it binds, per stage */
 const FXS_BIND = {
 	pcm: [ '/sys/bus/platform/drivers/en75xx-pcm', '1fbd0000.pcm' ],
@@ -63,9 +81,26 @@ const FXS_BIND = {
 	slic: [ '/sys/bus/spi/drivers/duslicxs', 'spi' ],
 	dxs: [ '/sys/bus/platform/drivers/en75xx-dxs-fxs', 'dxs-fxs' ]
 };
-const FXS_STATE = '/var/run/g2425g-fxs.state';
 const PPE_PARAM = '/sys/module/econet_eth/parameters/en75_ppe';
 const CT_MAX_LINES = 65536;	/* nf_conntrack_max on a 256 MB box is 16384 */
+
+/* a shell NAME=value file -> { NAME: value } (double quotes dropped) */
+function env_file(path) {
+	const o = {};
+
+	for (let l in split(readfile(path) ?? '', '\n')) {
+		const m = match(l, /^([A-Z][A-Z0-9_]*)=(.*)$/);
+
+		if (m)
+			o[m[1]] = replace(m[2], /^"(.*)"$/, '$1');
+	}
+
+	return o;
+}
+
+function words(s) {
+	return filter(split(trim(s ?? ''), /[ \t\r\n]+/), (n) => n != '');
+}
 
 function mtd_dev(name) {
 	for (let l in split(readfile('/proc/mtd') ?? '', '\n')) {
@@ -160,8 +195,8 @@ const methods = {
 				ri.serial_masked = blank(r.buf, RI_VSSN) ? null : `${ri.vendor_id ?? '????'}••••••••`;
 			}
 
-			/* no GPON driver in this firmware: no PON netdev, no xpon module */
-			const pon = { supported: access('/sys/class/net/pon0') || access('/sys/module/airoha_xpon') ? true : false };
+			/* no GPON driver in this firmware: no PON netdev */
+			const pon = { supported: access(`/sys/class/net/${env_file(GPON_SH).GPON_NETDEV ?? 'pon0'}`) ? true : false };
 
 			return { ri, pon };
 		}
@@ -181,6 +216,8 @@ const methods = {
 	fxs: {
 		call: function() {
 			const installed = !!(access('/etc/init.d/g2425g-fxs') && access('/etc/config/g2425g-fxs'));
+			const env = env_file(FXS_ENV);
+			const fx = length(env) ? env : FXS_OLD;
 			const out = { installed, enabled: false, boot: false, mode: null, dt: {}, reset_gpios: false, firmware: [], firmware_missing: [], modules: {}, devices: [], bound: {}, last: null };
 
 			if (installed) {
@@ -196,12 +233,12 @@ const methods = {
 				out.dt[k] = dt_status(p);
 
 			out.reset_gpios = access(`${DT}/${FXS_DT.csi}/slic@0/reset-gpios`) ? true : false;
-			out.firmware = sort(filter(lsdir(FXS_FW_DIR) ?? [], (n) => !match(n, /^\./)));
+			out.firmware = sort(filter(lsdir(fx.FW_DIR) ?? [], (n) => !match(n, /^\./)));
 			/* the owner extracts these from the stock image (README, Phone
 			 * port); an empty file counts as missing, as in cortex.voice */
-			const fw_list = filter(split(trim(readfile(FXS_FW_LIST) ?? ''), /[ \t\r\n]+/), (n) => n != '');
-			out.firmware_missing = filter(length(fw_list) ? fw_list : [ 'DXS_FW.bin', 'DXS_BBD_IBB12.bin' ],
-				(n) => !((stat(`${FXS_FW_DIR}/${n}`)?.size ?? 0) > 0));
+			const fw_list = words(readfile(fx.FW_LIST));
+			out.firmware_missing = filter(length(fw_list) ? fw_list : words(FXS_OLD.FW_NAMES),
+				(n) => !((stat(`${fx.FW_DIR}/${n}`)?.size ?? 0) > 0));
 
 			const loaded = {};
 
@@ -210,31 +247,35 @@ const methods = {
 				if (m) loaded[m[1]] = true;
 			}
 
-			for (let n in FXS_MODULES)
+			for (let n in words(fx.MODULES))
 				out.modules[n] = !!loaded[replace(n, /-/g, '_')];
 
 			for (let k, b in FXS_BIND)
 				out.bound[k] = length(filter(lsdir(b[0]) ?? [], (n) => index(n, b[1]) == 0)) > 0;
 
-			const st = readfile(FXS_STATE);
+			/* the last load (g2425g-fxs: STATE_KEYS as KEY=value lines);
+			 * "last" (the bridge's last log line) is sent as "line" */
+			const st = readfile(fx.STATE_FILE);
+			const keys = words(fx.STATE_KEYS);
 
 			if (st) {
 				out.last = {};
 
 				for (let l in split(st, '\n')) {
-					const m = match(l, /^(mode|result|time|rom|fw|last)=(.*)$/);
+					const m = match(l, /^([a-z_]+)=(.*)$/);
 
-					if (m)
+					if (m && m[1] in keys)
 						out.last[m[1] == 'last' ? 'line' : m[1]] = (m[1] == 'time') ? +m[2] : (m[2] || null);
 				}
 			}
 
-			out.asterisk = !!access('/usr/sbin/asterisk');
+			out.asterisk = !!access(ASTERISK_BIN);
 
-			const pid = trim(readfile('/var/run/asterisk/asterisk.pid') ?? '');
+			/* the line devices: LINE_DEV<n> */
+			const dev = fx.LINE_DEV ?? FXS_OLD.LINE_DEV;
+			const pre = substr(dev, rindex(dev, '/') + 1);
 
-			out.asterisk_running = !!(match(pid, /^[0-9]+$/) && access(`/proc/${pid}/cmdline`));
-			out.devices = sort(filter(lsdir('/dev') ?? [], (n) => match(n, /^en75xx-fxs/)));
+			out.devices = sort(filter(lsdir(substr(dev, 0, rindex(dev, '/'))) ?? [], (n) => index(n, pre) == 0));
 
 			return out;
 		}
