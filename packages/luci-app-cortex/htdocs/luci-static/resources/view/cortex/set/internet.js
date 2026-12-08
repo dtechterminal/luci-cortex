@@ -37,6 +37,17 @@ const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: 
 /* lets Internet IPv6 through an OpenWrt router in front, to this one only */
 const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
 
+/* how an interface name is shown: WAN, IPTV, USB, but VoIP */
+const IFNAMES = { voip: 'VoIP' };
+const ifName = (n) => IFNAMES[n] || String(n).toUpperCase();
+
+/* how a port's device is shown: lan1 -> LAN 1 */
+const devName = (d) => {
+	const m = /^(lan|wan)(\d+)$/.exec(String(d || ''));
+
+	return m ? `${m[1].toUpperCase()} ${m[2]}` : d;
+};
+
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
@@ -231,7 +242,7 @@ return view.extend({
 		};
 		const cols = [
 			[ _('ISP'), (s) => this.ispCell(s) ],
-			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, s['.name'].toUpperCase()) ],
+			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, ifName(s['.name'])) ],
 			[ _('Interface'), (s) => TYPE[s.proto] || s.proto ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => {
@@ -246,7 +257,7 @@ return view.extend({
 			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
 		];
-		const wanOf = (dev) => wans.filter((s) => String(s.device || '').split('.')[0] == dev).map((s) => s['.name'].toUpperCase());
+		const wanOf = (dev) => wans.filter((s) => String(s.device || '').split('.')[0] == dev).map((s) => ifName(s['.name']));
 		const portRows = (this.snap?.ports || []);
 		const advanced = this.advanced ??= !!location.hash;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
@@ -288,7 +299,7 @@ return view.extend({
 			E('div', { 'class': 'u-it-ports' }, [
 				set.table([
 					[ _('Port'), (p) => p.label ],
-					[ _('Name'), (p) => p.device ],
+					[ _('Name'), (p) => devName(p.device) ],
 					[ _('WAN Assignment'), (p) => wanOf(p.device).join(', ') || null ],
 					[ _('Speed'), (p) => p.up && p.speed ? (p.speed >= 1000 ? `${p.speed / 1000} GbE` : `${p.speed} Mbps`) : null ],
 					[ _('Connection'), (p) => p.up ? _('Connected') : _('Not Connected') ]
@@ -300,7 +311,7 @@ return view.extend({
 						_('The speed test is not installed.') ]) ]) ])
 			]),
 			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),
-				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : '' ].filter(Boolean).join(' ')),
+				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, ifName(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			fold,
 			adv
@@ -677,8 +688,8 @@ return view.extend({
 		const n = s ? s['.name'] : null;
 
 		if (s && EDITABLE.indexOf(s.proto) < 0) {
-			cui.drawer(n.toUpperCase(), () => E('div', {}, [
-				set.info(_('The %s connection uses %s. Manage it in the full interface settings.').format(n.toUpperCase(), TYPE[s.proto] || s.proto)),
+			cui.drawer(ifName(n), () => E('div', {}, [
+				set.info(_('The %s connection uses %s. Manage it in the full interface settings.').format(ifName(n), TYPE[s.proto] || s.proto)),
 				set.links([ [ _('Interface settings'), L.url('admin/network/network') ] ])
 			]));
 			return;
@@ -700,14 +711,14 @@ return view.extend({
 		if (n) {
 			let gone = false;	/* only a removal changes the list behind the drawer */
 
-			cui.drawer(n.toUpperCase(), (close) => set.editor({
+			cui.drawer(ifName(n), (close) => set.editor({
 				form: f,
 				back: () => { close(); if (gone) this.list(); },
 				saved: () => { close(); this.list(); },
 				save: (v) => this.save(n, v, before),
 				remove: () => { gone = true; return this.remove(n); },
 				removeLabel: _('Remove Connection'),
-				removeText: _('Remove the Internet connection %s?').format(n.toUpperCase())
+				removeText: _('Remove the Internet connection %s?').format(ifName(n))
 			}));
 			return;
 		}
