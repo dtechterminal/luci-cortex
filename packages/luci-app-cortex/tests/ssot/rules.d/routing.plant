@@ -1,0 +1,5 @@
+const VPN = /^(wireguard|openvpn|l2tp|pptp|vpnc)$/;
+const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
+const intervals = [ 5, 10, 20, 30, 60 ];
+const RUN = '/tmp/cortex-multiwan';
+f.radios('proto', _('Protocol'), 'tcp udp', [ [ 'tcp udp', 'TCP/UDP' ], [ 'tcp', 'TCP' ] ]);
