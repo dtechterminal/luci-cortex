@@ -7,6 +7,7 @@
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.chanai as chanai';
+'require cortex.radio as radio';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
 
@@ -19,7 +20,7 @@
  * installed. Licensed to the public under the Apache License 2.0.
  */
 
-const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
+const BAND = data.BAND;
 const SEC = [
 	[ 'sae-mixed', _('WPA2/WPA3 Personal (Recommended)') ],
 	[ 'sae', _('WPA3 Personal') ],
@@ -31,15 +32,25 @@ const SEC_NAME = set.SEC_NAME;
 
 /* hostapd's PMF default for each protocol (netifd) */
 const PMF = { psk2: '0', 'sae-mixed': '1', sae: '2', owe: '2' };
+/* netifd's default dtim_period: not written when the field keeps it */
+const DTIM_DEF = '2';
 
-const enc = (s) => String(s?.encryption || 'none').split('+')[0];
+const enc = set.enc;
 const on = (v) => v == '1' || v === true;
-const personal = (v) => v == 'psk2' || v == 'sae-mixed' || v == 'sae';
-const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
+const personal = set.personal;
+const widthOf = radio.widthOf;
+
+/* the channels 1, 6, 11 -> "1, 6 and 11" / "1, 6 or 11" */
+const andList = (l) => l.length > 1 ? _('%s and %s').format(l.slice(0, -1).join(', '), l[l.length - 1]) : String(l[0] ?? '');
+const orList = (l) => l.length > 1 ? _('%s or %s').format(l.slice(0, -1).join(', '), l[l.length - 1]) : String(l[0] ?? '');
 
 /* The radio's channel plan as wifi-scripts reads it: "channels" and
    "channel_list" are aliases that win over "chanlist" (validate.uc). Items
-   are "36", "36 40" or "36-48". -> sorted channel numbers, [] = all. */
+   are "36", "36 40" or "36-48". -> sorted channel numbers, [] = all.
+   The same rule as cortex-chanai's plan_from_uci() and parse_chanlist()
+   (chanai.uc), whose host tests run both on the same plans: this copy
+   reads the staged (unsaved) wireless config, and works without Channel
+   AI installed. */
 function planOf(sec) {
 	const v = sec?.channels ?? sec?.channel_list ?? sec?.chanlist;
 	const out = {};
@@ -58,18 +69,20 @@ function planOf(sec) {
 }
 
 /* The blocks a width uses on this frequency list: 20 MHz (and every
-   2.4 GHz channel) alone; on 5 GHz, n = width / 20 adjacent channels
-   counted from 36 (36-48, 52-64, ..., 149-161 at 80 MHz). No 160 MHz block
-   forms over 149-177, so centre 163 never appears. */
-function blocksOf(fl, band, w) {
+   2.4 GHz channel) alone; wider, the 5 GHz bonding blocks (n = width / 20
+   channels, 4 apart) from their first channels: Channel AI's (status
+   blocks_5g, chanai.uc BLOCKS_5G), else data.CH5_BLOCKS. A block shows
+   when the list has every channel of it; the band edge rules out 149-177
+   at 160 MHz under IN (ok160, the Channel Plan's edge check). */
+function blocksOf(fl, band, w, blocks) {
 	if (band == '2g' || w == 20)
 		return fl.map((c) => [ c ]);
 
-	const n = w / 20, by = {};
+	const n = w / 20;
+	const at = (ch) => fl.find((c) => c.channel == ch);
 
-	fl.forEach((c) => (by[Math.floor((c.channel - 36) / (4 * n))] ??= []).push(c));
-
-	return Object.values(by).filter((b) => b.length == n && b.every((c, i) => !i || c.channel == b[i - 1].channel + 4));
+	return ((blocks || data.CH5_BLOCKS)[w] || []).map((s) => Array.from({ length: n }, (x, i) => at(s + 4 * i)))
+		.filter((b) => b.every(Boolean));
 }
 
 return view.extend({
@@ -103,9 +116,7 @@ return view.extend({
 	},
 
 	devices() {
-		return uci.sections('wireless', 'wifi-device').map((d) => Object.assign({}, d, {
-			band: d.band || this.rinfo[d['.name']]?.config?.band || (/^11a/.test(d.hwmode) ? '5g' : '2g')
-		}));
+		return radio.devices(this.rinfo);
 	},
 
 	/* Channel AI's view of a radio (null when it is not installed) */
@@ -140,23 +151,16 @@ return view.extend({
 	 * silently. -> [ '20', '40', '80' ] (strings, as in htmode)
 	 */
 	widths(d) {
-		const info = this.rinfo[d['.name']]?.iwinfo || {};
-		const modes = info.htmodes || [ 'HT20' ];
-		const fam = this.fam(d);
-		const cur = widthOf(d.htmode);
-		const w160 = !!this.caps(d)?.w160.available;
-		const out = modes.filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))
-			.filter((w) => +w <= 80 || (w == '160' && w160) || w == cur);
+		return radio.widths(this.htmodes(d), d.htmode, !!this.caps(d)?.w160.available);
+	},
 
-		if (cur && out.indexOf(cur) < 0) out.push(cur);
-
-		return out.sort((a, b) => a - b);
+	/* iwinfo's htmodes of a radio (HT20 when it lists none) */
+	htmodes(d) {
+		return this.rinfo[d['.name']]?.iwinfo?.htmodes || [ 'HT20' ];
 	},
 
 	fam(d) {
-		const modes = this.rinfo[d['.name']]?.iwinfo?.htmodes || [ 'HT20' ];
-
-		return [ 'VHT', 'HT' ].filter((p) => modes.some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
+		return radio.famOf(this.htmodes(d));
 	},
 
 	/* wifi-iface sections grouped by name (access points) */
@@ -271,7 +275,8 @@ return view.extend({
 				return E('span', { 'class': `u-cp-c u-cp-${st}`, 'style': `grid-column:${col(cs[0].channel) + 2} / span ${cs.length}`,
 					'title': `${label} · ${w} MHz · ${used ? _('In Use') : bad ? `${_('Not available')}: ${bad}` : out ? _('Left out') : st == 'dfs' ? `${_('Enabled')} · ${_('DFS')}` : _('Enabled')}` });
 			};
-			const rows = widths.map((w) => [ E('span', { 'class': 'u-cp-w' }, [ `${w} MHz` ]), ...blocksOf(fl, d.band, w).map((b) => cell(b, w)) ]);
+			const blocks = chanai.blocks(this.ai);
+			const rows = widths.map((w) => [ E('span', { 'class': 'u-cp-w' }, [ `${w} MHz` ]), ...blocksOf(fl, d.band, w, blocks).map((b) => cell(b, w)) ]);
 			const lo = Math.min(...fl.map((c) => c.mhz)), hi = Math.max(...fl.map((c) => c.mhz));
 			const toggle = (c) => {
 				const next = new Set(off);
@@ -290,7 +295,7 @@ return view.extend({
 			const notes = [
 				curC != null && off.has(curC) ? _('Channel %d is set in the radio editor and is left out. Pick another channel, or Auto, in the radio editor.').format(curC) : null,
 				d.band == '2g' ? this.note2g(fl, off) : null,
-				off.size && !blocksOf(fl, d.band, curW).some((b) => !why(b, curW) && !b.some((c) => off.has(c.channel))) ?
+				off.size && !blocksOf(fl, d.band, curW, blocks).some((b) => !why(b, curW) && !b.some((c) => off.has(c.channel))) ?
 					_('At %d MHz no whole channel block is left on, so Auto channel and Channel AI have nothing to choose from.').format(curW) : null,
 				caps?.dfs.text, caps?.w160.text
 			].filter(Boolean);
@@ -298,8 +303,8 @@ return view.extend({
 			notes.forEach((t) => allNotes.push(`${BAND[d.band] || d.band}: ${t}`));
 
 			return E('div', { 'class': 'u-cp-band' }, [
-				head([ E('span', { 'class': 'u-muted' }, [ `${lo}-${hi} MHz` ]), live ? '' : E('span', { 'class': 'u-chip off' }, [ _('Radio Off') ]),
-					this.cpEdit[name] ? E('span', { 'class': 'u-chip' }, [ _('Not saved') ]) : '' ]),
+				head([ E('span', { 'class': 'u-muted' }, [ `${lo}-${hi} MHz` ]), live ? '' : set.chip(_('Radio Off'), 'off'),
+					this.cpEdit[name] ? set.chip(_('Not saved')) : '' ]),
 				E('div', { 'class': 'u-cp-grid', 'style': `grid-template-columns:56px repeat(${fl.length}, minmax(14px, 1fr))` }, [
 					E('span', { 'class': 'u-cp-w' }, [ _('Channels') ]),
 					...fl.map((c) => E('button', { 'type': 'button', 'class': `u-cp-n u-cp-tog${off.has(c.channel) ? ' off' : ''}`,
@@ -341,21 +346,23 @@ return view.extend({
 
 	/*
 	 * What Channel AI does on 2.4 GHz with this plan, the same rule as the
-	 * daemon (chanai.uc band_default_2g): only 1, 6 and 11 (those left on)
-	 * unless overlapping channels are allowed, or none of 1, 6 and 11 is
-	 * left on (then the channels left on are the choice).
+	 * daemon (chanai.uc band_default_2g), on the unsaved plan: only the
+	 * non-overlapping channels (status default_2g: 1, 6 and 11) left on,
+	 * unless overlapping channels are allowed, or none of them is left on
+	 * (then the channels left on are the choice).
 	 */
 	note2g(fl, off) {
-		const std = [ 1, 6, 11 ].filter((c) => fl.some((x) => x.channel == c));
+		const def = chanai.default2g(this.ai);
+		const std = def.filter((c) => fl.some((x) => x.channel == c));
 		const kept = std.filter((c) => !off.has(c));
 
 		if (this.ai?.overlap_2g)
 			return _('Overlapping channels are allowed under Channel AI, so it may use every channel left on.');
 		if (!kept.length && std.length)
-			return _('None of 1, 6 and 11 is left on, so Channel AI uses the channels you left on, overlapping ones included.');
+			return _('None of %s is left on, so Channel AI uses the channels you left on, overlapping ones included.').format(andList(def));
 
-		return off.size ? _('Channel AI uses only %s here: the channels among 1, 6 and 11 that are left on. Leaving channels out never lets it use overlapping ones.').format(kept.join(', ')) :
-			_('Channel AI keeps this radio on 1, 6 or 11, which do not overlap.');
+		return off.size ? _('Channel AI uses only %s here: the channels among %s that are left on. Leaving channels out never lets it use overlapping ones.').format(kept.join(', '), andList(def)) :
+			_('Channel AI keeps this radio on %s, which do not overlap.').format(orList(def));
 	},
 
 	/* channels left out of a radio's plan: the unsaved edit, else UCI */
@@ -414,7 +421,7 @@ return view.extend({
 			E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on_ ? '' : null }), text ? E('span', {}, [ text ]) : '' ]);
 		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
 		const speeds = E('div', { 'class': 'u-wf-speeds' }, devs.map((d) => {
-			const cur = (/(\d+)$/.exec(d.htmode || '') || [])[1];
+			const cur = widthOf(d.htmode);
 			return E('div', { 'class': 'u-wf-band' }, [
 				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.editRadio(d['.name']) },
 					[ `${BAND[d.band] || d.band}${on(d.disabled) ? ` · ${_('Off')}` : ''}` ]),
@@ -456,7 +463,7 @@ return view.extend({
 			return this.list();
 
 		const source = g?.ifaces[0];
-		const currentSecurity = g ? enc(source) : 'sae-mixed';
+		const currentSecurity = g ? enc(source) : SEC[0][0];
 		const securityChoices = SEC.some(([ value ]) => value == currentSecurity)
 			? SEC
 			: [ [ currentSecurity, _('Current Setting: %s').format(SEC_NAME[currentSecurity] || currentSecurity) ], ...SEC ];
@@ -481,8 +488,9 @@ return view.extend({
 
 		f.input('ssid', _('WiFi Name'), g?.ssid || '', {
 			validate: (v) => {
-				if (!v || new TextEncoder().encode(v).length > 32)
-					return _('Enter a WiFi name of 1–32 bytes.');
+				const bad = set.vSSID(v);
+				if (bad)
+					return bad;
 				if (v != g?.ssid && this.groups().some((other) => other.mode == 'ap' && other.ssid == v))
 					return _('A WiFi network with this name already exists.');
 				return null;
@@ -495,10 +503,7 @@ return view.extend({
 			validate: (v, all) => {
 				if (g && all.encryption == currentSecurity && v == key && !addsRadio(all.radios))
 					return null;
-				if (all.encryption == 'psk2' && /^[a-fA-F0-9]{64}$/.test(v))
-					return null;
-				const size = new TextEncoder().encode(v).length;
-				return size >= 8 && size <= 63 ? null : _('Enter a password of 8–63 bytes.');
+				return set.vPSK(v, all.encryption);
 			}
 		});
 		f.select('network', _('Local Network'), network, choices, {
@@ -533,14 +538,14 @@ return view.extend({
 			{ adv: true, show: (v) => Object.hasOwn(PMF, v.encryption),
 				validate: (v, all) => PMF[all.encryption] == '2' && v != '2'
 					? _('%s requires protected management frames.').format(SEC_NAME[all.encryption]) : null });
-		f.input('dtim', _('DTIM Period'), source?.dtim_period || '2', {
+		f.input('dtim', _('DTIM Period'), source?.dtim_period || DTIM_DEF, {
 			adv: true, helpPopover: true, help: _('Controls how often WiFi tells sleeping devices about waiting broadcast traffic.'),
 			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 255 ? null : _('Enter 1-255.')
 		});
 		/* each of these was checked on an MT7996-family router (hostapd takes it and the
 		   network comes up): 802.11r/k/v, multicast to unicast, proxy ARP,
 		   UAPSD, group rekey, MAC filter */
-		const secured = (v) => v.encryption != 'none' && v.encryption != 'owe';
+		const secured = (v) => !set.isOpen(v.encryption);
 		f.check('ft', _('Fast Roaming (802.11r)'), on(source?.ieee80211r), _('Quicker hand-over between access points'), {
 			adv: true, show: secured, helpPopover: true,
 			help: _('Devices move between access points of this network without signing in again. Some older devices cannot join a network with it on.') });
@@ -562,9 +567,9 @@ return view.extend({
 			adv: true, show: (v) => !!v.macfilter, placeholder: 'AA:BB:CC:DD:EE:FF',
 			help: _('Separate addresses with spaces.'),
 			validate: (v, all) => {
-				const l = v.split(/[\s,]+/).filter(Boolean);
+				const l = data.splitList(v);
 				if (all.macfilter == 'allow' && !l.length) return _('List at least one device, or nobody can join.');
-				return l.every((m) => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(m)) ? null : _('Use addresses like AA:BB:CC:DD:EE:FF.');
+				return l.every((m) => data.MAC.test(m)) ? null : _('Use addresses like AA:BB:CC:DD:EE:FF.');
 			} });
 
 		/* the IoT preset (list: Create IoT Network): 2.4 GHz only, WPA2 with
@@ -600,7 +605,7 @@ return view.extend({
 	save(g, v, initial) {
 		const source = g?.ifaces[0];
 		const securityChanged = v.encryption != initial.encryption;
-		const open = v.encryption == 'none' || v.encryption == 'owe';
+		const open = set.isOpen(v.encryption);
 
 		for (const d of this.devices()) {
 			const name = d['.name'];
@@ -634,7 +639,7 @@ return view.extend({
 			putChanged('isolate', 'isolate', v.isolate ? '1' : null);
 			if (!ex || securityChanged || v.pmf != initial.pmf)
 				put('ieee80211w', v.encryption == 'none' || (ex?.ieee80211w == null && v.pmf == PMF[v.encryption]) ? null : v.pmf);
-			putChanged('dtim', 'dtim_period', v.dtim == '2' ? null : v.dtim);
+			putChanged('dtim', 'dtim_period', v.dtim == DTIM_DEF ? null : v.dtim);
 			putChanged('enabled', 'disabled', v.enabled ? null : '1');
 			/* 802.11r with keys made on this router (no key exchange setup) */
 			if (!ex || v.ft != initial.ft || securityChanged) {
@@ -652,7 +657,7 @@ return view.extend({
 			putChanged('rekey', 'wpa_group_rekey', open ? null : v.rekey || null);
 			if (!ex || v.macfilter != initial.macfilter || v.maclist != initial.maclist) {
 				put('macfilter', v.macfilter || null);
-				put('maclist', v.macfilter ? v.maclist.split(/[\s,]+/).filter(Boolean).map((m) => m.toUpperCase()) : null);
+				put('maclist', v.macfilter ? data.splitList(v.maclist).map((m) => m.toUpperCase()) : null);
 			}
 		}
 	},
@@ -686,7 +691,7 @@ return view.extend({
 				.concat(fl.filter((c) => !c.restricted).map((c) => [ String(c.channel), `${c.channel} (${c.mhz} MHz)${dfsTag(c)}` ]));
 			/* 160 MHz blocks this radio may use: never past the band edge (no
 			   centre 163 under IN), never DFS without radar detection */
-			const ok160 = blocksOf(fl, '5g', 160).filter((b) => b.every((c) => !c.restricted && (c.flags || []).indexOf('no_160mhz') < 0 && (dfsOk || !isDfs(c.channel))) &&
+			const ok160 = blocksOf(fl, '5g', 160, chanai.blocks(this.ai)).filter((b) => b.every((c) => !c.restricted && (c.flags || []).indexOf('no_160mhz') < 0 && (dfsOk || !isDfs(c.channel))) &&
 				!(edge && b[b.length - 1].mhz + 10 > edge));
 
 			if (d.channel && d.channel != 'auto' && !chans.some((c) => c[0] == String(d.channel)))
@@ -709,7 +714,7 @@ return view.extend({
 			/* IoT on 2.4 GHz: WiFi 4 only (802.11n, 20 MHz: htmode HT20), which
 			   many smart plugs and bulbs need to join reliably */
 			if (d.band == '2g') f.check('wifi4', _('IoT Mode'), d.htmode == 'HT20', _('Force WiFi 4 (802.11n, 20 MHz)'), {
-				help: _('For smart plugs, bulbs and other IoT devices that fail to join a WiFi 6/7 network. Every network on this radio uses it. For a fixed channel, pick 1, 6 or 11 above.') });
+				help: _('For smart plugs, bulbs and other IoT devices that fail to join a WiFi 6/7 network. Every network on this radio uses it. For a fixed channel, pick %s above.').format(orList(chanai.default2g(this.ai))) });
 			f.chips('width', _('Channel Width (MHz)'), curW || widths[0], widths.map((w) => [ w, w ]), {
 				show: (v) => !v.wifi4,
 				cls: 'u-wf-wch', helpPopover: true, help: _('Available widths depend on the radio, its driver and the radio rules. 160 MHz is offered only when this radio can use it.'),
@@ -738,7 +743,7 @@ return view.extend({
 				[ '', _('Auto (6 Mbps)') ], [ '2', _('12 Mbps') ], [ '3', _('24 Mbps') ] ], {
 				helpPopover: true, help: _('Devices far away or on old WiFi cannot connect below this rate, which keeps slow devices from holding up the radio. Higher values shrink the range.') });
 			f.input('country', _('Country Code'), d.country || '', { placeholder: info.country || '00',
-				validate: (v) => !v || /^[A-Z]{2}$/.test(v) ? null : _('Use a two-letter code, e.g. DE.') });
+				validate: (v) => set.vCountry(v) });
 
 			/* B07: the radio editor opens in the drawer over the page too */
 			cui.drawer(`${_('Radio')} ${BAND[d.band] || name}`, (close) => set.editor({
