@@ -4,6 +4,7 @@
 'require rpc';
 'require uci';
 'require cortex.set as set';
+'require cortex.data as data';
 
 /*
  * WireGuard helpers for Settings > VPN: keys through luci-proto-wireguard's
@@ -82,7 +83,7 @@ return baseclass.extend({
 		const lan = set.lans().filter((s) => s.proto == 'static' && overlap(r, range(set.subnet(s))))[0];
 		const vpn = this.all().filter((s) => s['.name'] != skip && L.toArray(s.addresses).some((a) => overlap(r, range(a))))[0];
 
-		if (lan) return _('This subnet overlaps the network %s.').format(lan['.name'].toUpperCase());
+		if (lan) return _('This subnet overlaps the network %s.').format(data.netLabel(lan['.name']));
 		if (vpn) return _('This subnet overlaps the VPN %s.').format(vpn['.name']);
 
 		return null;

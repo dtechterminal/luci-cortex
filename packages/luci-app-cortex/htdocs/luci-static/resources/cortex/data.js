@@ -107,6 +107,18 @@ function quiet(p, fallback) {
 	return Promise.resolve(p).catch(() => fallback);
 }
 
+/* How a network (UCI interface or firewall zone) is shown: short names and
+ * the WAN/LAN family in capitals (LAN, WAN, WAN6, IPTV, WAN_IP), a few in
+ * their usual spelling, longer names as they are. The one place for it:
+ * tests/ssot fails on another "length <= 4 ? ... toUpperCase" rule. */
+const NETNAMES = { voip: 'VoIP', iot: 'IoT' };
+
+function netLabel(n) {
+	const s = String(n ?? '');
+
+	return NETNAMES[s.toLowerCase()] || (s.length <= 4 || /^(wan|lan)/i.test(s) ? s.toUpperCase() : s);
+}
+
 function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
@@ -589,7 +601,7 @@ return baseclass.extend({
 			const n = ip4num(ip);
 			const s = (n == null) ? null : subnets.filter((x) => (n >>> (32 - x.bits)) == x.net)[0];
 
-			return s ? (s.name.length <= 4 ? s.name.toUpperCase() : s.name) : null;
+			return s ? netLabel(s.name) : null;
 		};
 		const idents = {};
 
@@ -841,15 +853,21 @@ return baseclass.extend({
 		return set;
 	},
 
+	netLabel: netLabel,
+
+	/* How a port's device is shown: lan1 -> LAN 1 (as on the router's back
+	 * panel), the fibre (pon0), the USB internet backup (cortex-multiwan's
+	 * usbwan), the WAN port; anything else as it is. The one place for it. */
 	portLabel(dev, role) {
-		const m = String(dev || '').match(/^(lan|wan|eth|port)(\d+)$/i);
+		const d = String(dev || '');
+		const m = d.match(/^(lan|wan)(\d+)$/i);
 
-		if (m && /^lan$/i.test(m[1])) return `${_('Port')} ${m[2]}`;
-		/* the USB internet backup (cortex-multiwan names it usbwan) */
-		if (/^usbwan/.test(dev)) return _('USB');
-		if (/^wan/i.test(dev) || role == 'wan') return _('WAN');
+		if (m) return `${m[1].toUpperCase()} ${m[2]}`;
+		if (/^pon\d*$/.test(d)) return _('Fibre');
+		if (/^usbwan/.test(d)) return _('USB');
+		if (/^wan/i.test(d) || role == 'wan') return _('WAN');
 
-		return dev;
+		return d;
 	},
 
 	/* The device whose counters represent "internet" traffic. */
@@ -857,7 +875,7 @@ return baseclass.extend({
 		const w = snap.uplink?.kind != 'lan' && snap.uplink?.iface || snap.wans.filter((i) => i.up)[0] || (snap.uplink && snap.uplink.iface);
 
 		if (w)
-			return { name: w.l3_device || w.device, label: w.interface.toUpperCase() };
+			return { name: w.l3_device || w.device, label: netLabel(w.interface) };
 
 		if (snap.lan)
 			return { name: snap.lan.l3_device || snap.lan.device, label: 'LAN' };

@@ -2,3 +2,7 @@
 (EVS|AMR-WB|AMR-NB|G\.711)[^'"`]*, then 	a provider's codec order: voice.uc PROVIDERS and AUTO_CODECS, sent as catalog.providers and catalog.auto
 \b(Czechia|Lithuania|Venezuela)\b	tone regions: voice.uc REGIONS, sent as catalog.regions; country names come from Intl.DisplayNames
 REGIONS *[:=] *[{[]	tone regions: voice.uc REGIONS, sent as catalog.regions
+length *<= *4 *\? *[][A-Za-z_.']*toUpperCase	network names: cortex/data.js netLabel()	cortex/data.js
+\^\(lan\|wan	port names (lan1 -> LAN 1): cortex/data.js portLabel()	cortex/data.js
+voip: *'VoIP'	network names: cortex/data.js netLabel() (NETNAMES)	cortex/data.js
+(\.(interface|in|out)( \|\|[^)]*\))?|\['\.name'\]|\bname|\bwan)\.toUpperCase\(\)	network names: cortex/data.js netLabel()	cortex/data.js

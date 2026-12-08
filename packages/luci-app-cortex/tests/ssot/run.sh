@@ -9,16 +9,22 @@ here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$(dirname "$here")")
 top=$(cd "$pkg/../.." && pwd)
 
-# rules.tsv: <pattern (ERE)> TAB <where the list lives>
+# rules.tsv: <pattern (ERE)> TAB <where the list lives> [TAB <the one file
+# allowed to hold it, a path suffix>]
 TAB=$(printf '\t')
 
 # check DIR...: every rule over the UI's JavaScript and templates in DIR
 check() {
-	local bad=0 pat why rc
-	while IFS="$TAB" read -r pat why; do
+	local bad=0 pat why own rc
+	while IFS="$TAB" read -r pat why own; do
 		[ -n "$pat" ] || continue
 		rc=0
-		grep -rnE --include='*.js' --include='*.ut' -e "$pat" "$@" >"$tmp/hits" || rc=$?
+		grep -rnE --include='*.js' --include='*.ut' -e "$pat" "$@" >"$tmp/all" || rc=$?
+		if [ -n "$own" ] && [ "$rc" = 0 ]; then
+			grep -vF -- "$own:" "$tmp/all" >"$tmp/hits" || rc=1
+		else
+			cp "$tmp/all" "$tmp/hits"
+		fi
 		case $rc in
 		0) echo "copy of a router-owned list ($why):"; sed 's/^/    /' "$tmp/hits"; bad=1 ;;
 		1) ;;
@@ -44,7 +50,12 @@ n=0
 for line in "const DEFAULT_CODECS = [ 'evs', 'amrwb' ];" \
 	"help: _('Jio: EVS, AMR-WB, AMR-NB, then G.711')" \
 	"const R = { cz: 'Czechia' };" \
-	"const REGIONS = { in: 'India' };"; do
+	"const REGIONS = { in: 'India' };" \
+	"const lbl = (n) => n.length <= 4 ? n.toUpperCase() : n;" \
+	"const m = /^(lan|wan)(\\d+)\$/.exec(d);" \
+	"const IFNAMES = { voip: 'VoIP' };" \
+	"label: w.interface.toUpperCase()" \
+	"iface: (s.interface || '').toUpperCase(),"; do
 	n=$((n + 1))
 	rm -rf "$tmp/plant" && mkdir -p "$tmp/plant"
 	printf '%s\n' "$line" >"$tmp/plant/x.js"

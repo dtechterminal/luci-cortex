@@ -24,9 +24,7 @@ const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 /* the first value of DHCP option n in a dhcp section, its arguments joined with j */
 const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
 
-function label(n) {
-	return n.length <= 4 ? n.toUpperCase() : n;
-}
+const label = (n) => data.netLabel(n);
 
 /* addresses of every device: netifd does not know the ones tailscaled sets */
 const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
@@ -45,7 +43,7 @@ return view.extend({
 		return Object.values(this.live).filter((i) => (i['ipv6-prefix'] || []).length).map((i) => {
 			const p = i['ipv6-prefix'][0];
 
-			return { name: i.interface, label: `${i.interface.replace(/_6$/, '').toUpperCase()} (${p.address}/${p.mask})`, prefix: p.address, len: p.mask };
+			return { name: i.interface, label: `${data.netLabel(i.interface.replace(/_6$/, ''))} (${p.address}/${p.mask})`, prefix: p.address, len: p.mask };
 		});
 	},
 
@@ -342,7 +340,7 @@ return view.extend({
 				if (room != null && parseInt(v, 16) >= room) return _('The delegated /%d has room for %d networks of /%s: enter 0 to %s.').format(big, room, all.v6size, (room - 1).toString(16));
 				const dup = uci.sections('network', 'interface').filter((x) => x['.name'] != n && x.ip6assign && x.ip6hint && parseInt(x.ip6hint, 16) == parseInt(v, 16) &&
 					(!all.v6class || !x.ip6class || L.toArray(x.ip6class)[0] == all.v6class))[0];
-				return dup ? _('The network %s already uses this ID.').format(dup['.name'].toUpperCase()) : null;
+				return dup ? _('The network %s already uses this ID.').format(data.netLabel(dup['.name'])) : null;
 			} });
 		f.check('ra', _('Router Advertisement'), !d || d.ra == 'server', _('SLAAC'), { show: (v) => v.v6 == 'pd',
 			helpPopover: true, help: _('Advertise the prefix so clients can configure their own IPv6 addresses.') });

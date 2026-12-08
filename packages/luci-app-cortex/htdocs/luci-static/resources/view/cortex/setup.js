@@ -446,7 +446,7 @@ return view.extend({
 		const isp = prov?.provider_label || null;
 		const byIsp = (v) => isFibre(v) && waiting && v.login == 'isp';
 		const isNet = (v) => isPort(v) || (isFibre(v) && !byIsp(v));
-		const plabel = (p) => isPon(p) ? _('Fibre') : data.portLabel(p);
+		const plabel = (p) => data.portLabel(p);
 		/* the provider's Internet service as OMCI set it up (VLAN, type) */
 		const pw = this.gst?.provider_wan || null;
 		const pvid = pw?.vid ? String(pw.vid) : '';
@@ -1315,7 +1315,7 @@ return view.extend({
 		const w = wan.wans()[0];
 		const live = w ? this.live[w['.name']] : null;
 		const gw = this.snap?.uplink;
-		const inet = newIp ? null : live?.up ? _('Connected (%s, %s)').format(w['.name'].toUpperCase(), (live['ipv4-address'] || [])[0]?.address || '-') :
+		const inet = newIp ? null : live?.up ? _('Connected (%s, %s)').format(data.netLabel(w['.name']), (live['ipv4-address'] || [])[0]?.address || '-') :
 			w ? _('Not connected yet: check the cable to your modem or fibre box, or the details from your provider.') :
 			gw ? _('Through %s').format(gw.gateway) : _('Not set up');
 		const kv = (k, v) => [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ];

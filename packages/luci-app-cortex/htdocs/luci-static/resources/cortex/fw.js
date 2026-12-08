@@ -146,7 +146,7 @@ const Model = baseclass.extend({
 		if (n == GW) return _('Gateway');
 		if (n == ANY) return _('Any');
 
-		const base = (z) => z.name == 'lan' ? _('Internal') : z.name == 'wan' ? _('External') : this.isVpn(z) ? _('VPN') : z.name.charAt(0).toUpperCase() + z.name.slice(1);
+		const base = (z) => z.name == 'lan' ? _('Internal') : z.name == 'wan' ? _('External') : this.isVpn(z) ? _('VPN') : data.netLabel(z.name);
 		const z = this.zone(n);
 
 		if (!z) return n;
@@ -592,7 +592,7 @@ return baseclass.extend({
 		f.multi('network', _('Networks / Interfaces'), mine, ifs.map((s) => {
 			const other = set.zoneOf(s['.name']);
 
-			return [ s['.name'], `${s['.name'].toUpperCase()}${other && other.name != name ? ` (${_('in %s').format(m.label(other.name))})` : ''}` ];
+			return [ s['.name'], `${data.netLabel(s['.name'])}${other && other.name != name ? ` (${_('in %s').format(m.label(other.name))})` : ''}` ];
 		}), { help: _('A network belongs to one zone; picking it here moves it out of its current zone.') });
 
 		/* the 10.6 panel shows name and networks only; External access (on
