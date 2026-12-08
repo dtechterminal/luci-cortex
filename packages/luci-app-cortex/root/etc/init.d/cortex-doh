@@ -7,7 +7,7 @@
 # reload_service) starts the proxy again while this stops it.
 #
 # The proxy's own stop puts back the dnsmasq servers it saved at its first
-# start. That copy can already hold its own listeners (127.0.0.1#5053...),
+# start. That copy can already hold its own listeners (127.0.0.1#<port>),
 # which would leave dnsmasq forwarding to ports nothing listens on, so off
 # also drops those and the saved copy.
 
@@ -17,6 +17,14 @@ EXTRA_COMMANDS=prune
 EXTRA_HELP="	prune	drop dnsmasq forwarders to DoH listeners that no longer exist"
 
 HDP=/etc/init.d/https-dns-proxy
+
+# The listener ports the CyberSecure page hands out (DOH_PORT_FIRST and
+# DOH_PORT_LAST in view/cortex/set/cybersecure.js; change both together),
+# starting at upstream's first. prune also drops a few below the first
+# (DOH_PRUNE_FIRST), as it always has.
+DOH_PORT_FIRST=5053
+DOH_PORT_LAST=5099
+DOH_PRUNE_FIRST=$((DOH_PORT_FIRST - 3))
 
 doh_on() {
 	[ "$(uci -q get cortex.doh.enabled)" != 0 ]
@@ -81,12 +89,14 @@ prune() {
 	local live changed=
 	live=" $(hdp_listeners | tr '\n' ' ') "
 	_prune() {
-		local cfg="$1" s
+		local cfg="$1" s p
 		for s in $(uci -q get "dhcp.$cfg.server") $(uci -q get "dhcp.$cfg.doh_server"); do
 			case "$s" in
-			127.0.0.1#505[0-9]|127.0.0.1#50[6-9][0-9]) ;;
+			127.0.0.1#[0-9]*) p=${s#127.0.0.1#} ;;
 			*) continue ;;
 			esac
+			case "$p" in *[!0-9]*) continue ;; esac
+			[ "$p" -ge "$DOH_PRUNE_FIRST" ] && [ "$p" -le "$DOH_PORT_LAST" ] || continue
 			case "$live" in *" $s "*) continue ;; esac
 			uci -q del_list "dhcp.$cfg.server=$s"
 			uci -q del_list "dhcp.$cfg.doh_server=$s"

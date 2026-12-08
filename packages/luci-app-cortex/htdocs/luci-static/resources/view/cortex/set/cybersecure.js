@@ -4,6 +4,7 @@
 'require rpc';
 'require uci';
 'require cortex.set as set';
+'require cortex.data as data';
 'require cortex.ui as cui';
 
 /*
@@ -33,8 +34,12 @@ const PROVIDERS = [
 const providerOf = (url) => PROVIDERS.filter((p) => p[2] == url)[0];
 const hostOf = (url) => (/^https:\/\/([^/:]+)/.exec(url || '') || [])[1] || url || '';
 const nameOf = (url) => providerOf(url)?.[1] || hostOf(url);
-const IP6 = /^[0-9a-fA-F:]+$/;
-const isIp = (a) => set.IP4.test(a) || (IP6.test(a) && a.indexOf(':') >= 0);
+const isIp = (a) => data.IP4.test(a) || data.IP6.test(a);
+
+/* the proxy's listener ports: from upstream's first one up to the last one
+   cortex-doh's prune cleans up after (DOH_PORT_FIRST and DOH_PORT_LAST in
+   /etc/init.d/cortex-doh; change both together) */
+const DOH_PORT_FIRST = 5053, DOH_PORT_LAST = 5099;
 
 const STATUS = {
 	statusSuccess: _('Active'), statusStopped: _('Stopped'), statusFail: _('Failed'), statusDownloading: _('Downloading lists'),
@@ -119,7 +124,7 @@ return view.extend({
 			E('div', { 'class': 'u-doh-list' }, [
 				set.table([
 					[ _('DoH Server'), (s) => E('span', {}, [ E('strong', {}, [ nameOf(s.resolver_url) ]), E('div', { 'class': 'u-muted' }, [ s.resolver_url || '-' ]) ]) ],
-					[ _('Bootstrap DNS'), (s) => E('span', { 'class': 'u-addrs' }, (s.bootstrap_dns || '').split(/[\s,]+/).filter(Boolean).map((a) => E('span', {}, [ a ]))) ],
+					[ _('Bootstrap DNS'), (s) => E('span', { 'class': 'u-addrs' }, data.splitList(s.bootstrap_dns).map((a) => E('span', {}, [ a ]))) ],
 					[ _('Status'), (s) => {
 						const i = all.filter((x) => (x.command || []).indexOf(s.resolver_url) >= 0)[0];
 						return set.status(!!i?.running, !on ? _('Off') : i?.running ? _('Running') : _('Stopped'));
@@ -154,7 +159,7 @@ return view.extend({
 			placeholder: '9.9.9.9, 2620:fe::fe',
 			show: (v) => v.provider == 'custom',
 			help: _('IPv4 and IPv6 addresses of plain DNS servers, used only to look up the server\'s own name. Separate them with commas. Empty: Cloudflare and Google.'),
-			validate: (v, a) => a.provider != 'custom' || !v || v.split(/[\s,]+/).filter(Boolean).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
+			validate: (v, a) => a.provider != 'custom' || !v || data.splitList(v).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
 		});
 
 		cui.drawer(title, (close) => set.editor({
@@ -168,13 +173,15 @@ return view.extend({
 				if (!sid) {
 					/* the next free listener port (dnsmasq forwards to it) */
 					const ports = this.dohServers().map((x) => +x.listen_port).filter(Boolean);
-					let port = 5053;
+					let port = DOH_PORT_FIRST;
 					while (ports.indexOf(port) >= 0) port++;
+					if (port > DOH_PORT_LAST)
+						throw new Error(_('No free listener port: remove a DoH server first.'));
 					sid = uci.add('https-dns-proxy', 'https-dns-proxy');
 					set.put('https-dns-proxy', sid, 'listen_port', String(port));
 				}
 				set.put('https-dns-proxy', sid, 'resolver_url', p ? p[2] : v.url);
-				set.put('https-dns-proxy', sid, 'bootstrap_dns', p ? p[3] : v.boot.split(/[\s,]+/).filter(Boolean).join(',') || null);
+				set.put('https-dns-proxy', sid, 'bootstrap_dns', p ? p[3] : data.splitList(v.boot).join(',') || null);
 			},
 			remove: s ? () => uci.remove('https-dns-proxy', s['.name']) : null,
 			removeLabel: _('Remove Server')
