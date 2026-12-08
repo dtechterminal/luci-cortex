@@ -230,10 +230,10 @@ return baseclass.extend({
 		/* what this router offers in a call (codecs, DTMF) stays the owner's
 		 * on a TR-069 account too: saving one makes that field manual, and
 		 * the ACS can then no longer change it */
-		const LOCAL = [ 'codec', 'dtmf_mode' ];
+		const LOCAL = [ 'codec', 'codec_auto', 'dtmf_mode' ];
 		const own = (k, v) => !a || v.source == 'manual' || LOCAL.indexOf(k) >= 0 || (a.sources?.[k] || src0) == 'manual';
 		const lockable = [ 'enabled', 'registrar', 'registrar_port', 'proxy', 'proxy_port', 'outbound_proxy', 'outbound_proxy_port', 'domain',
-			'user', 'auth_user', 'password', 'display_name', 'transport', 'ip_version', 'expiry', 'codec', 'dtmf_mode' ];
+			'user', 'auth_user', 'password', 'display_name', 'transport', 'ip_version', 'expiry', 'codec', 'codec_auto', 'dtmf_mode' ];
 		const f = new set.Form(() => lock());
 		const lock = () => {
 			const v = f.values();
@@ -264,14 +264,24 @@ return baseclass.extend({
 
 		f.input('display_name', _('Display Name'), a?.display_name || '');
 		f.radios('transport', _('Transport'), a?.transport || 'udp', [ [ 'udp', 'UDP' ], [ 'tcp', 'TCP' ], [ 'tls', 'TLS' ] ]);
+		/* codec "auto" (the default): the router picks the order by provider;
+		 * the list below is the owner's own order when it is off */
+		const auto0 = !a?.codec || a.codec[0] == 'auto';
+		const off = a?.offer;
+		const ORDER = { tataplay: _('G.711 only'), jio: _('EVS, AMR-WB, AMR-NB, then G.711'), airtel: _('EVS, AMR-WB, AMR-NB, then G.711') };
+		const now = off?.auto && off.codecs?.length ? _('now: %s').format(off.codecs.map((c) => (CODECS.find((x) => x[0] == c) || [ c, c ])[1]).join(', ')) : null;
+		f.check('codec_auto', _('Codecs'), auto0,
+			off?.auto && off.provider ? _('Automatic: %s (%s)').format(off.provider_label || off.provider, ORDER[off.provider] || '') : _('Automatic (by provider)'), {
+			toggle: true,
+			help: [ _('Jio and Airtel: EVS (when installed), AMR-WB, AMR-NB, then G.711. Tata Play Fiber: G.711 only. Other providers: AMR-WB, AMR-NB, then G.711. The provider is known from the server name or from the ISP of the connection.'), now ].filter(Boolean).join(' ') });
 		/* a codec whose module the installed voice add-on lacks is still
-		 * selectable (the next add-on brings it) but the router leaves it
-		 * out of calls until then */
-		const missing = _('needs the voice add-on of this release');
-		f.order('codec', _('Codecs'), a?.codec || DEFAULT_CODECS,
+		 * selectable but the router leaves it out of calls */
+		const missing = _('not installed');
+		f.order('codec', '', auto0 ? DEFAULT_CODECS : a.codec,
 			CODECS.map(([ v, t ]) => [ v, t, st.codecs && st.codecs[v] === false ? missing : null ]), {
-			help: _('Offered in this order on every call; the other side takes the first one it supports, so a provider without EVS falls back to AMR-WB, then AMR-NB, then G.711. Use the arrows to reorder. EVS and AMR are the VoLTE/IMS codecs (EVS and AMR-WB give HD voice through the Web Phone); µ-law and A-law work with every provider.'),
-			validate: (v) => v.length ? null : _('Pick at least one codec.') });
+			show: (v) => !v.codec_auto,
+			help: _('Offered in this order on every call; the other side takes the first one it supports. Use the arrows to reorder. EVS and AMR are the VoLTE/IMS codecs (EVS and AMR-WB give HD voice through the Web Phone); µ-law and A-law work with every provider.'),
+			validate: (v, all) => all.codec_auto || v.length ? null : _('Pick at least one codec.') });
 		f.select('dtmf_mode', _('DTMF'), a?.dtmf_mode || 'rfc4733', DTMF);
 		f.fold(_('Advanced'));
 		f.input('registrar_port', _('Registrar Port'), a?.registrar_port || '', { adv: true, placeholder: '5060', validate: port });
@@ -298,10 +308,13 @@ return baseclass.extend({
 				const args = { id: a?.id };
 				let n = 0;
 
-				lockable.forEach((k) => {
-					if (k == 'password' || !own(k, v) || same(v[k], init[k])) return;
+				/* the codec value: [ 'auto' ] or the owner's list */
+				const cv = (x) => x.codec_auto ? [ 'auto' ] : x.codec;
 
-					args[k] = /port$|^expiry$/.test(k) ? num(v[k]) : v[k];
+				lockable.forEach((k) => {
+					if (k == 'password' || k == 'codec_auto' || !own(k, v) || (k == 'codec' ? same(cv(v), cv(init)) : same(v[k], init[k]))) return;
+
+					args[k] = k == 'codec' ? cv(v) : /port$|^expiry$/.test(k) ? num(v[k]) : v[k];
 					n++;
 				});
 
