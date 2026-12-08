@@ -37,8 +37,9 @@ const STALE = { off: 1, stopped: 1 };
    on an older daemon its job alone */
 const busy = (r) => r.busy ?? !!r.job;
 
-/* the channels 1, 6, 11 -> "1, 6 and 11" */
-const andList = (l) => l.length > 1 ? _('%s and %s').format(l.slice(0, -1).join(', '), l[l.length - 1]) : String(l[0] ?? '');
+/* a list of channels -> "1, 6 and 11" with fmt _('%s and %s'), or
+   "1, 6 or 11" with _('%s or %s') */
+const joinList = (l, fmt) => l.length > 1 ? fmt.format(l.slice(0, -1).join(', '), l[l.length - 1]) : String(l[0] ?? '');
 
 const ch = (c) => c?.channel != null ? _('Ch %d').format(c.channel) : '-';
 
@@ -410,7 +411,7 @@ return view.extend({
 			return (v) => /^[0-9]+$/.test(v) && +v >= lo && +v <= hi ? null : _('Enter %d-%d.').format(lo, hi);
 		};
 		const p100 = (v) => String(Math.round((+v || 0) * 100));
-		const std = andList(chanai.default2g(this.st));
+		const std = joinList(chanai.default2g(this.st), _('%s and %s'));
 
 		f.check('enabled', _('Channel AI'), !!c.enabled, _('Pick quieter channels automatically'),
 			{ help: _('It changes the channel only, never the width or the transmit power, and never restarts WiFi.') });
