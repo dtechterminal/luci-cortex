@@ -17,8 +17,8 @@
  * UCI by wan.read(). save() stages the interface through wan.save() and
  * the connection's queue (sqm), UPnP (upnpd) and Dynamic DNS services
  * (ddns), each only when its fields changed. The fibre (PON) port is
- * offered next to the Ethernet ports as "pon0", the netdev the GPON
- * datapath creates (notes/research/gpon.md §6). A firmware without the
+ * offered next to the Ethernet ports as its netdev (cortex/data.js
+ * ponDev(): pon0, which the GPON datapath creates, notes/research/gpon.md §6). A firmware without the
  * fibre service (g2425g-fibre) cannot bring it up, and the editor says
  * so. Licensed to the public under the Apache License 2.0.
  */
@@ -34,8 +34,10 @@ const callEab = rpc.declare({ object: 'cortex.wan', method: 'acme_eab', params: 
 const callMtu = rpc.declare({ object: 'cortex.wan', method: 'mtu_probe', params: [ 'iface' ] });
 const callCertExport = rpc.declare({ object: 'cortex.wan', method: 'cert_export', params: [ 'domain' ] });
 const callCertImport = rpc.declare({ object: 'cortex.wan', method: 'cert_import', params: [ 'domain', 'cert', 'key', 'web' ] });
-/* the ACME certificates and their files (crt, key): the router knows where acme keeps them */
-const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
+/* where acme keeps the certificate files of a domain: { dir, crt, key },
+   crt and key with %s for the domain (the router knows; cortex-wan.uc
+   ACME_DIR, cert_paths()); a quick call, no certificate is read */
+const callCertPaths = rpc.declare({ object: 'cortex.wan', method: 'certs', params: [ 'paths' ], expect: { '': {} } });
 
 /* save text as a file in the browser's download folder */
 function saveFile(name, text) {
@@ -83,7 +85,7 @@ const vIp6s = (req) => (v) => (words(v).length || !req) && words(v).every(ip6) ?
 return baseclass.extend({
 	have: {},
 	providers: [],
-	certs: [],
+	certPaths: null,
 
 	/* the optional configs (sqm-scripts, miniupnpd, ddns-scripts) and the
 	   installed DDNS providers; a missing one only hides its fields */
@@ -93,9 +95,9 @@ return baseclass.extend({
 
 		return Promise.all([ set.loadOpt(OPT).then((have) => {
 			OPT.forEach((c) => { this.have[c] = have.indexOf(c) >= 0; });
-			/* only with acme installed: a certificate the web page may use */
-			return this.have.acme ? L.resolveDefault(callCerts(), []) : [];
-		}).then((c) => { this.certs = c || []; }), null, null,
+			/* only with acme installed: where a certificate the web page may use is */
+			return this.have.acme ? L.resolveDefault(callCertPaths(true), null) : null;
+		}).then((p) => { this.certPaths = p?.crt ? p : null; }), null, null,
 			L.resolveDefault(fs.list('/usr/share/ddns/default'), []), L.resolveDefault(fs.list('/usr/share/ddns/custom'), []),
 			null, null, null, data.ifaces() ])
 			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); this.ifs = r[8] || []; });
@@ -361,9 +363,9 @@ return baseclass.extend({
 	},
 
 	webCertOff(h) {
-		/* the certificate file of h, as cortex.wan certs names it; without
-		   one (none issued or uploaded) the web page cannot be using it */
-		const crt = this.certs.filter((c) => c.domain == h)[0]?.crt;
+		/* the certificate file of h where acme keeps it (cortex.wan certs
+		   paths), whether or not h has a cert section now */
+		const crt = h && this.certPaths ? this.certPaths.crt.format(h) : null;
 		if (!crt) return;
 		if (this.have.uhttpd && uci.get('uhttpd', 'main', 'cert') == crt) {
 			set.put('uhttpd', 'main', 'cert', '/etc/uhttpd.crt');
