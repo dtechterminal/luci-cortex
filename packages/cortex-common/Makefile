@@ -1,0 +1,43 @@
+#
+# cortex-common: ucode helpers shared by the cortex-* packages.
+#
+# One home for facts several daemons need: the per-router seed (MAC) and
+# the spread hash that keeps routers from running at the same minute, the
+# HH:MM parser, the locked rewrite of root's crontab (cortex-speedtest and
+# cortex-update share one lock) and the list of well-known public resolver
+# addresses. Consumers add +cortex-common to their DEPENDS and
+# import * as common from 'cortex.common'.
+#
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=cortex-common
+PKG_VERSION:=1.0
+PKG_RELEASE:=1
+PKG_LICENSE:=GPL-2.0-only
+PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
+
+include $(INCLUDE_DIR)/package.mk
+
+define Package/cortex-common
+  SECTION:=utils
+  CATEGORY:=Utilities
+  TITLE:=Shared ucode helpers for the Cortex packages
+  DEPENDS:=+ucode +ucode-mod-fs
+  PKGARCH:=all
+endef
+
+define Package/cortex-common/description
+ The ucode module cortex.common: router seed and schedule spread,
+ HH:MM parsing, the shared crontab lock and writer, and the public
+ resolver list, used by cortex-update, cortex-speedtest and others.
+endef
+
+define Build/Compile
+endef
+
+define Package/cortex-common/install
+	$(INSTALL_DIR) $(1)/usr/share/ucode/cortex
+	$(INSTALL_DATA) ./files/lib/cortex/common.uc $(1)/usr/share/ucode/cortex/common.uc
+endef
+
+$(eval $(call BuildPackage,cortex-common))
