@@ -25,7 +25,7 @@ define Package/cortex-report
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Redacted issue report (logs and status) for Cortex
-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +rpcd +rpcd-mod-ucode
+  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +rpcd +rpcd-mod-ucode +cortex-common
   PKGARCH:=all
 endef
 

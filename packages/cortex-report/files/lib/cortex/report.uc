@@ -18,7 +18,125 @@
 //
 // The same value always gets the same token within one report, so the
 // report stays readable ("<v4-2> answered, then <v4-2> stopped").
+//
+// It also names the report's files (the CLI, the rpcd object, the ACL and
+// the Makefile use them; the tests check the last two), the SIP trace's
+// length, and the facts the report takes from other packages: each is
+// read from its owner when that is installed, with one fallback here.
 'use strict';
+
+import * as fs from 'fs';
+import * as common from 'cortex.common';
+
+/* the collector, its output directory and the files in it */
+export const BIN = '/usr/libexec/cortex-report';
+export const OUT_DIR = '/tmp/cortex-report';
+export const REPORT_FILE = 'report.txt';
+export const STATE_FILE = 'state.json';
+export const SUMMARY_FILE = 'summary.txt';
+
+/* the optional SIP trace: seconds after re-registering (cortex.report
+   status sends it to the web UI) */
+export const SIP_TRACE_S = 10;
+
+/*
+ * Facts from other packages' ucode modules. ucode's require() cannot load
+ * an ES module (one with export), so each is read by a short `ucode -e`
+ * that imports it: its JSON, or null when that package is not installed.
+ * ucode is the command to run (tests add their -L paths).
+ *
+ *   voice   g2425g.voice (g2425g-voice): Asterisk, the generated config,
+ *           the phone service's state, the call trace, TR-069's state
+ *   cwmp    g2425g.cwmp (g2425g-cwmp): the fibre port
+ *   update  cortex.update (cortex-update): the release repository, and
+ *           installed(), the one ucode reader of /etc/g2425g-release
+ */
+export const MODULE_FACTS = {
+	voice: "import * as v from 'g2425g.voice'; print(sprintf('%J', { asterisk: v.ASTERISK_BIN, etc_dir: v.ETC_DIR, " +
+		"voice_state: v.STATE_DIR, call_trace: v.CALL_TRACE, cwmp_state: v.cwmp_paths().state }));",
+	cwmp: "import { PON } from 'g2425g.cwmp'; print(sprintf('%J', { pon: PON }));",
+	update: "import * as u from 'cortex.update'; print(sprintf('%J', { repo: u.repo(), release_file: u.RELEASE_FILE, installed: u.installed() }));"
+};
+
+export function module_facts(which, ucode) {
+	const code = MODULE_FACTS[which];
+
+	if (!code) return null;
+
+	const p = fs.popen(`${ucode ?? 'ucode'} -e '${replace(code, "'", "'\\''")}' 2>/dev/null`);
+	const out = p ? p.read('all') : null;
+
+	p?.close();
+
+	let r;
+
+	try { r = json(out ?? ''); } catch (e) { r = null; }
+
+	return type(r) == 'object' ? r : null;
+}
+
+/* FW_FALLBACK only stands in for a firmware without g2425g.voice / .cwmp */
+export const FW_FALLBACK = {
+	asterisk: '/usr/sbin/asterisk',
+	etc_dir: '/var/etc/g2425g-voice/asterisk',
+	voice_state: '/var/run/g2425g-voice',
+	call_trace: '/var/log/asterisk/calltrace.log',
+	cwmp_state: '/var/run/g2425g-cwmp',
+	pon: 'pon0'
+};
+
+/* the facts the report uses: module_facts('voice') and ('cwmp') over FW_FALLBACK */
+export function fw_paths(voice, cwmp) {
+	const out = { ...FW_FALLBACK };
+
+	for (let src in [ voice, cwmp ])
+		for (let k, v in (type(src) == 'object' ? src : {}))
+			if (k in keys(FW_FALLBACK) && type(v) == 'string' && v != '')
+				out[k] = v;
+
+	return out;
+}
+
+/* the releases' repository: cortex-update's setting when it is installed */
+export const REPO_FALLBACK = 'dtechterminal/g2425g-openwrt';
+
+export function repo(update) {
+	const r = update?.repo;
+
+	/* cortex.update repo() returns only a checked owner/name */
+	return type(r) == 'string' && r != '' ? r : REPO_FALLBACK;
+}
+
+/* "Firmware: ..." of the summary: module_facts('update') installed, else
+   the stamp as it is */
+export function firmware_line(update, rel) {
+	const i = update?.installed;
+
+	if (i?.release || i?.revision)
+		return `${i.release ?? i.revision} (${i.flavour ?? '?'})`;
+
+	return join(' ', split(trim(rel ?? ''), '\n'));
+}
+
+/*
+ * The ports whose links the report shows: the LAN ports the board names
+ * (/etc/board.json network.lan.ports; else the LAN bridge's members), then
+ * the WAN-side ports and the fibre port. Only plain netdev names.
+ */
+export function report_ports(board, brif, pon) {
+	let lan = board?.network?.lan?.ports;
+
+	if (type(lan) != 'array' || !length(lan))
+		lan = sort(brif ?? []);
+
+	const out = [];
+
+	for (let p in [ ...lan, 'wan', 'eth0', pon ])
+		if (type(p) == 'string' && match(p, /^[A-Za-z0-9_.@-]{1,15}$/) && !(p in out))
+			push(out, p);
+
+	return out;
+}
 
 /* UCI option names whose values are private */
 export const SENSITIVE = regexp('^(password|passwd|pass|key|psk|sae_password|secret|token|' +
@@ -37,9 +155,9 @@ const GENERIC = [ 'root', 'admin', 'user', 'guest', 'auto', 'none', 'true', 'fal
 	'wan', 'any', 'default', 'yes', 'no', 'on', 'off', 'disabled', 'enabled', 'OpenWrt',
 	'openwrt', 'G-2425G', 'nokia', 'Nokia', 'udp', 'tcp', 'tls' ];
 
-/* public resolvers stay: they say which DNS was used, not who asked */
-const PUBLIC_OK = [ '8.8.8.8', '8.8.4.4', '1.1.1.1', '1.0.0.1', '9.9.9.9', '149.112.112.112',
-	'208.67.222.222', '208.67.220.220' ];
+/* public resolvers stay: they say which DNS was used, not who asked
+   (cortex.common's list) */
+const PUBLIC_OK = common.PUBLIC_RESOLVERS;
 
 export function sensitive_option(config, opt) {
 	/* the SIP domain is the provider's, like the registrar (not private) */

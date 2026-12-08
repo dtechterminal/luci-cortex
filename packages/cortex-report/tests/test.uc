@@ -2,6 +2,7 @@
 'use strict';
 
 import * as rep from 'cortex.report';
+import { readfile } from 'fs';
 
 let failed = 0, passed = 0;
 
@@ -122,6 +123,55 @@ ok(rep.ipv6_kind('1:2:3:4:5:6:7:8:9') == null && rep.ipv6_kind('1::2::3') == nul
 ok(rep.sensitive_option('network', 'password') && rep.sensitive_option('wireless', 'ssid') && rep.sensitive_option('dhcp', 'name') &&
 	rep.sensitive_option('g2425g-voice', 'user') && rep.sensitive_option('g2425g-gpon', 'ploam_password'), 'sensitive options');
 ok(!rep.sensitive_option('firewall', 'name') && !rep.sensitive_option('network', 'proto') && !rep.sensitive_option('g2425g-voice', 'registrar'), 'ordinary options');
+
+/* public resolvers stay: cortex.common's list */
+for (let a in [ '1.1.1.1', '9.9.9.9', '208.67.220.220' ])
+	ok(rep.redactor([]).text(`dns ${a}`) == `dns ${a}`, `public resolver ${a} kept`);
+
+/* the other packages' facts: from their modules, else FW_FALLBACK */
+/* run.sh: UCODE_CMD finds the stand-ins (tests/fw) and cortex-update,
+   unless FW_ABSENT=1 */
+const absent = getenv('FW_ABSENT') == '1', UC = getenv('UCODE_CMD');
+const voice = rep.module_facts('voice', UC), cwmp = rep.module_facts('cwmp', UC), upd = rep.module_facts('update', UC);
+const FW = rep.fw_paths(voice, cwmp);
+
+ok(rep.module_facts('nothing', UC) == null, 'module_facts: an unknown name is null');
+
+if (absent) {
+	ok(voice == null && cwmp == null && upd == null, 'without the firmware modules and cortex-update');
+	ok(sprintf('%J', FW) == sprintf('%J', rep.FW_FALLBACK), `fw_paths: the fallbacks (${sprintf('%J', FW)})`);
+	ok(rep.repo(upd) == rep.REPO_FALLBACK, 'repo: fallback without cortex-update');
+}
+else {
+	ok(FW.asterisk == '/opt/test/asterisk' && FW.etc_dir == '/opt/test/etc/asterisk' && FW.voice_state == '/opt/test/run/voice' &&
+		FW.call_trace == '/opt/test/log/calltrace.log' && FW.cwmp_state == '/opt/test/run/cwmp' && FW.pon == 'gpon9',
+		`fw_paths: from g2425g.voice and g2425g.cwmp (${sprintf('%J', FW)})`);
+	ok(rep.repo(upd) == rep.REPO_FALLBACK, `repo: cortex.update's default is REPO_FALLBACK (${upd?.repo})`);
+	ok(upd?.release_file == '/etc/g2425g-release' && type(upd?.installed) == 'object', 'update: the stamp path and installed()');
+}
+
+ok(rep.fw_paths({ etc_dir: '/x' }, null).etc_dir == '/x' && rep.fw_paths({ etc_dir: '/x' }, null).pon == rep.FW_FALLBACK.pon, 'fw_paths: each fact on its own');
+ok(rep.fw_paths({ etc_dir: 7, other: '/y' }, null).etc_dir == rep.FW_FALLBACK.etc_dir && rep.fw_paths({ other: '/y' }).other == null, 'fw_paths: strings, known keys only');
+ok(rep.repo({ repo: 'example/fork' }) == 'example/fork' && rep.repo({ repo: null }) == rep.REPO_FALLBACK, 'repo: from the updater');
+
+/* the summary's firmware line */
+ok(rep.firmware_line({ installed: { release: 'v2026.12.2', flavour: 'release' } }, 'RELEASE=v2026.12.2') == 'v2026.12.2 (release)', 'firmware: installed()');
+ok(rep.firmware_line({ installed: { release: null, flavour: 'dev', revision: 'r1-abc' } }, '(missing)') == 'r1-abc (dev)', 'firmware: revision');
+ok(rep.firmware_line(null, 'RELEASE=v1\nFLAVOUR=dev\n') == 'RELEASE=v1 FLAVOUR=dev', 'firmware: the stamp without cortex-update');
+
+/* the ports: board.json's LAN ports, else the bridge's, then WAN and fibre */
+ok(join(' ', rep.report_ports({ network: { lan: { ports: [ 'lan1', 'lan2' ] } } }, [ 'x' ], 'pon0')) == 'lan1 lan2 wan eth0 pon0', 'ports: board.json');
+ok(join(' ', rep.report_ports(null, [ 'lan2', 'lan1' ], 'pon0')) == 'lan1 lan2 wan eth0 pon0', 'ports: bridge members');
+ok(join(' ', rep.report_ports({ network: { lan: { ports: [ 'lan1', 'a;b', 'eth0' ] } } }, null, null)) == 'lan1 eth0 wan', 'ports: plain names only, once');
+
+/* the package's files name the module's paths */
+const PKG = replace(sourcepath(0, true), /\/tests$/, '');
+const acl = json(readfile(`${PKG}/files/acl-cortex-report.json`));
+
+ok(acl?.['cortex-report']?.read?.file?.[`${rep.OUT_DIR}/${rep.REPORT_FILE}`] != null, 'ACL: grants OUT_DIR/REPORT_FILE');
+ok(index(readfile(`${PKG}/Makefile`), `./files/cortex-report.uc $(1)${rep.BIN}`) >= 0, 'Makefile: the collector installed at BIN');
+ok(index(readfile(`${PKG}/Makefile`), '+cortex-common') >= 0, 'Makefile: DEPENDS on cortex-common');
+ok(rep.SIP_TRACE_S == 10, 'SIP trace: 10 s');
 
 print(`cortex-report: ${passed} passed, ${failed} failed\n`);
 exit(failed ? 1 : 0);

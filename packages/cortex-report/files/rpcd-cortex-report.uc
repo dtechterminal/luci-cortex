@@ -3,7 +3,8 @@
 // rpcd ucode plugin: object "cortex.report", the "Report an issue" report.
 //
 //   status                     -> { state, phase, time, size, counts, sip_trace,
-//                                   ready, busy, summary, repo, file }
+//                                   ready, busy, summary, repo, file,
+//                                   sip_trace_seconds }
 //   generate { sip_trace: bool } start /usr/libexec/cortex-report in the
 //                                background (one at a time); poll status
 //   clear                      -> delete the report
@@ -11,17 +12,19 @@
 // The report (DIR/report.txt, redacted on the router, see cortex.report)
 // is downloaded by the browser through cgi-download (LuCI fs.read_direct;
 // the ACL grants that one file). summary is a short redacted text for the
-// issue body; repo is the GitHub repository from cortex-update.
+// issue body; repo is the GitHub repository from cortex-update (its
+// settings, through cortex.update when installed). The paths and the SIP
+// trace's length are cortex.report's.
 'use strict';
 
 import { readfile, stat, unlink, access } from 'fs';
-import { cursor } from 'uci';
+import * as rep from 'cortex.report';
 
-const DIR = '/tmp/cortex-report';
-const BIN = '/usr/libexec/cortex-report';
-const FILE = `${DIR}/report.txt`;
-const STATE = `${DIR}/state.json`;
-const SUMMARY = `${DIR}/summary.txt`;
+const DIR = rep.OUT_DIR;
+const BIN = rep.BIN;
+const FILE = `${DIR}/${rep.REPORT_FILE}`;
+const STATE = `${DIR}/${rep.STATE_FILE}`;
+const SUMMARY = `${DIR}/${rep.SUMMARY_FILE}`;
 
 /* a collector that updates nothing for this long is gone */
 const STALE = 120;
@@ -31,10 +34,17 @@ function read_json(p) {
 	catch (e) { return null; }
 }
 
-function repo() {
-	let r = cursor().get('cortex-update', 'main', 'repo');
+/* cortex-update's repository setting (it checks it), else the fallback;
+   read by a `ucode -e` (cortex.report module_facts), so at most every 30 s */
+let repo_cache = null, repo_time = 0;
 
-	return (type(r) == 'string' && match(r, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)) ? r : 'dtechterminal/g2425g-openwrt';
+function repo() {
+	if (repo_cache == null || time() - repo_time >= 30) {
+		repo_cache = rep.repo(rep.module_facts('update'));
+		repo_time = time();
+	}
+
+	return repo_cache;
 }
 
 function busy(st) {
@@ -57,7 +67,8 @@ const methods = {
 				size: f?.size ?? 0,
 				summary: (st.state == 'done') ? (readfile(SUMMARY) ?? '') : '',
 				repo: repo(),
-				file: FILE
+				file: FILE,
+				sip_trace_seconds: rep.SIP_TRACE_S
 			};
 		}
 	},
