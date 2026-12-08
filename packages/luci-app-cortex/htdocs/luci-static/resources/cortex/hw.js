@@ -21,7 +21,8 @@ const callGponStatus = rpc.declare({ object: 'cortex.gpon', method: 'status', ex
 const SYNC = { locked: _('Locked'), searching: _('Searching'), 'no-signal': _('No signal'), 'not-running': _('Monitor not running') };
 const dash = '—';
 
-const NOTES = 'https://github.com/dtechterminal/g2425g-openwrt/blob/main/notes/research/';
+/* the research notes in the project's repository */
+const NOTES = data.repoUrl('/blob/main/notes/research/');
 
 /* state -> [ icon, chip text ] */
 const STATE = {
@@ -48,6 +49,11 @@ return baseclass.extend({
 	gponText(st) {
 		const n = (v) => v != null && v !== '' && isFinite(+v) ? +v : null;
 		const rx = n(st?.rx_power_dbm);
+		const state = data.fibreState(st);
+		/* the router sends the laser power in dBm (tx_power_dbm); firmware
+		 * from before that field sends only microwatts */
+		const tx = st && 'tx_power_dbm' in st ? n(st.tx_power_dbm) :
+			st?.onu?.tx_power_uw ? 10 * Math.log10(st.onu.tx_power_uw / 1000) : null;
 		const cal = st?.ddm_calibrated ? '' : ` (${_('uncalibrated')})`;
 		const up = st?.upstream || {};
 		const sent = Object.keys(up).reduce((a, k) => a + (+up[k] || 0), 0);
@@ -56,11 +62,11 @@ return baseclass.extend({
 
 		return {
 			tx: !!onu,
-			registered: onu?.state == 'O5',
+			registered: state == 'registered',
 			laser: st?.build == 'rx-only' ? _('Laser: off (receive-only build)') :
 				onu ? (onu.laser ? _('Laser: on (registered with the provider)') : _('Laser: off')) :
 				st?.laser ? _('Laser: %s').format(st.laser) : null,
-			txpower: onu?.tx_power_uw ? `${(10 * Math.log10(onu.tx_power_uw / 1000)).toFixed(1)} dBm` : dash,
+			txpower: tx != null ? `${tx.toFixed(1)} dBm` : dash,
 			onuId: onu?.onu_id != null ? String(onu.onu_id) : dash,
 			traffic: onu ? _('OMCI %d in / %d out · data %d in / %d out').format(onu.omci?.rx || 0, onu.omci?.tx || 0, onu.data?.rx || 0, onu.data?.tx || 0) : dash,
 			txdis: st?.tx_disable?.gpio21 == 'asserted' ? _('Asserted (laser held off)') : st?.tx_disable?.gpio21 == 'not-asserted' ? _('Not asserted') : dash,
@@ -73,7 +79,7 @@ return baseclass.extend({
 			loaded: Object.keys(st?.loaded || {}).filter((k) => st.loaded[k]).map((k) => k.toUpperCase()).join(', ') || _('None'),
 			upstream: !st?.upstream ? dash : sent ? _('%d sent (should be 0)').format(sent) : _('None sent'),
 			upBad: sent > 0,
-			short: !st ? null : onu?.state == 'O5' ? _('Registered (O5)') :
+			short: !st ? null : state == 'registered' ? _('Registered (O5)') :
 				`${SYNC[st.sync] || st.sync || dash} · ${onu?.laser ? _('laser on') : _('laser off')}`
 		};
 	},
@@ -85,7 +91,7 @@ return baseclass.extend({
 			E('div', {}, [
 				E('strong', {}, [
 					s.href ? E('a', { 'href': s.href, 'target': '_blank', 'rel': 'noopener' }, [ s.title ]) : s.title,
-					E('span', { 'class': `u-chip${s.state == 'done' ? '' : ' off'}` }, [ STATE[s.state][1] ])
+					data.chip(STATE[s.state][1], s.state == 'done' ? '' : 'off')
 				]),
 				s.text ? E('span', {}, [ s.text ]) : ''
 			])
