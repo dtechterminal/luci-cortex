@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-multiwan
 PKG_VERSION:=1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -19,7 +19,7 @@ define Package/cortex-multiwan
   SECTION:=net
   CATEGORY:=Network
   TITLE:=WAN failover and load balancing for Cortex
-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +ucode-mod-uloop \
+  DEPENDS:=+cortex-common +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +ucode-mod-uloop \
 	+ip-tiny +nftables +rpcd +rpcd-mod-ucode
   PKGARCH:=all
 endef
@@ -32,6 +32,7 @@ define Package/cortex-multiwan/description
  tethering, dongles) the fixed name usbwan and adds the "usb" WAN.
 endef
 
+# sysupgrade keeps the conffiles (no keep.d entry needed)
 define Package/cortex-multiwan/conffiles
 /etc/config/cortex-multiwan
 endef
@@ -41,7 +42,7 @@ endef
 
 define Package/cortex-multiwan/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config $(1)/etc/uci-defaults \
-		$(1)/etc/hotplug.d/net $(1)/lib/upgrade/keep.d \
+		$(1)/etc/hotplug.d/net \
 		$(1)/usr/share/ucode/cortex $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_BIN) ./files/cortex-multiwan.uc $(1)/usr/sbin/cortex-multiwan
 	$(INSTALL_BIN) ./files/cortex-multiwan.init $(1)/etc/init.d/cortex-multiwan
@@ -51,7 +52,6 @@ define Package/cortex-multiwan/install
 	$(INSTALL_DATA) ./files/lib/cortex/multiwan.uc $(1)/usr/share/ucode/cortex/multiwan.uc
 	$(INSTALL_DATA) ./files/rpcd-cortex-multiwan.uc $(1)/usr/share/rpcd/ucode/cortex-multiwan.uc
 	$(INSTALL_DATA) ./files/acl-cortex-multiwan.json $(1)/usr/share/rpcd/acl.d/cortex-multiwan.json
-	$(INSTALL_DATA) ./files/cortex-multiwan.keep $(1)/lib/upgrade/keep.d/cortex-multiwan
 endef
 
 define Package/cortex-multiwan/postinst

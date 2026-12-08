@@ -2,6 +2,7 @@
 'use strict';
 
 import * as mw from 'cortex.multiwan';
+import * as common from 'cortex.common';
 
 let fails = 0, n = 0;
 
@@ -24,7 +25,26 @@ const cfg = mw.parse_config(conf);
 eq('targets', cfg.targets, [ '1.1.1.1', '9.9.9.9' ]);
 eq('order', map(cfg.wans, (w) => [ w.name, w.index, w.priority, w.weight, w.enabled ]),
 	[ [ 'wan', 0, 1, 70, true ], [ 'usb', 1, 2, 30, true ], [ 'lte', 2, 3, 50, false ] ]);
-eq('defaults', mw.parse_config({ m: { '.type': 'settings' } }), { mode: 'failover', targets: mw.DEFAULT_TARGETS, interval: 10, down: 3, up: 3, wans: [] });
+/* the defaults: the values the service has always used, now in one place */
+eq('defaults', mw.parse_config({ m: { '.type': 'settings' } }), { mode: 'failover', targets: [ '1.1.1.1', '8.8.8.8' ], interval: 10, down: 3, up: 3, wans: [] });
+eq('default targets from cortex.common', mw.DEFAULT_TARGETS, common.PROBE_TARGETS);
+eq('default targets are public resolvers', filter(mw.DEFAULT_TARGETS, (t) => !(t in common.PUBLIC_RESOLVERS)), []);
+eq('default weight', mw.parse_config({ w: { '.type': 'wan' } }).wans[0].weight, 50);
+eq('weight out of range -> default', mw.parse_config({ w: { '.type': 'wan', weight: '101' } }).wans[0].weight, mw.WEIGHT_DEFAULT);
+eq('weight bounds', [ mw.parse_config({ w: { '.type': 'wan', weight: '0' } }).wans[0].weight, mw.parse_config({ w: { '.type': 'wan', weight: '100' } }).wans[0].weight ], [ 0, 100 ]);
+eq('interval bounds', map([ '4', '5', '7', '60', '61' ], (i) => mw.parse_config({ m: { '.type': 'settings', interval: i } }).interval), [ 10, 5, 7, 60, 10 ]);
+eq('at most 4 targets', length(mw.parse_config({ m: { '.type': 'settings', target: [ '192.0.2.1', '192.0.2.2', '192.0.2.3', '192.0.2.4', '192.0.2.5' ] } }).targets), 4);
+eq('down/up bounds', [ mw.parse_config({ m: { '.type': 'settings', down: '10', up: '11' } }).down, mw.parse_config({ m: { '.type': 'settings', down: '10', up: '11' } }).up ], [ 10, 3 ]);
+eq('mark mask', mw.MARK_MASK, 0x00ff0000);
+eq('status file', [ mw.RUN_DIR, mw.STATUS_FILE ], [ '/tmp/cortex-multiwan', '/tmp/cortex-multiwan/status.json' ]);
+/* what cortex.multiwan status sends the web UI (cortex/multiwan.js) */
+eq('limits', mw.limits(), { intervals: [ 5, 10, 20, 30, 60 ], max_targets: 4, default_targets: [ '1.1.1.1', '8.8.8.8' ], weight_default: 50, weight_min: 0, weight_max: 100 });
+eq('default interval is offered', mw.DEFAULT_INTERVAL in mw.INTERVALS, true);
+
+/* the main table test and the member candidates (rpcd status) */
+eq('main table', map([ null, '', 'main', '254', 254, 'voip', '100', 100 ], mw.main_table), [ true, true, true, true, true, false, false, false ]);
+eq('candidate', [ mw.candidate('dhcp', null), mw.candidate('pppoe', 'main'), mw.candidate('static', '254'), mw.candidate('dhcp', 'voip'),
+	mw.candidate('dhcpv6', null), mw.candidate('wireguard', null), mw.candidate(null, null) ], [ true, true, true, false, false, false, false ]);
 
 const pppoe = { up: true, l3_device: 'pppoe-wan', 'ipv4-address': [ { address: '100.64.1.2', mask: 32 } ],
 	route: [ { target: '0.0.0.0', mask: 0, nexthop: '0.0.0.0', source: '0.0.0.0/0' } ], 'dns-server': [ '203.0.113.53', '2001:db8::53' ] };
@@ -79,6 +99,18 @@ eq('rules', r.rules, [
 	[ 2011, 'oif', 'usbwan', 'lookup', '202' ], [ 2021, 'from', '192.168.42.20', 'lookup', '202' ], [ 2031, 'to', '192.168.42.129', 'lookup', '202' ],
 	[ 2051, 'fwmark', '0x00020000/0x00ff0000', 'lookup', '202' ],
 	[ 2090, 'lookup', '201' ] ]);
+/* every rule of the most members stays inside RULE_PRIO .. + RULE_SPAN - 1 */
+{
+	const many = [];
+
+	for (let i = 0; i < mw.MAX_WANS; i++)
+		push(many, { name: `w${i}`, index: i, link: { up: true, device: `d${i}`, gateway: '192.0.2.1', address: '192.0.2.2', dns: [ '192.0.2.53', '192.0.2.54' ] } });
+
+	const rr = mw.routing({ steer: true, active: 'w0' }, many).rules;
+
+	eq('rule span', filter(rr, (x) => x[0] < mw.RULE_PRIO || x[0] >= mw.RULE_PRIO + mw.RULE_SPAN), []);
+	eq('marks fit the mask', filter(many, (w) => (mw.mark_of(w.index) & mw.MARK_MASK) != mw.mark_of(w.index)), []);
+}
 eq('no routing when not steering', mw.routing({ steer: false }, members), { routes: [], rules: [] });
 
 const nft = mw.nft_script(d, members);

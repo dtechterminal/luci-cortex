@@ -2,14 +2,17 @@
 //
 //   status -> { running, mode, targets, interval, down, up, steering, active,
 //               updated, wans: [{ name, priority, weight, enabled, up, device,
-//               healthy, rtt, share }], candidates: [ names ] }
+//               healthy, rtt, share }], candidates: [ names ],
+//               limits: { intervals, max_targets, default_targets,
+//               weight_default, weight_min, weight_max } }
 //   set { mode?, targets?, interval?, wans?: [{ name, priority?, weight?, enabled? }] }
 //          -> { ok } | { ok: false, error }
 //
 // status merges the daemon's file (rewritten every round) with the config,
 // so WANs the daemon has not seen yet are listed too. candidates are the
 // wan-zone interfaces (DHCP, static, PPPoE) that are not members yet and
-// route through the main table.
+// route through the main table. limits are the form's choices and bounds,
+// from cortex.multiwan (the same values set checks against).
 // set writes uci "cortex-multiwan" and reloads the service at once (no
 // Save & Apply): it only moves internet traffic between WANs and never
 // touches the LAN. wans, when given, is the complete member list in
@@ -22,25 +25,21 @@ import { cursor } from 'uci';
 import * as mw from 'cortex.multiwan';
 
 const CONF = 'cortex-multiwan';
-const STATUS = '/tmp/cortex-multiwan/status.json';
-const WAN_PROTOS = [ 'dhcp', 'static', 'pppoe' ];
 
 function err(msg) {
 	return { ok: false, error: msg };
 }
 
 function candidates(c, members) {
+	/* 'wan' is fw4's name for the Internet zone (OpenWrt's default config),
+	 * the same literal the web UI keeps as set.WAN_ZONE */
 	const zone = filter(c.get_all('firewall') ? values(c.get_all('firewall')) : [], (s) => s['.type'] == 'zone' && s.name == 'wan')[0];
 	let nets = zone?.network ?? [];
 
 	if (type(nets) != 'array')
 		nets = split(nets, /\s+/);
 
-	/* an interface with its own routing table (a fibre ISP's voice VLAN)
-	 * only reaches its own network: no internet failover through it */
-	const own = (n) => !((c.get('network', n, 'ip4table') ?? 'main') in [ 'main', '254' ]);
-
-	return filter(nets, (n) => !(n in members) && (c.get('network', n, 'proto') in WAN_PROTOS) && !own(n));
+	return filter(nets, (n) => !(n in members) && mw.candidate(c.get('network', n, 'proto'), c.get('network', n, 'ip4table')));
 }
 
 function status() {
@@ -51,7 +50,7 @@ function status() {
 	c.load('firewall');
 
 	const cfg = mw.parse_config(c.get_all(CONF));
-	const st = json(readfile(STATUS) ?? 'null') ?? {};
+	const st = json(readfile(mw.STATUS_FILE) ?? 'null') ?? {};
 	const live = {};
 
 	for (let w in st.wans ?? [])
@@ -72,7 +71,8 @@ function status() {
 			healthy: live[w.name]?.healthy ?? null, rtt: live[w.name]?.rtt ?? null,
 			share: running ? (live[w.name]?.share ?? 0) : 0
 		})),
-		candidates: candidates(c, map(cfg.wans, (w) => w.name))
+		candidates: candidates(c, map(cfg.wans, (w) => w.name)),
+		limits: mw.limits()
 	};
 }
 
@@ -88,8 +88,8 @@ function set(req) {
 	if (a.interval != null && !(+a.interval in mw.INTERVALS))
 		return err(`interval must be one of ${join(', ', mw.INTERVALS)}`);
 	if (a.targets != null) {
-		if (type(a.targets) != 'array' || !length(a.targets) || length(a.targets) > 4)
-			return err('targets: 1 to 4 IPv4 addresses');
+		if (type(a.targets) != 'array' || !length(a.targets) || length(a.targets) > mw.MAX_TARGETS)
+			return err(`targets: 1 to ${mw.MAX_TARGETS} IPv4 addresses`);
 		for (let t in a.targets)
 			if (!mw.valid_target(t))
 				return err(`target ${t}: not an IPv4 address`);
@@ -107,8 +107,8 @@ function set(req) {
 				return err(`wans: ${w.name} twice`);
 			if (c.get('network', w.name) == null)
 				return err(`wans: no interface ${w.name}`);
-			if (w.weight != null && (type(+w.weight) != 'int' || +w.weight < 0 || +w.weight > 100))
-				return err(`wans: ${w.name}: weight 0-100`);
+			if (w.weight != null && (type(+w.weight) != 'int' || +w.weight < mw.WEIGHT_MIN || +w.weight > mw.WEIGHT_MAX))
+				return err(`wans: ${w.name}: weight ${mw.WEIGHT_MIN}-${mw.WEIGHT_MAX}`);
 		}
 	}
 
