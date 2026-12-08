@@ -8,7 +8,8 @@
 //
 // status merges the daemon's file (rewritten every round) with the config,
 // so WANs the daemon has not seen yet are listed too. candidates are the
-// wan-zone interfaces (DHCP, static, PPPoE) that are not members yet.
+// wan-zone interfaces (DHCP, static, PPPoE) that are not members yet and
+// route through the main table.
 // set writes uci "cortex-multiwan" and reloads the service at once (no
 // Save & Apply): it only moves internet traffic between WANs and never
 // touches the LAN. wans, when given, is the complete member list in
@@ -35,7 +36,11 @@ function candidates(c, members) {
 	if (type(nets) != 'array')
 		nets = split(nets, /\s+/);
 
-	return filter(nets, (n) => !(n in members) && (c.get('network', n, 'proto') in WAN_PROTOS));
+	/* an interface with its own routing table (a fibre ISP's voice VLAN)
+	 * only reaches its own network: no internet failover through it */
+	const own = (n) => !((c.get('network', n, 'ip4table') ?? 'main') in [ 'main', '254' ]);
+
+	return filter(nets, (n) => !(n in members) && (c.get('network', n, 'proto') in WAN_PROTOS) && !own(n));
 }
 
 function status() {

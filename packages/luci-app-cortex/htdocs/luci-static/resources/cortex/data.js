@@ -468,17 +468,22 @@ return baseclass.extend({
 			if (i.interface == 'loopback')
 				return;
 
-			const routes = (i.route || []).filter((r) => r.target == '0.0.0.0' && r.mask == 0);
 			const cfg = (d.netcfg || {})[i.interface] || {};
+			/* an interface with its own routing table (ip4table/ip6table,
+			 * e.g. a fibre ISP's voice VLAN) is never the uplink: netifd
+			 * lists its default route, but only traffic from its own
+			 * address uses it */
+			const own = (t) => t != null && t !== '' && [ 'main', '254' ].indexOf(String(t)) < 0;
+			const routes = own(cfg.ip4table) ? [] : (i.route || []).filter((r) => r.target == '0.0.0.0' && r.mask == 0);
 
 			/* netifd does not list a static interface's gateway as a route */
-			if (!routes.length && i.up && cfg.proto == 'static' && cfg.gateway && cfg.gateway != '0.0.0.0')
+			if (!routes.length && !own(cfg.ip4table) && i.up && cfg.proto == 'static' && cfg.gateway && cfg.gateway != '0.0.0.0')
 				routes.push({ target: '0.0.0.0', mask: 0, nexthop: cfg.gateway, static: true });
 
 			if (!(i['dns-server'] || []).length && cfg.dns)
 				i['dns-server'] = Array.isArray(cfg.dns) ? cfg.dns : String(cfg.dns).split(/\s+/);
 
-			const routes6 = (i.route || []).filter((r) => r.target == '::' && r.mask == 0);
+			const routes6 = own(cfg.ip6table) ? [] : (i.route || []).filter((r) => r.target == '::' && r.mask == 0);
 			const isWan = /^wan|^wwan|^pppoe|^gpon|^modem/.test(i.interface) || routes.length || routes6.length;
 
 			if (isWan && i.interface != 'lan')
