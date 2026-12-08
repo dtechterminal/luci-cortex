@@ -46,8 +46,8 @@ const mb = (n) => n >= 1073741824 ? _('%.2f GB').format(n / 1073741824) : _('%d 
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
-			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
+		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
+			null, countries(), null, set.quiet(callInfo(), {}), data.board(), voice.status(),
 			set.quiet(callIsp(), {}), report.available() ]);
 	},
 

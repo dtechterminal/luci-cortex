@@ -88,14 +88,17 @@ return view.extend({
 		const css = document.querySelector('link[data-cortex-dash]') || document.head.appendChild(
 			E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/dash.css')}?v=${L.env.resource_version}`, 'data-cortex-dash': '' }));
 
+		const cfgs = data.loadOpt([ 'nlbwmon', 'sqm', 'ddns' ]);
+
 		return Promise.all([ data.useStyles(), data.load(), slot.status(),
 			L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'periods' ], 'json'), null),
-			L.resolveDefault(uci.load('nlbwmon').then(() => uci.get_first('nlbwmon', 'nlbwmon', 'database_interval')), null),
+			/* one load of the optional configs (one uci changes request, not three) */
+			cfgs.then((h) => h.indexOf('nlbwmon') >= 0 ? uci.get_first('nlbwmon', 'nlbwmon', 'database_interval') : null),
 			L.resolveDefault(callChanai(), null), L.resolveDefault(callUpdate(), null), latency.status(),
 			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), ''),
-			L.resolveDefault(uci.load('sqm'), null),
+			cfgs.then((h) => h.indexOf('sqm') >= 0 || null),
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
-			L.resolveDefault(uci.load('ddns').then(() => callCerts()), []),
+			cfgs.then((h) => h.indexOf('ddns') >= 0 ? L.resolveDefault(callCerts(), []) : []),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
 	},
 
@@ -237,7 +240,7 @@ return view.extend({
 
 		slotDraw(st);
 		if (st)
-			poll.add(() => slot.status().then(slotDraw), 60);
+			data.poll(() => slot.status().then(slotDraw), 60);
 
 		this.draw();
 		this.history();
@@ -256,10 +259,11 @@ return view.extend({
 				this.history();
 			this.draw();
 		}), 30);
-		poll.add(() => this.history(), 60);
-		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
-		poll.add(() => this.loadCalls(), 60);
-		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
+		/* data.poll: these were all fetched just now (load(), above) */
+		data.poll(() => this.history(), 60);
+		data.poll(() => this.loadApps().then(() => dashw.draw(this)), 120);
+		data.poll(() => this.loadCalls(), 60);
+		data.poll(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
 			this.isp = isp;
 			this.latSt = l || this.latSt;

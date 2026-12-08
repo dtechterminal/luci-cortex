@@ -40,7 +40,7 @@ const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', p
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null).then((g) => set.quiet(uci.load('sqm'), null).then(() => set.quiet(uci.load('g2425g-fibre'), null)).then(() => g)),
+			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ 'g2425g-gpon', 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf('g2425g-gpon') >= 0 || null),
 			L.resolveDefault(callIsp(), null), multiwan.status() ]);
 	},
 

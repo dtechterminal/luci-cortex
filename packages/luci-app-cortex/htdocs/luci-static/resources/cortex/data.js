@@ -2,6 +2,7 @@
 'require baseclass';
 'require rpc';
 'require poll';
+'require uci';
 
 /*
  * Shared data layer for the Cortex views. Everything comes from rpc calls
@@ -15,6 +16,13 @@
  * a page costs one round trip for its data (two with Wi-Fi clients).
  * Licensed to the public under the Apache License 2.0.
  */
+
+/* One request at a time per key: a caller that asks while the same
+ * request is on its way gets its answer. A page's load asks for the
+ * interfaces, ports and radios from several modules at once (set.js,
+ * wanform.js and data.load()), which used to be one request each. */
+const inflight = {};
+const shared = (key, fn) => inflight[key] ??= Promise.resolve().then(fn).finally(() => { delete inflight[key]; });
 
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
 const callInfo = rpc.declare({ object: 'system', method: 'info' });
@@ -65,6 +73,7 @@ const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_
 const FP_BASE = 'https://static.ui.com/fingerprint/0/';
 const FP_SIZES = [ 25, 51, 101, 129, 257 ];
 let devIcons = null;
+let devIconsP = null;
 
 /* Device class (or icon key) -> device glyph in the theme sprite. */
 const CLASS_GLYPH = {
@@ -255,6 +264,26 @@ return baseclass.extend({
 	},
 
 	board() { return quiet(callBoard(), {}); },
+
+	/* netifd's interface dump, the built-in ports (in name order) and
+	   luci-rpc getWirelessDevices, shared with data.load() (set.js and
+	   wanform.js use these, not requests of their own) */
+	/* UCI configs, any of them optional, loaded together; resolves the names
+	 * that exist. LuCI asks for its unsaved-changes count (uci changes) after
+	 * every uci.load() that loads something, so a load per config was one
+	 * more request each (14 on the setup wizard). The requests still go out
+	 * at once (uci.loadPackage); one uci.load() then takes them all. */
+	loadOpt(names) {
+		return Promise.all(names.map((n) => uci.loadPackage(n).then(() => n, () => null))).then((ok) => {
+			const have = ok.filter(Boolean);
+
+			return (have.length ? uci.load(have) : Promise.resolve()).then(() => have);
+		});
+	},
+
+	ifaces: () => quiet(shared('ifaces', callIfaces), []),
+	ports: () => quiet(shared('ports', callPorts), []),
+	radios: () => quiet(shared('wireless', callWireless), {}),
 	info() { return quiet(callInfo(), {}); },
 	devStatus(name) { return quiet(callDevStatus(name), null); },
 
@@ -366,7 +395,7 @@ return baseclass.extend({
 
 	/* Radio and association data, also used by Settings without client details. */
 	wireless() {
-		return quiet(callWireless(), {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})).then((wireless) => {
+		return quiet(shared('wireless', callWireless), {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})).then((wireless) => {
 			const radios = [];
 			const wifaces = [];
 
@@ -439,12 +468,12 @@ return baseclass.extend({
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
 			this.info(),
-			quiet(callIfaces(), []),
+			quiet(shared('ifaces', callIfaces), []),
 			quiet(callDevices(), {}),
 			this.wireless(),
 			quiet(callHints(), {}),
 			quiet(callLeases(), {}),
-			snapshotField('ports', callPorts, polling, []),
+			snapshotField('ports', () => shared('ports', callPorts), polling, []),
 			quiet(callUci('network'), {}),
 			bandwidth ? identP.then((ident) => this.loadNlbw(ident)) : null,
 			identP,
@@ -787,9 +816,11 @@ return baseclass.extend({
 		if (devIcons != null)
 			return Promise.resolve(devIcons);
 
-		return quiet(callIdentGetSet(), {}).then((r) => {
+		/* the promise is kept, so callers during the first request share it */
+		return devIconsP ??= quiet(callIdentGetSet(), {}).then((r) => {
 			devIcons = r?.device_icons ?? false;
 			memo('devIcons', devIcons);
+			devIconsP = null;
 
 			return devIcons;
 		});

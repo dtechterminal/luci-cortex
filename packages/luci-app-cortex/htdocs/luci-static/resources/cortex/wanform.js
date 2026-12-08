@@ -30,7 +30,6 @@ const PON = 'pon0';
    API token also proves a domain to acme.sh: [ dnsapi hook, its variable ] */
 const CF = 'cloudflare.com-v4';
 const SSL_DNS = { 'cloudflare.com-v4': [ 'dns_cf', 'CF_Token' ], 'duckdns.org': [ 'dns_duckdns', 'DuckDNS_Token' ], 'dynv6.com': [ 'dns_dynv6', 'DYNV6_TOKEN' ] };
-const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const callEab = rpc.declare({ object: 'cortex.wan', method: 'acme_eab', params: [ 'email', 'kid', 'hmac' ] });
 const callMtu = rpc.declare({ object: 'cortex.wan', method: 'mtu_probe', params: [ 'iface' ] });
 const callCertExport = rpc.declare({ object: 'cortex.wan', method: 'cert_export', params: [ 'domain' ] });
@@ -87,12 +86,12 @@ return baseclass.extend({
 	/* the optional configs (sqm-scripts, miniupnpd, ddns-scripts) and the
 	   installed DDNS providers; a missing one only hides its fields */
 	load() {
-		const opt = (c) => L.resolveDefault(uci.load(c), null).then((r) => { this.have[c] = !!r; });
+		const OPT = [ 'sqm', 'upnpd', 'ddns', 'acme', 'uhttpd', 'ttyd' ];
 		const names = (l) => (l || []).map((e) => e.name).filter((x) => /\.json$/.test(x)).map((x) => x.slice(0, -5));
 
-		return Promise.all([ opt('sqm'), opt('upnpd'), opt('ddns'),
+		return Promise.all([ set.loadOpt(OPT).then((have) => OPT.forEach((c) => { this.have[c] = have.indexOf(c) >= 0; })), null, null,
 			L.resolveDefault(fs.list('/usr/share/ddns/default'), []), L.resolveDefault(fs.list('/usr/share/ddns/custom'), []),
-			opt('acme'), opt('uhttpd'), opt('ttyd'), L.resolveDefault(callDump(), []) ])
+			null, null, null, data.ifaces() ])
 			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); this.ifs = r[8] || []; });
 	},
 
