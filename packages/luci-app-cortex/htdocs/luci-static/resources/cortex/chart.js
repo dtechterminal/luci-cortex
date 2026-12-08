@@ -1,7 +1,6 @@
 'use strict';
 'require baseclass';
 'require dom';
-'require rpc';
 'require poll';
 'require cortex.data as data';
 
@@ -40,8 +39,6 @@
  * loader and polling, and rrd() reads collectd's RAM-backed RRD files.
  */
 
-const NS = 'http://www.w3.org/2000/svg';
-const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
 
 /* time ranges: rrdtool start and resolution (s), x-label step (s), formats */
 const RANGES = {
@@ -55,19 +52,9 @@ const RANGES = {
 		tip: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } }
 };
 
-function store(key, val) {
-	try {
-		if (val === undefined)
-			return JSON.parse(localStorage.getItem(key));
-
-		localStorage.setItem(key, JSON.stringify(val));
-	}
-	catch (e) {}
-
-	return null;
-}
+/* data.js has the one copy of these */
+const store = data.store, svgEl = data.svgEl;
 const W = 600;
-const TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
 
 /* a round step for an axis: 1, 2, 2.5 or 5 times a power of ten */
 function nice(v) {
@@ -75,14 +62,6 @@ function nice(v) {
 	const n = v / p;
 
 	return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
-}
-
-function svgEl(tag, attrs) {
-	const el = document.createElementNS(NS, tag);
-
-	Object.keys(attrs || {}).forEach((k) => el.setAttribute(k, attrs[k]));
-
-	return el;
 }
 
 /*
@@ -132,7 +111,7 @@ const Chart = baseclass.extend({
 		this.pad = opts.pad ?? 18;	/* room for the x labels; a sparkline passes 2 */
 		this.fmt = opts.fmt || String;
 		this.tfmt = opts.tfmt || ((t) => this.dtf.format(new Date(t)));
-		this.dtf = new Intl.DateTimeFormat(undefined, opts.time || TIME);
+		this.dtf = new Intl.DateTimeFormat(undefined, opts.time || data.DATETIME);
 		this.hidden = new Set(opts.hidden || []);
 		this.d = { times: [], values: [], labels: [] };
 		this.n = 2;
@@ -561,7 +540,7 @@ return baseclass.extend({
 	rrd(file, range, consolidation = 'AVERAGE') {
 		const R = RANGES[range];
 
-		return L.resolveDefault(callExec('/usr/bin/rrdtool', [ 'fetch', file, consolidation, '-s', R.start, '-r', String(R.res) ]), null).then((res) => {
+		return L.resolveDefault(data.exec('/usr/bin/rrdtool', [ 'fetch', file, consolidation, '-s', R.start, '-r', String(R.res) ]), null).then((res) => {
 			if (!res || res.code != 0)
 				return null;
 
