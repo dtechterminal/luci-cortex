@@ -7,6 +7,7 @@
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.data as data';
+'require cortex.wg as wg';
 
 /*
  * Settings > VPN > AmneziaWG: client tunnels (the router dials a server) from
@@ -25,8 +26,11 @@ const callSave = rpc.declare({ object: 'cortex.awg', method: 'save', params: [ '
 const callRemove = rpc.declare({ object: 'cortex.awg', method: 'remove', params: [ 'name' ] });
 
 const tunnels = () => uci.sections('network', 'interface').filter((s) => s.proto == 'amneziawg');
-const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
-const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
+
+/* a tunnel name rpcd cortex.awg accepts (its NAME; status sends it as
+   name_re): this copy is for a router that does not send it yet, and
+   tests/awg checks the two are the same */
+const NAME_RE = '^[a-z][a-z0-9_]{0,14}$';
 
 /* vpn://... from the Amnezia app -> the wg-quick text of its AmneziaWG container */
 async function fromVpnKey(key) {
@@ -85,17 +89,23 @@ return baseclass.extend({
 				[ _('Name'), (s) => set.status(s.disabled != '1' && !!live[s['.name']], s['.name']) ],
 				[ _('Server'), (s) => peer(s['.name'])?.endpoint || '-' ],
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
-				[ _('Last Handshake'), (s) => { const t = +(peer(s['.name'])?.latest_handshake || 0);
-					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
-				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-' ]
+				[ _('Last Handshake'), (s) => wg.handshake(peer(s['.name'])?.latest_handshake) ],
+				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${data.fmtBytes(peer(s['.name']).rx)} ↑ ${data.fmtBytes(peer(s['.name']).tx)}` : '-' ]
 			], rows, (s) => this.edit(s), _('No AmneziaWG tunnels yet.')),
 			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},
 
-	freeName() {
-		for (let i = 0; ; i++)
-			if (!uci.get('network', `awg${i}`)) return `awg${i}`;
+	freeName: () => set.nextIfName('awg'),
+
+	/* the interface name is also its firewall zone's name (fw4: at most
+	   set.ZONE_NAME_MAX characters) and the name of its file on the router */
+	vName(v) {
+		const re = new RegExp(this.st?.name_re || NAME_RE);
+
+		return set.vName(v) || (!re.test(v) ? _('Start with a lowercase letter; use lowercase letters, digits and underscores.') : null) ||
+			(v.length > set.ZONE_NAME_MAX ? _('Use at most %d characters: the name is also the firewall zone\'s.').format(set.ZONE_NAME_MAX) : null) ||
+			(uci.get('network', v) ? _('This name is already in use.') : null);
 	},
 
 	edit(s) {
@@ -108,8 +118,7 @@ return baseclass.extend({
 
 		if (!s)
 			f.input('name', _('Name'), this.freeName(), { help: _('Also the name of the network interface.'),
-				validate: (v) => set.vName(v) || (!/^[a-z]/.test(v) ? _('Start with a lowercase letter.') : null) ||
-					(uci.get('network', v) ? _('This name is already in use.') : null) });
+				validate: (v) => this.vName(v) });
 		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
 
 		const ta = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 10, 'spellcheck': 'false', 'style': 'width:100%;font-family:monospace',
@@ -168,7 +177,7 @@ return baseclass.extend({
 			remove: s ? async () => {
 				await callRemove(name);
 				uci.remove('network', name);
-				const z = zoneOf(name);
+				const z = set.zoneOf(name);
 				if (z) {
 					uci.sections('firewall', 'forwarding').filter((x) => x.dest == z.name || x.src == z.name)
 						.forEach((x) => uci.remove('firewall', x['.name']));

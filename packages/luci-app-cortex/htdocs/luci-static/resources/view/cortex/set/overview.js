@@ -5,7 +5,8 @@
 'require cortex.set as set';
 'require cortex.vlanui as vlanui';
 'require cortex.ui as cui';
-'require rpc';
+'require cortex.wg as wg';
+'require cortex.tailscale as tailscale';
 
 /*
  * Settings > Overview, the 10.6 inventory: one collapsible box per area
@@ -13,9 +14,6 @@
  * its own page. VPN Server's Create New opens a WireGuard form drawer.
  * Licensed to the public under the Apache License 2.0.
  */
-
-const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' };
-const callKeys = rpc.declare({ object: 'luci.wireguard', method: 'generateKeyPair', expect: { keys: {} } });
 
 return view.extend({
 	load() {
@@ -28,7 +26,7 @@ return view.extend({
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
 		const lname = data.netLabel;
-		const dhcp = (n) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n)[0];
+		const dhcp = set.dhcpOf;
 		const radios = {};
 		const lst = leases.dhcp_leases || [];
 		const vlans = vlanui.model();
@@ -36,16 +34,15 @@ return view.extend({
 			const d = dhcp(s['.name']), sub = set.subnet(s);
 			if (!d || d.ignore == '1' || !sub)
 				return null;
-			const [ address, mask ] = sub.split('/');
-			const base = set.ip2n(address), start = Number(d.start ?? 100), limit = Number(d.limit ?? 150);
-			const first = base + start, last = first + limit;
-			if (!Number.isFinite(limit) || !Number.isFinite(start) || start < 0 || limit < 1)
+			/* dnsmasq's pool: an empty start or limit is the default */
+			const { first, size } = set.dhcpPool(data.ip2n(sub.split('/')[0]), d);
+			if (!Number.isFinite(first) || !(size >= 1))
 				return null;
 			const used = lst.filter((lease) => {
-				const ip = set.ip2n(lease.ipaddr || '');
-				return ip != null && ip >= first && ip < last && (ip >>> (32 - Number(mask))) === (base >>> (32 - Number(mask)));
+				const ip = data.ip2n(lease.ipaddr || '');
+				return ip != null && ip >= first && ip < first + size && data.inCidr(ip, sub);
 			}).length;
-			return { used, limit };
+			return { used, limit: size };
 		};
 
 		ifaces.forEach((i) => live[i.interface] = i);
@@ -55,7 +52,7 @@ return view.extend({
 
 		uci.sections('wireless', 'wifi-iface').forEach((s) => (ssids[s.ssid || '?'] ??= []).push(s));
 
-		const wg = uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard');
+		const servers = wg.servers();
 
 		return E('div', { 'class': 'u-set u-ov' }, [
 			set.box(_('WiFi'), 'wifi', set.table([
@@ -67,7 +64,7 @@ return view.extend({
 				 * (as the WiFi page does, wifi.js) */
 				[ _('Broadcasting APs'), (l) => wireless?.wifaces ? ((l[0].mode || 'ap') == 'ap' &&
 					wireless.wifaces.some((w) => w.up && l.some((s) => s['.name'] == w.section)) ? 1 : 0) : null ],
-				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
+				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(data.BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
 				[ _('Clients'), (l) => (wireless?.wifaces || []).filter((w) => l.some((s) => s['.name'] == w.section)).reduce((sum, w) => sum + w.clients.length, 0) ],
 				[ _('Security'), (l) => Array.from(new Set(l.map((s) => set.SEC_NAME[s.encryption || 'none'] || s.encryption))).filter(Boolean).join(', ') ]
 			], Object.values(ssids), () => location.href = S('wifi'),
@@ -80,8 +77,8 @@ return view.extend({
 				[ _('Router'), () => host ],
 				/* a Tailscale network: the tailnet's ranges (tailscaled sets the
 				   addresses, so netifd has none) */
-				[ _('Subnet'), (s) => set.subnet(s) || (/^tailscale/.test(s.device || '') ? '100.64.0.0/10' : null) ],
-				[ _('IPv6 Subnet'), (s) => { const p = (live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : /^tailscale/.test(s.device || '') ? 'fd7a:115c:a1e0::/48' : null; } ],
+				[ _('Subnet'), (s) => set.subnet(s) || (tailscale.isDev(s.device) ? data.TAILNET4 : null) ],
+				[ _('IPv6 Subnet'), (s) => { const p = (live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : tailscale.isDev(s.device) ? data.TAILNET6 : null; } ],
 				[ _('DHCP'), (s) => dhcp(s['.name']) && dhcp(s['.name']).ignore != '1' ? _('Server') : _('None') ],
 				[ _('IP Leases'), (s) => { const pool = capacity(s); return pool ? `${pool.used} / ${pool.limit}` : null; } ],
 				[ _('Available'), (s) => { const pool = capacity(s); return pool ? Math.max(0, pool.limit - pool.used) : null; } ]
@@ -97,8 +94,8 @@ return view.extend({
 				[ _('Address'), (s) => (live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 				[ _('Port'), (s) => s.listen_port ],
 				[ _('Interface'), (s) => s['.name'] ],
-				[ _('Active Clients'), (s) => String(uci.sections('network', `wireguard_${s['.name']}`).filter((p) => p.disabled != '1').length) ]
-			], wg, () => location.href = L.url('admin/network/network')), wg.length ? '' : E('div', { 'class': 'u-sempty' }, [ _('No VPN servers.') ]) ],
+				[ _('Active Clients'), (s) => String(wg.peers(s['.name']).filter((p) => p.disabled != '1').length) ]
+			], servers, () => location.href = L.url('admin/network/network')), servers.length ? '' : E('div', { 'class': 'u-sempty' }, [ _('No VPN servers.') ]) ],
 			[ [ _('Create New'), () => cui.drawer(_('Create New VPN Server'), (close) => this.vpnForm(close)) ], [ _('Manage'), L.url('admin/status/wireguard') ] ], 'ov-vpn')
 		]);
 	},
@@ -113,21 +110,17 @@ return view.extend({
 	 * with rollback. No Teleport or UniFi gateway service is implied.
 	 */
 	vpnForm(close) {
-		const used = new Set(uci.sections('network', 'interface').map((s) => s['.name']));
-		const name = [ 'wg0', 'wg1', 'wg2', 'wg3' ].filter((n) => !used.has(n))[0] || `wg${used.size}`;
-		const ports = new Set(uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard').map((s) => String(s.listen_port)));
-		const port = [ 51820, 51821, 51822 ].filter((p) => !ports.has(String(p)))[0] || 51830;
 		const zones = uci.sections('firewall', 'zone').map((z) => z.name).filter((z) => z && z != 'wan');
 		const f = new set.Form();
 
-		f.input('name', _('Name'), name, { validate: (v) => !/^[a-z][a-z0-9_]{0,10}$/i.test(v) ? _('Use 1 to 11 letters, digits or _ (starting with a letter).') :
-			used.has(v) ? _('An interface with this name exists.') : null });
+		f.input('name', _('Name'), wg.freeName(), { validate: (v) => set.vName(v) ||
+			(uci.get('network', v) ? _('An interface with this name exists.') : null) });
 		f.radios('type', _('VPN Type'), 'wireguard', [ [ 'wireguard', 'WireGuard' ] ], {
 			help: _('This firmware provides WireGuard. OpenVPN, L2TP and Teleport servers are not available.') });
-		f.input('address', _('Gateway IP/Subnet'), '10.8.0.1/24', { help: _('The server address inside the tunnel; clients get addresses from this subnet.'),
-			validate: (v) => set.vCidr(v) });
-		f.input('port', _('Port'), String(port), { validate: (v) => !/^\d+$/.test(v) || +v < 1 || +v > 65535 ? _('Enter a port from 1 to 65535.') :
-			ports.has(v) ? _('Another WireGuard server uses this port.') : null });
+		f.input('address', _('Gateway IP/Subnet'), wg.freeSubnet(), { placeholder: wg.subnetAt(wg.SUBNET_FIRST),
+			help: _('The server address inside the tunnel; clients get addresses from this subnet.'),
+			validate: (v) => set.vCidr(v) || wg.clash(v) });
+		f.input('port', _('Port'), wg.freePort(), { validate: (v) => wg.vPort(v) });
 		f.select('zone', _('Network Access'), zones.indexOf('lan') >= 0 ? 'lan' : zones[0], zones.map((z) => [ z, data.netLabel(z) ]), {
 			help: _('Clients are treated like this firewall zone.') });
 		f.fold(_('Advanced'));
@@ -139,30 +132,8 @@ return view.extend({
 			back: close,
 			saved: () => { close(); location.reload(); },
 			applyLabel: _('Create'),
-			save: (v) => callKeys().then((keys) => {
-				if (!keys?.priv)
-					throw new Error(_('Could not generate a WireGuard key pair.'));
-
-				uci.add('network', 'interface', v.name);
-				uci.set('network', v.name, 'proto', 'wireguard');
-				uci.set('network', v.name, 'private_key', keys.priv);
-				uci.set('network', v.name, 'listen_port', v.port);
-				uci.set('network', v.name, 'addresses', [ v.address ]);
-				if (v.mtu) uci.set('network', v.name, 'mtu', v.mtu);
-
-				const z = uci.sections('firewall', 'zone').filter((x) => x.name == v.zone)[0];
-
-				if (z)
-					uci.set('firewall', z['.name'], 'network', L.toArray(z.network).concat([ v.name ]));
-
-				const r = uci.add('firewall', 'rule');
-
-				uci.set('firewall', r, 'name', `Allow-WireGuard-${v.name}`);
-				uci.set('firewall', r, 'src', 'wan');
-				uci.set('firewall', r, 'proto', 'udp');
-				uci.set('firewall', r, 'dest_port', v.port);
-				uci.set('firewall', r, 'target', 'ACCEPT');
-			})
+			/* the same server Settings > VPN creates (cortex/wg.js) */
+			save: (v) => wg.createServer({ name: v.name, port: v.port, addr: v.address, zone: v.zone, mtu: v.mtu })
 		});
 	},
 

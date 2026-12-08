@@ -14,7 +14,7 @@
 #    routes its /128 to its network and answers neighbour discovery for it
 #    on the other networks;
 #  - WireGuard servers (no neighbour discovery): each client gets a fixed
-#    address <prefix>::f:0:<N> (option cortex_v6_id N on its peer), routed
+#    address <prefix>::f:0:<N in hex> (option cortex_v6_id N on its peer), routed
 #    into the tunnel and proxied on the LAN and the shared networks; its
 #    allowed-ips follow the prefix (UCI and the running interface).
 #
@@ -24,21 +24,33 @@
 #
 #   cortex-ip6share apply    set up from the current config and prefix
 #   cortex-ip6share status   what is set up now
+#
+# The address plan (the f:0 and f:1 parts, WireGuard's names) is in
+# /usr/share/cortex/ip6plan.sh; the web page builds the same addresses
+# (cortex/wg.js, checked by tests/vpn). INCLUDE_ONLY=1: define the
+# functions only (tests).
 
-. /lib/functions.sh
+[ -n "$INCLUDE_ONLY" ] || . /lib/functions.sh
+. "${IP6PLAN:-/usr/share/cortex/ip6plan.sh}"
 
 STATE=/var/run/cortex-ip6share
 LANIF=lan
 
 log() { logger -t cortex-ip6share "$*"; }
 
-# the LAN's global /64 as "2001:db8:1:2", or nothing (ULA fd00::/8 skipped)
+# addresses from the prefix ("2001:db8:1:2"): a WireGuard client's (its id),
+# the WireGuard server's, and a shared network's (its ifindex)
+wg_addr() { printf '%s::%s:%x' "$1" "$IP6_WG" "$2"; }
+wg_gw() { echo "$1::$IP6_WG:0"; }
+net_addr() { printf '%s::%s:%x' "$1" "$IP6_NET" "$2"; }
+
+# the LAN's global /64 as "2001:db8:1:2", or nothing (ULA fc00::/7 skipped)
 lan_prefix() {
 	local dev a
 	dev=$(ifstatus "$LANIF" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
 	[ -n "$dev" ] || dev=br-lan
 	a=$(ip -6 addr show dev "$dev" scope global 2>/dev/null |
-		sed -n 's|.*inet6 \([0-9a-f:]*\)/64 .*|\1|p' | grep -v -i '^f[cd]' | head -1)
+		sed -n 's|.*inet6 \([0-9a-f:]*\)/64 .*|\1|p' | grep -v -i "$IP6_ULA" | head -1)
 	[ -n "$a" ] || return 0
 	echo "$a" | awk '{
 		n = split($0, g, ":"); out = ""; k = 0
@@ -77,7 +89,7 @@ collect() {
 	config_get proto "$s" proto
 	config_get dis "$s" disabled 0
 	[ "$on" = 1 ] && [ "$dis" != 1 ] && [ "$s" != "$LANIF" ] || return 0
-	if [ "$proto" = wireguard ]; then WGS="$WGS $s"; else SHARED="$SHARED $s"; fi
+	if [ "$proto" = "$WG_PROTO" ]; then WGS="$WGS $s"; else SHARED="$SHARED $s"; fi
 }
 
 wg_peer() {
@@ -87,7 +99,7 @@ wg_peer() {
 	config_get dis "$s" disabled 0
 	case "$id" in ''|*[!0-9]*) return 0 ;; esac
 	[ "$id" -ge 1 ] && [ "$id" -le 65535 ] && [ -n "$pub" ] && [ "$dis" != 1 ] || return 0
-	a6=$(printf '%s::f:0:%x' "$PFX" "$id")
+	a6=$(wg_addr "$PFX" "$id")
 	# the peer's allowed-ips: its IPv4 entries plus this /128. Written back to
 	# UCI when the prefix changed (netifd reads it on the next ifup) and set
 	# on the running interface now.
@@ -108,7 +120,7 @@ wg_peer() {
 }
 
 apply() {
-	local s d PROXYDEVS=
+	local s d a PROXYDEVS=
 	mkdir -p "$STATE"
 	undo
 	SHARED= WGS= CHANGED=
@@ -128,8 +140,8 @@ apply() {
 	for s in $SHARED; do
 		d=$(l3dev "$s"); [ -n "$d" ] || continue
 		sysctl -q -w "net.ipv6.conf.$d.proxy_ndp=1"
-		ip -6 addr replace "$PFX::f:1:$(printf %x "$(ifindex "$d")")/64" dev "$d" noprefixroute nodad &&
-			add addr "$PFX::f:1:$(printf %x "$(ifindex "$d")")/64" "$d"
+		a=$(net_addr "$PFX" "$(ifindex "$d")")
+		ip -6 addr replace "$a/64" dev "$d" noprefixroute nodad && add addr "$a/64" "$d"
 		PROXYDEVS="$PROXYDEVS $d"
 	done
 
@@ -137,8 +149,9 @@ apply() {
 	for s in $WGS; do
 		WGIF=$(l3dev "$s"); [ -n "$WGIF" ] || WGIF=$s
 		ip link show "$WGIF" >/dev/null 2>&1 || continue
-		ip -6 addr replace "$PFX::f:0:0/128" dev "$WGIF" nodad && add addr "$PFX::f:0:0/128" "$WGIF"
-		config_foreach wg_peer "wireguard_$s"
+		a=$(wg_gw "$PFX")
+		ip -6 addr replace "$a/128" dev "$WGIF" nodad && add addr "$a/128" "$WGIF"
+		config_foreach wg_peer "$WG_PEER$s"
 	done
 	[ "$CHANGED" = 1 ] && uci -q commit network
 	log "sharing $PFX::/64 with:$SHARED$WGS"
@@ -146,7 +159,7 @@ apply() {
 
 ifindex() { cat "/sys/class/net/$1/ifindex" 2>/dev/null || echo 0; }
 
-case "$1" in
+[ -n "$INCLUDE_ONLY" ] || case "$1" in
 	apply) apply ;;
 	status)
 		echo "prefix: $(cat "$STATE/prefix" 2>/dev/null)"

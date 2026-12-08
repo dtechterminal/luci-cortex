@@ -3,6 +3,7 @@
 'require dom';
 'require uci';
 'require cortex.set as set';
+'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.wg as wg';
 'require cortex.tailscale as tailscale';
@@ -17,7 +18,6 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const RULE = (n) => `Allow-WireGuard-${n}`;
 const full = (p) => L.toArray(p.allowed_ips).some((a) => a == '0.0.0.0/0' || a == '::/0');
 const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : null) : '1';
 
@@ -31,12 +31,10 @@ return view.extend({
 
 		this.live = live || {};
 		this.pfx6 = wg.lanPrefix(ifaces);
-		/* behind CGNAT (100.64.0.0/10) or a private WAN address nobody can
-		   reach the IPv4 address: clients connect to the router's IPv6 */
+		/* behind CGNAT or a private WAN address nobody can reach the IPv4
+		   address: clients connect to the router's IPv6 */
 		const v4 = wan?.['ipv4-address']?.[0]?.address || '';
-		const n = set.ip2n(v4);
-		const unreachable = n != null && ((n >>> 22) == (set.ip2n('100.64.0.0') >>> 22) || (n >>> 24) == 10 ||
-			(n >>> 20) == (set.ip2n('172.16.0.0') >>> 20) || (n >>> 16) == (set.ip2n('192.168.0.0') >>> 16));
+		const unreachable = data.isPrivate4(v4);
 
 		this.wanIp = unreachable && this.pfx6 ? `${this.pfx6}::1` : v4;
 		this.cgnat = unreachable;
@@ -61,9 +59,8 @@ return view.extend({
 
 	handshake(iface, key) {
 		const p = (this.live[iface]?.peers || []).filter((x) => x.public_key == key)[0];
-		const t = +(p?.latest_handshake || 0);
 
-		return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never');
+		return wg.handshake(p?.latest_handshake);
 	},
 
 	serverTab() {
@@ -104,34 +101,31 @@ return view.extend({
 			set.table([
 				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
 				[ _('VPN Type'), () => 'WireGuard' ],
-				[ _('Server'), (s) => peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-' ],
+				[ _('Server'), (s) => peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || wg.PORT}` : '-' ],
 				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ]
 			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.')),
 			set.info(_('This page lists these tunnels; create and edit them under Network > Interfaces with the WireGuard protocol.'))
 		], [ [ _('Manage'), L.url('admin/network/network') ] ]) ];
 	},
 
-	rule: (n) => uci.sections('firewall', 'rule').filter((r) => r.name == RULE(n))[0],
-
 	editServer(s) {
 		const name = s?.['.name'];
 		const f = new set.Form();
-		const ports = (v) => wg.servers().some((x) => x['.name'] != name && x.listen_port == v);
 
 		if (!s)
 			f.input('name', _('Name'), wg.freeName(), { help: _('Also the name of the network interface.'),
 				validate: (v) => set.vName(v) || (uci.get('network', v) ? _('This name is already in use.') : null) });
 		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
-		f.input('port', _('Port'), s?.listen_port || '51820', { help: _('UDP port opened on the WAN for this server.'),
-			validate: (v) => set.vPort(v, true) || (v.indexOf('-') >= 0 ? _('Enter one port.') : null) || (ports(v) ? _('Another VPN server uses this port.') : null) });
-		f.input('addr', _('Gateway IP/Subnet'), s ? wg.v4(s) : wg.freeSubnet(), { placeholder: '192.168.7.1/24',
+		f.input('port', _('Port'), s?.listen_port || wg.freePort(), { help: _('UDP port opened on the WAN for this server.'),
+			validate: (v) => wg.vPort(v, name) });
+		f.input('addr', _('Gateway IP/Subnet'), s ? wg.v4(s) : wg.freeSubnet(), { placeholder: wg.subnetAt(wg.SUBNET_FIRST),
 			help: _('The router\'s address inside the VPN; clients get addresses from this subnet.'),
 			validate: (v) => set.vCidr(v) || wg.clash(v, name) });
 		f.check('v6', _('IPv6'), s ? s.cortex_ip6share == '1' : true, _('Give clients IPv6 from the LAN\'s /64'), {
 			help: _('Each client gets an address from the LAN\'s IPv6 prefix and reaches the IPv6 Internet; the router answers neighbour discovery for it on the LAN (NDP proxy). Works with an ISP that delegates a single /64.') });
 		f.input('dns', _('DNS Server'), s?.cortex_dns || '', { placeholder: _('The router'),
 			help: _('Given to clients in their configuration.'),
-			validate: (v) => !v || v.split(/[\s,]+/).every((x) => set.IP4.test(x) || /^[0-9a-fA-F:]+$/.test(x)) ? null : _('Enter IP addresses.') });
+			validate: (v) => data.splitList(v).every((x) => data.IP4.test(x) || data.IP6.test(x)) ? null : _('Enter IP addresses.') });
 		f.input('endpoint', _('Public Address'), s?.cortex_endpoint || '', { placeholder: this.wanIp || 'vpn.example.com',
 			help: this.cgnat ? _('The WAN\'s IPv4 address is behind the ISP\'s NAT (CGNAT) and cannot be reached from the Internet, so clients connect over IPv6 to the router\'s address. That address changes if the ISP changes the prefix: a Dynamic DNS name is better.')
 				: _('The address or host name clients connect to. Empty: the current WAN address.'),
@@ -147,27 +141,10 @@ return view.extend({
 			back: done(close),
 			saved: done(close),
 			save: async (v) => {
-				let sid = name;
+				/* clients reach the LAN and, through lan->wan, the Internet */
+				const sid = s ? name : await wg.createServer({ name: v.name, port: v.port, addr: v.addr, zone: 'lan' });
 
-				if (!s) {
-					const k = await wg.keys();
-					const lan = uci.sections('firewall', 'zone').filter((z) => z.name == 'lan')[0];
-
-					sid = uci.add('network', 'interface', v.name);
-					uci.set('network', sid, 'proto', 'wireguard');
-					uci.set('network', sid, 'private_key', k.priv);
-					/* clients reach the LAN and, through lan->wan, the Internet */
-					if (lan)
-						uci.set('firewall', lan['.name'], 'network', L.toArray(lan.network).concat(sid));
-
-					const r = uci.add('firewall', 'rule');
-					[ [ 'name', RULE(sid) ], [ 'src', 'wan' ], [ 'proto', 'udp' ], [ 'dest_port', v.port ], [ 'target', 'ACCEPT' ] ]
-						.forEach(([ k, val ]) => uci.set('firewall', r, k, val));
-				}
-				else if (this.rule(sid))
-					set.put('firewall', this.rule(sid)['.name'], 'dest_port', v.port);
-
-				set.put('network', sid, 'listen_port', v.port);
+				wg.setPort(sid, v.port);
 				if (v.addr != wg.v4(s))
 					set.put('network', sid, 'addresses', [ v.addr ].concat(L.toArray(s?.addresses).filter((a) => a.indexOf(':') >= 0)));
 				set.put('network', sid, 'cortex_ip6share', v.v6 ? '1' : null);
@@ -182,13 +159,7 @@ return view.extend({
 				set.put('network', sid, 'cortex_endpoint', v.endpoint);
 				set.put('network', sid, 'disabled', enVal(s, v.enabled));
 			},
-			remove: s ? () => {
-				wg.peers(name).forEach((p) => uci.remove('network', p['.name']));
-				uci.remove('network', name);
-				if (this.rule(name)) uci.remove('firewall', this.rule(name)['.name']);
-				uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(name) >= 0)
-					.forEach((z) => set.put('firewall', z['.name'], 'network', L.toArray(z.network).filter((n) => n != name)));
-			} : null,
+			remove: s ? () => wg.removeServer(name) : null,
 			removeLabel: _('Remove VPN Server'),
 			removeText: _('Remove this VPN server and all of its clients?')
 		}));
@@ -198,7 +169,7 @@ return view.extend({
 		const f = new set.Form();
 		const servers = wg.servers();
 		const srvOf = (n) => servers.filter((s) => s['.name'] == n)[0];
-		const inNet = (ip, n) => { const r = wg.range(wg.v4(srvOf(n))), x = set.ip2n(ip); return r && x > r[0] && x < r[0] + r[1] - 1; };
+		const inNet = (ip, n) => { const r = wg.range(wg.v4(srvOf(n))), x = data.ip2n(ip); return r && x > r[0] && x < r[0] + r[1] - 1; };
 		const cur = L.toArray(p?.allowed_ips)[0] || '';
 
 		f.input('name', _('Name'), p?.description || '', { validate: (v) => v ? null : _('Enter a name.') });
@@ -211,9 +182,9 @@ return view.extend({
 				const n = p ? srvName : all.server;
 
 				if (!v || (p && v == cur.replace(/\/32$/, ''))) return null;
-				if (!set.IP4.test(v) || !inNet(v, n)) return _('Enter a free address in the server\'s subnet.');
+				if (!data.IP4.test(v) || !inNet(v, n)) return _('Enter a free address in the server\'s subnet.');
 
-				return wg.used(srvOf(n)).indexOf(set.ip2n(v)) >= 0 ? _('This address is already in use.') : null;
+				return wg.used(srvOf(n)).indexOf(data.ip2n(v)) >= 0 ? _('This address is already in use.') : null;
 			} });
 		const psk = f.input('psk', _('Preshared Key'), p?.preshared_key || '', { password: true,
 			help: _('Optional. A second, symmetric key mixed into the handshake: it adds post-quantum protection against traffic recorded now and decrypted later.'),
@@ -251,7 +222,7 @@ return view.extend({
 					const id6 = s6 ? wg.nextV6Id(srvOf(srv)) : null;
 					const a6 = wg.v6addr(this.pfx6, id6);
 
-					sid = uci.add('network', `wireguard_${srv}`);
+					sid = uci.add('network', wg.peerType(srv));
 					uci.set('network', sid, 'public_key', k.pub);
 					/* kept so the configuration can be shown again, as LuCI does */
 					uci.set('network', sid, 'private_key', k.priv);
@@ -279,7 +250,7 @@ return view.extend({
 		const host = s.cortex_endpoint || this.wanIp;
 		const gw = wg.v4(s).split('/')[0];
 		const a6 = s.cortex_ip6share == '1' ? wg.v6addr(this.pfx6, c.id6) : '';
-		const gw6 = a6 ? `${this.pfx6}::f:0:0` : '';
+		const gw6 = a6 ? wg.gw6(this.pfx6) : '';
 		const node = !pub ? set.info(_('The server\'s public key is not available yet. Apply the changes and open this client again.')) :
 			!host ? set.info(_('Enter the server\'s Public Address first: the WAN has no address now.')) :
 			wg.confNode(wg.conf({ priv: c.priv, address: [ c.address ].concat(a6 ? [ `${a6}/128` ] : []).join(', '),
