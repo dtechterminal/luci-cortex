@@ -4,11 +4,11 @@
 //   mtu_probe { iface }  -> { ok, mtu, device, device_mtu, target } | { ok: false, error }
 //       the largest packet that leaves through the connection unfragmented:
 //       a binary search with "don't fragment" pings (iputils ping -M do) to
-//       1.1.1.1, else 8.8.8.8, from the connection's own device
+//       the first of MTU_TARGETS that answers, from the connection's own device
 //   certs                -> { certs: [ { section, domain, server, exists,
-//                             expires, issuer, web } ], log: [ lines ] }
-//       the ACME certificates (/etc/config/acme, /etc/ssl/acme) and the last
-//       lines acme.sh logged
+//                             expires, issuer, web, crt, key } ], dir, log: [ lines ] }
+//       the ACME certificates (/etc/config/acme; the files in dir, ACME_DIR)
+//       and the last lines acme.sh logged
 //   cert_export { domain } -> { ok, cert, key } | { ok: false, error }
 //       an issued certificate (full chain) and its private key, to save
 //       on the PC; only for a domain of a cert section in /etc/config/acme
@@ -25,9 +25,19 @@
 
 import { readfile, writefile, popen, open, access, lsdir, chmod } from 'fs';
 import { cursor } from 'uci';
+import { valid_netdev } from 'cortex.netdev';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
-const DEV = /^[A-Za-z0-9_.@-]{1,32}$/;
+
+/* Detect MTU: who it pings, in this order */
+const MTU_TARGETS = [ '1.1.1.1', '8.8.8.8', '9.9.9.9' ];
+
+/* where acme-common keeps issued certificates (and where cert_import puts
+ * one): <dir>/<domain>.fullchain.crt and <dir>/<domain>.key. Sent in certs
+ * (dir, and crt/key of each); hotplug.d/acme/50-cortex-web has the same
+ * directory (tests/wan checks it). */
+const ACME_DIR = '/etc/ssl/acme';
+const cert_paths = (d) => ({ crt: `${ACME_DIR}/${d}.fullchain.crt`, key: `${ACME_DIR}/${d}.key` });
 
 function sh(cmd) {
 	const p = popen(`${cmd} 2>&1`, 'r');
@@ -58,7 +68,7 @@ const methods = {
 			let st = null;
 			try { st = json(sh(`ifstatus ${q(ifc)}`).out); } catch (e) {}
 			const dev = st?.l3_device ?? st?.device;
-			if (!st?.up || !dev || !match(dev, DEV))
+			if (!st?.up || !valid_netdev(dev))
 				return { ok: false, error: 'The connection is not up.' };
 
 			const ping = dfping();
@@ -68,9 +78,9 @@ const methods = {
 			const ok = (target, mtu) => sh(`${ping} -M do -c 1 -W 1 -s ${mtu - 28} -I ${q(dev)} ${target}`).code == 0;
 
 			let target = null;
-			for (let t in [ '1.1.1.1', '8.8.8.8', '9.9.9.9' ])
+			for (let t in MTU_TARGETS)
 				if (ok(t, 576) || ok(t, 576)) { target = t; break; }
-			if (!target) return { ok: false, error: 'No answer from 1.1.1.1, 8.8.8.8 or 9.9.9.9 through this connection.' };
+			if (!target) return { ok: false, error: `No answer from ${join(', ', slice(MTU_TARGETS, 0, -1))} or ${MTU_TARGETS[-1]} through this connection.` };
 
 			let lo = 576, hi = devmtu;
 			if (ok(target, hi))
@@ -94,7 +104,7 @@ const methods = {
 			c.foreach('acme', 'cert', (s) => {
 				const d = type(s.domains) == 'array' ? s.domains[0] : s.domains;
 				if (!d) return;
-				const f = `/etc/ssl/acme/${d}.fullchain.crt`;
+				const p = cert_paths(d), f = p.crt;
 				let expires = null, issuer = null;
 				if (access(f)) {
 					const r = sh(`openssl x509 -noout -enddate -issuer -in ${q(f)}`);
@@ -104,10 +114,10 @@ const methods = {
 					issuer = o ? o[1] : null;
 				}
 				push(out, { section: s['.name'], domain: d, server: s.acme_server ?? 'letsencrypt', enabled: s.enabled != '0',
-					exists: !!access(f), expires, issuer, web: s.cortex_web == '1', manual: s.cortex_manual == '1' });
+					exists: !!access(f), expires, issuer, web: s.cortex_web == '1', manual: s.cortex_manual == '1', crt: p.crt, key: p.key });
 			});
 			const log = filter(split(sh('logread -e acme 2>/dev/null | tail -n 6').out, '\n'), length);
-			return { certs: out, log: map(log, (l) => replace(l, /CF_Token="[^"]*"/g, 'CF_Token="…"')) };
+			return { certs: out, dir: ACME_DIR, log: map(log, (l) => replace(l, /CF_Token="[^"]*"/g, 'CF_Token="…"')) };
 		}
 	},
 
@@ -152,9 +162,9 @@ const methods = {
 					return fail('The private key does not belong to this certificate.');
 			}
 
-			system('mkdir -p /etc/ssl/acme');
-			const f = `/etc/ssl/acme/${d}`;
-			system(`mv ${tc} ${q(f + '.fullchain.crt')} && chmod 644 ${q(f + '.fullchain.crt')} && mv ${tk} ${q(f + '.key')} && chmod 600 ${q(f + '.key')}`);
+			const p = cert_paths(d);
+			system(`mkdir -p ${q(ACME_DIR)}`);
+			system(`mv ${tc} ${q(p.crt)} && chmod 644 ${q(p.crt)} && mv ${tk} ${q(p.key)} && chmod 600 ${q(p.key)}`);
 
 			const sid = 'cx_m_' + substr(replace(d, /[^A-Za-z0-9]/g, '_'), 0, 40);
 			c.load('acme');
@@ -192,8 +202,9 @@ const methods = {
 			if (!known || !match(d, /^[A-Za-z0-9*_.-]{1,253}$/) || index(d, '..') >= 0)
 				return { ok: false, error: 'No certificate is set up for this name.' };
 
-			const cert = readfile(`/etc/ssl/acme/${d}.fullchain.crt`);
-			const key = readfile(`/etc/ssl/acme/${d}.key`);
+			const p = cert_paths(d);
+			const cert = readfile(p.crt);
+			const key = readfile(p.key);
 
 			if (!cert || !key)
 				return { ok: false, error: 'The certificate has not been issued yet.' };

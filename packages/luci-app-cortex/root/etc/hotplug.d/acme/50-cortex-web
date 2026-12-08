@@ -5,20 +5,24 @@
 [ "$ACTION" = issued ] || [ "$ACTION" = renewed ] || exit 0
 . /lib/functions.sh
 
+# acme-common's certificate directory: cortex-wan.uc ACME_DIR (tests/wan
+# checks they are the same)
+dir=/etc/ssl/acme
+
 pick() {
 	local s=$1 web d
 	config_get web "$s" cortex_web 0
 	[ "$web" = 1 ] || return 0
 	config_get d "$s" domains
 	d=${d%% *}
-	[ -s "/etc/ssl/acme/$d.fullchain.crt" ] && [ -s "/etc/ssl/acme/$d.key" ] && dom=$d
+	[ -s "$dir/$d.fullchain.crt" ] && [ -s "$dir/$d.key" ] && dom=$d
 }
 dom=
 config_load acme
 config_foreach pick cert
 [ -n "$dom" ] || exit 0
 
-crt=/etc/ssl/acme/$dom.fullchain.crt key=/etc/ssl/acme/$dom.key
+crt=$dir/$dom.fullchain.crt key=$dir/$dom.key
 if [ "$(uci -q get uhttpd.main.cert)" != "$crt" ]; then
 	uci set uhttpd.main.cert="$crt"
 	uci set uhttpd.main.key="$key"

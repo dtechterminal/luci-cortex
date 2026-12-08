@@ -10,6 +10,8 @@
 //                                     own, looked up through its device (curl
 //                                     --interface; IPv6 when it has no IPv4),
 //                                     cached in /tmp/cortex/isp-<device>.json
+//                                     (the cache layout and its rules:
+//                                     /usr/share/ucode/cortex/isp.uc)
 //   set_settings { enabled: bool } -> { enabled }
 //
 // "ISP lookup" (uci cortex.ui.isp_lookup, on unless "0"): when the cached
@@ -26,9 +28,8 @@
 import { readfile, stat, unlink, writefile, mkdir, lsdir } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
-
-const DIR = '/tmp/cortex', CACHE = `${DIR}/isp.json`, RUN = `${DIR}/isp.running`, TRY = `${DIR}/isp.attempt`;
-const MAX_AGE = 86400, RETRY = 600;
+import * as isp from 'cortex.isp';
+import { valid_netdev } from 'cortex.netdev';
 
 function enabled() {
 	const c = cursor();
@@ -49,16 +50,35 @@ function uplink_key() {
 	return null;
 }
 
-function cached() {
-	try { return json(readfile(CACHE) ?? 'null'); }
-	catch (e) { return null; }
-}
+/*
+ * The cached answer in the files p (isp.paths()) if it belongs to key, and
+ * whether a lookup runs. A stale answer starts /usr/libexec/cortex-isp in
+ * the background (args: what it gets after the key), unless one runs
+ * already or the last attempt for the same key was less than RETRY ago.
+ * The attempt file names the key it was for: after a reboot the first
+ * lookup can run before the WAN is up (through another gateway); the WAN
+ * coming up must not wait.
+ */
+function lookup(p, key, args) {
+	let c = null;
 
-function running() {
-	const s = stat(RUN);
+	try { c = json(readfile(p.out) ?? 'null'); }
+	catch (e) { c = null; }
 
-	/* a helper that died leaves the marker; it gives up after 10 s anyway */
-	return s != null && time() - s.mtime < 60;
+	/* a helper that died leaves the marker; it gives up after isp.TIMEOUT anyway */
+	const rs = stat(p.run), tried = stat(p.attempt);
+	let pending = rs != null && time() - rs.mtime < isp.RUNNING;
+	const stale = !c || c.key != key || time() - (c.time ?? 0) > isp.MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > isp.RETRY);
+
+	if (key && stale && !pending && (!tried || time() - tried.mtime > isp.RETRY || readfile(p.attempt) != key)) {
+		mkdir(isp.DIR);
+		writefile(p.attempt, key);
+		writefile(p.run, '');
+		system(`/usr/libexec/cortex-isp '${replace(key, /[^A-Za-z0-9._\/:-]/g, '')}'${args ?? ''} >/dev/null 2>&1 &`);
+		pending = true;
+	}
+
+	return { c: c && c.key == key ? c : null, pending };
 }
 
 const methods = {
@@ -67,27 +87,10 @@ const methods = {
 			if (!enabled())
 				return { enabled: false, asn: null, name: null, country: null, time: null, error: null, pending: false };
 
-			const key = uplink_key(), c = cached();
-			let pending = running();
-			const stale = !c || c.key != key || time() - (c.time ?? 0) > MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > RETRY);
-			const tried = stat(TRY);
+			const { c, pending } = lookup(isp.paths(), uplink_key());
 
-			/* the attempt file names the uplink it was for: the 10 minutes
-			 * only hold back a retry for the same uplink. After a reboot
-			 * the first lookup can run before the WAN is up (through
-			 * another gateway); the WAN coming up must not wait. */
-			if (key && stale && !pending && (!tried || time() - tried.mtime > RETRY || readfile(TRY) != key)) {
-				mkdir(DIR);
-				writefile(TRY, key);
-				writefile(RUN, '');
-				system(`/usr/libexec/cortex-isp '${replace(key, /[^A-Za-z0-9._\/-]/g, '')}' >/dev/null 2>&1 &`);
-				pending = true;
-			}
-
-			const ok = c && c.key == key;
-
-			return { enabled: true, asn: ok ? c.asn : null, name: ok ? c.name : null, country: ok ? c.country : null,
-				time: ok ? c.time : null, error: ok ? c.error : null, pending };
+			return { enabled: true, asn: c?.asn ?? null, name: c?.name ?? null, country: c?.country ?? null,
+				time: c?.time ?? null, error: c?.error ?? null, pending };
 		}
 	},
 
@@ -117,31 +120,13 @@ const methods = {
 				const v6 = filter(routes, (r) => r.target == '::' && +r.mask == 0)[0] &&
 					filter(i['ipv6-address'] ?? [], (a) => !match(a.address, /^fe[89ab][0-9a-f]:/i))[0]?.address;
 
-				if (!(i.interface in want) || !i.up || !dev || dev == uplink || seen[dev] || !match(dev, /^[A-Za-z0-9._-]{1,15}$/) || (!v4 && !v6))
+				if (!(i.interface in want) || !i.up || !dev || dev == uplink || seen[dev] || !valid_netdev(dev) || (!v4 && !v6))
 					continue;
 				seen[dev] = true;
 
-				const key = `${dev}/${v4 || v6}`, file = `${DIR}/isp-${dev}.json`, run = `${DIR}/isp-${dev}.running`, att = `${DIR}/isp-${dev}.attempt`;
-				let c = null;
+				const { c, pending } = lookup(isp.paths(dev), `${dev}/${v4 || v6}`, ` '${dev}' ${v4 ? 4 : 6}`);
 
-				try { c = json(readfile(file) ?? 'null'); }
-				catch (e) { c = null; }
-
-				const rs = stat(run), tried = stat(att);
-				let pending = rs != null && time() - rs.mtime < 60;
-				const stale = !c || c.key != key || time() - (c.time ?? 0) > MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > RETRY);
-
-				if (stale && !pending && (!tried || time() - tried.mtime > RETRY || readfile(att) != key)) {
-					mkdir(DIR);
-					writefile(att, key);
-					writefile(run, '');
-					system(`/usr/libexec/cortex-isp '${replace(key, /[^A-Za-z0-9._\/:-]/g, '')}' '${dev}' ${v4 ? 4 : 6} >/dev/null 2>&1 &`);
-					pending = true;
-				}
-
-				const ok = c && c.key == key;
-
-				out[i.interface] = { asn: ok ? c.asn : null, name: ok ? c.name : null, error: ok ? c.error : null, pending };
+				out[i.interface] = { asn: c?.asn ?? null, name: c?.name ?? null, error: c?.error ?? null, pending };
 			}
 
 			return { enabled: true, wans: out };
@@ -159,13 +144,10 @@ const methods = {
 			c.set('cortex', 'ui', 'isp_lookup', on ? '1' : '0');
 			c.commit('cortex');
 
-			if (!on) {
-				unlink(CACHE);
-				unlink(TRY);
-				for (let f in lsdir(DIR) ?? [])
-					if (match(f, /^isp-.*\.(json|attempt)$/))
-						unlink(`${DIR}/${f}`);
-			}
+			if (!on)
+				for (let f in lsdir(isp.DIR) ?? [])
+					if (match(f, isp.CLEAN))
+						unlink(`${isp.DIR}/${f}`);
 
 			return { enabled: on };
 		}

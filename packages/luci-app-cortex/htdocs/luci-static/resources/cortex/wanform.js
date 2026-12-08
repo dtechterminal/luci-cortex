@@ -34,6 +34,8 @@ const callEab = rpc.declare({ object: 'cortex.wan', method: 'acme_eab', params: 
 const callMtu = rpc.declare({ object: 'cortex.wan', method: 'mtu_probe', params: [ 'iface' ] });
 const callCertExport = rpc.declare({ object: 'cortex.wan', method: 'cert_export', params: [ 'domain' ] });
 const callCertImport = rpc.declare({ object: 'cortex.wan', method: 'cert_import', params: [ 'domain', 'cert', 'key', 'web' ] });
+/* the ACME certificates and their files (crt, key): the router knows where acme keeps them */
+const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
 
 /* save text as a file in the browser's download folder */
 function saveFile(name, text) {
@@ -81,6 +83,7 @@ const vIp6s = (req) => (v) => (words(v).length || !req) && words(v).every(ip6) ?
 return baseclass.extend({
 	have: {},
 	providers: [],
+	certs: [],
 
 	/* the optional configs (sqm-scripts, miniupnpd, ddns-scripts) and the
 	   installed DDNS providers; a missing one only hides its fields */
@@ -88,7 +91,11 @@ return baseclass.extend({
 		const OPT = [ 'sqm', 'upnpd', 'ddns', 'acme', 'uhttpd', 'ttyd' ];
 		const names = (l) => (l || []).map((e) => e.name).filter((x) => /\.json$/.test(x)).map((x) => x.slice(0, -5));
 
-		return Promise.all([ set.loadOpt(OPT).then((have) => OPT.forEach((c) => { this.have[c] = have.indexOf(c) >= 0; })), null, null,
+		return Promise.all([ set.loadOpt(OPT).then((have) => {
+			OPT.forEach((c) => { this.have[c] = have.indexOf(c) >= 0; });
+			/* only with acme installed: a certificate the web page may use */
+			return this.have.acme ? L.resolveDefault(callCerts(), []) : [];
+		}).then((c) => { this.certs = c || []; }), null, null,
 			L.resolveDefault(fs.list('/usr/share/ddns/default'), []), L.resolveDefault(fs.list('/usr/share/ddns/custom'), []),
 			null, null, null, data.ifaces() ])
 			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); this.ifs = r[8] || []; });
@@ -354,7 +361,10 @@ return baseclass.extend({
 	},
 
 	webCertOff(h) {
-		const crt = `/etc/ssl/acme/${h}.fullchain.crt`;
+		/* the certificate file of h, as cortex.wan certs names it; without
+		   one (none issued or uploaded) the web page cannot be using it */
+		const crt = this.certs.filter((c) => c.domain == h)[0]?.crt;
+		if (!crt) return;
 		if (this.have.uhttpd && uci.get('uhttpd', 'main', 'cert') == crt) {
 			set.put('uhttpd', 'main', 'cert', '/etc/uhttpd.crt');
 			set.put('uhttpd', 'main', 'key', '/etc/uhttpd.key');

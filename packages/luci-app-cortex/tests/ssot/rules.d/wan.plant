@@ -9,3 +9,4 @@ f.input('lease', _('Lease Time'), d?.leasetime || '12h');
 dom.content(cell, `${d.toFixed(1)} / ${u.toFixed(1)} Mbps`);
 st?.service?.phase == 'no-rxinit' ? warn() : ''
 set.put('network', sid, 'mtu', '1508');
+error: 'No answer from 1.1.1.1, 8.8.8.8 or 9.9.9.9 through this connection.'

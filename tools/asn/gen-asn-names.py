@@ -12,6 +12,7 @@ usage: gen-asn-names.py apnic-IN.html > asn-names.tsv
 """
 import re
 import sys
+from pathlib import Path
 
 OVERRIDES = {
     9829: 'BSNL', 45609: 'Airtel', 24560: 'Airtel', 9498: 'Airtel',
@@ -26,14 +27,22 @@ OVERRIDES = {
     45117: "Ishan's Network", 55824: 'NKN', 16509: 'Amazon', 45184: 'DEN',
 }
 
-# words at the end of a description that say what the business is, not who
-TAIL = set('''and & of the for a an as in cable cables datacom data broadband internet infocomm
-infocom communication communications telecom telecommunication telecommunications telecoms
-network networks net services service solutions solution technologies technology tech systems
-system online digital fiber fibre fibernet isp india indian holdings holding group enterprises
-enterprise ventures venture infotech infra infrastructure wireless mobile provider providers
-ip over gprs telemedia web limited ltd pvt private inc llc corp corporation co company plc pte
-pty opc llp autonomous number com'''.split())
+# the word lists of the shortening rules, shared with the router's fallback
+# for an AS that is not in the table (cortex-isp, cortex.isp short_name()):
+# "tail" words say what the business is, not who; "legal" words are legal
+# forms, where a name is cut
+WORDS = Path(__file__).resolve().parents[2] / 'packages/luci-app-cortex/root/usr/share/cortex/asn-words.txt'
+
+def word_lists(path=WORDS):
+    lists = {'tail': set(), 'legal': set()}
+    for line in open(path, encoding='utf-8'):
+        w = line.split()
+        if len(w) > 1 and w[0] in lists:
+            lists[w[0]].update(x.lower() for x in w[1:])
+    return lists
+
+_LISTS = word_lists()
+TAIL, LEGAL = _LISTS['tail'], _LISTS['legal']
 
 def short(desc):
     words = re.sub(r'[.,()]', ' ', desc).split()
@@ -42,7 +51,7 @@ def short(desc):
         w.pop()
     # "Bharti Airtel Ltd AS for GPRS Service": cut at the first legal-form word
     for i, x in enumerate(w):
-        if i and x.lower() in ('limited', 'ltd', 'pvt', 'private', 'llp', 'opc'):
+        if i and x.lower() in LEGAL:
             w = w[:i]
             break
     while len(w) > 1 and w[-1].lower() in TAIL:

@@ -356,5 +356,16 @@ t('a larger MTU on the port is kept', () => {
 	eq(net('wan'), null, 'removed');
 });
 
+/* the ACME certificate directory: cortex-wan.uc ACME_DIR (sent in certs)
+ * and the hotplug script that hands a certificate to the web page */
+t('the hotplug script uses cortex-wan.uc ACME_DIR', () => {
+	const ROOT = path.join(__dirname, '../../root');
+	const uc = /const ACME_DIR = '([^']+)';/.exec(fs.readFileSync(path.join(ROOT, 'usr/share/rpcd/ucode/cortex-wan.uc'), 'utf8'));
+	const sh = /^dir=(\S+)$/m.exec(fs.readFileSync(path.join(ROOT, 'etc/hotplug.d/acme/50-cortex-web'), 'utf8'));
+
+	eq([ !!uc, !!sh ], [ true, true ], 'both found');
+	eq(sh[1], uc[1], 'same directory');
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
