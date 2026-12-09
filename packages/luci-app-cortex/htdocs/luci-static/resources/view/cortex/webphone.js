@@ -142,21 +142,24 @@ return view.extend({
 		], null, 'wp-dialer');
 
 		box.classList.add('u-wp-dialer');
-		dom.content(this.root, box);
+		dom.content(this.root, [ box, this.help() ]);
 
 		this.showIdle();
 	},
 
 	/* ---- UA lifecycle ---- */
 
+	host() { return this.login.host || window.location.hostname; },
+
+	/* the secure port's own page, to accept its certificate */
+	portUrl() { return `https://${this.host()}:${this.login.port}/`; },
+
 	connect() {
-		const host = this.login.host || window.location.hostname;
+		const host = this.host();
 		/* Asterisk's websocket path (login.ws_path; cortex.voice fills in
 		 * an older router's) */
 		const url = `wss://${host}:${this.login.port}${this.login.ws_path}`;
 
-		/* the secure port's own page, to accept its certificate */
-		this.portUrl = `https://${host}:${this.login.port}/`;
 		this.ua = new sipua.UA({
 			url, user: this.login.username, password: this.login.password, domain: host,
 			onstate: (s, d) => this.uaState(s, d),
@@ -202,7 +205,7 @@ return view.extend({
 	certHint() {
 		this.banner('warn', [
 			_('The browser will not connect until it trusts this router\'s certificate on the secure phone port.'), ' ',
-			E('a', { 'href': this.portUrl, 'target': '_blank', 'rel': 'noreferrer' }, [ _('Open the secure port once') ]),
+			E('a', { 'href': this.portUrl(), 'target': '_blank', 'rel': 'noreferrer' }, [ _('Open the secure port once') ]),
 			', ', _('accept the warning, then come back to this page.')
 		]);
 	},
@@ -214,6 +217,74 @@ return view.extend({
 	},
 
 	hideBanner() { this.elBanner.hidden = true; },
+
+	/* ---- calls not going through: a check of this browser and the usual
+	 * causes (each one met on a real setup) ---- */
+
+	help() {
+		this.elChecks = E('ul', { 'class': 'u-wp-checks', 'hidden': '' });
+
+		const item = (title, ...text) => E('li', {}, [ E('strong', {}, [ title ]), ' ', ...text ]);
+
+		return set.box(_('Calls not going through?'), 'info', [ E('div', { 'class': 'u-wp-help' }, [
+			E('p', {}, [ _('Check this browser to test the connection to the phone service, the microphone and the network address calls use.') ]),
+			E('div', { 'class': 'u-sacts' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': (ev) => this.check(ev.currentTarget) }, [ _('Check this browser') ])
+			]),
+			this.elChecks,
+			E('ul', {}, [
+				item(_('The browser hides its network address from calls.'),
+					_('Some browsers and privacy extensions stop WebRTC from using your home network. Calls then cannot be answered, or connect with no sound, and end with "the browser gave no network address".'), ' ',
+					_('Allow private addresses: in Helium and other ungoogled-Chromium browsers, set chrome://flags/#webrtc-ip-handling-policy to "Default public and private interfaces" and relaunch. In Brave, set Settings › Privacy and security › WebRTC IP handling policy to "Default". In uBlock Origin, untick "Prevent WebRTC from leaking local IP addresses".')),
+				item(_('The microphone is blocked.'),
+					_('Allow it for this page in the browser\'s site settings (the icon left of the address), and allow the browser itself in the computer\'s privacy settings (on a Mac: System Settings › Privacy & Security › Microphone).')),
+				item(_('The browser does not trust the secure phone port.'),
+					_('It shows "Reconnecting…" and never "Ready".'), ' ',
+					E('a', { 'href': this.portUrl(), 'target': '_blank', 'rel': 'noreferrer' }, [ _('Open the secure port once') ]),
+					', ', _('accept the warning, then reload this page.')),
+				item(_('This computer is not on the home network.'),
+					_('Call sound goes straight between this browser and the router, so the computer has to be on the router\'s LAN or WiFi. A VPN to another network breaks it.')),
+				item(_('Incoming calls do not ring here, or callers hear nothing.'),
+					_('Keep this page open: closed or sleeping tabs do not ring. The phone line has to show "Registered" under Settings › Phone.'), ' ',
+					E('a', { 'href': L.url(data.PHONE_PAGE) }, [ _('Open Phone settings') ]))
+			])
+		]) ], null, 'wp-help');
+	},
+
+	/* run the checks; each line says what was found in plain words */
+	async check(btn) {
+		const rows = [];
+		const row = (ok, text) => rows.push(E('li', { 'class': ok === true ? 'ok' : ok === false ? 'warn' : '' }, [
+			data.icon(ok === true ? 'circle-check' : ok === false ? 'triangle-alert' : 'info'), E('span', {}, [ text ]) ]));
+
+		btn.disabled = true;
+		this.elChecks.hidden = false;
+		dom.content(this.elChecks, E('li', {}, [ _('Checking…') ]));
+
+		row(this.ua?.state == 'registered', this.ua?.state == 'registered' ? _('Connected to the phone service.') :
+			_('Not connected to the phone service yet: see "secure phone port" below.'));
+
+		let mic = null;
+
+		try { mic = (await navigator.permissions.query({ name: 'microphone' })).state; }
+		catch (e) { console.warn('microphone permission:', e); }
+		if (mic == 'granted')
+			row(true, _('The microphone is allowed for this page.'));
+		else if (mic == 'denied')
+			row(false, _('The microphone is blocked for this page.'));
+		else
+			row(null, _('The browser asks for the microphone on the first call.'));
+
+		let addr = null;
+
+		try { addr = await sipua.probeAddress(2000); }
+		catch (e) { console.warn('WebRTC probe:', e); }
+		row(addr === true ? true : false, addr === true ? _('This browser gives calls a network address.') :
+			_('This browser gives calls no network address: see the first item below.'));
+
+		dom.content(this.elChecks, rows);
+		btn.disabled = false;
+	},
 
 	/* ---- dial pad ---- */
 
@@ -282,6 +353,9 @@ return view.extend({
 			dom.content(this.elSub, detail ? String(detail) : '');
 			setTimeout(() => { if (!this.call) this.showIdle(); }, 1500);
 			this.showEnded(c, detail);
+			if (String(detail || '').includes(sipua.NO_ADDRESS))
+				this.banner('warn', [ _('This browser hides its network address from calls, so the call had no sound path.'), ' ',
+					_('See "Calls not going through?" below.') ]);
 			return;
 		}
 
