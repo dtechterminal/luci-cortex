@@ -195,7 +195,8 @@ return view.extend({
 		const psk = f.input('psk', p ? _('Preshared Key') : '', p?.preshared_key || '', { password: true,
 			placeholder: p ? '' : _('Made when the client is created'),
 			help: p ? (p.preshared_key ? _('A second, symmetric key mixed into the handshake: it protects the tunnel against traffic recorded now and decrypted later. Changing or clearing it cuts the device off until it imports its configuration again.')
-				: _('Off for this client, so its tunnel has no protection against traffic recorded now and decrypted later. To add one: Generate Preshared Key, apply, then import the configuration again on the device.')) : null,
+				: p.private_key ? _('Off for this client, so its tunnel has no protection against traffic recorded now and decrypted later. To add one: Generate Preshared Key, apply, then import the configuration again on the device.')
+				: _('Off for this client, so its tunnel has no protection against traffic recorded now and decrypted later. The router has no configuration to show for this client: to add one, Generate Preshared Key, show it with the eye button and type it into the tunnel settings on the device, then apply.')) : null,
 			show: usePsk,
 			validate: (v) => !v || wg.KEY.test(v) ? null : _('Enter a WireGuard key (44 characters).') });
 		if (!p)
@@ -219,28 +220,12 @@ return view.extend({
 			back: () => { close(); this.draw(); },
 			saved: () => { this.draw(); made ? this.showConf(made.srv, made) : close(); },
 			save: async (v) => {
-				const srv = p ? srvName : v.server;
-				let sid = p?.['.name'];
+				/* keys, address and preshared key (wg.savePeer): the
+				   configuration shown next has the same key as UCI */
+				const r = await wg.savePeer(p, v, this.pfx6);
+				const sid = r.sid;
 
-				if (!p) {
-					const ip = v.addr || wg.nextIp(srvOf(srv));
-
-					if (!ip)
-						throw new Error(_('The server\'s subnet has no free address.'));
-
-					const s6 = srvOf(srv)?.cortex_ip6share == '1';
-					const id6 = s6 ? wg.nextV6Id(srvOf(srv)) : null;
-
-					/* the key pair and the preshared key: the configuration
-					   shown next has the same key as UCI */
-					made = await wg.createPeer({ srv, ip, a6: wg.v6addr(this.pfx6, id6), id6, name: v.name, usePsk: v.usePsk, psk: v.psk });
-					sid = made.sid;
-				}
-				else {
-					if (v.addr && v.addr != cur.replace(/\/32$/, ''))
-						set.put('network', sid, 'allowed_ips', [ `${v.addr}/32` ].concat(L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') >= 0)));
-					set.put('network', sid, 'preshared_key', await wg.pskFor(v, false));
-				}
+				made = r.made;
 
 				set.put('network', sid, 'description', v.name);
 				set.put('network', sid, 'disabled', enVal(p, v.enabled));

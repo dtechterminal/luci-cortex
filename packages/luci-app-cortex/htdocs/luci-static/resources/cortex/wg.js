@@ -61,22 +61,28 @@ return baseclass.extend({
 	KEY, PROTO, PORT, SUBNET_FIRST, V6_WG,
 	range, peerType, subnetAt, RULE,
 
+	/* a failed call (RPC error, expired session) gets the same plain
+	   sentence as a bad answer; the raw error goes to the console */
 	keys() {
+		const no = () => new Error(_('The router could not generate a WireGuard key pair.'));
+
 		return callKeys().then((k) => {
 			if (!KEY.test(k?.priv || '') || !KEY.test(k?.pub || ''))
-				throw new Error(_('The router could not generate a WireGuard key pair.'));
+				throw no();
 
 			return k;
-		});
+		}, (e) => { console.warn(e); throw no(); });
 	},
 
 	psk() {
+		const no = () => new Error(_('The router could not generate a preshared key.'));
+
 		return callPsk().then((k) => {
 			if (!KEY.test(k || ''))
-				throw new Error(_('The router could not generate a preshared key.'));
+				throw no();
 
 			return k;
-		});
+		}, (e) => { console.warn(e); throw no(); });
 	},
 
 	/*
@@ -209,6 +215,38 @@ return baseclass.extend({
 			uci.set('network', sid, 'preshared_key', psk);
 
 		return { sid, srv: o.srv, priv: k.priv, address: `${o.ip}/32`, id6: o.id6, psk, name: o.name };
+	},
+
+	/*
+	 * A client's save, the part about its keys and address, so the
+	 * preshared key decision is made here and tested on the host. New
+	 * client (p unset): created on server v.server by createPeer (a
+	 * preshared key by default, v.usePsk / v.psk). Edit: the address moves
+	 * if it changed, and the preshared key field is stored as it is
+	 * (pskFor: never made or dropped). pfx6: the LAN IPv6 prefix. Returns
+	 * { sid, made } (made: the new client's configuration, else null).
+	 */
+	async savePeer(p, v, pfx6) {
+		if (p) {
+			const sid = p['.name'], cur = L.toArray(p.allowed_ips)[0] || '';
+
+			if (v.addr && v.addr != cur.replace(/\/32$/, ''))
+				set.put('network', sid, 'allowed_ips', [ `${v.addr}/32` ].concat(L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') >= 0)));
+			set.put('network', sid, 'preshared_key', await this.pskFor(v, false));
+
+			return { sid, made: null };
+		}
+
+		const srv = this.servers().filter((s) => s['.name'] == v.server)[0];
+		const ip = v.addr || this.nextIp(srv);
+
+		if (!ip)
+			throw new Error(_('The server\'s subnet has no free address.'));
+
+		const id6 = srv?.cortex_ip6share == '1' ? this.nextV6Id(srv) : null;
+		const made = await this.createPeer({ srv: v.server, ip, a6: this.v6addr(pfx6, id6), id6, name: v.name, usePsk: v.usePsk, psk: v.psk });
+
+		return { sid: made.sid, made };
 	},
 
 	/* a server's port, and its WAN rule with it */
