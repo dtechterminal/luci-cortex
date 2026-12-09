@@ -26,6 +26,8 @@ const B = { extend: (o) => o };
 const _ = (s) => s;
 const E = () => ({});
 const KEY = `${'A'.repeat(43)}=`;
+/* a preshared key from the generatePsk stub, unlike the key pair's */
+const PSK = `${'Q'.repeat(43)}=`;
 
 let pass = 0, fail = 0;
 function t(name, fn) {
@@ -35,8 +37,10 @@ function eq(a, b, what) {
 	if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`);
 }
 
-function world(confs) {
+/* opts.psk: what generatePsk answers (default PSK; a function may throw) */
+function world(confs, opts = {}) {
 	let nid = 0;
+	const calls = {};
 	const find = (c, sid) => (confs[c] || []).filter((s) => s['.name'] == sid)[0];
 	const uci = {
 		sections: (c, ty) => (confs[c] || []).filter((s) => !ty || s['.type'] == ty),
@@ -46,7 +50,9 @@ function world(confs) {
 		add: (c, ty, name) => { const sid = name || `cfg${++nid}`; (confs[c] ||= []).push({ '.name': sid, '.type': ty }); return sid; },
 		remove: (c, sid) => { confs[c] = confs[c].filter((s) => s['.name'] != sid); }
 	};
-	const rpc = { declare: (o) => () => Promise.resolve(o.method == 'generateKeyPair' ? { priv: KEY, pub: KEY } : null) };
+	const answer = (m) => m == 'generateKeyPair' ? { priv: KEY, pub: KEY } :
+		m == 'generatePsk' ? (typeof opts.psk == 'function' ? opts.psk() : opts.psk ?? PSK) : null;
+	const rpc = { declare: (o) => () => { calls[o.method] = (calls[o.method] || 0) + 1; return Promise.resolve().then(() => answer(o.method)); } };
 	const load = (f, names, ...args) => new Function(...names, fs.readFileSync(path.join(res, f), 'utf8'))(...args);
 	const data = load('data.js', [ 'L', 'baseclass', 'rpc', 'poll', 'uci', '_', 'E', 'document' ], L, B, rpc, {}, uci, _, E, {});
 	const set = load('set.js', [ 'L', 'baseclass', 'dom', 'uci', 'ui', 'rpc', 'data', '_', 'E' ], L, B, {}, uci, {}, rpc, data, _, E);
@@ -54,7 +60,7 @@ function world(confs) {
 	const awg = load('awg.js', [ 'L', 'baseclass', 'dom', 'rpc', 'uci', 'ui', 'set', 'cui', 'data', 'wg', '_', 'E' ], L, B, {}, rpc, uci, {}, set, {}, data, wg, _, E);
 	const ts = load('tailscale.js', [ 'L', 'baseclass', 'dom', 'rpc', 'ui', 'set', 'data', '_', 'E' ], L, B, {}, rpc, {}, set, data, _, E);
 
-	return { uci, data, set, wg, awg, ts, confs };
+	return { uci, data, set, wg, awg, ts, confs, calls };
 }
 
 const base = () => ({
@@ -176,6 +182,62 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 		w.wg.removeServer('wg1');
 		eq([ w.uci.get('network', 'wg1'), w.uci.get('network', 'p2'), w.wg.rule('wg1') ], [ undefined, undefined, undefined ], 'removed');
 		eq(w.uci.get('firewall', 'zlan', 'network'), [ 'lan', 'wg0' ], 'zone after');
+	});
+
+	/* PresharedKey: on by default for new clients (post-quantum protection
+	   of recorded traffic); an edit never makes a new one */
+	const newPeer = { srv: 'wg0', ip: '192.168.7.2', a6: '', id6: null, name: 'phone' };
+	const peerOf = (w, sid) => w.uci.get('network', sid);
+	const confOf = (w, made) => w.wg.conf({ priv: made.priv, address: made.address, pub: KEY, psk: made.psk, host: '203.0.113.1', port: '51820' });
+
+	await t('new client: a preshared key by default, the same in UCI and the configuration', async () => {
+		const w = world(base());
+		const made = await w.wg.createPeer(Object.assign({ usePsk: true, psk: '' }, newPeer));
+		const s = peerOf(w, made.sid);
+		const conf = confOf(w, made).split('\n');
+
+		eq([ s['.type'], s.public_key, s.private_key, s.allowed_ips ], [ 'wireguard_wg0', KEY, KEY, [ '192.168.7.2/32' ] ], 'peer');
+		eq([ w.wg.KEY.test(s.preshared_key || ''), s.preshared_key, made.psk ], [ true, PSK, PSK ], 'stored = shown');
+		eq(w.calls.generatePsk, 1, 'one key asked for');
+		eq(conf.indexOf(`PresharedKey = ${PSK}`) >= 0, true, 'PresharedKey line');
+		eq(conf.indexOf(`PresharedKey = ${PSK}`) < conf.findIndex((l) => /^AllowedIPs = /.test(l)), true, 'before AllowedIPs');
+	});
+
+	await t('new client: a typed preshared key is kept, none asked for', async () => {
+		const w = world(base());
+		const made = await w.wg.createPeer(Object.assign({ usePsk: true, psk: KEY }, newPeer));
+
+		eq([ peerOf(w, made.sid).preshared_key, made.psk, w.calls.generatePsk || 0 ], [ KEY, KEY, 0 ], 'typed key');
+	});
+
+	await t('new client with "Use a preshared key" off: none stored or shown', async () => {
+		const w = world(base());
+		const made = await w.wg.createPeer(Object.assign({ usePsk: false, psk: KEY }, newPeer));
+
+		eq([ 'preshared_key' in peerOf(w, made.sid), made.psk, w.calls.generatePsk || 0 ], [ false, '', 0 ], 'no key');
+		eq(/PresharedKey/.test(confOf(w, made)), false, 'no PresharedKey line');
+	});
+
+	await t('new client: a failed preshared key stops the create', async () => {
+		for (const psk of [ '', 'short', () => { throw new Error('rpc'); } ]) {
+			const w = world(base(), { psk });
+			const before = w.wg.peers('wg0').length;
+			let err = null;
+
+			await w.wg.createPeer(Object.assign({ usePsk: true, psk: '' }, newPeer)).catch((e) => { err = e; });
+			eq(String(err && err.message), typeof psk == 'function' ? 'rpc' : 'The router could not generate a preshared key.', 'error');
+			eq(w.wg.peers('wg0').length, before, 'nothing staged');
+		}
+	});
+
+	await t('editing a client never makes or drops a preshared key', async () => {
+		const w = world(base());
+
+		eq(await w.wg.pskFor({ psk: KEY }, false), KEY, 'kept');
+		eq(await w.wg.pskFor({ psk: KEY, usePsk: false }, false), KEY, 'kept, no switch on edits');
+		eq(await w.wg.pskFor({ psk: '' }, false), '', 'none stays none');
+		eq(await w.wg.pskFor({ psk: '', usePsk: true }, false), '', 'none stays none, even with the switch');
+		eq(w.calls.generatePsk || 0, 0, 'no key asked for');
 	});
 
 	await t('handshake age', () => {

@@ -79,6 +79,22 @@ return baseclass.extend({
 		});
 	},
 
+	/*
+	 * The preshared key a client's save stores. An edit keeps the field as
+	 * it is and never makes a new key (that would cut the device off until
+	 * it imports its configuration again). A new client gets the key typed,
+	 * or a new one from the router, unless "Use a preshared key" is off
+	 * (v.usePsk). A failed generation rejects, so the create stops.
+	 */
+	pskFor(v, creating) {
+		if (!creating)
+			return Promise.resolve(v.psk || '');
+		if (!v.usePsk)
+			return Promise.resolve('');
+
+		return v.psk ? Promise.resolve(v.psk) : this.psk();
+	},
+
 	pub: (priv) => set.quiet(callPub(priv), {}).then((k) => KEY.test(k?.pub || '') ? k.pub : ''),
 	instances: () => set.quiet(callInst(), {}),
 
@@ -169,6 +185,30 @@ return baseclass.extend({
 			.forEach(([ key, val ]) => uci.set('firewall', r, key, val));
 
 		return sid;
+	},
+
+	/*
+	 * Stage a new client of server o.srv (async: it asks the router for a
+	 * key pair and, by default, a preshared key; nothing is staged when
+	 * either fails). o: { srv, ip, a6, id6, name, usePsk, psk }. Returns
+	 * what its configuration shows, with the same preshared key as the one
+	 * stored: { sid, srv, priv, address, id6, psk, name }.
+	 */
+	async createPeer(o) {
+		const k = await this.keys();
+		const psk = await this.pskFor(o, true);
+		const sid = uci.add('network', peerType(o.srv));
+
+		uci.set('network', sid, 'public_key', k.pub);
+		/* kept so the configuration can be shown again, as LuCI does */
+		uci.set('network', sid, 'private_key', k.priv);
+		uci.set('network', sid, 'allowed_ips', [ `${o.ip}/32` ].concat(o.a6 ? [ `${o.a6}/128` ] : []));
+		if (o.id6)
+			uci.set('network', sid, 'cortex_v6_id', String(o.id6));
+		if (psk)
+			uci.set('network', sid, 'preshared_key', psk);
+
+		return { sid, srv: o.srv, priv: k.priv, address: `${o.ip}/32`, id6: o.id6, psk, name: o.name };
 	},
 
 	/* a server's port, and its WAN rule with it */
