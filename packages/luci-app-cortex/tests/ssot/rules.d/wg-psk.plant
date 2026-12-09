@@ -1,1 +1,2 @@
 const sid = uci.add("network", peerType(v.server));
+set.put('network', p['.name'], 'preshared_key', v.psk);

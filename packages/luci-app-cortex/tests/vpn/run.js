@@ -29,6 +29,10 @@ const KEY = `${'A'.repeat(43)}=`;
 /* a preshared key from the generatePsk stub, unlike the key pair's */
 const PSK = `${'Q'.repeat(43)}=`;
 
+/* raw RPC errors the modules log (console.warn), kept out of the output */
+const warned = [];
+console.warn = (e) => warned.push(e);
+
 let pass = 0, fail = 0;
 function t(name, fn) {
 	return Promise.resolve().then(fn).then(() => pass++, (e) => { fail++; console.log(`FAIL ${name}: ${e.message}`); });
@@ -225,7 +229,12 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 			let err = null;
 
 			await w.wg.createPeer(Object.assign({ usePsk: true, psk: '' }, newPeer)).catch((e) => { err = e; });
-			eq(String(err && err.message), typeof psk == 'function' ? 'rpc' : 'The router could not generate a preshared key.', 'error');
+			/* a rejected call gets the plain sentence too, never the raw RPC error */
+			const nw = warned.length;
+
+			eq(String(err && err.message), 'The router could not generate a preshared key.', 'error');
+			if (typeof psk == 'function')
+				eq(String(warned[nw - 1] && warned[nw - 1].message), 'rpc', 'raw error logged');
 			eq(w.wg.peers('wg0').length, before, 'nothing staged');
 		}
 	});
@@ -238,6 +247,47 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 		eq(await w.wg.pskFor({ psk: '' }, false), '', 'none stays none');
 		eq(await w.wg.pskFor({ psk: '', usePsk: true }, false), '', 'none stays none, even with the switch');
 		eq(w.calls.generatePsk || 0, 0, 'no key asked for');
+	});
+
+	/* the save of Settings > VPN > client (vpn.js editPeer calls wg.savePeer) */
+	await t('save of a new client: a preshared key by default, the same in UCI and the configuration', async () => {
+		const w = world(base());
+		const r = await w.wg.savePeer(null, { server: 'wg0', addr: '', name: 'phone', usePsk: true, psk: '' }, '');
+		const s = peerOf(w, r.sid);
+
+		eq([ s['.type'], s.preshared_key, r.made.psk, r.made.srv, r.made.address ], [ 'wireguard_wg0', PSK, PSK, 'wg0', s.allowed_ips[0] ], 'created');
+		eq(w.calls.generatePsk, 1, 'one key asked for');
+	});
+
+	await t('save of a new client with "Use a preshared key" off: none stored', async () => {
+		const w = world(base());
+		const r = await w.wg.savePeer(null, { server: 'wg0', addr: '', name: 'phone', usePsk: false, psk: '' }, '');
+
+		eq([ 'preshared_key' in peerOf(w, r.sid), r.made.psk, w.calls.generatePsk || 0 ], [ false, '', 0 ], 'no key');
+	});
+
+	await t('save of a new client: a failed key stops it, nothing staged', async () => {
+		const w = world(base(), { psk: () => { throw new Error('rpc'); } });
+		const before = w.wg.peers('wg0').length;
+		let err = null;
+
+		await w.wg.savePeer(null, { server: 'wg0', addr: '', name: 'phone', usePsk: true, psk: '' }, '').catch((e) => { err = e; });
+		eq([ String(err && err.message), w.wg.peers('wg0').length ], [ 'The router could not generate a preshared key.', before ], 'aborted');
+	});
+
+	await t('save of an existing client keeps its preshared key, or its lack of one', async () => {
+		const w = world(base());
+
+		w.uci.set('network', 'peer1', 'preshared_key', KEY);
+		w.uci.set('network', 'peer1', 'allowed_ips', [ '192.168.7.5/32' ]);
+		const p = Object.assign({}, peerOf(w, 'peer1'));
+		const r = await w.wg.savePeer(p, { addr: '192.168.7.5', name: 'old', psk: KEY, usePsk: false }, '');
+
+		eq([ r.sid, r.made, peerOf(w, 'peer1').preshared_key, peerOf(w, 'peer1').allowed_ips ], [ 'peer1', null, KEY, [ '192.168.7.5/32' ] ], 'kept');
+
+		const w2 = world(base());
+		await w2.wg.savePeer(Object.assign({}, peerOf(w2, 'peer1')), { addr: '', name: 'old', psk: '', usePsk: true }, '');
+		eq([ 'preshared_key' in peerOf(w2, 'peer1'), w.calls.generatePsk || 0, w2.calls.generatePsk || 0 ], [ false, 0, 0 ], 'none stays none, no key asked for');
 	});
 
 	await t('handshake age', () => {

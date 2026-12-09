@@ -2,3 +2,4 @@
 # which gives them a preshared key by default (post-quantum protection of
 # recorded traffic). A second create path would skip that default.
 uci\.add\( *['"]network['"], *(wg\.)?peerType\(	a new WireGuard client: cortex/wg.js createPeer() (preshared key by default, pskFor())	cortex/wg.js	packages/luci-app-cortex/htdocs/*	sid = uci.add('network', wg.peerType(srv));
+(set\.put|uci\.set)\( *['"]network['"], *[^,]+, *['"]preshared_key['"]	a WireGuard client's preshared key: cortex/wg.js createPeer()/savePeer() (made by default, never dropped on edits)	cortex/wg.js	packages/luci-app-cortex/htdocs/*	set.put('network', sid, 'preshared_key', v.psk);
