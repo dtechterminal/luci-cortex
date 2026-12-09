@@ -186,15 +186,26 @@ return view.extend({
 
 				return wg.used(srvOf(n)).indexOf(data.ip2n(v)) >= 0 ? _('This address is already in use.') : null;
 			} });
-		const psk = f.input('psk', _('Preshared Key'), p?.preshared_key || '', { password: true,
-			help: _('Optional. A second, symmetric key mixed into the handshake: it adds post-quantum protection against traffic recorded now and decrypted later.'),
+		/* new clients get a preshared key by default, made when they are
+		   created (wg.pskFor); an edit never makes or drops one by itself */
+		const usePsk = (v) => !!p || v.usePsk;
+		if (!p)
+			f.check('usePsk', _('Preshared Key'), true, _('Use a preshared key'), {
+				help: _('On by default. A second, symmetric key mixed into the handshake: it protects the tunnel against traffic recorded now and decrypted later by a quantum computer. The router makes it when you create the client. Turn it off only for a device that cannot use one: its traffic then has no such protection.') });
+		const psk = f.input('psk', p ? _('Preshared Key') : '', p?.preshared_key || '', { password: true,
+			placeholder: p ? '' : _('Made when the client is created'),
+			help: p ? (p.preshared_key ? _('A second, symmetric key mixed into the handshake: it protects the tunnel against traffic recorded now and decrypted later. Changing or clearing it cuts the device off until it imports its configuration again.')
+				: _('Off for this client, so its tunnel has no protection against traffic recorded now and decrypted later. To add one: Generate Preshared Key, apply, then import the configuration again on the device.')) : null,
+			show: usePsk,
 			validate: (v) => !v || wg.KEY.test(v) ? null : _('Enter a WireGuard key (44 characters).') });
+		if (!p)
+			psk.ctl.querySelector('input')?.setAttribute('aria-label', _('Preshared Key'));
 		const gen = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
 			gen.disabled = true;
 			wg.psk().then((k) => { psk.set(k); f.changed(); }, (e) => dom.content(psk.err, e.message))
 				.finally(() => gen.disabled = false);
 		} }, [ _('Generate Preshared Key') ]);
-		f.text('', gen);
+		f.text('', gen, { show: usePsk });
 		if (p?.private_key)
 			f.text('', E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.showConf(srvName, {
 				priv: p.private_key, address: cur, id6: p.cortex_v6_id, psk: p.preshared_key, name: p.description }) }, [ _('Show Configuration') ]));
@@ -212,7 +223,6 @@ return view.extend({
 				let sid = p?.['.name'];
 
 				if (!p) {
-					const k = await wg.keys();
 					const ip = v.addr || wg.nextIp(srvOf(srv));
 
 					if (!ip)
@@ -220,22 +230,19 @@ return view.extend({
 
 					const s6 = srvOf(srv)?.cortex_ip6share == '1';
 					const id6 = s6 ? wg.nextV6Id(srvOf(srv)) : null;
-					const a6 = wg.v6addr(this.pfx6, id6);
 
-					sid = uci.add('network', wg.peerType(srv));
-					uci.set('network', sid, 'public_key', k.pub);
-					/* kept so the configuration can be shown again, as LuCI does */
-					uci.set('network', sid, 'private_key', k.priv);
-					uci.set('network', sid, 'allowed_ips', [ `${ip}/32` ].concat(a6 ? [ `${a6}/128` ] : []));
-					if (id6)
-						uci.set('network', sid, 'cortex_v6_id', String(id6));
-					made = { srv, priv: k.priv, address: `${ip}/32`, id6, psk: v.psk, name: v.name };
+					/* the key pair and the preshared key: the configuration
+					   shown next has the same key as UCI */
+					made = await wg.createPeer({ srv, ip, a6: wg.v6addr(this.pfx6, id6), id6, name: v.name, usePsk: v.usePsk, psk: v.psk });
+					sid = made.sid;
 				}
-				else if (v.addr && v.addr != cur.replace(/\/32$/, ''))
-					set.put('network', sid, 'allowed_ips', [ `${v.addr}/32` ].concat(L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') >= 0)));
+				else {
+					if (v.addr && v.addr != cur.replace(/\/32$/, ''))
+						set.put('network', sid, 'allowed_ips', [ `${v.addr}/32` ].concat(L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') >= 0)));
+					set.put('network', sid, 'preshared_key', await wg.pskFor(v, false));
+				}
 
 				set.put('network', sid, 'description', v.name);
-				set.put('network', sid, 'preshared_key', v.psk);
 				set.put('network', sid, 'disabled', enVal(p, v.enabled));
 			},
 			remove: p ? () => uci.remove('network', p['.name']) : null,
