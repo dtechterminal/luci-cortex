@@ -9,7 +9,12 @@
 //       fetch the latest release's sysupgrade image into the run dir
 //       (/var/run is in /tmp), check its SHA-256 against SHA256SUMS and run
 //       sysupgrade -T; progress in the run dir's progress.json
-//       (in the background unless --wait)
+//       (in the background unless --wait). SHA256SUMS itself must carry a
+//       valid release signature (cortex.update SIG, checked with
+//       cortex-sigverify against the keys in cortex.update KEYS_DIR) before
+//       any hash in it is trusted; a release without one is installed by
+//       hand only, never automatically, and not at all with
+//       require_signature (cortex.update signature_gate)
 //   cortex-update install [--force-flavour] [--wait]
 //       check the downloaded image again and start sysupgrade (settings
 //       kept) detached; refused on a dev build without --force-flavour.
@@ -23,7 +28,7 @@
 // Test options: --state DIR --release-file F --rom-key F --api URL
 // --sysupgrade CMD --spawn CMD --fwtool CMD --cacert F --allow-http
 // --board NAME --meminfo F --self CMD (how to run this script again)
-// --settings JSON (instead of uci) --no-log
+// --settings JSON (instead of uci) --no-log --sigverify CMD --keys DIR
 //
 // The run dir decides which image is fetched and the hash it must have:
 // it is made 0700, and every command but cron refuses to run unless it is
@@ -148,7 +153,7 @@ function spawn(args) {
 function passthrough() {
 	let a = '';
 
-	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'spawn', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log' ])
+	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'spawn', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log', 'sigverify', 'keys' ])
 		if (O[k] != null) a += ` --${k} ${shq(O[k])}`;
 	for (let k in [ 'allow-http', 'no-log' ])
 		if (O[k]) a += ` --${k}`;
@@ -180,7 +185,10 @@ function cmd_check(o) {
 	const now = time();
 	const age = now - (st.last_check ?? 0);
 
-	if (o['max-age'] != null && st.release && st.last_check && age < +o['max-age'] && !st.error)
+	/* a state.json of an older layout is fetched again, not served */
+	const fresh = st.v == up.STATE_V;
+
+	if (o['max-age'] != null && fresh && st.release && st.last_check && age < +o['max-age'] && !st.error)
 		return { ok: true, cached: true, state: st };
 
 	/* GitHub allows 60 unauthenticated requests an hour per address */
@@ -204,7 +212,7 @@ function cmd_check(o) {
 	const hdr = `${RUN}/check.hdr`, body = `${RUN}/check.body`;
 	let c = `${curl_base()} -L --max-redirs 3 --max-time 15 --connect-timeout 10 -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28'`;
 
-	if (st.etag && st.release && st.repo == s.repo)
+	if (fresh && st.etag && st.release && st.repo == s.repo)
 		c += ` -H ${shq('If-None-Match: ' + st.etag)}`;
 
 	fs.unlink(hdr);
@@ -239,6 +247,7 @@ function cmd_check(o) {
 			st.etag = h.etag;
 			st.last_check = now;
 			st.error = null;
+			st.v = up.STATE_V;
 		}
 	}
 	else if ((h.status == 403 || h.status == 429) && (h.remaining == 0 || h.status == 429)) {
@@ -253,6 +262,7 @@ function cmd_check(o) {
 		st.etag = null;
 		st.last_check = now;
 		st.error = null;
+		st.v = up.STATE_V;
 	}
 	else {
 		st.error = h.status ? `GitHub answered HTTP ${h.status}` :
@@ -332,20 +342,40 @@ function cmd_download(o) {
 
 	if (!rel?.asset)
 		return { ok: false, error: 'no release known: check for updates first' };
+	if (st.v != up.STATE_V)
+		return { ok: false, error: 'the release information is out of date: check for updates first' };
 
 	/* state.json names the URLs: only the configured repo's release assets */
-	const repo = settings().repo;
+	const s = settings(), repo = s.repo;
 
 	if (!up.release_url_ok(rel.asset.url, repo, rel.tag, up.ASSET, !!O['allow-http']) ||
-	    !up.release_url_ok(rel.sums_url, repo, rel.tag, up.SUMS, !!O['allow-http']))
+	    !up.release_url_ok(rel.sums_url, repo, rel.tag, up.SUMS, !!O['allow-http']) ||
+	    (rel.sig_url != null && !up.release_url_ok(rel.sig_url, repo, rel.tag, up.SIG, !!O['allow-http'])))
 		return { ok: false, error: `the release download links are not ${repo}'s ${rel.tag} assets: check for updates again` };
 
 	const p = read_json(`${RUN}/${up.PROGRESS_FILE}`);
 
-	if (p?.phase == 'ready' && p.tag == rel.tag && fs.stat(image_path())?.size == rel.asset.size)
-		return { ok: true, ready: true, tag: rel.tag };
+	if (p?.phase == 'ready' && p.tag == rel.tag && fs.stat(image_path())?.size == rel.asset.size) {
+		/* downloaded earlier (maybe by hand, unsigned): the gate again */
+		const g = up.signature_gate(p.signed, o.auto, s.require_signature);
+
+		return g.ok ? { ok: true, ready: true, tag: rel.tag, signed: p.signed === true } :
+			{ ok: false, error: g.reason, signed: p.signed === true };
+	}
 	if (busy('download'))
 		return { ok: false, error: 'running', tag: p?.tag };
+
+	/* no signature published: refused here, before anything is fetched,
+	   when this run may not take an unsigned release */
+	if (rel.sig_url == null) {
+		const g = up.signature_gate(false, o.auto, s.require_signature);
+
+		if (!g.ok) {
+			log(`download of ${rel.tag} refused: ${g.reason}`);
+
+			return { ok: false, error: g.reason, signed: false };
+		}
+	}
 
 	const sp = room(rel.asset.size);
 
@@ -362,12 +392,14 @@ function cmd_download(o) {
 	if (!lock('download'))
 		return { ok: false, error: 'running' };
 
-	const P = { phase: 'downloading', tag: rel.tag, percent: 0, bytes: 0, total: rel.asset.size, started: time() };
-	const img = image_path(), part = `${img}.part`, sums = `${RUN}/SHA256SUMS`;
+	const P = { phase: 'downloading', tag: rel.tag, percent: 0, bytes: 0, total: rel.asset.size, started: time(), signed: false };
+	const img = image_path(), part = `${img}.part`, sums = `${RUN}/${up.SUMS}`, sigf = `${RUN}/${up.SIG}`;
 
 	function fail(err) {
 		fs.unlink(part);
 		fs.unlink(img);
+		fs.unlink(sums);
+		fs.unlink(sigf);
 		P.phase = 'failed';
 		P.error = err;
 		progress(P);
@@ -381,15 +413,41 @@ function cmd_download(o) {
 	fs.unlink(part);
 	progress(P);
 
+	fs.unlink(sums);
+	fs.unlink(sigf);
+
 	const cs = run(`${curl_base()} -fL --max-time 30 --connect-timeout 15 --max-filesize 65536 -o ${shq(sums)} ${shq(rel.sums_url)}`);
+
+	if (cs.rc != 0)
+		return fail(`could not download ${up.SUMS}: ${substr(cs.out, 0, 160)}`);
+
+	/* the signature over SHA256SUMS, checked before any hash in it is used */
+	if (rel.sig_url != null) {
+		const cg = run(`${curl_base()} -fL --max-time 30 --connect-timeout 15 --max-filesize ${up.SIG_MAX} -o ${shq(sigf)} ${shq(rel.sig_url)}`);
+
+		if (cg.rc != 0)
+			return fail(`could not download ${up.SIG}: ${substr(cg.out, 0, 160)}`);
+
+		const v = run(`${O.sigverify ?? up.SIGVERIFY} ${shq(O.keys ?? up.KEYS_DIR)} ${shq(sigf)} ${shq(sums)}`);
+
+		fs.unlink(sigf);
+
+		if (v.rc != 0)
+			return fail(`the release signature is not valid, so the download was stopped: ${substr(replace(v.out, /^cortex-sigverify: /, ''), 0, 200) || 'the signature check did not run'}`);
+
+		P.signed = true;
+	}
+	else
+		log(`release ${rel.tag} has no ${up.SIG}: downloading it by hand without a signature check`);
+
 	const sha = up.parse_sums(fs.readfile(sums), rel.asset.name);
 
 	fs.unlink(sums);
 
-	if (cs.rc != 0)
-		return fail(`could not download SHA256SUMS: ${substr(cs.out, 0, 160)}`);
 	if (!sha)
-		return fail(`SHA256SUMS has no entry for ${rel.asset.name}`);
+		return fail(`${up.SUMS} has no entry for ${rel.asset.name}`);
+
+	progress(P);
 
 	const rcf = `${RUN}/curl.rc`;
 
@@ -439,9 +497,9 @@ function cmd_download(o) {
 	P.finished = time();
 	progress(P);
 	unlock('download');
-	log(`downloaded and verified ${rel.tag} (${sha})`);
+	log(`downloaded and verified ${rel.tag} (${sha}, ${P.signed ? 'signature valid' : 'not signed'})`);
 
-	return { ok: true, ready: true, tag: rel.tag, sha256: sha };
+	return { ok: true, ready: true, tag: rel.tag, sha256: sha, signed: P.signed };
 }
 
 function cmd_install(o) {
@@ -461,6 +519,12 @@ function cmd_install(o) {
 	if (i.flavour != 'release' && !o['force-flavour'])
 		return { ok: false, error: 'flavour', flavour: i.flavour,
 			message: `this router runs a ${i.flavour} build; installing the release image needs --force-flavour` };
+
+	/* require_signature may have been turned on since the download */
+	const sg = up.signature_gate(p.signed, o.auto, settings().require_signature);
+
+	if (!sg.ok)
+		return { ok: false, error: sg.reason, signed: p.signed === true };
 
 	const P = { ...p, phase: 'verifying', error: null };
 
@@ -529,12 +593,12 @@ function cmd_auto() {
 
 	log(`automatic update: ${g.reason}`);
 
-	const d = cmd_download({ wait: true });
+	const d = cmd_download({ wait: true, auto: true });
 
 	if (!d.ok)
 		return { ok: false, error: d.error };
 
-	return cmd_install({ wait: true });
+	return cmd_install({ wait: true, auto: true });
 }
 
 function cmd_cron() {

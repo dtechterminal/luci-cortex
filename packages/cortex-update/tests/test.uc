@@ -72,6 +72,24 @@ eq(up.parse_release(sprintf('%J', { ...REL, tag_name: 'nightly' })).error != nul
 eq(up.parse_release(sprintf('%J', { ...REL, assets: [ REL.assets[1] ] })).error != null, true, 'no SHA256SUMS refused');
 eq(up.parse_release('not json').error, 'GitHub sent no release data', 'bad json');
 
+/* the release signature asset */
+const SIGA = { name: up.SIG, size: 6000, browser_download_url: `https://github.com/o/r/releases/download/v2026.12.2/${up.SIG}` };
+
+eq(r.sig_url, null, 'no signature asset: sig_url null');
+eq(up.parse_release(sprintf('%J', { ...REL, assets: [ ...REL.assets, SIGA ] })).sig_url, SIGA.browser_download_url, 'signature asset: sig_url');
+ok(up.parse_release(sprintf('%J', { ...REL, assets: [ ...REL.assets, { ...SIGA, browser_download_url: 'http://evil/s' } ] })).error != null,
+	'a signature with a bad link is refused, not taken as unsigned');
+ok(up.release_url_ok(SIGA.browser_download_url, 'o/r', 'v2026.12.2', up.SIG, false), 'url: the signature asset');
+ok(!up.release_url_ok(SIGA.browser_download_url, 'o/r', 'v2026.12.2', up.SUMS, false), 'url: the signature is not SHA256SUMS');
+
+/* the signature gate */
+eq(up.signature_gate(true, true, true).ok, true, 'gate: signed, automatic, required');
+eq(up.signature_gate(false, true, false).ok, false, 'gate: unsigned automatic refused');
+eq(up.signature_gate(null, true, false).ok, false, 'gate: unknown counts as unsigned');
+eq(up.signature_gate(false, false, false).ok, true, 'gate: unsigned by hand allowed');
+eq(up.signature_gate(false, false, true).ok, false, 'gate: unsigned by hand refused with require_signature');
+eq(up.REQUIRE_SIGNATURE, false, 'require_signature is off by default during the transition');
+
 const http = { ...REL, assets: [ { ...REL.assets[1], browser_download_url: 'http://evil/x.bin' }, REL.assets[2] ] };
 
 eq(up.parse_release(sprintf('%J', http)).error != null, true, 'http asset URL refused');
@@ -90,7 +108,9 @@ eq(up.parse_headers('HTTP/2 403\r\netag: "x"\r\nx-ratelimit-remaining: 0\r\nx-ra
 eq(up.parse_headers('HTTP/1.1 302 Found\r\n\r\nHTTP/1.1 200 OK\r\n').status, 200, 'last status wins');
 
 /* settings and cron */
-eq(up.check_settings({}), { enabled: true, auto_install: false, time: '03:00', repo: up.REPO, dismissed: null }, 'defaults: daily check, no auto-install');
+eq(up.check_settings({}), { enabled: true, auto_install: false, require_signature: up.REQUIRE_SIGNATURE, time: '03:00', repo: up.REPO, dismissed: null }, 'defaults: daily check, no auto-install');
+eq(up.check_settings({ require_signature: '1' }).require_signature, true, 'require_signature on');
+eq(up.check_settings({ require_signature: '0' }).require_signature, false, 'require_signature off');
 eq(up.check_settings({ time: '25:00' }).error, 'time', 'bad time');
 eq(up.check_settings({ repo: 'a/b;reboot' }).error, 'repo', 'bad repo');
 const e1 = up.cron_entry({}, '00:11:22:33:44:55');
@@ -209,12 +229,17 @@ const conf = fs.readfile(`${PKG}/files/cortex-update.config`);
 eq(match(conf, /option time '([^']*)'/)?.[1], up.DEFAULT_TIME, 'config: time is DEFAULT_TIME');
 eq(match(conf, /option repo '([^']*)'/)?.[1], up.REPO, 'config: repo is REPO');
 ok(index(conf, `config settings '${up.SECTION}'`) >= 0, 'config: the settings section');
+eq(match(conf, /option require_signature '([^']*)'/)?.[1], up.REQUIRE_SIGNATURE ? '1' : '0', 'config: require_signature is REQUIRE_SIGNATURE');
 eq(match(fs.readfile(`${PKG}/files/uci-defaults/50-cortex-update-repo`), /settings\.repo='([^']*)'/)?.[1], up.REPO, 'uci-defaults: migrates to REPO');
 
 const mk = fs.readfile(`${PKG}/Makefile`);
 
 ok(index(mk, `./files/cortex-update.uc $(1)${up.CLI}`) >= 0, 'Makefile: the CLI installed at CLI');
 ok(index(mk, '+cortex-common') >= 0, 'Makefile: DEPENDS on cortex-common');
+ok(index(mk, '+cortex-sigverify') >= 0, 'Makefile: DEPENDS on cortex-sigverify');
+ok(index(mk, `./files/keys/*.pem $(1)${up.KEYS_DIR}/`) >= 0, 'Makefile: the keys installed at KEYS_DIR');
+ok(length(fs.lsdir(`${PKG}/files/keys`) ?? []) >= 2, 'the trusted keys ship (one per algorithm at least)');
+ok(index(fs.readfile(`${PKG}/../cortex-sigverify/Makefile`) ?? '', `$(1)${up.SIGVERIFY}\n`) >= 0, 'cortex-sigverify Makefile: installed at SIGVERIFY');
 ok(index(mk, "import { crontab_update } from 'cortex.update'; crontab_update(null);") >= 0, 'Makefile: prerm removes the line through the module');
 ok(index(mk, `'${up.TAG}'`) < 0, 'Makefile: no copy of the crontab marker');
 ok(index(mk, 'lib/upgrade/keep.d') < 0 && !fs.access(`${PKG}/files/cortex-update.keep`), 'conffiles is the only keep list');

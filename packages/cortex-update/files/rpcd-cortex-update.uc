@@ -2,11 +2,14 @@
 // project's GitHub releases; the work is done by /usr/sbin/cortex-update).
 //
 //   status                  -> { installed: { release, flavour },
-//                                latest: { tag, name, published, body, html_url, size } | null,
+//                                latest: { tag, name, published, body, html_url, size, signed } | null,
 //                                compare: upgrade|current|newer|unknown|none,
 //                                available, dismissed, last_check, last_attempt, error,
 //                                checking, progress: { phase, percent, ... } | null,
-//                                settings: { enabled, auto_install, time }, repo, cron, auto_allowed }
+//                                settings: { enabled, auto_install, require_signature, time }, repo, cron, auto_allowed }
+//                              latest.signed: the release publishes a signature (cortex.update
+//                              SIG; checked at download, progress.signed says it verified).
+//                              false: unsigned, installed by hand only (the UI warns)
 //   check     { force }     -> status (starts a check in the background when
 //                                the cache is older than an hour, or force)
 //   download                -> { ok, started|ready } | { ok: false, error }
@@ -88,7 +91,9 @@ function status() {
 
 	return {
 		installed: i,
-		latest: r ? { tag: r.tag, name: r.name, published: r.published, body: r.body, html_url: r.html_url, size: r.asset?.size } : null,
+		latest: r ? { tag: r.tag, name: r.name, published: r.published, body: r.body, html_url: r.html_url, size: r.asset?.size,
+			/* null: a state.json of an older cortex-update (not known yet) */
+			signed: st.v == up.STATE_V ? r.sig_url != null : null } : null,
 		compare: cmp,
 		/* the popup and the Update button: a newer v-tag, or any release on a dev/unknown build */
 		available: cmp == 'upgrade' || cmp == 'unknown',
@@ -98,7 +103,7 @@ function status() {
 		error: st.error,
 		checking: up.busy(RUN, 'check'),
 		progress: progress(),
-		settings: { enabled: s.enabled, auto_install: s.auto_install, time: s.time },
+		settings: { enabled: s.enabled, auto_install: s.auto_install, require_signature: s.require_signature, time: s.time },
 		/* the releases' repository (owner/name), for links to it */
 		repo: s.repo,
 		cron: s.enabled ? { minute: e?.minute, hour: e?.hour } : null,

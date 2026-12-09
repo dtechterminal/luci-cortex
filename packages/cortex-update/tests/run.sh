@@ -3,6 +3,9 @@
 # GitHub API and asset server (fake_server.py) with stand-ins for
 # sysupgrade and start-stop-daemon, and the web UI's Markdown renderer
 # (md-test.js, with gjs or node when one is installed).
+# The release signature is checked by the real cortex-sigverify, built by
+# its own test (host cc and an OpenSSL with ML-DSA) and fed throwaway keys;
+# without those, by a stand-in that accepts the fake server's stub line.
 set -ef
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$here")
@@ -24,12 +27,35 @@ head -c 300000 /dev/urandom > "$tmp/assets/firmware.bin"
 echo '{ "metadata_version": "1.1", "compat_version": "1.0", "supported_devices": ["nokia,g-2425g"], "version": {} }' > "$tmp/meta.json"
 "$FWTOOL" -I "$tmp/meta.json" "$tmp/assets/firmware.bin"
 
+# the release signature checker and the keys the fake server signs with
+sv=$tmp/cortex-sigverify
+mkdir -p "$tmp/keys"
+SIGN_KEYS=
+if SIGVERIFY_OUT=$sv sh "$pkg/../cortex-sigverify/tests/run.sh" > "$tmp/sv.log" 2>&1 && [ -x "$sv" ]; then
+	for a in ed25519:ED25519 ml-dsa-65:ML-DSA-65; do
+		openssl genpkey -algorithm "${a#*:}" -out "$tmp/${a%%:*}.key" 2>/dev/null
+		openssl pkey -in "$tmp/${a%%:*}.key" -pubout -out "$tmp/keys/${a%%:*}.pem"
+		SIGN_KEYS="$SIGN_KEYS ${a%%:*}:$tmp/${a%%:*}.key:$(openssl pkey -pubin -in "$tmp/keys/${a%%:*}.pem" -outform DER | sha256sum | cut -c1-16)"
+	done
+	echo "signature: the real cortex-sigverify"
+else
+	grep -h '^skip\|^FAIL' "$tmp/sv.log" || true
+	cat > "$sv" <<'EOF2'
+#!/bin/sh
+grep -qx stub-good "$2" || { echo "cortex-sigverify: stub signature refused" >&2; exit 1; }
+EOF2
+	chmod +x "$sv"
+	echo "signature: a stand-in checker (no host build of cortex-sigverify)"
+fi
+export SIGN_KEYS
+
 python3 "$here/fake_server.py" "$tmp/assets" > "$tmp/port" &
 srv=$!
 while [ ! -s "$tmp/port" ]; do sleep 0.1; done
 port=$(cat "$tmp/port")
 base=http://127.0.0.1:$port
 mode() { curl -fsS "$base/mode/$1" >/dev/null; }
+sig() { curl -fsS "$base/sig/$1" >/dev/null; }
 
 # stand-ins: sysupgrade -T passes unless $tmp/T-fail exists; sysupgrade -v
 # only records its arguments; start-stop-daemon -S -b -x CMD -- ARGS runs it
@@ -63,7 +89,8 @@ cli() {
 	# the defaults first: a later --option overrides them
 	"$UCODE" -S $LIBS "$pkg/files/cortex-update.uc" --state "$S" --api "$base/repos/o/r/releases/latest" \
 		--allow-http --no-log --sysupgrade "$tmp/sysupgrade" --spawn "$tmp/ssd" --fwtool "$FWTOOL" \
-		--meminfo "$tmp/mem" --cacert "$tmp/none" --self "$tmp/self" --spawn-log "$tmp/spawn.log" "$@"
+		--meminfo "$tmp/mem" --cacert "$tmp/none" --self "$tmp/self" --spawn-log "$tmp/spawn.log" \
+		--sigverify "$sv" --keys "$tmp/keys" "$@"
 }
 j() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$@"; }
 check() { if eval "$1"; then echo "ok   $2"; else echo "FAIL $2"; exit 1; fi; }
@@ -204,6 +231,59 @@ rm -f "$S/progress.json"
 cli download --wait $REL > "$tmp/o" || true
 check '[ "$(j $tmp/o "\"download links\" in d[\"error\"]")" = True ]' 'download: a non-release URL in state.json refused'
 cp "$tmp/state.good" "$S/state.json"
+
+# a state.json of an older cortex-update (no layout version) is not used
+python3 - "$S/state.json" <<'PY3'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d.pop('v', None); json.dump(d, open(p, 'w'))
+PY3
+cli download --wait $REL > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"out of date\" in d[\"error\"]")" = True ]' 'download: a state.json of an older layout is checked again first'
+age
+cli check --max-age 3600 $REL > "$tmp/o"
+check '[ "$(j $tmp/o "d.get(\"cached\")")" = None ] && [ "$(j $S/state.json "d[\"v\"]")" -ge 2 ]' 'check: an older state.json is not served from the cache'
+
+# the release signature over SHA256SUMS
+mode ok
+fresh() { rm -f "$S/progress.json" "$S/firmware.bin" "$tmp/sysupgrade.log"; age; cli check $REL > /dev/null; }
+
+sig good; fresh
+check '[ "$(j $S/state.json "d[\"release\"][\"sig_url\"] is not None")" = True ]' 'check: the signature asset is recorded'
+cli download --wait $REL > "$tmp/o"
+check '[ "$(j $tmp/o "d[\"ready\"]")" = True ] && [ "$(j $tmp/o "d[\"signed\"]")" = True ]' 'signed: a valid signature, downloaded, signed true'
+check '[ "$(j $S/progress.json "d[\"signed\"]")" = True ]' 'signed: progress.json says signed'
+check '[ ! -e "$S/SHA256SUMS.sig" ] && [ ! -e "$S/SHA256SUMS" ]' 'signed: the signature and sums files are removed'
+
+sig bad; fresh
+cli download --wait $REL > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"release signature is not valid\" in d[\"error\"]")" = True ]' 'signed-bad: a signature that does not verify stops the download'
+check '[ ! -e $S/firmware.bin ] && [ "$(j $S/progress.json "d[\"phase\"]")" = failed ]' 'signed-bad: no image kept, phase failed'
+check '[ "$(curl -fsS "$base/stats" | python3 -c "import json,sys; print(json.load(sys.stdin)[\"assets\"])")" -gt 0 ]' 'signed-bad: (assets were served)'
+cli install --wait $REL > "$tmp/o" || true
+check '[ ! -e $tmp/sysupgrade.log ]' 'signed-bad: nothing installs'
+
+sig none; fresh
+check '[ "$(j $S/state.json "d[\"release\"][\"sig_url\"]")" = None ]' 'unsigned: no signature asset recorded'
+cli download --wait $REL --settings '{"require_signature":"1"}' > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"signed releases only\" in d[\"error\"]")" = True ] && [ ! -e $S/firmware.bin ]' 'require_signature=1: an unsigned release is not downloaded'
+cli auto $REL --settings "$AUTO_ON" > "$tmp/o" || true
+check '[ ! -e $tmp/sysupgrade.log ] && [ "$(j $tmp/o "\"not signed\" in d[\"error\"]")" = True ]' 'unsigned-auto: an automatic install refuses an unsigned release'
+check '[ ! -e $S/firmware.bin ]' 'unsigned-auto: nothing was downloaded'
+rm -f "$S/progress.json"
+cli download --wait $REL > "$tmp/o"
+check '[ "$(j $tmp/o "d[\"ready\"]")" = True ] && [ "$(j $tmp/o "d[\"signed\"]")" = False ]' 'unsigned-manual: downloaded by hand, signed false'
+check '[ "$(j $S/progress.json "d[\"signed\"]")" = False ]' 'unsigned-manual: progress.json says not signed'
+cli install --wait $REL --settings '{"require_signature":"1"}' > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"signed releases only\" in d[\"error\"]")" = True ] && [ ! -e $tmp/sysupgrade.log ]' 'require_signature=1: a downloaded unsigned image is not installed'
+age
+cli auto $REL --settings "$AUTO_ON" > "$tmp/o" || true
+check '[ ! -e $tmp/sysupgrade.log ] && [ "$(j $tmp/o "\"not signed\" in d[\"error\"]")" = True ]' 'unsigned-auto: an unsigned image downloaded by hand is not installed automatically'
+cli install --wait $REL > "$tmp/o"
+check '[ "$(j $tmp/o "d[\"installing\"]")" = True ] && grep -qx -- "-v $S/firmware.bin" $tmp/sysupgrade.log' 'unsigned-manual: installed by hand'
+
+sig good; fresh
+cli auto $REL --settings "$AUTO_ON" > "$tmp/o"
+check 'grep -qx -- "-v $S/firmware.bin" $tmp/sysupgrade.log' 'signed-auto: a signed release installs automatically'
 
 # the Markdown renderer of the web UI (escaping)
 js=$(command -v gjs || command -v node || true)

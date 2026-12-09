@@ -5,6 +5,8 @@
 //                and anything else is "unknown" and never auto-installed
 //   releases     GitHub's /releases/latest JSON -> what the UI shows
 //   SHA256SUMS   the hash of one asset
+//   signature    SHA256SUMS.sig (Ed25519 + ML-DSA-65, checked by
+//                cortex-sigverify) and when an unsigned release may install
 //   schedule     uci cortex-update -> the crontab line, spread by MAC, and
 //                the locked rewrite of root's crontab
 //   gates        free space, and whether a scheduled run may install
@@ -31,6 +33,24 @@ export const BOARD = 'nokia,g-2425g';
 export const BOARD_FILE = '/tmp/sysinfo/board_name';
 export const ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin';
 export const SUMS = 'SHA256SUMS';
+/* the release signature over SHA256SUMS (release signature format v1, made
+   by the firmware repository's release signer; the format and its own size
+   limit live in cortex-sigverify's cortex-sigverify.c), the checker and the
+   trusted public keys (*.pem, installed by the Makefile). SIG_MAX: the
+   largest signature download (equal to SIG_MAX in cortex-sigverify.c,
+   checked by the ssot guard). */
+export const SIG = 'SHA256SUMS.sig';
+export const SIG_MAX = 65536;
+export const SIGVERIFY = '/usr/bin/cortex-sigverify';
+export const KEYS_DIR = '/usr/share/cortex-update/keys';
+/* the default of uci cortex-update.settings.require_signature: off while
+   releases without SHA256SUMS.sig still exist (hand installs of those are
+   allowed, with a warning; automatic installs never take them). A later
+   release turns it on. */
+export const REQUIRE_SIGNATURE = false;
+/* the layout of state.json: a state written by an older cortex-update
+   (no sig_url) is checked again, not served from the cache */
+export const STATE_V = 2;
 /* the default of uci cortex-update.settings.repo: the releases' repository */
 export const REPO = 'dtechterminal/g2425g-openwrt';
 /* the crontab line's marker (the package's prerm removes the line with
@@ -184,8 +204,9 @@ function clip(s, n) {
 
 /*
  * /releases/latest JSON -> { tag, name, published, body, html_url,
- * asset: { name, url, size }, sums_url } or { error }. allow_http is for
- * the host tests' fake server only.
+ * asset: { name, url, size }, sums_url, sig_url } or { error }. sig_url is
+ * null for a release without SIG. allow_http is for the host tests' fake
+ * server only.
  */
 export function parse_release(text, allow_http) {
 	let r;
@@ -206,7 +227,8 @@ export function parse_release(text, allow_http) {
 		body: clip(r.body, 65536),
 		html_url: https_or(r.html_url, false),
 		asset: null,
-		sums_url: null
+		sums_url: null,
+		sig_url: null
 	};
 
 	for (let a in (type(r.assets) == 'array' ? r.assets : [])) {
@@ -216,6 +238,12 @@ export function parse_release(text, allow_http) {
 			out.asset = { name: a.name, url: https_or(a.browser_download_url, allow_http), size: +a.size };
 		else if (a.name == SUMS)
 			out.sums_url = https_or(a.browser_download_url, allow_http);
+		else if (a.name == SIG) {
+			out.sig_url = https_or(a.browser_download_url, allow_http);
+			/* a signature with a bad link must not pass as "unsigned" */
+			if (!out.sig_url)
+				return { error: `release ${out.tag} has a ${SIG} with a bad download link` };
+		}
 	}
 
 	if (!out.asset?.url)
@@ -288,11 +316,13 @@ export function parse_headers(text) {
 
 const on = (v, dflt) => v == null ? dflt : (v === true || v == '1' || v == 'on' || v == 'true');
 
-/* uci values -> { enabled, auto_install, time, repo, dismissed } or { error, message } */
+/* uci values -> { enabled, auto_install, require_signature, time, repo,
+   dismissed } or { error, message } */
 export function check_settings(s) {
 	const out = {
 		enabled: on(s?.enabled, true),
 		auto_install: on(s?.auto_install, false),
+		require_signature: on(s?.require_signature, REQUIRE_SIGNATURE),
 		time: s?.time ?? DEFAULT_TIME,
 		repo: s?.repo ?? REPO,
 		dismissed: s?.dismissed ?? null
@@ -451,6 +481,23 @@ export function space_check(size, mem, tmp) {
 		return { ok: false, error: `not enough space in /tmp: ${mb(tmp)} free, ${mb(need)} needed` };
 
 	return { ok: true };
+}
+
+/*
+ * May a release whose SHA256SUMS is signed (true) or not (anything else)
+ * be downloaded and installed? A signed one always (its signature was
+ * checked); an unsigned one only by hand, and not when the owner set
+ * require_signature. Returns { ok, reason }.
+ */
+export function signature_gate(signed, auto, require_signature) {
+	if (signed === true)
+		return { ok: true, reason: 'signed release' };
+	if (auto)
+		return { ok: false, reason: `this release is not signed (no ${SIG}): automatic updates install signed releases only` };
+	if (require_signature)
+		return { ok: false, reason: `this release is not signed (no ${SIG}), and this router accepts signed releases only (require_signature)` };
+
+	return { ok: true, reason: 'unsigned release, installed by hand' };
 }
 
 /*
