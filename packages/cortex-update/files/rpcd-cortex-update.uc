@@ -92,8 +92,8 @@ function status() {
 	return {
 		installed: i,
 		latest: r ? { tag: r.tag, name: r.name, published: r.published, body: r.body, html_url: r.html_url, size: r.asset?.size,
-			/* null: a state.json of an older cortex-update (not known yet) */
-			signed: st.v == up.STATE_V ? r.sig_url != null : null } : null,
+			/* null: a state.json of an older layout (not known yet) */
+			signed: up.release_signed(st) } : null,
 		compare: cmp,
 		/* the popup and the Update button: a newer v-tag, or any release on a dev/unknown build */
 		available: cmp == 'upgrade' || cmp == 'unknown',

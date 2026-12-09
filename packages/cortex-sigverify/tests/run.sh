@@ -3,26 +3,43 @@
 # the host OpenSSL (3.5 or later, for ML-DSA), makes throwaway Ed25519 and
 # ML-DSA-65 keys, signs with openssl pkeyutl -sign -rawin (what the
 # firmware's release signer runs) and checks the release signature format
-# v1 rules. Skips (exit 0) without a compiler or an OpenSSL with ML-DSA.
+# v1 rules. Skips (exit 0) without a compiler or an OpenSSL with ML-DSA,
+# unless REQUIRE_SIGVERIFY=1 (default on when CI is set): then a skip is a
+# failure, so CI always runs the real checker.
 #
+# OPENSSL_PREFIX=DIR uses the OpenSSL installed there (bin, include, lib)
+# instead of the system one; CI builds the version the firmware ships.
 # SIGVERIFY_OUT=PATH keeps the built binary there (cortex-update's tests
 # use it).
 set -ef
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$here")
 CC=${CC:-cc}
+REQUIRE_SIGVERIFY=${REQUIRE_SIGVERIFY:-${CI:+1}}
+OSSL_FLAGS=
+if [ -n "$OPENSSL_PREFIX" ]; then
+	PATH=$OPENSSL_PREFIX/bin:$PATH
+	export PATH
+	OSSL_FLAGS="-I$OPENSSL_PREFIX/include -L$OPENSSL_PREFIX/lib -Wl,-rpath,$OPENSSL_PREFIX/lib"
+fi
 
-command -v "$CC" >/dev/null 2>&1 || { echo "skip cortex-sigverify: no C compiler"; exit 0; }
-command -v openssl >/dev/null 2>&1 || { echo "skip cortex-sigverify: no openssl"; exit 0; }
+skip() {
+	if [ "$REQUIRE_SIGVERIFY" = 1 ]; then echo "FAIL cortex-sigverify cannot be tested: $1 (REQUIRE_SIGVERIFY=1)"; exit 1; fi
+	echo "skip cortex-sigverify: $1"; exit 0
+}
+
+command -v "$CC" >/dev/null 2>&1 || skip "no C compiler"
+command -v openssl >/dev/null 2>&1 || skip "no openssl"
 openssl list -signature-algorithms 2>/dev/null | grep -q 'ML-DSA-65' ||
-	{ echo "skip cortex-sigverify: the host OpenSSL has no ML-DSA-65"; exit 0; }
+	skip "the host OpenSSL has no ML-DSA-65"
 
 tmp=$(mktemp -d)
 trap '[ -n "$KEEP" ] || rm -rf "$tmp"' EXIT
 
 bin=$tmp/cortex-sigverify
-if ! "$CC" -O2 -Wall -Wextra -Werror -std=c99 -o "$bin" "$pkg/src/cortex-sigverify.c" -lcrypto 2>"$tmp/cc.err"; then
-	if grep -q 'openssl/' "$tmp/cc.err"; then echo "skip cortex-sigverify: no OpenSSL headers"; exit 0; fi
+# shellcheck disable=SC2086
+if ! "$CC" -O2 -Wall -Wextra -Werror -std=c99 $OSSL_FLAGS -o "$bin" "$pkg/src/cortex-sigverify.c" -lcrypto 2>"$tmp/cc.err"; then
+	if grep -q 'openssl/.*No such file' "$tmp/cc.err"; then skip "no OpenSSL headers"; fi
 	cat "$tmp/cc.err"; echo "FAIL cortex-sigverify does not build"; exit 1
 fi
 
@@ -109,7 +126,7 @@ check '! v && why "lower-case hex"' 'upper-case key id refused'
 mk "$H" "ed25519  $(kid "$tmp/keys/ed.pem") $(sig ed "$tmp/SUMS")" "$ML"
 check '! v' 'two spaces after the algorithm refused'
 mk "$H" "$ED==" "$ML"
-check '! v && why "base64 characters"' 'ed25519 signature of the wrong length refused'
+check '! v && why "the ed25519 signature has 90 base64 characters, not 88"' 'ed25519 signature of the wrong length refused (the message names both lengths)'
 mk "$H" "$(printf '%s' "$ED" | sed 's/.\(==\)$/!\1/')" "$ML"
 check '! v && why "not base64"' 'a non-base64 character refused'
 mk "$H" "ed25519 $(kid "$tmp/keys/ml.pem") $(sig ed "$tmp/SUMS")" "$ML"
@@ -138,4 +155,4 @@ if [ -d "$kd" ]; then
 fi
 
 [ -z "$SIGVERIFY_OUT" ] || cp "$bin" "$SIGVERIFY_OUT"
-echo "cortex-sigverify: $pass passed"
+echo "cortex-sigverify: $pass passed ($(openssl version | cut -d' ' -f1-2))"

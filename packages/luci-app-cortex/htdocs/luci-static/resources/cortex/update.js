@@ -187,15 +187,33 @@ function notesLink(st) {
 	return u && HREF.test(u) ? E('a', { 'href': u, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('Release on GitHub') + ' ›' ]) : '';
 }
 
-/* a release without a signature: cortex-update sends latest.signed false.
-   Older cortex-update packages send nothing (or null): no warning then. */
-const isUnsigned = (st) => st?.latest?.signed === false;
+/* the release signature as cortex.update status sends it (latest.signed,
+   settings.require_signature), merged over SIGN_OLD: what an older
+   cortex-update that sends neither means. It checks no signature
+   (cortex.update release_signed() is null for its state) and refuses
+   nothing, so no warning and no hidden button then. Checked against the
+   backend by cortex-update's tests. */
+const SIGN_OLD = { signed: null, require_signature: false };
+
+function signInfo(st) {
+	return {
+		signed: st?.latest?.signed ?? SIGN_OLD.signed,
+		require_signature: st?.settings?.require_signature ?? SIGN_OLD.require_signature
+	};
+}
+
+/* a release without a signature (latest.signed false) */
+const isUnsigned = (st) => signInfo(st).signed === false;
+
+/* the Update button: a release is available and the router would take
+   it (not an unsigned one on a router that installs signed releases only) */
+const mayInstall = (st) => !!st?.available && !(isUnsigned(st) && signInfo(st).require_signature);
 
 function unsignedWarning(st) {
 	return E('div', { 'class': 'u-sinfo warn' }, [
 		E('span', {}, [
 			E('strong', {}, [ _('This release is not signed.') ]), ' ',
-			st?.settings?.require_signature ?
+			signInfo(st).require_signature ?
 				_('This router installs signed releases only, so it will not install this one.') :
 				_('The router cannot confirm that the project published it. It can be installed by hand, but never automatically.')
 		])
@@ -352,7 +370,7 @@ function showRelease(st, popup) {
 		E('div', { 'class': 'u-upd-links' }, [ notesLink(st) ]),
 		E('div', { 'class': 'button-row' }, [
 			E('button', { 'type': 'button', 'class': 'btn', 'click': later }, [ popup ? _('Later') : _('Close') ]), ' ',
-			st.available ? E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => start(st) }, [ _('Update') ]) : ''
+			mayInstall(st) ? E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => start(st) }, [ _('Update') ]) : ''
 		])
 	], 'u-upd-modal');
 }
@@ -489,7 +507,7 @@ return baseclass.extend({
 			E('div', { 'class': 'u-sact' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': check }, [ _('Check now') ]),
 				st.latest ? E('button', { 'type': 'button', 'class': 'btn', 'click': () => showRelease(st, false) }, [ _('Changelog') ]) : '',
-				st.available ? E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => start(st) }, [ _('Update to %s').format(st.latest.tag) ]) : '',
+				mayInstall(st) ? E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => start(st) }, [ _('Update to %s').format(st.latest.tag) ]) : '',
 				msg
 			]),
 			E('div', { 'class': 'u-fhead' }, [ _('Automatic updates') ]),
@@ -509,6 +527,7 @@ return baseclass.extend({
 	show: (st) => showRelease(st, false),
 	isDev: isDev,
 	isUnsigned: isUnsigned,
+	mayInstall: mayInstall,
 	/* stage the update settings in this session (the setup wizard) */
 	setSettings: (enabled, auto, time) => callSetSettings(!!enabled, !!auto, time)
 });

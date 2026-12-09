@@ -4,8 +4,10 @@
 # sysupgrade and start-stop-daemon, and the web UI's Markdown renderer
 # (md-test.js, with gjs or node when one is installed).
 # The release signature is checked by the real cortex-sigverify, built by
-# its own test (host cc and an OpenSSL with ML-DSA) and fed throwaway keys;
-# without those, by a stand-in that accepts the fake server's stub line.
+# its own test (host cc and an OpenSSL with ML-DSA, or OPENSSL_PREFIX) and
+# fed throwaway keys; without those, by a stand-in that accepts the fake
+# server's stub line, except with REQUIRE_SIGVERIFY=1 (default on when CI
+# is set), where that is a failure.
 set -ef
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$here")
@@ -13,13 +15,15 @@ top=$(cd "$pkg/../.." && pwd)
 UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
 [ -x "$UCODE" ] || UCODE=$(command -v ucode)
 FWTOOL=${FWTOOL:-$top/openwrt/staging_dir/host/bin/fwtool}
+REQUIRE_SIGVERIFY=${REQUIRE_SIGVERIFY:-${CI:+1}}
+if [ -n "$OPENSSL_PREFIX" ]; then PATH=$OPENSSL_PREFIX/bin:$PATH; export PATH; fi
 LIBS="-L $pkg/files/lib/*.uc -L $pkg/../cortex-common/files/lib/*.uc -L $top/openwrt/staging_dir/hostpkg/lib/ucode/*.so"
-
-"$UCODE" -S $LIBS "$here/test.uc"
 
 tmp=$(mktemp -d)
 srv=
 trap 'kill $srv 2>/dev/null; [ -n "$KEEP" ] || rm -rf "$tmp"' EXIT
+
+UI_CASES=$tmp/ui-cases.json "$UCODE" -S $LIBS "$here/test.uc"
 
 # a small "image" with fwtool metadata for the board
 mkdir -p "$tmp/assets"
@@ -40,6 +44,11 @@ if SIGVERIFY_OUT=$sv sh "$pkg/../cortex-sigverify/tests/run.sh" > "$tmp/sv.log" 
 	echo "signature: the real cortex-sigverify"
 else
 	grep -h '^skip\|^FAIL' "$tmp/sv.log" || true
+	if [ "$REQUIRE_SIGVERIFY" = 1 ]; then
+		cat "$tmp/sv.log"
+		echo "FAIL the real cortex-sigverify is needed (REQUIRE_SIGVERIFY=1), not a stand-in"
+		exit 1
+	fi
 	cat > "$sv" <<'EOF2'
 #!/bin/sh
 grep -qx stub-good "$2" || { echo "cortex-sigverify: stub signature refused" >&2; exit 1; }
@@ -92,6 +101,8 @@ cli() {
 		--meminfo "$tmp/mem" --cacert "$tmp/none" --self "$tmp/self" --spawn-log "$tmp/spawn.log" \
 		--sigverify "$sv" --keys "$tmp/keys" "$@"
 }
+# how often the fake server sent asset $1
+served() { curl -fsS "$base/stats" | python3 -c 'import json,sys; print(json.load(sys.stdin)["files"].get(sys.argv[1], 0))' "$1"; }
 j() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$@"; }
 check() { if eval "$1"; then echo "ok   $2"; else echo "FAIL $2"; exit 1; fi; }
 age() { python3 - "$S/state.json" <<'PY'
@@ -252,15 +263,35 @@ check '[ "$(j $S/state.json "d[\"release\"][\"sig_url\"] is not None")" = True ]
 cli download --wait $REL > "$tmp/o"
 check '[ "$(j $tmp/o "d[\"ready\"]")" = True ] && [ "$(j $tmp/o "d[\"signed\"]")" = True ]' 'signed: a valid signature, downloaded, signed true'
 check '[ "$(j $S/progress.json "d[\"signed\"]")" = True ]' 'signed: progress.json says signed'
-check '[ ! -e "$S/SHA256SUMS.sig" ] && [ ! -e "$S/SHA256SUMS" ]' 'signed: the signature and sums files are removed'
+check '[ ! -e "$S/SHA256SUMS.sig" ] && [ ! -e "$S/SHA256SUMS" ] && [ ! -e "$S/install.sh" ]' 'signed: the signature, sums and installer files are removed'
 
+# a bad signature: SHA256SUMS and its signature are fetched, then nothing
+# else (neither the installer nor the image)
 sig bad; fresh
+n_sums=$(served SHA256SUMS) n_sig=$(served SHA256SUMS.sig) n_img=$(served firmware.bin) n_inst=$(served install.sh)
 cli download --wait $REL > "$tmp/o" || true
 check '[ "$(j $tmp/o "\"release signature is not valid\" in d[\"error\"]")" = True ]' 'signed-bad: a signature that does not verify stops the download'
 check '[ ! -e $S/firmware.bin ] && [ "$(j $S/progress.json "d[\"phase\"]")" = failed ]' 'signed-bad: no image kept, phase failed'
-check '[ "$(curl -fsS "$base/stats" | python3 -c "import json,sys; print(json.load(sys.stdin)[\"assets\"])")" -gt 0 ]' 'signed-bad: (assets were served)'
+check '[ "$(served SHA256SUMS)" -eq $((n_sums + 1)) ] && [ "$(served SHA256SUMS.sig)" -eq $((n_sig + 1)) ]' 'signed-bad: SHA256SUMS and its signature were fetched'
+check '[ "$(served firmware.bin)" -eq "$n_img" ] && [ "$(served install.sh)" -eq "$n_inst" ]' 'signed-bad: the image was never fetched'
 cli install --wait $REL > "$tmp/o" || true
 check '[ ! -e $tmp/sysupgrade.log ]' 'signed-bad: nothing installs'
+
+# an older signed release published again under a newer tag: its
+# signature is valid, but its installer names the older tag
+sig good; mode replay; fresh
+check '[ "$(j $S/state.json "d[\"release\"][\"tag\"]")" = v2026.12.9 ]' 'replay: the release says v2026.12.9'
+n_img=$(served firmware.bin)
+cli download --wait $REL > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"are release v2026.12.2, not v2026.12.9\" in d[\"error\"]")" = True ]' 'replay: signed files of another release are refused'
+check '[ "$(served firmware.bin)" -eq "$n_img" ] && [ ! -e $S/firmware.bin ] && [ ! -e $S/install.sh ]' 'replay: the image was never fetched'
+fresh
+cli auto $REL --settings "$AUTO_ON" > "$tmp/o" || true
+check '[ ! -e $tmp/sysupgrade.log ] && [ "$(j $tmp/o "\"not v2026.12.9\" in d[\"error\"]")" = True ]' 'replay: an automatic update does not install it'
+mode noinstaller; fresh
+cli download --wait $REL > "$tmp/o" || true
+check '[ "$(j $tmp/o "\"does not list install.sh\" in d[\"error\"]")" = True ] && [ ! -e $S/firmware.bin ]' 'signed SHA256SUMS without the installer: refused'
+mode ok
 
 sig none; fresh
 check '[ "$(j $S/state.json "d[\"release\"][\"sig_url\"]")" = None ]' 'unsigned: no signature asset recorded'
@@ -288,7 +319,7 @@ check 'grep -qx -- "-v $S/firmware.bin" $tmp/sysupgrade.log' 'signed-auto: a sig
 # the Markdown renderer of the web UI (escaping)
 js=$(command -v gjs || command -v node || true)
 if [ -n "$js" ]; then
-	"$js" "$here/md-test.js" "$top/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/update.js"
+	"$js" "$here/md-test.js" "$top/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/update.js" "$tmp/ui-cases.json"
 else
 	echo "skip md-test.js (no gjs or node)"
 fi

@@ -6,7 +6,9 @@
 //   releases     GitHub's /releases/latest JSON -> what the UI shows
 //   SHA256SUMS   the hash of one asset
 //   signature    SHA256SUMS.sig (Ed25519 + ML-DSA-65, checked by
-//                cortex-sigverify) and when an unsigned release may install
+//                cortex-sigverify), the release tag the signed files name
+//                (install.sh's RELEASE) and when an unsigned release may
+//                install
 //   schedule     uci cortex-update -> the crontab line, spread by MAC, and
 //                the locked rewrite of root's crontab
 //   gates        free space, and whether a scheduled run may install
@@ -46,11 +48,23 @@ export const KEYS_DIR = '/usr/share/cortex-update/keys';
 /* the default of uci cortex-update.settings.require_signature: off while
    releases without SHA256SUMS.sig still exist (hand installs of those are
    allowed, with a warning; automatic installs never take them). A later
-   release turns it on. */
+   release turns it on here: cortex-update.config leaves the option unset,
+   so routers that keep their settings over sysupgrade follow this value. */
 export const REQUIRE_SIGNATURE = false;
+/*
+ * The signature covers SHA256SUMS, which names files, not the release. So
+ * an older signed release published again under a newer tag would pass on
+ * its own. The release tag is bound through the installer the firmware's
+ * ci/stamp.py stamps for each release: INSTALLER is listed in SHA256SUMS,
+ * and its RELEASE='<tag>' line must name the tag cortex-update is acting
+ * on (installer_release()). INSTALLER_MAX: the largest download of it.
+ */
+export const INSTALLER = 'install.sh';
+export const INSTALLER_MAX = 262144;
 /* the layout of state.json: a state written by an older cortex-update
-   (no sig_url) is checked again, not served from the cache */
-export const STATE_V = 2;
+   (no sig_url, no installer_url) is checked again, not served from the
+   cache */
+export const STATE_V = 3;
 /* the default of uci cortex-update.settings.repo: the releases' repository */
 export const REPO = 'dtechterminal/g2425g-openwrt';
 /* the crontab line's marker (the package's prerm removes the line with
@@ -204,9 +218,10 @@ function clip(s, n) {
 
 /*
  * /releases/latest JSON -> { tag, name, published, body, html_url,
- * asset: { name, url, size }, sums_url, sig_url } or { error }. sig_url is
- * null for a release without SIG. allow_http is for the host tests' fake
- * server only.
+ * asset: { name, url, size }, sums_url, sig_url, installer_url } or
+ * { error }. sig_url is null for a release without SIG, installer_url for
+ * one without INSTALLER. allow_http is for the host tests' fake server
+ * only.
  */
 export function parse_release(text, allow_http) {
 	let r;
@@ -228,7 +243,8 @@ export function parse_release(text, allow_http) {
 		html_url: https_or(r.html_url, false),
 		asset: null,
 		sums_url: null,
-		sig_url: null
+		sig_url: null,
+		installer_url: null
 	};
 
 	for (let a in (type(r.assets) == 'array' ? r.assets : [])) {
@@ -238,6 +254,8 @@ export function parse_release(text, allow_http) {
 			out.asset = { name: a.name, url: https_or(a.browser_download_url, allow_http), size: +a.size };
 		else if (a.name == SUMS)
 			out.sums_url = https_or(a.browser_download_url, allow_http);
+		else if (a.name == INSTALLER)
+			out.installer_url = https_or(a.browser_download_url, allow_http);
 		else if (a.name == SIG) {
 			out.sig_url = https_or(a.browser_download_url, allow_http);
 			/* a signature with a bad link must not pass as "unsigned" */
@@ -283,6 +301,40 @@ export function parse_sums(text, name) {
 	}
 
 	return null;
+}
+
+/*
+ * The release tag the installer names: its RELEASE='<tag>' line (written by
+ * the firmware's ci/stamp.py from installer/install.sh's
+ * RELEASE='@RELEASE@'), or null when there is none or more than one.
+ */
+export function installer_release(text) {
+	let tag = null;
+
+	for (let l in split(text ?? '', '\n')) {
+		const m = match(l, /^RELEASE='([A-Za-z0-9._+-]{1,64})'$/);
+
+		if (!m) continue;
+		if (tag != null) return null;
+
+		tag = m[1];
+	}
+
+	return tag;
+}
+
+/*
+ * Does the release in state.json `st` publish a signature? true or false;
+ * null for a state of an older layout (not known yet: an older
+ * cortex-update checked no signature). rpcd's status sends it as
+ * latest.signed; the web UI's SIGN_OLD in cortex/update.js is the null
+ * case.
+ */
+export function release_signed(st) {
+	if (type(st?.release) != 'object' || st.v != STATE_V)
+		return null;
+
+	return st.release.sig_url != null;
 }
 
 /* HTTP response headers (curl -D) -> { status, etag, remaining, reset } */
