@@ -187,6 +187,21 @@ function notesLink(st) {
 	return u && HREF.test(u) ? E('a', { 'href': u, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('Release on GitHub') + ' ›' ]) : '';
 }
 
+/* a release without a signature: cortex-update sends latest.signed false.
+   Older cortex-update packages send nothing (or null): no warning then. */
+const isUnsigned = (st) => st?.latest?.signed === false;
+
+function unsignedWarning(st) {
+	return E('div', { 'class': 'u-sinfo warn' }, [
+		E('span', {}, [
+			E('strong', {}, [ _('This release is not signed.') ]), ' ',
+			st?.settings?.require_signature ?
+				_('This router installs signed releases only, so it will not install this one.') :
+				_('The router cannot confirm that the project published it. It can be installed by hand, but never automatically.')
+		])
+	]);
+}
+
 function devWarning(st) {
 	return E('div', { 'class': 'u-sinfo warn' }, [
 		E('span', {}, [
@@ -203,7 +218,8 @@ function devWarning(st) {
 function progressModal(st) {
 	const bar = E('div', { 'class': 'u-upd-bar' }, [ E('div', { 'class': 'u-upd-fill', 'style': 'width:0%' }) ]);
 	const line = E('p', { 'class': 'spinning' }, [ _('Starting…') ]);
-	const note = E('p', { 'class': 'u-muted' }, [
+	const note = E('p', { 'class': 'u-muted' }, [ st.latest.signed ?
+		_('The router checks the release signature, then the image against the release\'s SHA-256 sums and with sysupgrade, before anything is written. Your settings are kept.') :
 		_('The router checks the image against the release\'s SHA-256 sums and with sysupgrade before anything is written. Your settings are kept.')
 	]);
 
@@ -331,6 +347,7 @@ function showRelease(st, popup) {
 			])
 		]),
 		isDev(st) ? devWarning(st) : '',
+		isUnsigned(st) ? unsignedWarning(st) : '',
 		changelog(st),
 		E('div', { 'class': 'u-upd-links' }, [ notesLink(st) ]),
 		E('div', { 'class': 'button-row' }, [
@@ -462,6 +479,7 @@ return baseclass.extend({
 
 		return E('div', { 'class': 'u-slot u-upd' }, [
 			head,
+			st.available && isUnsigned(st) ? unsignedWarning(st) : '',
 			E('div', { 'class': 'u-slot-kv' }, [
 				kv(_('Installed'), [ installedLabel(st), ' ', data.chip(dev ? _('dev build') : _('release'), dev ? 'warn' : '') ]),
 				kv(_('Latest release'), st.latest ? [ st.latest.tag, st.latest.published ? ` · ${date(st.latest.published)}` : '' ].join('') : '-'),
@@ -490,6 +508,7 @@ return baseclass.extend({
 	start: start,
 	show: (st) => showRelease(st, false),
 	isDev: isDev,
+	isUnsigned: isUnsigned,
 	/* stage the update settings in this session (the setup wizard) */
 	setSettings: (enabled, auto, time) => callSetSettings(!!enabled, !!auto, time)
 });

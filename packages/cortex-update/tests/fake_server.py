@@ -10,15 +10,48 @@ the port, then serves until killed:
   /mode/<name>                 switch the API's answer: ok, ratelimit,
                                notfound, prerelease, badsums (SHA256SUMS
                                with a wrong hash), newtag (tag v2026.12.9)
+  /sig/<name>                  the release signature (SHA256SUMS.sig):
+                               good (the default), bad (a signature over
+                               other bytes), none (no such asset)
   /assets/<file>               the files from argv[1]
   /stats                       {"api": n, "assets": n}
+
+The signature: with SIGN_KEYS="ALG:KEYFILE:KEYID ..." in the environment
+it is made with openssl pkeyutl -sign -rawin (release signature format
+v1); without, it is the stand-in "stub-good"/"stub-bad" line that the
+tests' stand-in checker accepts or refuses.
 """
-import hashlib, http.server, json, os, socketserver, sys, threading
+import base64, hashlib, http.server, json, os, socketserver, subprocess, sys, tempfile, threading
 
 ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin'
 root = sys.argv[1]
-state = {'mode': 'ok', 'api': 0, 'assets': 0}
+state = {'mode': 'ok', 'sig': 'good', 'api': 0, 'assets': 0}
 lock = threading.Lock()
+SIGN_KEYS = [k.split(':') for k in os.environ.get('SIGN_KEYS', '').split()]
+
+
+def sums():
+    img = open(os.path.join(root, 'firmware.bin'), 'rb').read()
+    h = hashlib.sha256(img).hexdigest()
+    if state['mode'] == 'badsums':
+        h = '0' * 64
+    return ('%s  install.sh\n%s  %s\n' % ('1' * 64, h, ASSET)).encode()
+
+
+def signature(data):
+    if state['sig'] == 'bad':
+        data = data + b'x'
+    if not SIGN_KEYS:
+        return ('g2425g-signature v1\nstub-%s\n' % state['sig']).encode()
+    lines = ['g2425g-signature v1']
+    with tempfile.NamedTemporaryFile(dir=os.environ.get('TMPDIR')) as f:
+        f.write(data)
+        f.flush()
+        for alg, key, kid in SIGN_KEYS:
+            sig = subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', key, '-in', f.name],
+                                 check=True, capture_output=True).stdout
+            lines.append('%s %s %s' % (alg, kid, base64.b64encode(sig).decode()))
+    return ('\n'.join(lines) + '\n').encode()
 
 
 def release(port):
@@ -37,7 +70,8 @@ def release(port):
             {'name': 'install.sh', 'size': 10, 'browser_download_url': base + 'install.sh'},
             {'name': ASSET, 'size': len(img), 'browser_download_url': base + 'firmware.bin'},
             {'name': 'SHA256SUMS', 'size': 100, 'browser_download_url': base + 'SHA256SUMS'},
-        ],
+        ] + ([] if state['sig'] == 'none' else
+             [{'name': 'SHA256SUMS.sig', 'size': 6000, 'browser_download_url': base + 'SHA256SUMS.sig'}]),
     }
 
 
@@ -58,6 +92,9 @@ class H(http.server.BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         if p.startswith('/mode/'):
             state['mode'] = p[6:]
+            return self.send(200, b'ok')
+        if p.startswith('/sig/'):
+            state['sig'] = p[5:]
             return self.send(200, b'ok')
         if p == '/stats':
             return self.send(200, json.dumps({'api': state['api'], 'assets': state['assets']}).encode())
@@ -80,12 +117,11 @@ class H(http.server.BaseHTTPRequestHandler):
                 state['assets'] += 1
             name = p[8:]
             if name == 'SHA256SUMS':
-                img = open(os.path.join(root, 'firmware.bin'), 'rb').read()
-                h = hashlib.sha256(img).hexdigest()
-                if state['mode'] == 'badsums':
-                    h = '0' * 64
-                body = ('%s  install.sh\n%s  %s\n' % ('1' * 64, h, ASSET)).encode()
-                return self.send(200, body)
+                return self.send(200, sums())
+            if name == 'SHA256SUMS.sig':
+                if state['sig'] == 'none':
+                    return self.send(404, b'')
+                return self.send(200, signature(sums()))
             f = os.path.join(root, os.path.basename(name))
             if os.path.isfile(f):
                 return self.send(200, open(f, 'rb').read())

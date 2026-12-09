@@ -1,0 +1,4 @@
+const SIG = 'SHA256SUMS.sig';
+const KEYS = '/usr/share/cortex-update/keys';
+system('/usr/bin/cortex-sigverify k s f');
+if (l == 'g2425g-signature v1') ok();
