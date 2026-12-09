@@ -520,6 +520,16 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-wp .u-wp-small.on { background: var(--u-red, #e24); border-color: transparent; color: #fff; }
 .u-wp-ext { margin-top: 1rem; font-size: .8rem; color: var(--u-muted, #888); text-align: center; }
 .u-wp.ringing .u-wp-peer { color: var(--u-green, #2fa252); }
+.u-wp-help { font-size: .85rem; line-height: 1.45; }
+.u-wp-help p { margin: 0 0 .5rem; }
+.u-wp-help ul { margin: .75rem 0 0 1.1rem; padding: 0; }
+.u-wp-help li { margin: .4rem 0; }
+.u-wp-help .u-wp-checks { list-style: none; margin-left: 0; }
+.u-wp-checks[hidden] { display: none; }
+.u-wp-checks li { display: flex; gap: .5rem; align-items: flex-start; }
+.u-wp-checks .cx-icon { width: 16px; height: 16px; flex: none; margin-top: .15rem; color: var(--u-blue, #37f); }
+.u-wp-checks .ok .cx-icon { color: var(--u-green, #2fa252); }
+.u-wp-checks .warn .cx-icon { color: var(--u-orange, #f3b744); }
 
 /* Settings > Storage: disk space bar */
 .u-nas-use { display: flex; flex-direction: column; gap: .25rem; min-width: 9rem; }

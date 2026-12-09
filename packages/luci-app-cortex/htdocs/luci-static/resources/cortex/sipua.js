@@ -225,6 +225,11 @@ function digest(resp, method, uri, user, password, cnonce) {
 
 const hasCandidate = (pc) => /\r?\na=candidate:/.test(pc.localDescription?.sdp || '');
 
+/* how a call ends when the browser hides every address from WebRTC (a
+ * WebRTC IP policy of "public interface only", a privacy extension):
+ * webphone.js matches it to point at its help */
+const NO_ADDRESS = 'the browser gave no network address for the call audio';
+
 /*
  * Resolves once ICE gathering is complete, or after ms (the LAN answers
  * fast) when the description holds a candidate by then; without one it
@@ -252,6 +257,25 @@ function gathered(pc, ms, max) {
 		pc.addEventListener('icegatheringstatechange', check);
 		pc.addEventListener('icecandidate', cand);
 	});
+}
+
+/*
+ * Whether this browser gives WebRTC a network address at all, without the
+ * microphone: a data channel is enough to start gathering. The same test a
+ * call makes before it sends its offer or answer.
+ */
+async function probeAddress(ms) {
+	const pc = new RTCPeerConnection({ iceServers: [] });
+
+	try {
+		pc.createDataChannel('probe');
+		await pc.setLocalDescription(await pc.createOffer());
+		await gathered(pc, ms, ms * 2);
+		return hasCandidate(pc);
+	}
+	finally {
+		pc.close();
+	}
 }
 
 /* ---- a call ---- */
@@ -292,7 +316,7 @@ class Call {
 		await this.pc.setLocalDescription(d);
 		await gathered(this.pc, 3000, 10000);
 		if (!hasCandidate(this.pc))
-			throw new Error('the browser gave no network address for the call audio (a privacy setting or extension that blocks WebRTC?)');
+			throw new Error(`${NO_ADDRESS} (its WebRTC IP setting or a privacy extension hides it)`);
 		return this.pc.localDescription.sdp;
 	}
 
@@ -658,7 +682,7 @@ class UA {
 			c.offer = await c.localSdp('offer');
 		}
 		catch (e) {
-			c.end(/network address/.test(e.message) ? e.message : `microphone: ${e.message}`);
+			c.end(e.message.startsWith(NO_ADDRESS) ? e.message : `microphone: ${e.message}`);
 			return c;
 		}
 
@@ -769,6 +793,8 @@ class UA {
 
 return baseclass.extend({
 	UA: UA,
+	NO_ADDRESS: NO_ADDRESS,
+	probeAddress: probeAddress,
 	md5: md5,
 	digest: digest,
 	parse: parse,
