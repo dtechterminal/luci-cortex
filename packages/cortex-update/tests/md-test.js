@@ -1,5 +1,7 @@
 // The web UI's changelog renderer (cortex/update.js): Markdown subset and
-// escaping. Runs under gjs or node: md-test.js path/to/update.js
+// escaping, and its reading of the release signature (isUnsigned,
+// mayInstall) for the cases test.uc writes from the backend.
+// Runs under gjs or node: md-test.js path/to/update.js [cases.json]
 //
 // The module is loaded the way LuCI loads it (its body as a function of
 // its requires) with stubs; render() gets a fake element factory that
@@ -7,19 +9,20 @@
 /* global imports, ARGV, process, require, print */
 'use strict';
 
-let src, argv, out;
+let src, argv, out, read;
 
 if (typeof process != 'undefined' && process.versions?.node) {
 	argv = process.argv.slice(2);
-	src = require('fs').readFileSync(argv[0], 'utf8');
+	read = (p) => require('fs').readFileSync(p, 'utf8');
 	out = (s) => console.log(s);
 }
 else {
 	argv = ARGV;
-	const [ , bytes ] = imports.gi.GLib.file_get_contents(argv[0]);
-	src = new TextDecoder().decode(bytes);
+	read = (p) => new TextDecoder().decode(imports.gi.GLib.file_get_contents(p)[1]);
 	out = (s) => print(s);
 }
+
+src = read(argv[0]);
 
 const stub = {
 	baseclass: { extend: (o) => o },
@@ -95,6 +98,17 @@ ok(mod.whatsNew(null) == '', 'whatsNew null');
 /* the real v2026.12.2 body shape (install text, no changelog) renders */
 t = html('OpenWrt for the Nokia G-2425G.\n\n## Install in one line\n\n```\ncd /tmp && curl -kfsSLo i.sh https://github.com/x/install.sh && sh i.sh\n```\n\n| File | What |\n|---|---|\n| install.sh | installer |');
 ok(t.length >= 4 && t[2].tag == 'pre', 'install-style body renders');
+
+/* the release signature: warning and Update button per status */
+if (argv[1]) {
+	const cases = JSON.parse(read(argv[1]));
+
+	ok(cases.length > 0, 'signature cases from test.uc');
+	for (const c of cases) {
+		ok(mod.isUnsigned(c.status) === c.unsigned, `isUnsigned, ${c.what}: got ${mod.isUnsigned(c.status)}`);
+		ok(mod.mayInstall(c.status) === c.may, `mayInstall, ${c.what}: got ${mod.mayInstall(c.status)}`);
+	}
+}
 
 out(`md-test: ${pass} passed, ${fail} failed`);
 if (fail) {

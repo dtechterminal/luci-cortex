@@ -90,6 +90,55 @@ eq(up.signature_gate(false, false, false).ok, true, 'gate: unsigned by hand allo
 eq(up.signature_gate(false, false, true).ok, false, 'gate: unsigned by hand refused with require_signature');
 eq(up.REQUIRE_SIGNATURE, false, 'require_signature is off by default during the transition');
 
+/* the release tag the signed files name: the stamped installer */
+eq(r.installer_url, 'https://github.com/o/r/install.sh', 'parse release: installer_url');
+eq(up.parse_release(sprintf('%J', { ...REL, assets: [ REL.assets[1], REL.assets[2] ] })).installer_url, null, 'no installer asset: installer_url null');
+eq(up.installer_release("#!/bin/sh\nset -u\nRELEASE='v2026.12.31'\nBASE_URL='https://example.net'\n"), 'v2026.12.31', 'installer: the stamped RELEASE');
+eq(up.installer_release("RELEASE='@RELEASE@'\n"), null, 'installer: an unstamped template names no release');
+eq(up.installer_release("RELEASE='v1'\nRELEASE='v2'\n"), null, 'installer: two RELEASE lines name no release');
+eq(up.installer_release("  RELEASE='v1'\nRELEASE=v2\n"), null, 'installer: only the exact line counts');
+eq(up.installer_release(null), null, 'installer: nothing');
+ok(index(fs.readfile(`${PKG}/tests/fake_server.py`), `'${up.INSTALLER}'`) >= 0, 'the fake server serves INSTALLER');
+
+/* latest.signed in rpcd status: true, false, or null for an older state */
+const SR = { tag: 'v2026.12.2', sig_url: 'https://x/s' };
+
+eq(up.release_signed({ v: up.STATE_V, release: SR }), true, 'release_signed: signature published');
+eq(up.release_signed({ v: up.STATE_V, release: { ...SR, sig_url: null } }), false, 'release_signed: no signature');
+eq(up.release_signed({ release: SR }), null, 'release_signed: an older state is not known');
+eq(up.release_signed({ v: 2, release: SR }), null, 'release_signed: state layout 2 is not known');
+eq(up.release_signed({ v: up.STATE_V }), null, 'release_signed: no release');
+ok(index(fs.readfile(`${PKG}/files/rpcd-cortex-update.uc`), 'signed: up.release_signed(st)') >= 0, 'rpcd status sends release_signed() as latest.signed');
+
+/* the web UI's fallback for an older cortex-update (cortex/update.js
+   SIGN_OLD): an older state means "not known", and such a router refuses
+   nothing */
+const ujs = fs.readfile(`${PKG}/../luci-app-cortex/htdocs/luci-static/resources/cortex/update.js`) ?? '';
+const sold = match(ujs, /const SIGN_OLD = \{ signed: (null|true|false), require_signature: (true|false) \};/);
+
+ok(sold != null, 'update.js has SIGN_OLD');
+eq(sold?.[1], sprintf('%J', up.release_signed({ release: SR })), 'update.js SIGN_OLD.signed is release_signed() of an older state');
+eq(sold?.[2], 'false', 'update.js SIGN_OLD.require_signature: an older cortex-update refuses nothing');
+
+/* the UI's answers, checked by md-test.js: status as rpcd builds it */
+const ui_cases = getenv('UI_CASES');
+
+if (ui_cases) {
+	const st = (signed, req) => ({ available: true, latest: { tag: 'v2026.12.2', signed: signed },
+		settings: { enabled: true, auto_install: false, require_signature: req, time: up.DEFAULT_TIME } });
+	const SV = { v: up.STATE_V, release: SR }, UV = { v: up.STATE_V, release: { ...SR, sig_url: null } };
+
+	fs.writefile(ui_cases, sprintf('%J', [
+		{ what: 'signed release', status: st(up.release_signed(SV), false), unsigned: false, may: true },
+		{ what: 'signed release, signed only', status: st(up.release_signed(SV), true), unsigned: false, may: true },
+		{ what: 'unsigned release', status: st(up.release_signed(UV), up.check_settings({}).require_signature), unsigned: true, may: !up.REQUIRE_SIGNATURE },
+		{ what: 'unsigned release, signed only', status: st(up.release_signed(UV), up.check_settings({ require_signature: '1' }).require_signature), unsigned: true, may: false },
+		{ what: 'an older state', status: st(up.release_signed({ release: SR }), true), unsigned: false, may: true },
+		{ what: 'an older cortex-update (no signed, no require_signature)', status: { available: true, latest: { tag: 'v2026.12.2' }, settings: { enabled: true } }, unsigned: false, may: true },
+		{ what: 'nothing available', status: { ...st(true, false), available: false }, unsigned: false, may: false }
+	]));
+}
+
 const http = { ...REL, assets: [ { ...REL.assets[1], browser_download_url: 'http://evil/x.bin' }, REL.assets[2] ] };
 
 eq(up.parse_release(sprintf('%J', http)).error != null, true, 'http asset URL refused');
@@ -229,7 +278,10 @@ const conf = fs.readfile(`${PKG}/files/cortex-update.config`);
 eq(match(conf, /option time '([^']*)'/)?.[1], up.DEFAULT_TIME, 'config: time is DEFAULT_TIME');
 eq(match(conf, /option repo '([^']*)'/)?.[1], up.REPO, 'config: repo is REPO');
 ok(index(conf, `config settings '${up.SECTION}'`) >= 0, 'config: the settings section');
-eq(match(conf, /option require_signature '([^']*)'/)?.[1], up.REQUIRE_SIGNATURE ? '1' : '0', 'config: require_signature is REQUIRE_SIGNATURE');
+/* left unset, so the default is REQUIRE_SIGNATURE also on routers that
+   keep this conffile over sysupgrade */
+ok(!match(conf, /\n[ \t]*option[ \t]+require_signature/), 'config: require_signature is not set (the default is REQUIRE_SIGNATURE)');
+ok(match(conf, /\n[ \t]*#option require_signature '[01]'/) != null, 'config: require_signature is documented, commented out');
 eq(match(fs.readfile(`${PKG}/files/uci-defaults/50-cortex-update-repo`), /settings\.repo='([^']*)'/)?.[1], up.REPO, 'uci-defaults: migrates to REPO');
 
 const mk = fs.readfile(`${PKG}/Makefile`);

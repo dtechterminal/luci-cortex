@@ -3,6 +3,10 @@ name: test
 # Host tests for every package. ucode and fwtool are built from the
 # revisions the firmware's OpenWrt base pins (package/utils/ucode,
 # package/system/fwtool), with the module set of OpenWrt's host ucode.
+# OpenSSL is the version the firmware ships (package/libs/openssl
+# PKG_VERSION and PKG_HASH): ubuntu-24.04 has 3.0, without the ML-DSA that
+# cortex-sigverify checks, and REQUIRE_SIGVERIFY makes its tests fail
+# instead of skipping.
 
 on:
   push:
@@ -14,6 +18,9 @@ permissions:
 env:
   UCODE_REV: dfc64d41fd720163ac21d9feb9cb224d1a80fd75
   FWTOOL_REV: 04cd252e4e9394ffacd51f56f1f124abc534f715
+  OPENSSL_VER: 3.5.9
+  OPENSSL_SHA256: 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+  REQUIRE_SIGVERIFY: 1
 
 jobs:
   test:
@@ -45,6 +52,30 @@ jobs:
             echo "UCODE_HOST=$H/hostpkg"
             echo "FWTOOL=$H/hostpkg/bin/fwtool"
           } >> "$GITHUB_ENV"
+
+      - name: OpenSSL cache
+        id: openssl-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/openssl
+          key: openssl-${{ env.OPENSSL_VER }}-${{ env.OPENSSL_SHA256 }}-ubuntu-24.04
+
+      - name: OpenSSL with ML-DSA (cortex-sigverify)
+        run: |
+          O=$RUNNER_TEMP/openssl
+          if [ ! -x "$O/bin/openssl" ]; then
+            t=$RUNNER_TEMP/openssl-$OPENSSL_VER.tar.gz
+            curl -fsSL -o "$t" "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VER/openssl-$OPENSSL_VER.tar.gz"
+            echo "$OPENSSL_SHA256  $t" | sha256sum -c -
+            tar -xzf "$t" -C "$RUNNER_TEMP"
+            cd "$RUNNER_TEMP/openssl-$OPENSSL_VER"
+            ./Configure --prefix="$O" --libdir=lib no-docs no-tests "-Wl,-rpath,$O/lib" >/dev/null
+            make -s -j"$(nproc)" build_sw >/dev/null
+            make -s install_sw >/dev/null
+          fi
+          "$O/bin/openssl" version
+          "$O/bin/openssl" list -signature-algorithms | grep -q ML-DSA-65
+          echo "OPENSSL_PREFIX=$O" >> "$GITHUB_ENV"
 
       # cortex-common and every other cortex-* package
       - name: cortex-* packages

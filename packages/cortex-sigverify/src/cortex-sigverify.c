@@ -284,8 +284,8 @@ static int check_line(const char *line, size_t len, int no,
 	want = 4 * ((ALGS[alg].siglen + 2) / 3);
 
 	if (blen != want)
-		return fail(1, "line %d: a %s signature is %zu base64 characters, not %zu",
-			    no, ALGS[alg].name, want, blen);
+		return fail(1, "line %d: the %s signature has %zu base64 characters, not %zu",
+			    no, ALGS[alg].name, blen, want);
 
 	if (b64[blen - 1] == '=')
 		pad = b64[blen - 2] == '=' ? 2 : 1;

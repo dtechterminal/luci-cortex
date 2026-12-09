@@ -12,7 +12,10 @@
 //       (in the background unless --wait). SHA256SUMS itself must carry a
 //       valid release signature (cortex.update SIG, checked with
 //       cortex-sigverify against the keys in cortex.update KEYS_DIR) before
-//       any hash in it is trusted; a release without one is installed by
+//       any hash in it is trusted, and the signed files must name the
+//       release's own tag (the installer's RELEASE line, cortex.update
+//       INSTALLER), so an older signed release published again under a
+//       newer tag is refused; a release without a signature is installed by
 //       hand only, never automatically, and not at all with
 //       require_signature (cortex.update signature_gate)
 //   cortex-update install [--force-flavour] [--wait]
@@ -350,7 +353,8 @@ function cmd_download(o) {
 
 	if (!up.release_url_ok(rel.asset.url, repo, rel.tag, up.ASSET, !!O['allow-http']) ||
 	    !up.release_url_ok(rel.sums_url, repo, rel.tag, up.SUMS, !!O['allow-http']) ||
-	    (rel.sig_url != null && !up.release_url_ok(rel.sig_url, repo, rel.tag, up.SIG, !!O['allow-http'])))
+	    (rel.sig_url != null && !up.release_url_ok(rel.sig_url, repo, rel.tag, up.SIG, !!O['allow-http'])) ||
+	    (rel.installer_url != null && !up.release_url_ok(rel.installer_url, repo, rel.tag, up.INSTALLER, !!O['allow-http'])))
 		return { ok: false, error: `the release download links are not ${repo}'s ${rel.tag} assets: check for updates again` };
 
 	const p = read_json(`${RUN}/${up.PROGRESS_FILE}`);
@@ -394,12 +398,14 @@ function cmd_download(o) {
 
 	const P = { phase: 'downloading', tag: rel.tag, percent: 0, bytes: 0, total: rel.asset.size, started: time(), signed: false };
 	const img = image_path(), part = `${img}.part`, sums = `${RUN}/${up.SUMS}`, sigf = `${RUN}/${up.SIG}`;
+	const instf = `${RUN}/${up.INSTALLER}`;
 
 	function fail(err) {
 		fs.unlink(part);
 		fs.unlink(img);
 		fs.unlink(sums);
 		fs.unlink(sigf);
+		fs.unlink(instf);
 		P.phase = 'failed';
 		P.error = err;
 		progress(P);
@@ -434,6 +440,30 @@ function cmd_download(o) {
 
 		if (v.rc != 0)
 			return fail(`the release signature is not valid, so the download was stopped: ${substr(replace(v.out, /^cortex-sigverify: /, ''), 0, 200) || 'the signature check did not run'}`);
+
+		/* the signed files must be this release's: the installer that
+		   SHA256SUMS lists names the tag (an older signed release
+		   published again under a newer tag fails here) */
+		const ish = up.parse_sums(fs.readfile(sums), up.INSTALLER);
+
+		if (!ish || rel.installer_url == null)
+			return fail(`the signed ${up.SUMS} does not list ${up.INSTALLER}, so the release tag cannot be checked`);
+
+		fs.unlink(instf);
+
+		const ci = run(`${curl_base()} -fL --max-time 30 --connect-timeout 15 --max-filesize ${up.INSTALLER_MAX} -o ${shq(instf)} ${shq(rel.installer_url)}`);
+
+		if (ci.rc != 0)
+			return fail(`could not download ${up.INSTALLER}: ${substr(ci.out, 0, 160)}`);
+		if (sha256(instf) != ish)
+			return fail(`${up.INSTALLER} does not match the signed ${up.SUMS}`);
+
+		const named = up.installer_release(fs.readfile(instf));
+
+		fs.unlink(instf);
+
+		if (named != rel.tag)
+			return fail(`the signed files are release ${named ?? 'unknown'}, not ${rel.tag}: an older release published again is not installed`);
 
 		P.signed = true;
 	}
