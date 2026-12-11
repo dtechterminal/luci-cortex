@@ -46,6 +46,17 @@ if [ -x "$UCODE" ]; then
 			m.save.call({ args: { name: 'awg0', text: '' } }).error, '|', match('awg_tunnel_1234', regexp(st.name_re)) ? 'y' : 'n', '\n');" 2>&1)
 	same 'rpcd: status name_re, a capital refused, a good name passes the name check' "$out" \
 		"$(uc NAME_RE)|Invalid interface name.|The [Interface] section has no PrivateKey.|y"
+	# Address and AllowedIPs lists keep every entry whole (words() once let
+	# map() hand its index to trim() as the characters to strip)
+	out=$("$UCODE" -e "
+		const m = loadfile('$rpcd')()['cortex.awg'];
+		const k = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+		const r = m.parse.call({ args: { text: join('\n', [ '[Interface]', 'PrivateKey = ' + k,
+			'Address = 192.0.2.2/32, 198.51.100.11/32,2001:db8::2/128', 'Jc = 4', '[Peer]', 'PublicKey = ' + k,
+			'Endpoint = 203.0.113.1:51820', 'AllowedIPs = 0.0.0.0/0, ::/0' ]) } });
+		print(r.ok, '|', join(' ', r.addresses), '|', join(' ', r.allowed_ips), '\n');" 2>&1)
+	same 'rpcd: parse keeps every Address and AllowedIPs entry whole' "$out" \
+		"true|192.0.2.2/32 198.51.100.11/32 2001:db8::2/128|0.0.0.0/0 ::/0"
 else
 	echo "skip rpcd plugin (no ucode)"
 fi
