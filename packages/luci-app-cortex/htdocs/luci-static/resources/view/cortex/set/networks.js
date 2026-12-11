@@ -95,6 +95,17 @@ return view.extend({
 	tail(s, fam) {
 		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
 
+		/* a VPN tunnel (WireGuard, AmneziaWG…): this router's own address on
+		   it, live from netifd, else as configured (option addresses, not
+		   ipaddr, so sub() finds nothing) */
+		if (set.VPN_PROTO.test(s.proto || '')) {
+			const v6 = (x) => data.isIp6(String(x).split('/')[0]);
+			const live = this.live[s['.name']]?.[fam == 4 ? 'ipv4-address' : 'ipv6-address'] || [];
+			const own = live.length ? live.map((x) => `${x.address}/${x.mask}`) :
+				L.toArray(s.addresses).filter((x) => fam == 4 ? !v6(x) : v6(x));
+
+			return own.length ? E('span', { 'data-tip': _('This router\'s address on the tunnel') }, [ own.join(', ') ]) : null;
+		}
 		if (String(dev || '').indexOf(TAILSCALE_DEV) != 0) return null;
 		const a = ((this.devs[dev] || {})[fam == 4 ? 'ipaddrs' : 'ip6addrs'] || []).map((x) => x.address).filter((x) => !data.isLinkLocal(x))[0];
 
