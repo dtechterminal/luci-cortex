@@ -89,6 +89,9 @@ const FALLBACK = {
 		default: [], auto: [], providers: [], regions: [], max_accounts: 4,
 		transports: [ 'udp', 'tcp', 'tls' ], ip_versions: [ 'auto', '4', '6' ], dtmf_modes: Object.keys(DTMF_TEXT),
 		tone_default: 'us',
+		/* the uci path of the one country the user picks at setup (the SSOT
+		 * every country-derived setting is kept in sync from) */
+		country_uci: 'cortex.setup.country',
 		webphone: {
 			defaults: { extension: '101', line_extension: '200', port: '8089' },
 			port_reserved: [ '80', '443', '8088' ],
@@ -292,6 +295,12 @@ return baseclass.extend({
 	 * two settings the setup wizard stages in this session */
 	regionList: regionList,
 	regions: (st) => catalog(st).regions,
+	/* the uci path of the one country the user picks at setup (the SSOT the
+	 * radios' country and the tone region are kept in sync from: g2425g-voice
+	 * voice.uc COUNTRY_UCI, sent as catalog.country_uci). countrySel splits it
+	 * into the [ config, section, option ] that uci.get/set take. */
+	countryUci: (st) => catalog(st).country_uci,
+	countrySel: (st) => catalog(st).country_uci.split('.'),
 	/* the router's voice rules (status.catalog), with the fallbacks of an
 	 * older router (e.g. tone_default) */
 	catalog: catalog,

@@ -211,7 +211,9 @@ return view.extend({
 		this.cur = {
 			lang: langs['.name'] ? (uci.get('luci', 'main', 'lang') || 'auto') : null,
 			langs: Object.keys(langs).filter((k) => k[0] != '.').map((k) => [ k, langs[k] ]),
-			country: this.radios.map((d) => d.country).filter(Boolean)[0] || '',
+			/* the one country (SSOT); on a router set up before the SSOT it is
+			   still only on the radios, so fall back to the first radio's */
+			country: uci.get(...voice.countrySel(this.vs)) || this.radios.map((d) => d.country).filter(Boolean)[0] || '',
 			zonename: sys.zonename || 'UTC',
 			hostname: sys.hostname || 'OpenWrt',
 			wan: w,
@@ -391,8 +393,14 @@ return view.extend({
 				if (v.lang != null && c.lang != null && v.lang != c.lang)
 					set.put('luci', 'main', 'lang', v.lang);
 
-				if (v.country)
+				if (v.country) {
+					/* the one country (SSOT); the radios' country is a copy of
+					   it (the firmware re-applies it after a sysupgrade) */
+					const [ cf, cs, co ] = voice.countrySel(this.vs);
+					if (!uci.get(cf, cs)) uci.add(cf, cs, cs);
+					set.put(cf, cs, co, v.country);
 					this.radios.forEach((d) => set.put('wireless', d['.name'], 'country', v.country));
+				}
 
 				if (v.zonename && v.zonename != c.zonename && this.sysSid) {
 					set.put('system', this.sysSid, 'zonename', v.zonename);
