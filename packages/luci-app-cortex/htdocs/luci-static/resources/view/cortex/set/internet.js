@@ -609,8 +609,8 @@ return view.extend({
 	 * what the owner types, staged like any form. The fields are blank by
 	 * default and never filled from the unit's own identity; the PLOAM
 	 * password and the LOID password are password fields. The fibre link
-	 * uses it the next time it registers. The hardware version format is the
-	 * firmware's (omcid identity.c, cwmp.uc onu_override()).
+	 * uses it the next time it registers. The hardware version and OUI
+	 * formats are the firmware's (omcid identity.c, cwmp.uc onu_override()).
 	 */
 	ponIdentity() {
 		if (!this.gidConf)
@@ -629,6 +629,9 @@ return view.extend({
 		f.input('hwver', _('Hardware Version'), id.hw_version || '', { placeholder: _('Use the ONU\'s own'),
 			help: _('Only when this router replaces another ONT: that unit\'s Hardware Version, as its status page or label shows it. Some providers set up no service until it matches. It is also sent to the provider over TR-069.'),
 			validate: (v) => !v || /^[A-Za-z0-9._-]{1,14}$/.test(v) ? null : _('Up to 14 letters, digits, dots, dashes or underscores.') });
+		f.input('oui', _('OUI'), id.oui || '', { placeholder: _('Use the ONU\'s own'),
+			help: _('Only when this router replaces another ONT: the first 6 hexadecimal digits of that unit\'s MAC address (its label or status page). Your provider\'s TR-069 server knows the unit by this, its serial and its product class.'),
+			validate: (v) => !v || /^[0-9A-Fa-f]{6}$/.test(v) ? null : _('6 hexadecimal digits, without separators.') });
 		f.input('loid', _('LOID'), id.loid || '', { placeholder: _('Not used'),
 			help: _('Only if your provider registers fibre connections by logical ONU ID.'),
 			validate: (v) => !v || /^[\x21-\x7e]{1,24}$/.test(v) ? null : _('Up to 24 characters, no spaces.') });
@@ -649,6 +652,7 @@ return view.extend({
 					set.put('g2425g-gpon', 'identity', 'serial', v.serial.toUpperCase());
 					set.put('g2425g-gpon', 'identity', 'ploam_password', v.ploam);
 					set.put('g2425g-gpon', 'identity', 'hw_version', v.hwver);
+					set.put('g2425g-gpon', 'identity', 'oui', v.oui.toUpperCase());
 					set.put('g2425g-gpon', 'identity', 'loid', v.loid);
 					set.put('g2425g-gpon', 'identity', 'loid_password', v.loidpw);
 				}
