@@ -10,6 +10,7 @@
 'require cortex.radio as radio';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
+'require cortex.voice as voice';
 
 /*
  * Settings > WiFi: WiFi networks (one row per name, broadcast on one or
@@ -87,7 +88,7 @@ function blocksOf(fl, band, w, blocks) {
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall' ]), set.radios(), data.load(),
+		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall', 'cortex' ]), set.radios(), data.load(),
 			chanai.status(), chanai.available() ]).then((r) =>
 			Promise.all(uci.sections('wireless', 'wifi-device').map((d) => set.freqs(d['.name']))).then((f) => r.concat([ f ])));
 	},
@@ -742,7 +743,10 @@ return view.extend({
 			f.select('density', _('Minimum Data Rate'), [ '2', '3' ].indexOf(String(d.cell_density)) >= 0 ? String(d.cell_density) : '', [
 				[ '', _('Auto (6 Mbps)') ], [ '2', _('12 Mbps') ], [ '3', _('24 Mbps') ] ], {
 				helpPopover: true, help: _('Devices far away or on old WiFi cannot connect below this rate, which keeps slow devices from holding up the radio. Higher values shrink the range.') });
-			f.input('country', _('Country Code'), d.country || '', { placeholder: info.country || '00',
+			/* the regulatory country is one device-wide value (the SSOT
+			   voice.countrySel), not per radio: show it and save it for every
+			   radio, so the firmware's copy of it never diverges */
+			f.input('country', _('Country Code'), (uci.get(...voice.countrySel()) || d.country || ''), { placeholder: info.country || '00',
 				validate: (v) => set.vCountry(v) });
 
 			/* B07: the radio editor opens in the drawer over the page too */
@@ -758,7 +762,12 @@ return view.extend({
 					put('htmode', v.wifi4 ? 'HT20' : v.width == curW && d.htmode != 'HT20' ? d.htmode : `${fam}${v.width}`);
 					put('txpower', v.txpower);
 					put('cell_density', v.density || null);
-					put('country', v.country);
+					/* the country is device-wide (SSOT): write the one value and
+					   sync every radio, so the firmware never reverts a radio */
+					const [ cf, cs, co ] = voice.countrySel();
+					if (v.country && !uci.get(cf, cs)) uci.add(cf, cs, cs);
+					set.put(cf, cs, co, v.country);
+					uci.sections('wireless', 'wifi-device').forEach((r) => set.put('wireless', r['.name'], 'country', v.country));
 				}
 			}));
 		});

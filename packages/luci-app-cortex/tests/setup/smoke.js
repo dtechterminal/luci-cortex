@@ -147,7 +147,8 @@ const view = { extend: (p) => Base.extend(p) };
 const tasks = [];
 const REGIONS = [ { id: 'de', iso: 'DE' }, { id: 'in', iso: 'IN' }, { id: 'uk', iso: 'GB' }, { id: 'us', iso: 'US' }, { id: 'us-old', iso: 'US', alias: 'us' } ];
 const voice = { regions: (st) => st?.catalog?.regions || [], regionList: (st) => (st?.catalog?.regions || []).map((r) => [ r.id, `${r.iso} (${r.id})` ]), status: () => null, setService: (on) => { tasks.push([ 'phone', on ]); return { ok: true }; },
-	setRegion: (r) => { tasks.push([ 'region', r ]); return { ok: true }; } };
+	setRegion: (r) => { tasks.push([ 'region', r ]); return { ok: true }; },
+	countrySel: () => [ 'cortex', 'setup', 'country' ] };
 const upd = { isDev: (st) => st?.installed?.flavour != 'release', status: () => null,
 	setSettings: (e, a, t) => { tasks.push([ 'update', e, a, t ]); return { ok: true }; } };
 const speedtest = { DAYS: [ 'Sunday', 'Monday' ], schedule: () => null, setSchedule: (o) => { tasks.push([ 'speedtest', o ]); return { ok: true }; } };
