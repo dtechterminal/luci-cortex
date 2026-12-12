@@ -609,7 +609,8 @@ return view.extend({
 	 * what the owner types, staged like any form. The fields are blank by
 	 * default and never filled from the unit's own identity; the PLOAM
 	 * password and the LOID password are password fields. The fibre link
-	 * uses it the next time it registers.
+	 * uses it the next time it registers. The hardware version format is the
+	 * firmware's (omcid identity.c, cwmp.uc onu_override()).
 	 */
 	ponIdentity() {
 		if (!this.gidConf)
@@ -625,6 +626,9 @@ return view.extend({
 		f.input('ploam', _('PLOAM Password / Registration ID'), id.ploam_password || '', { password: true, trim: false, placeholder: _('Use the ONU\'s own'),
 			help: _('Up to 10 characters (GPON) or 36 characters (XG-PON registration ID), or the same in hexadecimal digits.'),
 			validate: (v) => !v || /^[\x20-\x7e]{1,36}$/.test(v) || /^[0-9A-Fa-f]{1,72}$/.test(v) ? null : _('Up to 36 characters or 72 hexadecimal digits.') });
+		f.input('hwver', _('Hardware Version'), id.hw_version || '', { placeholder: _('Use the ONU\'s own'),
+			help: _('Only when this router replaces another ONT: that unit\'s Hardware Version, as its status page or label shows it. Some providers set up no service until it matches. It is also sent to the provider over TR-069.'),
+			validate: (v) => !v || /^[A-Za-z0-9._-]{1,14}$/.test(v) ? null : _('Up to 14 letters, digits, dots, dashes or underscores.') });
 		f.input('loid', _('LOID'), id.loid || '', { placeholder: _('Not used'),
 			help: _('Only if your provider registers fibre connections by logical ONU ID.'),
 			validate: (v) => !v || /^[\x21-\x7e]{1,24}$/.test(v) ? null : _('Up to 24 characters, no spaces.') });
@@ -644,6 +648,7 @@ return view.extend({
 
 					set.put('g2425g-gpon', 'identity', 'serial', v.serial.toUpperCase());
 					set.put('g2425g-gpon', 'identity', 'ploam_password', v.ploam);
+					set.put('g2425g-gpon', 'identity', 'hw_version', v.hwver);
 					set.put('g2425g-gpon', 'identity', 'loid', v.loid);
 					set.put('g2425g-gpon', 'identity', 'loid_password', v.loidpw);
 				}
