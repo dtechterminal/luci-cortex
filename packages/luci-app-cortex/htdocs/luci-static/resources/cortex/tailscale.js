@@ -69,9 +69,20 @@ return baseclass.extend({
 		this.timer = null;
 	},
 
+	/* cortex.tailscale status. A router without the package has no such
+	   object (and no ACL for it): { missing: true }, so the page says so
+	   instead of offering an install that cannot run. Any other failure:
+	   { failed: true } */
+	status() {
+		return callStatus().then((s) => s || {}, (e) => {
+			console.warn(e);
+			return /Object not found|Access denied/.test(e?.message || '') ? { missing: true } : { failed: true };
+		});
+	},
+
 	refresh() {
 		this.stop();
-		return L.resolveDefault(callStatus(), {}).then((s) => {
+		return this.status().then((s) => {
 			const prev = this.s?.backend?.state;
 			this.s = s || {};
 			/* a redraw replaces every field: skip it while one is being edited
@@ -82,7 +93,7 @@ return baseclass.extend({
 				this.draw();
 			/* poll while something moves: an install, a login, starting up */
 			const busy = s?.job?.state == 'running' || (s?.running && s?.backend?.state != 'Running');
-			if (this.root.isConnected || !this.drawn)
+			if ((this.root.isConnected || !this.drawn) && !s.missing)
 				this.timer = setTimeout(() => this.refresh(), busy ? 2000 : 10000);
 		});
 	},
@@ -103,7 +114,11 @@ return baseclass.extend({
 		const s = this.s;
 		const nodes = [];
 
-		if (s.job?.state == 'running')
+		if (s.missing)
+			nodes.push(set.box(_('Tailscale'), 'waypoints', [ set.info(_('Tailscale is not part of this firmware (it has no cortex-tailscale package), so it cannot be installed from this page.')) ]));
+		else if (s.failed)
+			nodes.push(set.box(_('Tailscale'), 'waypoints', [ set.info(_('The router did not answer. Reload this page to try again.')) ]));
+		else if (s.job?.state == 'running')
 			nodes.push(this.jobBox());
 		else if (!s.installed)
 			nodes.push(this.installBox());

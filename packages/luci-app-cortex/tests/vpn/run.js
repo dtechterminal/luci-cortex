@@ -41,7 +41,8 @@ function eq(a, b, what) {
 	if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`);
 }
 
-/* opts.psk: what generatePsk answers (default PSK; a function may throw) */
+/* opts.psk: what generatePsk answers (default PSK; a function may throw);
+   opts.fail: { method: Error } makes that call fail */
 function world(confs, opts = {}) {
 	let nid = 0;
 	const calls = {};
@@ -54,7 +55,7 @@ function world(confs, opts = {}) {
 		add: (c, ty, name) => { const sid = name || `cfg${++nid}`; (confs[c] ||= []).push({ '.name': sid, '.type': ty }); return sid; },
 		remove: (c, sid) => { confs[c] = confs[c].filter((s) => s['.name'] != sid); }
 	};
-	const answer = (m) => m == 'generateKeyPair' ? { priv: KEY, pub: KEY } :
+	const answer = (m) => opts.fail?.[m] ? (() => { throw opts.fail[m]; })() : m == 'generateKeyPair' ? { priv: KEY, pub: KEY } :
 		m == 'generatePsk' ? (typeof opts.psk == 'function' ? opts.psk() : opts.psk ?? PSK) : null;
 	const rpc = { declare: (o) => () => { calls[o.method] = (calls[o.method] || 0) + 1; return Promise.resolve().then(() => answer(o.method)); } };
 	const load = (f, names, ...args) => new Function(...names, fs.readFileSync(path.join(res, f), 'utf8'))(...args);
@@ -321,6 +322,18 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 		eq([ ts.fmt('route').test('192.0.2.0/24'), ts.fmt('route').test('2001:db8::/48'), ts.fmt('route').test('192.0.2.0') ], [ true, true, false ], 'route');
 		ts.s = { formats: { hostname: '^r$' } };
 		eq(ts.fmt('hostname').test('router-1'), false, 'the router\'s format wins');
+	});
+
+	await t('Tailscale: a router without cortex-tailscale', async () => {
+		/* the errors LuCI's rpc.js throws for a missing object, a missing ACL
+		   and a router that did not answer */
+		const err = (m) => new Error(`RPC call to cortex.tailscale/status failed with error ${m}`);
+		const as = async (e) => world(base(), { fail: { status: e } }).ts.status();
+
+		eq(await as(err('-32000: Object not found')), { missing: true }, 'no object');
+		eq(await as(err('-32002: Access denied')), { missing: true }, 'no ACL');
+		eq(await as(new Error('XHR request timed out')), { failed: true }, 'no answer');
+		eq(await world(base()).ts.status(), {}, 'an empty answer');
 	});
 
 	console.log(`${pass} passed, ${fail} failed`);
