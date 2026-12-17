@@ -40,7 +40,7 @@ const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', p
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => set.quiet(uci.load('cortex-multiwan'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ 'g2425g-gpon', 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf('g2425g-gpon') >= 0 || null),
+			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ set.GPON_ID_CONF, 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf(set.GPON_ID_CONF) >= 0 || null),
 			data.isp(null), multiwan.status() ]);
 	},
 
@@ -562,8 +562,8 @@ return view.extend({
 
 		/* which identity the fibre link registers with now */
 		const idsrc = this.gst?.onu?.identity_source;
-		const ovr = uci.get('g2425g-gpon', 'identity') || {};
-		const ovrSet = !!(ovr.serial || ovr.ploam_password);
+		const ovr = set.gponId();
+		const ovrSet = !!(ovr.serial || ovr.ploam);
 		/* the driver's names: ri, uci (serial and password), uci+ri (one of each), none */
 		if (idsrc == 'uci' || idsrc == 'uci+ri' || idsrc == 'mixed')
 			f.text(_('In Use'), ovr.serial ? _('Override below: serial %s').format(ovr.serial) : _('Override below (this unit\'s own serial, your PLOAM password)'));
@@ -609,34 +609,16 @@ return view.extend({
 	 * what the owner types, staged like any form. The fields are blank by
 	 * default and never filled from the unit's own identity; the PLOAM
 	 * password and the LOID password are password fields. The fibre link
-	 * uses it the next time it registers. The hardware version and OUI
-	 * formats are the firmware's (omcid identity.c, cwmp.uc onu_override()).
+	 * uses it the next time it registers. The fields and their formats are
+	 * cortex/set.js's (gponIdFields), shared with the setup wizard.
 	 */
 	ponIdentity() {
 		if (!this.gidConf)
 			return '';
 
-		const id = uci.get('g2425g-gpon', 'identity') || {};
 		const f = new set.Form();
-		const own = _('Use the ONU\'s own serial');
 
-		f.input('serial', _('ONU Serial Number'), id.serial || '', { placeholder: own,
-			help: _('Vendor ID (4 letters or digits) and 8 hexadecimal digits, as your provider registered it. Leave empty to use the ONU\'s own.'),
-			validate: (v) => !v || /^[A-Za-z0-9]{4}[0-9A-Fa-f]{8}$/.test(v) ? null : _('Four letters or digits, then 8 hexadecimal digits.') });
-		f.input('ploam', _('PLOAM Password / Registration ID'), id.ploam_password || '', { password: true, trim: false, placeholder: _('Use the ONU\'s own'),
-			help: _('Up to 10 characters (GPON) or 36 characters (XG-PON registration ID), or the same in hexadecimal digits.'),
-			validate: (v) => !v || /^[\x20-\x7e]{1,36}$/.test(v) || /^[0-9A-Fa-f]{1,72}$/.test(v) ? null : _('Up to 36 characters or 72 hexadecimal digits.') });
-		f.input('hwver', _('Hardware Version'), id.hw_version || '', { placeholder: _('Use the ONU\'s own'),
-			help: _('Only when this router replaces another ONT: that unit\'s Hardware Version, as its status page or label shows it. Some providers set up no service until it matches. It is also sent to the provider over TR-069.'),
-			validate: (v) => !v || /^[A-Za-z0-9._-]{1,14}$/.test(v) ? null : _('Up to 14 letters, digits, dots, dashes or underscores.') });
-		f.input('oui', _('OUI'), id.oui || '', { placeholder: _('Use the ONU\'s own'),
-			help: _('Only when this router replaces another ONT: the first 6 hexadecimal digits of that unit\'s MAC address (its label or status page). Your provider\'s TR-069 server knows the unit by this, its serial and its product class.'),
-			validate: (v) => !v || /^[0-9A-Fa-f]{6}$/.test(v) ? null : _('6 hexadecimal digits, without separators.') });
-		f.input('loid', _('LOID'), id.loid || '', { placeholder: _('Not used'),
-			help: _('Only if your provider registers fibre connections by logical ONU ID.'),
-			validate: (v) => !v || /^[\x21-\x7e]{1,24}$/.test(v) ? null : _('Up to 24 characters, no spaces.') });
-		f.input('loidpw', _('LOID Password'), id.loid_password || '', { password: true, trim: false, placeholder: _('Not used'),
-			validate: (v) => !v || /^[\x20-\x7e]{1,12}$/.test(v) ? null : _('Up to 12 characters.') });
+		set.gponIdFields(f, set.gponId());
 
 		return E('div', { 'id': 'u-gpon-id' }, set.box(_('GPON Identity Override'), 'shield', [
 			set.info(this.gst?.onu ? _('Used instead of this unit\'s own identity the next time the fibre link registers (the link restarts to apply them).')
@@ -644,18 +626,8 @@ return view.extend({
 			set.editor({
 				flat: true,
 				form: f,
-				back: () => { uci.unload('g2425g-gpon'); set.quiet(uci.load('g2425g-gpon'), null).then(() => this.list()); },
-				save: (v) => {
-					if (!uci.get('g2425g-gpon', 'identity'))
-						uci.add('g2425g-gpon', 'identity', 'identity');
-
-					set.put('g2425g-gpon', 'identity', 'serial', v.serial.toUpperCase());
-					set.put('g2425g-gpon', 'identity', 'ploam_password', v.ploam);
-					set.put('g2425g-gpon', 'identity', 'hw_version', v.hwver);
-					set.put('g2425g-gpon', 'identity', 'oui', v.oui.toUpperCase());
-					set.put('g2425g-gpon', 'identity', 'loid', v.loid);
-					set.put('g2425g-gpon', 'identity', 'loid_password', v.loidpw);
-				}
+				back: () => { uci.unload(set.GPON_ID_CONF); set.quiet(uci.load(set.GPON_ID_CONF), null).then(() => this.list()); },
+				save: (v) => set.gponIdStage(v)
 			})
 		], null, 'internet-gpon-id'));
 	},

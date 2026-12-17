@@ -84,6 +84,12 @@ const RAW_PSK = [ 'psk', 'psk2', 'psk-mixed', 'sae-mixed' ];
 const SEC_NAME = { psk: 'WPA', psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', owe: _('Enhanced Open'), none: _('Open'),
 	wpa: 'WPA Enterprise', wpa2: 'WPA2 Enterprise', wpa3: 'WPA3 Enterprise', 'wpa3-mixed': 'WPA2/WPA3 Enterprise' };
 
+/* the GPON identity override (/etc/config/g2425g-gpon, section identity):
+ * form key -> UCI option; upper-cased on save: the serial and the OUI */
+const GPON_ID_CONF = 'g2425g-gpon';
+const GPON_ID_OPT = { serial: 'serial', ploam: 'ploam_password', hwver: 'hw_version', oui: 'oui', loid: 'loid', loidpw: 'loid_password' };
+const GPON_ID_UPPER = [ 'serial', 'oui' ];
+
 function quiet(p, fb) {
 	return Promise.resolve(p).catch(() => fb);
 }
@@ -697,6 +703,70 @@ return baseclass.extend({
 		const b = +m[2];
 
 		return `${n2ip(b ? (ip2n(m[1]) & ((0xffffffff << (32 - b)) >>> 0)) >>> 0 : 0)}/${b}`;
+	},
+
+	/*
+	 * The GPON identity override, for Settings › Internet and the setup
+	 * wizard: blank fields mean the ONU's own value (from its flash); the
+	 * fibre link uses the override the next time it registers. The formats
+	 * are the firmware's (omcid identity.c, cwmp.uc onu_override()).
+	 */
+	GPON_ID_CONF: GPON_ID_CONF,
+
+	/* the override as saved, by form key ('' where unset) */
+	gponId() {
+		const s = uci.get(GPON_ID_CONF, 'identity') || {};
+
+		return Object.fromEntries(Object.keys(GPON_ID_OPT).map((k) => [ k, s[GPON_ID_OPT[k]] || '' ]));
+	},
+
+	/* is any part of the override filled in? (values by form key) */
+	gponIdSet: (v) => Object.keys(GPON_ID_OPT).some((k) => !!v?.[k]),
+
+	/* the override's rows; o.show(values) hides them, o.need(values) makes
+	   a serial or PLOAM password required */
+	gponIdFields(f, id, o) {
+		o = o || {};
+
+		const show = o.show;
+		const own = _('Use the ONU\'s own');
+
+		/* with o.need, the serial is the point of the form: no "use the ONU's own" */
+		f.input('serial', _('ONU Serial Number'), id.serial, { show, placeholder: o.need ? _('From the old box\'s label') : _('Use the ONU\'s own serial'),
+			help: o.need ? _('Vendor ID (4 letters or digits) and 8 hexadecimal digits, as your provider registered it.') :
+				_('Vendor ID (4 letters or digits) and 8 hexadecimal digits, as your provider registered it. Leave empty to use the ONU\'s own.'),
+			validate: (v, a) => !v ? (o.need?.(a) && !a.ploam ? _('Enter the serial number of the fibre box this router replaces.') : null) :
+				/^[A-Za-z0-9]{4}[0-9A-Fa-f]{8}$/.test(v) ? null : _('Four letters or digits, then 8 hexadecimal digits.') });
+		f.input('ploam', _('PLOAM Password / Registration ID'), id.ploam, { show, password: true, trim: false, placeholder: own,
+			help: _('Up to 10 characters (GPON) or 36 characters (XG-PON registration ID), or the same in hexadecimal digits.'),
+			validate: (v) => !v || /^[\x20-\x7e]{1,36}$/.test(v) || /^[0-9A-Fa-f]{1,72}$/.test(v) ? null : _('Up to 36 characters or 72 hexadecimal digits.') });
+		f.input('hwver', _('Hardware Version'), id.hwver, { show, placeholder: own,
+			help: _('Only when this router replaces another ONT: that unit\'s Hardware Version, as its status page or label shows it. Some providers set up no service until it matches. It is also sent to the provider over TR-069.'),
+			validate: (v) => !v || /^[A-Za-z0-9._-]{1,14}$/.test(v) ? null : _('Up to 14 letters, digits, dots, dashes or underscores.') });
+		f.input('oui', _('OUI'), id.oui, { show, placeholder: own,
+			help: _('Only when this router replaces another ONT: the first 6 hexadecimal digits of that unit\'s MAC address (its label or status page). Your provider\'s TR-069 server knows the unit by this, its serial and its product class.'),
+			validate: (v) => !v || /^[0-9A-Fa-f]{6}$/.test(v) ? null : _('6 hexadecimal digits, without separators.') });
+		f.input('loid', _('LOID'), id.loid, { show, placeholder: _('Not used'),
+			help: _('Only if your provider registers fibre connections by logical ONU ID.'),
+			validate: (v) => !v || /^[\x21-\x7e]{1,24}$/.test(v) ? null : _('Up to 24 characters, no spaces.') });
+		f.input('loidpw', _('LOID Password'), id.loidpw, { show, password: true, trim: false, placeholder: _('Not used'),
+			validate: (v) => !v || /^[\x20-\x7e]{1,12}$/.test(v) ? null : _('Up to 12 characters.') });
+	},
+
+	/* values by form key as they are saved: every key, the serial and the
+	   OUI upper-cased */
+	gponIdNorm: (v) => Object.fromEntries(Object.keys(GPON_ID_OPT).map((k) =>
+		[ k, GPON_ID_UPPER.indexOf(k) >= 0 ? String(v?.[k] || '').toUpperCase() : String(v?.[k] || '') ])),
+
+	/* stage the override (values by form key; empty clears that part) */
+	gponIdStage(v) {
+		const n = this.gponIdNorm(v);
+
+		if (!uci.get(GPON_ID_CONF, 'identity'))
+			uci.add(GPON_ID_CONF, 'identity', 'identity');
+
+		for (const k in GPON_ID_OPT)
+			this.put(GPON_ID_CONF, 'identity', GPON_ID_OPT[k], n[k]);
 	},
 
 	/* uci.set/unset that only records a change when the value differs */
