@@ -131,7 +131,7 @@ return view.extend({
 		return Promise.all([
 			set.useStyles(),
 			set.quiet(callStatus(), null),
-			set.loadOpt([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd', 'g2425g-fibre', 'g2425g-omci' ]),
+			set.loadOpt([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd', 'g2425g-fibre', 'g2425g-omci', set.GPON_ID_CONF ]),
 			set.timezones(),
 			set.radios(),
 			set.ports(),
@@ -154,7 +154,7 @@ return view.extend({
 	 * Everything the steps need, from the load results, without the DOM
 	 * (the smoke test calls this with stub data).
 	 */
-	prepare([ , st, , zones, radios, ports, ifaces, snap, ai, aiSettings, off, us, sched, vs, pending, gst, countries ]) {
+	prepare([ , st, loaded, zones, radios, ports, ifaces, snap, ai, aiSettings, off, us, sched, vs, pending, gst, countries ]) {
 		const sys = uci.sections('system', 'system')[0] || {};
 		const lan = uci.get('network', 'lan');
 		const cidr = lan?.proto == 'static' ? set.cidr(lan) : null;
@@ -188,6 +188,8 @@ return view.extend({
 		/* fibre: the GPON stack is installed, and what the provider set up */
 		this.gst = gst || null;
 		this.fibreOk = data.fibreInstalled(this.gst);
+		/* the GPON identity override (the serial clone) can be stored */
+		this.gidConf = (loaded || []).indexOf(set.GPON_ID_CONF) >= 0;
 		this.radios = radio.devices(this.rinfo);
 		this.dhcpSid = dhcp?.['.name'] || null;
 		this.fwSid = fwd?.['.name'] || null;
@@ -226,6 +228,7 @@ return view.extend({
 			wdns: L.toArray(w?.dns).join(' '),
 			wuser: w?.username || '',
 			wpass: w?.password || '',
+			gid: this.gidConf ? set.gponId() : set.gponIdNorm(null),
 			wv6: w ? (w.proto == 'pppoe' ? w.ipv6 == 'auto' || w.ipv6 == '1' : companion?.proto == 'dhcpv6') : true,
 			lanStatic: !!cidr,
 			lanIp: lanIp || '',
@@ -446,6 +449,16 @@ return view.extend({
 		const isp = prov?.provider_label || null;
 		const byIsp = (v) => isFibre(v) && waiting && v.login == 'isp';
 		const isNet = (v) => isPort(v) || (isFibre(v) && !byIsp(v));
+		/* the serial clone: its fields, and the change it makes (null: none) */
+		const idOn = (v) => this.gidConf && isFibre(v) && !!v.clone;
+		const idNext = (v) => {
+			if (!this.gidConf || !isFibre(v))
+				return null;
+
+			const n = set.gponIdNorm(idOn(v) ? v : null);
+
+			return JSON.stringify(n) == JSON.stringify(set.gponIdNorm(c.gid)) ? null : n;
+		};
 		const plabel = (p) => data.portLabel(p);
 		/* a connection in the review: the wizard's names of set.EDITABLE_PROTO */
 		const summary = (proto, addr) => ({ dhcp: _('Automatic (DHCP)'), pppoe: set.PROTO_LABEL.pppoe, static: _('Static IP %s').format(addr) })[proto];
@@ -477,7 +490,9 @@ return view.extend({
 				 * temporary one, never shown as the owner's */
 				login: 'isp', user: waiting ? '' : c.wuser, pass: waiting ? '' : c.wpass, tagged: !!c.wvid, vlan: c.wvid,
 				ftagged: !!fibreVid, fvlan: fibreVid,
-				gwaddr: c.lanGw, gwdns: c.lanDns, dhcpoff: c.lanGw ? !c.dhcpOn : true
+				gwaddr: c.lanGw, gwdns: c.lanDns, dhcpoff: c.lanGw ? !c.dhcpOn : true,
+				/* the serial clone: on while an override is saved */
+				clone: set.gponIdSet(c.gid), ...c.gid
 			}),
 			build: (f, d) => {
 				f.cards('mode', _('How is the router connected?'), d.mode, [
@@ -486,7 +501,7 @@ return view.extend({
 					[ 'fibre', _('Fibre (GPON)'), this.fibreOk ? _('Your provider\'s fibre cable is plugged straight into this router.') : _('Fibre straight into this router. This firmware has no fibre support installed.'), 'cable', !this.fibreOk ],
 					c.wan || c.lanGw ? [ 'none', _('Keep the current connection'), _('Nothing about the Internet connection changes.'), 'circle-check' ] :
 						[ 'none', _('Set it up later'), _('You can connect it later under Settings › Internet.'), 'clock' ]
-				], { help: _('The port you pick for the Internet stops serving local devices. With Fibre, this router replaces your provider\'s fibre box (ONT): it registers on the fibre with its own identity, as the stock firmware did.') });
+				], { help: _('The port you pick for the Internet stops serving local devices. With Fibre, this router replaces your provider\'s fibre box (ONT): it registers on the fibre with its own identity, as the stock firmware did, or with the identity of the box it replaces.') });
 				f.text(_('Fibre'), fibreState, { show: isFibre });
 				if (isp)
 					f.text(_('Provider'), prov.done || !waiting ? _('%s (set up over the fibre)').format(isp) : _('%s (detected on the fibre)').format(isp), { show: isFibre });
@@ -503,6 +518,13 @@ return view.extend({
 							(wait ? ' ' + _('The router checks every %d minutes and finishes by itself; nothing else to do here.').format(mins) : ''), 'phone-call' ],
 						[ 'own', _('Enter the details yourself'), _('Your provider gave you a PPPoE user name and password.'), 'key-round' ]
 					], { show: isFibre });
+				}
+
+				if (this.gidConf) {
+					f.check('clone', _('Replacing a fibre box'), d.clone, _('Use the identity of the fibre box this router replaces (GPON serial clone)'), {
+						toggle: true, icon: 'shield', show: isFibre,
+						help: _('Many providers register a fibre connection by the serial number (GPON SN) of the box they installed and serve no other. If this router takes that box\'s place, enter its serial: it is on the old box\'s label or status page. Fill in the other fields only if your provider checks them. Keep the old box off the fibre: two boxes with one serial knock each other off. Off: this router uses its own identity.') });
+					set.gponIdFields(f, d, { show: idOn, need: idOn });
 				}
 
 				f.select('port', _('Internet port'), d.port, [ [ '', _('Select a port') ] ].concat(Array.from(ports, (p) =>
@@ -543,6 +565,11 @@ return view.extend({
 					show: (v) => v.mode == 'gw', help: _('Two DHCP servers on one network hand out conflicting addresses. Keep this on unless the main router\'s DHCP server is off.') });
 			},
 			stage: (v) => {
+				const id = idNext(v);
+
+				if (id)
+					set.gponIdStage(id);
+
 				/* the provider's own setup stays: its login comes over TR-069 */
 				if (byIsp(v)) {
 					set.put('g2425g-fibre', 'main', 'enabled', '1');
@@ -583,6 +610,14 @@ return view.extend({
 				}
 			},
 			review: (v) => {
+				const id = idNext(v);
+				const idLine = !id ? [] : [ [ _('Fibre identity'), !set.gponIdSet(id) ? _('This router\'s own') :
+					id.serial ? _('The replaced box\'s, serial %s').format(id.serial) : _('The replaced box\'s') ] ];
+
+				return internet.netReview(v).concat(idLine);
+			},
+			/* the connection lines of the review */
+			netReview: (v) => {
 				if (byIsp(v))
 					return [ [ _('Internet'), isp ? _('Fibre · set up by %s; your login arrives once customer care pushes the configuration').format(isp)
 						: _('Fibre · set up by your provider; your login arrives once customer care pushes the configuration') ] ];

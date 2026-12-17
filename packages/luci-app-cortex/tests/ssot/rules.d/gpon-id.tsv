@@ -1,0 +1,7 @@
+# gpon-id: the GPON identity override (/etc/config/g2425g-gpon, the serial
+# clone): its config name, UCI options and field formats live in cortex/set.js
+# (GPON_ID_CONF, GPON_ID_OPT, gponIdFields), shared by Settings > Internet and
+# the setup wizard. The formats are the firmware's (omcid identity.c, cwmp.uc).
+'g2425g-gpon'	the identity override's config name: cortex/set.js GPON_ID_CONF	cortex/set.js	-	set.loadOpt([ 'g2425g-gpon', 'sqm' ]);
+ploam_password|loid_password|hw_version	the identity override's UCI options: cortex/set.js GPON_ID_OPT	cortex/set.js	-	const ovrSet = !!(ovr.serial || ovr.ploam_password);
+\[A-Za-z0-9\]\{4\}\[0-9A-Fa-f\]\{8\}|\[0-9A-Fa-f\]\{6\}\$	the ONU serial and OUI formats: cortex/set.js gponIdFields (the firmware's omcid identity.c, cwmp.uc onu_override())	cortex/set.js	-	validate: (v) => /^[A-Za-z0-9]{4}[0-9A-Fa-f]{8}$/.test(v)

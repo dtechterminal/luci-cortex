@@ -207,7 +207,7 @@ const FRESH = {
 const PPE = { driver: true, active: true, next: 'on', recovered: false };
 
 function loadResults(st) {
-	return [ null, st, null,
+	return [ null, st, st.loaded || null,
 		{ 'UTC': { tzstring: 'UTC0' }, 'Asia/Kolkata': { tzstring: 'IST-5:30' } },
 		{ radio0: { config: { band: '2g' }, iwinfo: { htmodes: [ 'HT20', 'HT40' ] } },
 			radio1: { config: { band: '5g' }, iwinfo: { htmodes: [ 'HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'VHT160' ] } } },
@@ -454,6 +454,75 @@ const sec = (conf, sid) => uci.get(conf, sid);
 		cwmp: { provisioning: { waiting: false, done: true, provider: 'tataplay', provider_label: 'Tata Play Fiber', interval: 300 } } }));
 	const dn = w.steps.find((s) => s.id == 'internet').defaults();
 	check(dn.user == 'bootstrap-example' && !/One thing is missing/.test(w.steps.find((s) => s.id == 'internet').intro), 'provisioning done: the login is the owner\'s, the usual step');
+}
+
+/* ---- 3b3. the GPON serial clone (the identity override) on the fibre ---- */
+{
+	const fibre = {
+		'g2425g-fibre': [ { '.name': 'main', '.type': 'fibre', enabled: '0' } ],
+		'g2425g-omci': [ { '.name': 'main', '.type': 'omci', enabled: '0' } ]
+	};
+	const gst = { sync: 'locked', onu: { state: 'O1' }, provider_wan: { provisioned: true, vid: 4051, proto: 'pppoe', omci: true } };
+	const loaded = [ 'g2425g-fibre', 'g2425g-omci', 'g2425g-gpon' ];
+	const opts = [ 'serial', 'ploam_password', 'hw_version', 'oui', 'loid', 'loid_password' ];
+	const fresh = (identity) => {
+		uci = new Uci(Object.assign(JSON.parse(JSON.stringify(FRESH)), JSON.parse(JSON.stringify(fibre)),
+			{ 'g2425g-gpon': [ Object.assign({ '.name': 'identity', '.type': 'identity' }, identity) ] }));
+		tasks.length = 0;
+		const w = wizard();
+		w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE, gst, loaded }));
+		return w;
+	};
+	const idLine = (w) => Object.fromEntries(w.summary().map((r) => [ r.step.id, r ])).internet.lines.find((l) => l[0] == 'Fibre identity')?.[1];
+
+	/* nothing saved: off by default; on, the values are staged as the firmware wants them */
+	let w = fresh({});
+	let di = w.steps.find((s) => s.id == 'internet').defaults();
+	check(di.clone === false && di.serial === '' && di.oui === '', `clone: off by default with no override saved (${di.clone})`);
+	confirm(w, 'internet', { mode: 'fibre', proto: 'pppoe', user: 'u@isp', pass: 'secret', clone: true, serial: 'exmp0000abcd', hwver: 'EXAMPLE-HW1', oui: 'a1b2c3' });
+	w.stamp = '1';
+	w.stageAll();
+	let id = sec('g2425g-gpon', 'identity');
+	check(id.serial == 'EXMP0000ABCD' && id.oui == 'A1B2C3' && id.hw_version == 'EXAMPLE-HW1' && !('ploam_password' in id),
+		`clone: serial and OUI upper-cased, hardware version kept, empty fields unset (${JSON.stringify(id)})`);
+	check(sec('network', 'wan')?.device == 'pon0.4051', 'clone: the WAN is still staged on the fibre');
+	check(idLine(w) == 'The replaced box\'s, serial EXMP0000ABCD', `clone: review (${idLine(w)})`);
+
+	/* an override saved: on by default, prefilled; kept as it is, nothing changes */
+	const saved = { serial: 'EXMP0000ABCD', hw_version: 'EXAMPLE-HW1', oui: 'A1B2C3' };
+	w = fresh(saved);
+	di = w.steps.find((s) => s.id == 'internet').defaults();
+	check(di.clone === true && di.serial == 'EXMP0000ABCD' && di.hwver == 'EXAMPLE-HW1', `clone: on and prefilled while an override is saved (${di.clone} ${di.serial})`);
+	confirm(w, 'internet', { mode: 'fibre', proto: 'pppoe', user: 'u@isp', pass: 'secret' });
+	w.stamp = '2';
+	w.stageAll();
+	check(JSON.stringify(sec('g2425g-gpon', 'identity')) == JSON.stringify(Object.assign({ '.name': 'identity', '.type': 'identity' }, saved)), 'clone: an unchanged override is not touched');
+	check(idLine(w) == null, `clone: no review line when nothing changes (${idLine(w)})`);
+
+	/* switched off: the whole override is cleared */
+	w = fresh(Object.assign({ ploam_password: 'example', loid: 'example-loid' }, saved));
+	confirm(w, 'internet', { mode: 'fibre', proto: 'pppoe', user: 'u@isp', pass: 'secret', clone: false });
+	w.stamp = '3';
+	w.stageAll();
+	id = sec('g2425g-gpon', 'identity');
+	check(opts.every((o) => !(o in id)), `clone off: every part of the override cleared (${JSON.stringify(id)})`);
+	check(idLine(w) == 'This router\'s own', `clone off: review (${idLine(w)})`);
+
+	/* an Ethernet WAN leaves the override alone */
+	w = fresh(saved);
+	confirm(w, 'internet', { mode: 'port', port: 'lan4', proto: 'dhcp', clone: false });
+	w.stamp = '4';
+	w.stageAll();
+	check(sec('g2425g-gpon', 'identity').serial == 'EXMP0000ABCD' && idLine(w) == null, 'clone: an Ethernet WAN leaves the override alone');
+
+	/* firmware without the g2425g-gpon config: no clone, nothing created */
+	uci = new Uci(Object.assign(JSON.parse(JSON.stringify(FRESH)), JSON.parse(JSON.stringify(fibre))));
+	w = wizard();
+	w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE, gst, loaded: [ 'g2425g-fibre', 'g2425g-omci' ] }));
+	confirm(w, 'internet', { mode: 'fibre', proto: 'pppoe', user: 'u@isp', pass: 'secret', clone: true, serial: 'EXMP0000ABCD' });
+	w.stamp = '5';
+	w.stageAll();
+	check(!uci.d['g2425g-gpon'] && idLine(w) == null, 'clone: nothing staged where the firmware has no g2425g-gpon config');
 }
 
 /* ---- 3c. no fibre stack: the option stays off, nothing configured stays "none" ---- */

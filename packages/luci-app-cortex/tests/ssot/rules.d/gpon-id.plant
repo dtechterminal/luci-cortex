@@ -1,0 +1,6 @@
+uci.add('g2425g-gpon', 'identity', 'identity');
+set.put('g2425g-gpon', 'identity', 'serial', v.serial);
+const ovrSet = !!(ovr.serial || ovr.ploam_password);
+set.put(c, 'identity', 'hw_version', v.hwver);
+validate: (v) => !v || /^[A-Za-z0-9]{4}[0-9A-Fa-f]{8}$/.test(v) ? null : 'bad'
+validate: (v) => !v || /^[0-9A-Fa-f]{6}$/.test(v) ? null : 'bad'
