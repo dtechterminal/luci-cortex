@@ -790,6 +790,20 @@ return baseclass.extend({
 		return E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [ text ]) ]);
 	},
 
+	/*
+	 * Apply the saved changes without LuCI's rollback, for a change of the
+	 * LAN address: the browser could not confirm the apply from the old
+	 * address, so it would roll back. -> Promise; rejects with a plain
+	 * message when the router refuses. Then follow the router with
+	 * ui.awaitReconnect(newAddress).
+	 */
+	applyUnchecked() {
+		return L.Request.request(L.url('admin/uci/apply_unchecked'), { method: 'post', query: { sid: L.env.sessionid, token: L.env.token } }).catch((e) => e).then((r) => {
+			if (r?.status != 204 && r?.status != 200)
+				throw new Error(_('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
+		});
+	},
+
 	/* Pending UCI changes for these configs, as a count. */
 	pending(configs) {
 		return quiet(callChanges(), {}).then((c) => (configs || Object.keys(c)).reduce((n, k) => n + (c[k] || []).length, 0));

@@ -1,6 +1,6 @@
 {
 	"luci-app-cortex": {
-		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events), client actions, client naming and the settings pages (including the Policy Engine, Updates and Management, and the Internet page's SQM, UPnP and Dynamic DNS settings)",
+		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events), client actions, client naming and the settings pages (including the Policy Engine, Updates and Management, and the Internet page's SQM, UPnP and Dynamic DNS settings and its WiFi scan for a WiFi Internet connection)",
 		"read": {
 			"ubus": {
 				"system": [ "board", "info" ],
@@ -49,6 +49,7 @@
 		"write": {
 			"ubus": {
 				"hostapd.*": [ "del_client" ],
+				"iwinfo": [ "scan" ],
 				"uci": [ "add", "set", "delete", "order", "rename", "revert" ],
 				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings" ],
 				"cortex.isp": [ "set_settings" ],

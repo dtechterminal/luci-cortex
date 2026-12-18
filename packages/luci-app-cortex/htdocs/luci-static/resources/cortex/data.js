@@ -122,7 +122,8 @@ function quiet(p, fallback) {
  * the WAN/LAN family in capitals (LAN, WAN, WAN6, IPTV, WAN_IP), a few in
  * their usual spelling, longer names as they are. The one place for it:
  * tests/ssot fails on another "length <= 4 ? ... toUpperCase" rule. */
-const NETNAMES = { voip: 'VoIP', iot: 'IoT' };
+/* wwan: a WiFi uplink (cortex/wifiwan.js NET, as LuCI's Join Network names it) */
+const NETNAMES = { voip: 'VoIP', iot: 'IoT', wwan: 'WiFi WAN' };
 
 function netLabel(n) {
 	const s = String(n ?? '');
@@ -776,6 +777,7 @@ return baseclass.extend({
 						ifname: wi.ifname,
 						ssid: wi.config?.ssid,
 						mode: wi.config?.mode,
+						sta: wi.config?.mode == 'sta',
 						network: (wi.config?.network || [])[0],
 						up: !!wi.ifname && radio.up,
 						clients: []
@@ -792,12 +794,22 @@ return baseclass.extend({
 				Promise.all(wifaces.map((w) => w.up ? quiet(callAssoc(w.ifname), []) : [])),
 				Promise.all(wifaces.map((w) => w.up ? quiet(callIwinfo(w.ifname), {}) : {}))
 			]).then(([ assocs, iw ]) => {
-				assocs.forEach((list, i) => { wifaces[i].clients = list || []; });
+				/* a station (WiFi uplink) lists the access point it joined:
+				   that is its link, not a client of this router */
+				assocs.forEach((list, i) => {
+					const w = wifaces[i];
+
+					if (w.sta) w.link = (list || [])[0] || null;
+					else w.clients = list || [];
+				});
 				iw.forEach((x, i) => {
 					const w = wifaces[i];
 
 					if (x.ssid) w.ssid = x.ssid;
-					if (x.mode) w.mode = x.mode;
+					/* the configured mode stays ('ap', 'sta'); iwinfo's word
+					   for it ("Master", "Client") goes beside it */
+					if (x.mode) w.iwmode = x.mode;
+					if (w.sta) Object.assign(w, { channel: x.channel ?? null, signal: x.signal ?? null, bitrate: x.bitrate ?? null });
 					if (x.channel) w.radio.channel = x.channel;
 					if (x.txpower != null) w.radio.txpower = x.txpower;
 					if (x.hwmodes_text) w.radio.hwmodes = x.hwmodes_text;
@@ -901,10 +913,13 @@ return baseclass.extend({
 			const mv = Object.values(d.netcfg || {}).find((s) => s?.['.type'] == 'device' && s.type == 'macvlan' && s.name == i.device);
 			const dev = String(mv?.ifname || i.device || '');
 			const cfg = (d.netcfg || {})[i.interface] || {};
+			/* a WiFi uplink: this router is a client of another WiFi network */
+			const sta = (d.wifaces || []).find((w) => w.sta && w.ifname && w.ifname == (i.l3_device || dev));
 
 			uplink = { iface: i, gateway: c.gateway, metric: c.metric,
 				/* fibre: PPPoE/IPoE on the GPON netdev (pon0 or a VLAN on it) */
-				kind: /^pon\d/.test(dev) ? 'fibre' : c.wan ? 'wan' : 'lan',
+				kind: /^pon\d/.test(dev) ? 'fibre' : sta && c.wan ? 'wifi' : c.wan ? 'wan' : 'lan',
+				wifi: sta || null,
 				device: i.l3_device || dev, port: dev.split('.')[0],
 				vlan: (/\.(\d+)$/.exec(dev) || [])[1] || null, proto: cfg.proto || i.proto,
 				fallback: cands.slice(1).map((x) => x.iface.interface) };

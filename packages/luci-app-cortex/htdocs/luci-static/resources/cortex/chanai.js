@@ -185,6 +185,7 @@ return baseclass.extend({
 	CHAN_REASON: CHAN_REASON,
 	FORCEABLE: FORCEABLE,
 	fmt: { ago, when, full, pct, dbm, score, sentence, bytes },
+	span: span,
 
 	/* status, or null when Channel AI is not installed or not allowed; it
 	   also sets the router time zone used by fmt.when() */

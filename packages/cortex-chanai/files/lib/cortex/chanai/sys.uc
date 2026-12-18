@@ -218,11 +218,14 @@ export function create(opts) {
 
 			for (let name, d in st) {
 				const ifnames = [];
+				let sta = false;
 
 				for (let i in d.interfaces ?? []) {
 					const ifn = i.ifname ?? i.config?.ifname;
 
 					if (ifn && (i.config?.mode ?? 'ap') == 'ap') push(ifnames, ifn);
+					/* a station (a WiFi uplink) sets the radio's channel */
+					if (i.config?.mode == 'sta' && !i.config?.disabled) sta = true;
 				}
 
 				const up = !!d.up && !d.disabled && length(ifnames) > 0;
@@ -240,7 +243,7 @@ export function create(opts) {
 					phy: dev.phy ?? d.config?.phy }, sysfs);
 
 				push(out, {
-					name: name, up: up, band: d.config?.band ?? dev.band, ifnames: ifnames, phy: phy,
+					name: name, up: up, band: d.config?.band ?? dev.band, ifnames: ifnames, phy: phy, sta: sta,
 					uci_channel: c.get('wireless', name, 'channel') ?? d.config?.channel,
 					htmode: c.get('wireless', name, 'htmode') ?? d.config?.htmode,
 					country: c.get('wireless', name, 'country') ?? d.config?.country,

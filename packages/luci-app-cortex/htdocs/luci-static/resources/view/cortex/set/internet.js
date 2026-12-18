@@ -12,6 +12,9 @@
 'require cortex.latency as latency';
 'require cortex.chart as chart';
 'require cortex.multiwan as multiwan';
+'require cortex.wifiwan as wifiwan';
+'require cortex.wifiwanui as wwui';
+'require cortex.chanai as chanai';
 'require cortex.ui as cui';
 'require ui';
 'require rpc';
@@ -25,8 +28,10 @@
  * identity), the fibre port as a WAN port choice, flow offloading (fw4 flow_offloading and
  * flow_offloading_hw) and the speed test schedule and history
  * (cortex/speedtest.js), and the WAN Mode (failover / load balance,
- * cortex/multiwan.js, saved at once). Edits are staged as UCI changes. Licensed to the
- * public under the Apache License 2.0.
+ * cortex/multiwan.js, saved at once), and WiFi as the Internet connection
+ * (cortex/wifiwan.js, wifiwanui.js) with the notice for a WAN whose
+ * addresses clash with a local network. Edits are staged as UCI changes.
+ * Licensed to the public under the Apache License 2.0.
  */
 
 /* the protocols the editor manages and their short names: cortex/set.js */
@@ -39,7 +44,9 @@ const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', p
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => set.quiet(uci.load('cortex-multiwan'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system', 'dhcp' ]).then(() => set.quiet(uci.load('cortex-multiwan'), null))
+			/* no wireless config on a router without radios */
+			.then(() => set.quiet(uci.load('wireless'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ set.GPON_ID_CONF, 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf(set.GPON_ID_CONF) >= 0 || null),
 			data.isp(null), multiwan.status() ]);
 	},
@@ -64,7 +71,9 @@ return view.extend({
 		this.ports = ports.map((p) => p.device).filter(Boolean);
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
-		if (location.hash == '#new') this.edit(null); else this.list();
+		if (location.hash == '#new') this.edit(null);
+		else if (location.hash == '#wifi') { this.list(); this.editWifi(wifiwan.uplink()); }
+		else this.list();
 
 		if (fibre || speed || accel || latHash)
 			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : speed ? 'u-speedtest' : latHash ? 'u-latency' : 'u-offload')?.scrollIntoView());
@@ -248,7 +257,13 @@ return view.extend({
 
 				return a ? a.address : p ? `${p.address}/${p.mask}` : (ifs.flatMap((i) => i['ipv6-address'] || [])[0] || {}).address;
 			} ],
-			[ _('Port'), (s) => { const [ dev, vid ] = wan.baseDev(s.device).split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
+			[ _('Port'), (s) => {
+				const [ dev, vid ] = wan.baseDev(s.device).split('.');
+				const u = wifiwan.uplink(s['.name']);
+
+				return u ? `${_('WiFi')} · ${data.BAND[data.bandOf(uci.get('wireless', u.radio))] || u.radio}` :
+					dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null;
+			} ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
 			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
@@ -288,6 +303,7 @@ return view.extend({
 		});
 
 		dom.content(this.root, [
+			...wwui.clashBoxes(Object.values(this.live)),
 			set.box(null, null, set.table(cols, wans, (s) => this.edit(s)), [ [ _('Create New'), () => this.edit(null) ] ]),
 			/* failover / load balance (package cortex-multiwan) */
 			this.mwan ? E('div', { 'id': 'u-multiwan' }, set.box(_('WAN Mode'), 'split', multiwan.settings(set, this.mwan,
@@ -663,6 +679,9 @@ return view.extend({
 	edit(s) {
 		const n = s ? s['.name'] : null;
 
+		if (n && wifiwan.isUplink(n))
+			return this.editWifi(wifiwan.uplink(n));
+
 		if (s && EDITABLE.indexOf(s.proto) < 0) {
 			cui.drawer(data.netLabel(n), () => E('div', {}, [
 				set.info(_('The %s connection uses %s. Manage it in the full interface settings.').format(data.netLabel(n), TYPE[s.proto] || s.proto)),
@@ -699,8 +718,7 @@ return view.extend({
 			return;
 		}
 
-		dom.content(this.root, set.editor({
-			title: _('Set Up Internet'),
+		this.newPage('port', set.editor({
 			creating: true,
 			setup: true,
 			applyLabel: _('Create Connection'),
@@ -709,6 +727,77 @@ return view.extend({
 			back: () => this.list(),
 			save: (v) => this.save(null, v, before)
 		}));
+	},
+
+	/*
+	 * A new connection: the page title, the choice of a port (Ethernet or
+	 * fibre) or WiFi, and the editor of the one chosen. WiFi is offered
+	 * when the router has a radio; one WiFi connection per router.
+	 */
+	newPage(kind, body) {
+		const radios = wifiwan.radios().length > 0;
+		const up = wifiwan.uplink();
+		const k = new set.Form();
+
+		k.cards('kind', _('Connect Through'), kind, [
+			[ 'port', _('A port'), _('A cable to a modem or ONT, or the fibre port'), 'cable' ],
+			[ 'wifi', _('WiFi'), up ? _('Already set up: %s').format(up.s.ssid || data.netLabel(up.net)) : radios ? _('Join another WiFi network') : _('This router has no WiFi radio'), 'wifi', !radios || !!up ]
+		]);
+		k.node.addEventListener('cortex-form-change', () => {
+			const v = k.values().kind;
+
+			if (v != kind) v == 'wifi' ? this.editWifi(null) : this.edit(null);
+		});
+
+		dom.content(this.root, E('div', { 'class': 'u-editor u-setup-editor' }, [
+			E('div', { 'class': 'u-ehead' }, [
+				E('button', { 'type': 'button', 'class': 'u-back', 'click': () => this.list(), 'aria-label': _('Back') }, [ data.icon('chevron-left') ]),
+				E('h2', {}, [ _('Set Up Internet') ])
+			]),
+			k.node,
+			body
+		]));
+	},
+
+	/* the WiFi connection: uplink u in the drawer, or a new one on the page */
+	editWifi(u) {
+		const devs = wifiwan.radios();
+
+		if (!devs.length && !u)
+			return this.newPage('wifi', wwui.noRadios());
+
+		return Promise.all([ set.radios(), chanai.status(), Promise.all(devs.map((d) => set.freqs(d.name))) ]).then(([ rinfo, ai, fl ]) => {
+			const freqs = {};
+
+			devs.forEach((d, i) => freqs[d.name] = fl[i] || []);
+
+			const { form: f, save } = wwui.build(u, { rinfo, ai, freqs });
+
+			if (u) {
+				let gone = false;
+
+				cui.drawer(data.netLabel(u.net), (close) => set.editor({
+					form: f,
+					back: () => { close(); if (gone) this.list(); },
+					saved: () => { close(); this.list(); },
+					save: save,
+					remove: () => { gone = true; wanform.removeExtras(u.net); wifiwan.remove(u); },
+					removeLabel: _('Remove Connection'),
+					removeText: _('Remove the WiFi Internet connection to %s? This router\'s own WiFi stays as it is.').format(u.s.ssid || data.netLabel(u.net))
+				}));
+				return;
+			}
+
+			this.newPage('wifi', set.editor({
+				creating: true,
+				setup: true,
+				applyLabel: _('Connect'),
+				note: _('Set this up over a cable or the other band: applying restarts the WiFi on the band you pick. If this page then cannot reach the router, it goes back to the previous settings by itself after %d seconds.').format(L.env.apply_rollback || 90),
+				form: f,
+				back: () => this.list(),
+				save: save
+			}));
+		});
 	},
 
 	save(n, v, before) {

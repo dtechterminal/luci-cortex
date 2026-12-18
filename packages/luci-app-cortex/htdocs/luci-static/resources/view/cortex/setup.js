@@ -4,7 +4,6 @@
 'require uci';
 'require ui';
 'require rpc';
-'require request';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.hw as hw';
@@ -1321,11 +1320,12 @@ return view.extend({
 			if (this.ppeChange != null)
 				await set.quiet(callPpe(this.ppeChange), null);
 
-			const r = await request.request(L.url('admin/uci/apply_unchecked'), { method: 'post', query: { sid: L.env.sessionid, token: L.env.token } }).catch((e) => e);
-
-			if (r?.status != 204 && r?.status != 200) {
+			try {
+				await set.applyUnchecked();
+			}
+			catch (e) {
 				btn.disabled = false;
-				dom.content(msg, _('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
+				dom.content(msg, e.message);
 				msg.className = 'u-ebar-msg u-bad';
 				return;
 			}

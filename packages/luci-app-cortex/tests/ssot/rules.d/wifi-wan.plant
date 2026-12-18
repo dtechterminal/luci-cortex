@@ -1,0 +1,3 @@
+if (s.network == 'wwan') return;
+const scan = rpc.declare({ object: 'iwinfo', method: 'scan', params: [ 'device' ] });
+fetch(L.url('admin/uci/apply_unchecked'));

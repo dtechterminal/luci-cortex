@@ -181,6 +181,8 @@ return view.extend({
 			what = _('Channel AI is off, so this radio keeps its channel.');
 		else if (state == 'stopped')
 			what = _('Channel AI is not running, so nothing below is live.');
+		else if (state == 'excluded' && r.uplink)
+			what = _('This radio carries the WiFi Internet connection, so it uses the channel of the network it joined. Channel AI leaves it alone.');
 		else if (state == 'excluded')
 			what = _('This radio is left out. Include it under Settings below.');
 		else if (state == 'deferred')

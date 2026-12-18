@@ -53,6 +53,23 @@ eq(mod.fmtKbit(50000), '50.0 Mbps', 'kbit'); eq(mod.fmtMbit(null), '-', 'mbit0')
 	eq(mod.ago(now - 10), 'just now', 'ago now'); eq(mod.ago(0, '-'), '-', 'ago none');
 }
 
+/* a WiFi uplink: the uplink is kind 'wifi', and the access point it joined is not a client */
+{
+	const radio = { name: 'radio0', band: '2.4 GHz', bandId: '2g', ifaces: [] };
+	const sta = { radio, section: 'wifinet2', ifname: 'phy0-sta0', ssid: 'Upstream', mode: 'sta', sta: true, network: 'wwan', up: true, clients: [],
+		link: { mac: '02:00:00:00:00:01', signal: -55 }, signal: -55, channel: 6 };
+	const ap = { radio, section: 'default_radio0', ifname: 'phy0-ap0', ssid: 'Home', mode: 'ap', sta: false, network: 'lan', up: true,
+		clients: [ { mac: '02:00:00:00:00:02', signal: -40 } ] };
+	const snap = mod.build({ board: {}, info: {}, devices: {}, radios: [ radio ], wifaces: [ sta, ap ], hints: {}, leases: {}, ports: [], fdb: {}, nlbw: null, ident: null,
+		netcfg: { wwan: { proto: 'dhcp' }, lan: { proto: 'static' } },
+		ifaces: [ { interface: 'lan', up: true, device: 'br-lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '192.0.2.1', mask: 24 } ], route: [] },
+			{ interface: 'wwan', up: true, device: 'phy0-sta0', l3_device: 'phy0-sta0', 'ipv4-address': [ { address: '198.51.100.23', mask: 24 } ],
+				route: [ { target: '0.0.0.0', mask: 0, nexthop: '198.51.100.1' } ] } ] });
+	eq([ snap.uplink?.kind, snap.uplink?.wifi?.ssid, snap.uplink?.iface?.interface ], [ 'wifi', 'Upstream', 'wwan' ], 'wifi uplink');
+	eq(snap.clients.map((c) => c.mac), [ '02:00:00:00:00:02' ], 'the joined access point is no client');
+	eq(mod.netLabel('wwan'), 'WiFi WAN', 'wwan label');
+}
+
 /* cortex/set.js re-exports and its own shared rules */
 if (process.argv[3]) {
 	const TE = class { encode(s) { return Buffer.from(String(s)); } };
