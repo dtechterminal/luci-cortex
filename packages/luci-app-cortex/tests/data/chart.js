@@ -1,0 +1,55 @@
+// Host test of the chart's drawing rules in cortex/chart.js: round axis
+// ticks, gaps kept as gaps, straight lines, and the monotone curve never
+// overshooting its samples. The module is loaded the way LuCI loads it.
+// node chart.js path/to/chart.js
+'use strict';
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const data = { store: () => null, svgEl: () => ({}), DATETIME: {}, TIMEOFDAY: {} };
+const mod = new Function('baseclass', 'dom', 'poll', 'data', 'E', '_', src)({ extend: (o) => o }, {}, {}, data, () => ({}), (s) => s);
+const eq = (a, b, w) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x != y) { console.log('FAIL', w, x, '!=', y); process.exitCode = 1; } };
+const ok = (c, w) => { if (!c) { console.log('FAIL', w); process.exitCode = 1; } };
+
+/* fmtRate, as in cortex/data.js */
+const rate = (bps) => { const u = [ 'bps', 'Kbps', 'Mbps', 'Gbps' ]; let i = 0; while (bps >= 1000 && i < 3) { bps /= 1000; i++; } return `${bps >= 100 || i == 0 ? bps.toFixed(0) : bps.toFixed(1)} ${u[i]}`; };
+
+/* a round top in 4 steps: 11.8 Mbps -> steps of 5 Mbps (2.95 rounds up), 9.3 Mbps -> 2.5 */
+eq(mod.scaleTop(11.8e6, 4), 20e6, 'top 11.8 Mbps');
+eq(mod.scaleTop(9.3e6, 4), 10e6, 'top 9.3 Mbps');
+eq(mod.scaleTop(0, 4, 1000), 1000, 'top of an empty chart');
+eq(mod.scaleTop(18, 2), 20, 'latency strip top');
+eq(mod.scaleTop(0, 4), 1, 'default floor');
+eq([ 0, 1, 2, 3, 4 ].map((g) => mod.tick(rate, 10e6 * g / 4)), [ '0', '2.5 Mbps', '5 Mbps', '7.5 Mbps', '10 Mbps' ], 'ticks');
+eq(mod.tick((v) => `${v} ms`, 20), '20 ms', 'ms tick');
+/* every top is 1, 2, 2.5 or 5 times a power of ten, times the steps */
+for (const v of [ 1, 7, 99, 1234, 5e5, 3.3e7, 9.99e8 ]) {
+	const s = mod.scaleTop(v, 4) / 4, m = s / Math.pow(10, Math.floor(Math.log10(s)));
+	ok([ 1, 2, 2.5, 5 ].some((n) => Math.abs(m - n) < 1e-9) && s * 4 >= v, `round step for ${v}`);
+}
+
+/* runs: one missing sample is bridged (bridge 1), two break the line */
+const px = (j, v) => [ j, v ];
+eq(mod.runs([ 1, 2, null, 3 ], 1, px).length, 1, 'one hole bridged');
+eq(mod.runs([ 1, 2, null, null, 3 ], 1, px).length, 2, 'two missing samples break the line');
+eq(mod.runs([ 1, null, null, 3 ], 2, px).length, 1, 'bridge 2');
+eq(mod.runs([ null, null, 1, 2, null ], 0, px), [ [ [ 2, 1 ], [ 3, 2 ] ] ], 'leading and trailing nulls');
+eq(mod.runs([ null, null ], 1, px), [], 'no data');
+
+/* straight lines, and one point is a dot */
+eq(mod.linear([ [ 0, 10 ], [ 5, 0 ] ]), 'M0.0,10.0L5.0,0.0', 'linear');
+eq(mod.linear([ [ 3, 4 ] ]), 'M3.0,4.0h0', 'dot');
+ok(!/C/.test(mod.linear([ [ 0, 1 ], [ 1, 5 ], [ 2, 1 ] ])), 'no curves');
+
+/* the monotone curve: every control point stays between its segment's ends */
+{
+	const pts = [ [ 0, 100 ], [ 10, 100 ], [ 20, 5 ], [ 30, 100 ], [ 40, 100 ], [ 50, 98 ], [ 60, 0 ] ];
+	const d = mod.smooth(pts), cs = [ ...d.matchAll(/C([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/g) ];
+	eq(cs.length, pts.length - 1, 'one curve per segment');
+	cs.forEach((c, i) => {
+		const lo = Math.min(pts[i][1], pts[i + 1][1]) - 0.05, hi = Math.max(pts[i][1], pts[i + 1][1]) + 0.05;
+		ok(+c[2] >= lo && +c[2] <= hi && +c[4] >= lo && +c[4] <= hi, `no overshoot in segment ${i}`);
+	});
+}
+
+if (!process.exitCode)
+	console.log('chart.js: ok');

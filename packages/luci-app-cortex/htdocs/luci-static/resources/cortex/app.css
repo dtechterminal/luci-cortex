@@ -607,8 +607,8 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	box-shadow: 0 8px 24px rgba(33, 35, 39, .08), 0 0 1px rgba(33, 35, 39, .08); will-change: transform;
 }
 .u-cx-tip.u-dash-tip { box-sizing: border-box; width: min(258px, 100%); }
-.u-dash-tip .u-cx-sw:not(.down, .up) { background: var(--u-tip-t3, #b7bcc2); }
-.u-dash-tip .u-cx-v:not(.down, .up) { color: var(--u-tip-t2, #dee0e3); }
+.u-dash-tip .u-cx-sw:not(.down, .up, .lat) { background: var(--u-tip-t3, #b7bcc2); }
+.u-dash-tip .u-cx-v:not(.down, .up, .lat) { color: var(--u-tip-t2, #dee0e3); }
 .u-cx-tt { margin-bottom: 4px; color: var(--u-tip-t2, #dee0e3); }
 .u-cx-row { display: flex; align-items: center; gap: 4px; height: 20px; }
 .u-cx-row > span { flex: 1; margin-right: 16px; }

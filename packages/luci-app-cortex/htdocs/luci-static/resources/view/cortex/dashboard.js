@@ -25,7 +25,7 @@
  * its 24 h reachability, IPv4 address, period usage, live throughput with
  * a scrolling sparkline, internet latency and the speed test), Default
  * WiFi Speeds, the chart card (collectd history, the newest point kept
- * live, latency overlay and the health bar) and the widget cards
+ * live, a latency strip under it and the health bar) and the widget cards
  * (cortex/dashw.js). Styles: cortex/dash.css.
  *
  * Live throughput: the cortex.live server-sent event stream (its period
@@ -188,10 +188,19 @@ return view.extend({
 			/* an even grid, close to UniFi's Internet chart (its is about
 			   23 x 10) without copying it */
 			grid: { cols: 20, rows: 8 },
+			/* straight lines between the one-minute (1h) to 35-minute (1W)
+			   averages: a curve would invent values between them. Latency
+			   has a strip of its own under the throughput, on its own scale;
+			   its probes are not on the minute, so one missing bucket in a
+			   row is not a gap there */
+			curve: 'linear',
+			values: true,
+			strip: 72,
+			min: 1000,
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' },
-				{ label: _('Latency'), cls: 'lat', axis: 'y2' } ],
+				{ label: _('Latency'), cls: 'lat', axis: 'y2', bridge: 2 } ],
 			fmt: (v) => data.fmtRate(v),
-			y2fmt: (v) => `${Math.round(v)} ms`,
+			y2fmt: (v) => data.fmtMs(v),
 			tooltip: (d, i, hidden) => dashw.tooltip(this.historyTime, d, i, hidden),
 			hidden: cui.store('cortex.dash.hidden') || [],
 			onToggle: (h) => cui.store('cortex.dash.hidden', h)
@@ -212,13 +221,14 @@ return view.extend({
 						}, 'u-cap-sm'),
 						this.sourceMenu,
 						this.metricMenu,
-						this.chart.legend,
 						cui.cap(Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })), this.range, (r) => {
 							this.range = r;
 							cui.store('cortex.dash.range', r);
 							this.history();
-						}, 'u-cap-sm')
+						}, 'u-cap-sm u-drange')
 					]),
+					/* the legend: each series with its newest value; a chip hides or shows it */
+					this.chart.legend,
 					this.chartBody,
 					this.healthEl
 				], null, 'u-chart-card'),
@@ -535,14 +545,15 @@ return view.extend({
 		return Promise.all(ts.map((t) => L.resolveDefault(latency.history(t.id, range), null)));
 	},
 
-	/* latency points into the chart's buckets: [avg, min, max, loss%] or null */
+	/* latency points into the chart's buckets: [avg, min, max, loss%] or null;
+	   one bucket more than times: the probes after the last row, for the live point */
 	alignLat(times, lists) {
-		const out = times.map(() => null), step = times.length > 1 ? times[1] - times[0] : 60000;
+		const out = times.map(() => null).concat([ null ]), step = times.length > 1 ? times[1] - times[0] : 60000;
 
 		(lists || []).forEach((r) => (r?.points || []).forEach(([ t, avg, min, max, loss ]) => {
-			const i = Math.ceil((t * 1000 - times[0]) / step);
+			const i = Math.min(times.length, Math.ceil((t * 1000 - times[0]) / step));
 
-			if (i < 0 || i >= times.length)
+			if (i < 0)
 				return;
 
 			const o = out[i] ??= { n: 0, na: 0, avg: 0, min: Infinity, max: 0, loss: 0 };
@@ -674,7 +685,7 @@ return view.extend({
 			};
 			const avg = valuesFor(average), peak = valuesFor(maximum);
 			const values = metric == 'peak' ? peak : avg;
-			const latv = this.alignLat(times, lat);
+			const latv = this.alignLat(times, lat), latLive = latv.pop();
 
 			L.resolveDefault(callHealth(), null).then((h) => {
 				if (request === this.historyRequest)
@@ -690,7 +701,7 @@ return view.extend({
 				return;
 			}
 
-			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv },
+			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv }, latLive,
 				labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) };
 			/* fade in only a different chart (range, source, metric), not the minute refresh */
 			const key = `${range}/${source.name}/${metric}`;
@@ -723,50 +734,70 @@ return view.extend({
 		const pick = this.metricMenu.value == 'peak' ? max : avg;
 
 		this.chart.update({ fade, times: h.times.concat([ now ]), labels: h.labels,
-			values: [ h.values[0].concat([ pick[0] ]), h.values[1].concat([ pick[1] ]), h.values[2].concat([ null ]) ],
-			detail: { avg: h.detail.avg.map((a, k) => a.concat([ avg[k] ])), peak: h.detail.peak.map((a, k) => a.concat([ max[k] ])), lat: h.detail.lat.concat([ null ]) } });
+			values: [ h.values[0].concat([ pick[0] ]), h.values[1].concat([ pick[1] ]), h.values[2].concat([ h.latLive?.[0] ?? null ]) ],
+			detail: { avg: h.detail.avg.map((a, k) => a.concat([ avg[k] ])), peak: h.detail.peak.map((a, k) => a.concat([ max[k] ])), lat: h.detail.lat.concat([ h.latLive ?? null ]) } });
 	},
 
 	/*
-	 * The health line under the chart: one row per WAN, one cell per hour
-	 * of the chart's span, from the hourly health check (cortex.health
-	 * TARGET, a few pings through that WAN): green up to latency.GOOD (50 ms),
-	 * yellow above, red when
-	 * the WAN was down or nothing answered, blank for the hours the router
-	 * was off (no check ran). Kept on flash for 31 days.
+	 * The health line under the chart, from the hourly health check
+	 * (cortex.health TARGET, a few pings through each WAN; kept on flash
+	 * for 31 days). One row per WAN that has a check inside the chart's
+	 * span (a WAN removed since then has none and no row), one cell per
+	 * hour, as wide as the part of the chart that hour covers, so the cells
+	 * line up with the time axis: green up to latency.GOOD (50 ms), yellow
+	 * above, red when the WAN was down or nothing answered, grey for an
+	 * hour without a check (router off) and striped for the current hour
+	 * until its check has run. A key under the rows names the colours.
 	 */
 	drawHealth(times, h) {
-		const wans = Object.entries(h?.wans || {}).filter(([ , l ]) => l.length);
+		const t0 = (times[0] ?? 0) / 1000, t1 = (times[times.length - 1] ?? 0) / 1000;
+		const now = +h?.now || Date.now() / 1000;
+		const hours = [];
 
-		if (!times.length || !wans.length) {
+		for (let t = t0 - t0 % 3600; times.length && t < t1; t += 3600)
+			hours.push([ t, Math.min(t + 3600, t1) - Math.max(t, t0) ]);
+
+		const wans = Object.entries(h?.wans || {}).map(([ wan, list ]) => {
+			const by = {};
+			list.forEach(([ t, ms ]) => { if (hours.some(([ s ]) => s == t)) by[t] = ms; });
+			return [ wan, by ];
+		}).filter(([ , by ]) => Object.keys(by).length);
+
+		if (!wans.length) {
 			this.healthEl.hidden = true;
 			return;
 		}
 
-		const t0 = Math.floor(times[0] / 3600000) * 3600, t1 = Math.floor(times[times.length - 1] / 3600000) * 3600;
-		const hours = [];
-		for (let t = t0; t <= t1; t += 3600) hours.push(t);
 		const target = h?.target;
 		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
 		const isp = this.isp?.enabled && this.isp.name ? this.isp.name : null;
+		const KIND = {
+			'': _('Under %d ms').format(latency.GOOD), warn: _('Slower'), bad: _('Down'),
+			none: _('No check (router off)'), wait: _('Not checked yet')
+		};
+		const seen = new Set();
 
 		this.healthEl.hidden = false;
-		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => x.localeCompare(y)).map(([ wan, list ]) => {
-			const by = {};
-			list.forEach(([ t, ms ]) => by[t] = ms);
+		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => x.localeCompare(y)).map(([ wan, by ]) => {
 			const name = wan == cur && isp ? `${isp} (${data.netLabel(wan)})` : data.netLabel(wan);
 
 			return E('div', { 'class': 'u-dhrow' }, [
 				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ data.netLabel(wan) ]),
-				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
+				E('div', { 'class': `u-dhealth${hours.length > 96 ? ' dense' : ''}` }, hours.map(([ t, span ]) => {
 					const has = t in by, ms = by[t];
-					const cls = !has ? 'none' : ms == null ? 'bad' : ms > latency.GOOD ? 'warn' : '';
-					const what = !has ? _('No check (router off)') : ms == null ? _('Down or no Internet') : target ? _('%d ms to %s').format(Math.round(ms), target) : _('%d ms').format(Math.round(ms));
+					const cls = !has ? (t + 3600 > now ? 'wait' : 'none') : ms == null ? 'bad' : ms > latency.GOOD ? 'warn' : '';
+					const what = !has ? KIND[cls] : ms == null ? _('Down or no Internet') : target ? _('%d ms to %s').format(Math.round(ms), target) : _('%d ms').format(Math.round(ms));
 
-					return E('i', { 'class': cls, 'data-tip': `${name} · ${data.fmtDateTime(t)} · ${what}` });
+					seen.add(cls);
+					return E('i', { 'class': cls, 'style': `flex-grow:${Math.round(span)}`, 'data-tip': `${name} · ${data.fmtDateTime(t)} · ${what}` });
 				}))
 			]);
-		}));
+		}).concat([
+			E('div', { 'class': 'u-dhkey' }, [
+				E('span', {}, [ target ? _('Hourly check to %s').format(target) : _('Hourly check') ]),
+				...Object.keys(KIND).filter((k) => seen.has(k)).map((k) => E('span', {}, [ E('i', { 'class': k }), KIND[k] ]))
+			])
+		]));
 	},
 
 	/* the 11.1 console: identity, gateway, uptime, firmware, uplink, usage, throughput */
