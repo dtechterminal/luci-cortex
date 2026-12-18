@@ -226,6 +226,7 @@ radio that is up with `state` `stopped` or `off`, with no `plan`, `job` or
   last_flash: t | null,
   radios: [ {
     name, band: "2g"|"5g", up, enabled_ai,
+    uplink,                     // also runs a station (a WiFi uplink): left out
     state: "disabled" | "excluded" | "idle" | "deferred" | "scanning" |
            "confirming" | "proposed" | "applying" | "checking" | "rollback" |
            "off" | "stopped",      // set by rpcd: Channel AI off / daemon not running

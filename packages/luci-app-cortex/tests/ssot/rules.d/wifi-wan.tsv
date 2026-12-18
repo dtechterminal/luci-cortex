@@ -1,0 +1,5 @@
+# wifi-wan: WiFi as the Internet connection (cortex/wifiwan.js, wifiwanui.js,
+# Settings > Internet) and the apply without rollback for a new LAN address.
+'wwan'|"wwan"	the WiFi uplink's network name: cortex/wifiwan.js NET (data.js NETNAMES names it)	cortex/wifiwan.js	-	const NET = 'wwan';
+object: 'iwinfo', method: 'scan'	the WiFi scan: cortex/wifiwan.js scan(), networks()	cortex/wifiwan.js	-	const callScan = rpc.declare({ object: 'iwinfo', method: 'scan' });
+apply_unchecked	applying without rollback (a new LAN address): cortex/set.js applyUnchecked()	cortex/set.js	-	request.request(L.url('admin/uci/apply_unchecked'));

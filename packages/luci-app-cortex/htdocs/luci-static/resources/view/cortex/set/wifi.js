@@ -11,6 +11,7 @@
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
 'require cortex.voice as voice';
+'require cortex.wifiwan as wifiwan';
 
 /*
  * Settings > WiFi: WiFi networks (one row per name, broadcast on one or
@@ -164,6 +165,13 @@ return view.extend({
 		return radio.famOf(this.htmodes(d));
 	},
 
+	/* a radio that carries the WiFi Internet connection (cortex/wifiwan.js)
+	   uses the channel of the network it joined */
+	uplinkNote(name) {
+		return wifiwan.uplinkRadios().indexOf(name) >= 0 ?
+			_('This radio carries the WiFi Internet connection, so it uses the channel of the network it joined. The channel set here and the Channel Plan apply only while it is not connected, and its own WiFi is off until it connects.') : null;
+	},
+
 	/* wifi-iface sections grouped by name (access points) */
 	groups() {
 		const by = {};
@@ -206,8 +214,10 @@ return view.extend({
 					return c;
 				})), 'u-wfc-b' ],
 				[ _('Clients'), (g) => String(this.clients(g)), 'u-wfc-c' ],
-				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
-			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url('admin/network/wireless'),
+				/* a station joins another network: the WiFi Internet connection */
+				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) :
+					g.mode == 'sta' ? _('Internet connection') : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
+			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = g.mode == 'sta' ? `${L.url('admin/settings/internet')}#wifi` : L.url('admin/network/wireless'),
 			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
 			devs.length ? this.plan(devs) : '',
 			devs.length ? this.globals(devs) : '',
@@ -298,7 +308,8 @@ return view.extend({
 				d.band == '2g' ? this.note2g(fl, off) : null,
 				off.size && !blocksOf(fl, d.band, curW, blocks).some((b) => !why(b, curW) && !b.some((c) => off.has(c.channel))) ?
 					_('At %d MHz no whole channel block is left on, so Auto channel and Channel AI have nothing to choose from.').format(curW) : null,
-				caps?.dfs.text, caps?.w160.text
+				caps?.dfs.text, caps?.w160.text,
+				this.uplinkNote(name)
 			].filter(Boolean);
 
 			notes.forEach((t) => allNotes.push(`${BAND[d.band] || d.band}: ${t}`));
@@ -699,6 +710,8 @@ return view.extend({
 				chans.push([ String(d.channel), String(d.channel) ]);
 
 			f.text(_('Radio'), `${BAND[d.band] || d.band} · ${info.hardware?.name || name} (${info.hwmodes_text || ''})`);
+			if (this.uplinkNote(name))
+				f.text('', set.info(this.uplinkNote(name)));
 			f.check('enabled', _('Enabled'), !on(d.disabled), _('Radio on'),
 				{ help: _('Turning a radio on starts broadcasting every enabled WiFi network on it.') });
 			const chSel = f.select('channel', _('Channel'), d.channel || 'auto', chans, {

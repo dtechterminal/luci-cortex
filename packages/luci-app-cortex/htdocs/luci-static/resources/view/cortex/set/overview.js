@@ -50,7 +50,8 @@ return view.extend({
 
 		const ssids = {};
 
-		uci.sections('wireless', 'wifi-iface').forEach((s) => (ssids[s.ssid || '?'] ??= []).push(s));
+		/* a station is the WiFi Internet connection (Settings › Internet), not a WiFi network of this router */
+		uci.sections('wireless', 'wifi-iface').filter((s) => s.mode != 'sta').forEach((s) => (ssids[s.ssid || '?'] ??= []).push(s));
 
 		const servers = wg.servers();
 

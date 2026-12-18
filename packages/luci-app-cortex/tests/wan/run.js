@@ -381,5 +381,140 @@ t('the hotplug script uses cortex-wan.uc ACME_DIR', () => {
 	eq(fb[1], `${uc[1]}/%s${crt[1]}`, 'wanform.js fallback is cert_paths().crt');
 });
 
+/*
+ * cortex/wifiwan.js: WiFi as the Internet connection, on the same
+ * in-memory uci (wireless, dhcp and a lan zone added)
+ */
+const WIFI_RADIOS = [ { '.name': 'radio0', '.type': 'wifi-device', band: '2g' }, { '.name': 'radio1', '.type': 'wifi-device', band: '5g', disabled: '1' } ];
+const WIFI_AP = { '.name': 'default_radio0', '.type': 'wifi-iface', device: 'radio0', mode: 'ap', network: 'lan', ssid: 'Home', encryption: 'sae-mixed', key: 'k'.repeat(12) };
+
+function wworld(o) {
+	o = o || {};
+	const nets = [ { '.name': 'lan', '.type': 'interface', proto: 'static', device: 'br-lan', ipaddr: o.lanIp || '198.51.100.1', netmask: o.lanMask || '255.255.255.128' } ]
+		.concat(o.wan === false ? [] : [ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'pon0' } ], o.nets || []);
+	const zones = [ { '.name': 'lanzone', '.type': 'zone', name: 'lan', network: [ 'lan' ] },
+		{ '.name': 'wanzone', '.type': 'zone', name: 'wan', network: o.wan === false ? [] : [ 'wan' ] } ].concat(o.fw || []);
+	const w = world(nets, o.mwan || [ { '.name': 'main', '.type': 'main', mode: 'failover' } ], zones);
+
+	w.confs.wireless = WIFI_RADIOS.map((x) => Object.assign({}, x)).concat([ Object.assign({}, WIFI_AP) ], o.wireless || []);
+	w.confs.dhcp = (o.dhcp || []).map((x) => Object.assign({}, x));
+
+	const rpc = { declare: () => () => Promise.resolve([]) };
+	w.ww = new Function('baseclass', 'rpc', 'uci', 'data', 'set', 'wan', 'L', '_', fs.readFileSync(path.join(RES, 'cortex/wifiwan.js'), 'utf8'))(
+		{ extend: (x) => x }, rpc, w.uci, w.data, w.set, w.wan, L, _);
+	w.snapshot = () => JSON.stringify([ 'network', 'firewall', 'wireless', 'cortex-multiwan', 'dhcp' ].map((c) => w.confs[c]));
+	w.sta = () => w.confs.wireless.filter((s) => s.mode == 'sta')[0] || null;
+	return w;
+}
+
+const JOIN = { radio: 'radio0', ssid: 'Upstream', enc: 'sae-mixed', key: 'upstream-pass', bssid: '', v6: true };
+
+t('WiFi uplink: a new one stages the interface, companion, zone and station', () => {
+	const w = wworld();
+
+	w.ww.save(null, JOIN);
+	eq([ w.net('wwan').proto, w.net('wwan').device, w.net('wwan').metric ], [ 'dhcp', undefined, '10' ], 'wwan: DHCP, no device, behind the fibre WAN');
+	eq([ w.net('wwan6').proto, w.net('wwan6').device ], [ 'dhcpv6', '@wwan' ], 'wwan6 on @wwan');
+	eq(w.uci.get('firewall', 'wanzone', 'network'), [ 'wan', 'wwan', 'wwan6' ], 'wan zone');
+	const s = w.sta();
+	eq([ s.device, s.mode, s.network, s.ssid, s.encryption, s.key, s.bssid ], [ 'radio0', 'sta', 'wwan', 'Upstream', 'sae-mixed', 'upstream-pass', undefined ], 'station');
+	eq(w.uci.get('cortex-multiwan', 'wwan')?.['.type'], 'wan', 'joins WAN Mode');
+	eq([ w.ww.isUplink('wwan'), w.ww.isUplink('wan'), w.ww.uplinkRadios() ], [ true, false, [ 'radio0' ] ], 'found');
+	eq(w.wan.wans().map((x) => x['.name']), [ 'wan', 'wwan' ], 'one WAN row (the companion is hidden)');
+	eq(w.ww.read(w.ww.uplink()), { radio: JOIN.radio, ssid: JOIN.ssid, bssid: '', enc: JOIN.enc, key: JOIN.key, v6: true }, 'read back');
+});
+
+t('WiFi uplink: the only WAN gets no metric; a radio that is off is turned on', () => {
+	const w = wworld({ wan: false });
+
+	w.ww.save(null, Object.assign({}, JOIN, { radio: 'radio1' }));
+	eq([ w.net('wwan').metric, w.uci.get('wireless', 'radio1', 'disabled') ], [ undefined, undefined ], 'metric, radio1 on');
+});
+
+t('WiFi uplink: removing it puts everything back', () => {
+	const w = wworld();
+	const before = w.snapshot();
+
+	w.ww.save(null, JOIN);
+	w.ww.remove(w.ww.uplink());
+	eq(w.snapshot(), before, 'network, firewall, wireless, WAN Mode as before');
+});
+
+t('WiFi uplink: an untouched edit changes nothing; edits stay on the section', () => {
+	const w = wworld({ nets: [ { '.name': 'wwan', '.type': 'interface', proto: 'dhcp' } ],
+		wireless: [ { '.name': 'wifinet2', '.type': 'wifi-iface', device: 'radio0', mode: 'sta', network: 'wwan', ssid: 'Old', encryption: 'psk2+ccmp', key: 'old-password' } ] });
+	w.uci.set('firewall', 'wanzone', 'network', [ 'wan', 'wwan' ]);
+	const before = w.snapshot();
+	const u = w.ww.uplink();
+	const v = w.ww.read(u);
+
+	eq([ u.sid, v.enc, v.v6 ], [ 'wifinet2', 'psk2', false ], 'LuCI-made uplink found, no companion');
+	w.ww.save(u, v);
+	eq(w.snapshot(), before, 'nothing changed');
+
+	w.ww.save(u, Object.assign({}, v, { enc: 'none', ssid: 'Cafe', v6: true }));
+	eq([ w.sta()['.name'], w.sta().ssid, w.sta().encryption, w.sta().key ], [ 'wifinet2', 'Cafe', 'none', undefined ], 'open network: no key');
+	eq(w.net('wwan6')?.device, '@wwan', 'IPv6 on');
+	w.ww.save(w.ww.uplink(), Object.assign({}, w.ww.read(w.ww.uplink()), { v6: false }));
+	eq([ w.net('wwan6'), w.uci.get('firewall', 'wanzone', 'network') ], [ null, [ 'wan', 'wwan' ] ], 'IPv6 off drops the companion');
+});
+
+t('WiFi uplink: a station outside the wan zone is not an uplink', () => {
+	const w = wworld({ wireless: [ { '.name': 'mesh', '.type': 'wifi-iface', device: 'radio0', mode: 'sta', network: 'lan', ssid: 'x' } ] });
+
+	eq([ w.ww.uplinks().length, w.ww.uplink() ], [ 0, null ], 'none');
+});
+
+t('WiFi scan: security names, one row per name, strongest first', () => {
+	const { ww } = wworld();
+	const e = (wpa, auth) => ({ enabled: true, wpa, authentication: auth, ciphers: [ 'ccmp' ] });
+
+	eq([ ww.encOf({ enabled: false }), ww.encOf(e([ 2 ], [ 'psk' ])), ww.encOf(e([ 1, 2 ], [ 'psk' ])), ww.encOf(e([ 1 ], [ 'psk' ])),
+		ww.encOf(e([ 2, 3 ], [ 'psk', 'sae' ])), ww.encOf(e([ 3 ], [ 'sae' ])), ww.encOf(e([ 3 ], [ 'owe' ])),
+		ww.encOf(e([ 2 ], [ '802.1x' ])), ww.encOf({ enabled: true, wep: [ 'open' ] }) ],
+	[ 'none', 'psk2', 'psk-mixed', 'psk', 'sae-mixed', 'sae', 'owe', null, null ], 'encOf');
+	eq(ww.ENC_CHOICES.every((x) => x in { 'sae-mixed': 1, sae: 1, psk2: 1, 'psk-mixed': 1, owe: 1, none: 1 }), true, 'choices');
+
+	const l = ww.networks([
+		{ ssid: 'A', bssid: '02:00:00:00:00:01', band: 2, channel: 6, mhz: 2437, signal: -70, encryption: e([ 2 ], [ 'psk' ]) },
+		{ ssid: 'A', bssid: '02:00:00:00:00:02', band: 2, channel: 1, mhz: 2412, signal: -50, encryption: e([ 2 ], [ 'psk' ]) },
+		{ bssid: '02:00:00:00:00:03', channel: 11, mhz: 2462, signal: -40, encryption: { enabled: false } },
+		{ ssid: 'B', bssid: '02:00:00:00:00:04', channel: 100, mhz: 5500, signal: -60, encryption: e([ 3 ], [ 'sae' ]) }
+	]);
+	eq(l.map((x) => [ x.ssid, x.bssid, x.channel, x.band, x.enc, x.aps ]),
+		[ [ 'A', '02:00:00:00:00:02', 1, '2g', 'psk2', 2 ], [ 'B', '02:00:00:00:00:04', 100, '5g', 'sae', 1 ] ], 'networks');
+	eq(ww.networks(null), [], 'no answer');
+});
+
+t('subnet clash: found, a free subnet next to it, the LAN moved with its fixed addresses', () => {
+	const w = wworld({ nets: [ { '.name': 'wwan', '.type': 'interface', proto: 'dhcp' } ],
+		dhcp: [ { '.name': 'h1', '.type': 'host', mac: '02:00:00:00:00:09', ip: '198.51.100.50' }, { '.name': 'h2', '.type': 'host', ip: '203.0.113.9' } ] });
+	w.uci.set('firewall', 'wanzone', 'network', [ 'wan', 'wwan' ]);
+	w.confs.firewall.push({ '.name': 'fwd', '.type': 'redirect', src: 'wan', dest_ip: '198.51.100.60', dest_port: '80' });
+	const live = [ { interface: 'wwan', up: true, 'ipv4-address': [ { address: '198.51.100.23', mask: 25 } ] },
+		{ interface: 'wan', up: true, 'ipv4-address': [ { address: '203.0.113.7', mask: 32 } ] } ];
+	const c = w.ww.clashes(live);
+
+	eq(c, [ { wan: 'wwan', wanNet: '198.51.100.0/25', lan: 'lan', lanNet: '198.51.100.0/25' } ], 'clash');
+	eq(w.ww.clashes([ { interface: 'wwan', 'ipv4-address': [ { address: '203.0.113.23', mask: 24 } ] } ]), [], 'no clash');
+	eq(w.ww.overlaps('198.51.100.0/24', '198.51.100.128/25'), true, 'overlap of a wider net');
+
+	const t2 = w.ww.moveTarget('lan', [ '198.51.100.0/25' ]);
+	eq(t2, { address: '198.51.100.129', netmask: '255.255.255.128', cidr: '198.51.100.128/25', offset: 128 }, 'target');
+	w.ww.stageMove('lan', t2);
+	eq([ w.net('lan').ipaddr, w.net('lan').netmask ], [ '198.51.100.129', '255.255.255.128' ], 'LAN moved');
+	eq([ w.uci.get('dhcp', 'h1', 'ip'), w.uci.get('dhcp', 'h2', 'ip'), w.uci.get('firewall', 'fwd', 'dest_ip') ], [ '198.51.100.178', '203.0.113.9', '198.51.100.188' ], 'fixed addresses and port forwards');
+});
+
+t('subnet clash: the LAN in a.b.c.d/n form keeps that form; a /24 moves to the next /24', () => {
+	const w = wworld({ lanIp: '198.51.100.1/24' });
+	const t2 = w.ww.moveTarget('lan', [ '198.51.100.0/24' ]);
+
+	eq([ t2.address, t2.cidr ], [ '198.51.101.1', '198.51.101.0/24' ], 'next /24');
+	w.ww.stageMove('lan', t2);
+	eq([ w.net('lan').ipaddr, w.net('lan').netmask ], [ '198.51.101.1/24', '255.255.255.128' ], 'cidr form kept, netmask untouched');
+	eq(w.ww.moveTarget('wan', []), null, 'no static address: nothing to move');
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

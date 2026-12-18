@@ -657,6 +657,19 @@ F = fake({ radios_cfg: { radio1: { enabled: '0' } } });
 F.run_until(slot + 3600);
 eq([ F.surveys, F.scans, F.rs().state ], [ 0, 0, 'excluded' ], 'excluded radio untouched');
 
+/* a radio that also runs a station (a WiFi uplink) follows its channel:
+   left out, said so, and a manual run is refused */
+F = fake();
+F.radio.sta = true;
+F.run_until(slot + 3600);
+eq([ F.surveys, F.scans, length(F.csa_log), F.rs().state, F.rs().uplink ], [ 0, 0, 0, 'excluded', true ], 'uplink radio untouched');
+F.eng.request({ cmd: 'optimize', radio: 'radio1', force: true });
+F.run_until(F.t + 120);
+eq([ F.scans, F.rs().last_request?.error ], [ 0, 'radio_excluded' ], 'uplink radio: Optimize Now refused');
+F = fake();
+F.run_until(T0 + 60);
+eq(F.rs().uplink, false, 'no uplink: uplink false');
+
 F = fake({ settings: { enabled: '0' } });
 F.run_until(slot + 3600);
 eq([ F.scans, length(F.csa_log) ], [ 0, 0 ], 'Channel AI off: nothing');

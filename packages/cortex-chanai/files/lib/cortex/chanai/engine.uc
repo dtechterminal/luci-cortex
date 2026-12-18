@@ -7,7 +7,9 @@
 // rate limit) runs on fixtures.
 //
 // env: now(), localtime(t), seed(), config() -> { settings, radios },
-//   radios() -> [{ name, up, band, ifnames, phy, uci_channel, htmode, plan }],
+//   radios() -> [{ name, up, band, ifnames, phy, sta, uci_channel, htmode, plan }]
+//               (sta: the radio also runs a station, a WiFi uplink, which
+//               sets its channel; Channel AI leaves such a radio alone),
 //   phy(r) -> { band, name, freqs, radar_widths, dfs_region, country,
 //               ap_scan } (also for a radio that is off),
 //   iface_state(r) -> { status, freq, width, center_freq1, beacon_int,
@@ -925,6 +927,8 @@ export function create(env, saved) {
 		const state = !info?.up ? 'disabled' : (!info.enabled_ai ? 'excluded' : (pl && r.state == 'idle' ? 'proposed' : r.state));
 		const out = {
 			name: name, band: info?.band ?? (p?.band), up: !!info?.up, enabled_ai: !!info?.enabled_ai,
+			/* left out because it carries a WiFi uplink */
+			uplink: !!info?.sta,
 			state: state,
 			/* a job is running: the UI offers no Optimize Now meanwhile */
 			busy: !!r.job || (state in ai.BUSY_STATES),
@@ -1010,7 +1014,8 @@ export function create(env, saved) {
 		const out = {};
 
 		for (let ri in env.radios() ?? []) {
-			ri.enabled_ai = S.radio_cfg[ri.name]?.enabled != '0' && S.radio_cfg[ri.name]?.enabled !== false;
+			/* a radio whose channel follows a WiFi uplink: no scan, no move */
+			ri.enabled_ai = S.radio_cfg[ri.name]?.enabled != '0' && S.radio_cfg[ri.name]?.enabled !== false && !ri.sta;
 			out[ri.name] = ri;
 		}
 
