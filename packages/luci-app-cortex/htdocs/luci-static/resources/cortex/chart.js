@@ -17,6 +17,11 @@
  *  - keyboard: the chart is focusable, Left/Right (Home/End) step through
  *    the samples, Escape hides; the tooltip text goes to an aria-live region;
  *  - legend chips toggle series, and the y scale follows the visible ones;
+ *    with values: true each chip also shows the series' newest value, and a
+ *    series without data has no chip;
+ *  - round y ticks (1, 2, 2.5 or 5 times a power of ten);
+ *  - a gap in the data is drawn as a gap: a line breaks after more than
+ *    `bridge` missing samples in a row (default 1);
  *  - update() swaps the data in place, and an open tooltip stays on its
  *    timestamp while that is still in range.
  *
@@ -26,12 +31,16 @@
  * cortex/app.css ("chart.js" block). Licensed to the public under the
  * Apache License 2.0.
  *
- *   const c = chart.create({ series: [{ label, cls, arrow, axis }], fmt, height, pad,
- *                            hidden: [index...], onToggle(hidden), vgrid, grid, y2fmt });
+ *   const c = chart.create({ series: [{ label, cls, arrow, axis, bridge }], fmt, height, pad,
+ *                            hidden: [index...], onToggle(hidden), vgrid, grid, y2fmt,
+ *                            curve, strip, values, min });
  *   (grid: { cols, rows }: an even grid of that many columns and rows over
  *   the plot, instead of lines at the scale's ticks and the time labels)
- *   (axis: 'y2' puts a series on a second scale, labelled on the left with
- *   y2fmt and drawn as a line only; the main scale's labels then move right)
+ *   (axis: 'y2' puts a series in a strip of its own under the plot, `strip`
+ *   px high (default 64), on its own scale labelled with y2fmt; the strip
+ *   goes away while that series is hidden or has no data)
+ *   (curve: 'linear' draws straight lines between samples instead of the
+ *   monotone curve; min: the smallest top of the main scale, default 1)
  *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
  *   c.node, c.legend
  *
@@ -64,6 +73,48 @@ function nice(v) {
 	return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
 
+/* the top of a scale with `steps` round steps that holds max (at least min) */
+function scaleTop(max, steps, min = 1) {
+	return nice(Math.max(min, max) / steps) * steps;
+}
+
+/* an axis label: "0", and no ".0" ("10 Mbps", not "10.0 Mbps") */
+function tick(fmt, v) {
+	return v == 0 ? '0' : String(fmt(v)).replace(/\.0(?=\D|$)/, '');
+}
+
+/* straight lines through points [[x, y], ...]; one point is a dot (round cap) */
+function linear(pts) {
+	const f = (v) => v.toFixed(1);
+
+	return pts.length == 1 ? `M${f(pts[0][0])},${f(pts[0][1])}h0` : pts.map((p, j) => `${j ? 'L' : 'M'}${f(p[0])},${f(p[1])}`).join('');
+}
+
+/*
+ * The drawn runs of a series: [[x, y], ...] per run. A run ends where more
+ * than `bridge` samples in a row are missing; shorter holes are bridged.
+ */
+function runs(values, bridge, px) {
+	const out = [];
+	let cur = [], miss = 0;
+
+	values.forEach((v, j) => {
+		if (v == null)
+			return miss++;
+		if (cur.length && miss > bridge) {
+			out.push(cur);
+			cur = [];
+		}
+		miss = 0;
+		cur.push(px(j, v));
+	});
+
+	if (cur.length)
+		out.push(cur);
+
+	return out;
+}
+
 /*
  * A smooth path through points [[x, y], ...] sorted by x: monotone cubic
  * interpolation (Fritsch-Carlson / Steffen), so the curve never overshoots
@@ -75,7 +126,7 @@ function smooth(pts) {
 	const n = pts.length, f = (v) => v.toFixed(1);
 
 	if (n < 3)
-		return pts.map((p, j) => `${j ? 'L' : 'M'}${f(p[0])},${f(p[1])}`).join('');
+		return linear(pts);
 
 	const m = new Array(n);
 	const sgn = (v) => v < 0 ? -1 : v > 0 ? 1 : 0;
@@ -119,7 +170,8 @@ const Chart = baseclass.extend({
 		this.px = null;     /* pending pointer position (plot coordinates) */
 		this.raf = 0;
 		this.geo = null;    /* cached plot geometry */
-		this.dual = opts.series.some((s) => s.axis == 'y2');	/* a second scale, labelled on the left */
+		this.second = opts.series.findIndex((s) => s.axis == 'y2');	/* the strip's series, or -1 */
+		this.path = opts.curve == 'linear' ? linear : smooth;
 
 		this.svg = svgEl('svg', { 'viewBox': `0 0 ${W} ${this.H}`, 'preserveAspectRatio': 'none', 'class': 'u-chart', 'aria-hidden': 'true' });
 		this.yax = E('div', { 'class': 'u-chart-y', 'aria-hidden': 'true' });
@@ -132,7 +184,7 @@ const Chart = baseclass.extend({
 		this.plot = E('div', { 'class': 'u-cx-plot' }, [ this.cross ].concat(this.dots));
 
 		this.node = E('div', {
-			'class': `u-chart-wrap u-cx${this.dual ? ' u-cx-dual' : ''}`,
+			'class': 'u-chart-wrap u-cx',
 			'style': `height:${this.H}px`,
 			'tabindex': '0',
 			'role': 'group',
@@ -141,7 +193,8 @@ const Chart = baseclass.extend({
 
 		this.legend = E('div', { 'class': 'u-legend u-chart-legend u-cx-legend' }, opts.series.map((s, i) => {
 			const b = E('button', { 'type': 'button', 'class': 'u-cx-chip', 'aria-pressed': String(!this.hidden.has(i)) }, [
-				E('i', { 'class': `u-cx-box ${s.cls || ''}` }), E('i', { 'class': `u-sw ${s.cls || ''}` }), s.label
+				E('i', { 'class': `u-cx-box ${s.cls || ''}` }), E('i', { 'class': `u-sw ${s.cls || ''}` }), E('span', {}, [ s.label ]),
+				opts.values ? E('span', { 'class': 'u-cx-cv' }) : ''
 			]);
 
 			b.addEventListener('click', () => this.toggle(i));
@@ -163,6 +216,7 @@ const Chart = baseclass.extend({
 		/* a new data set fades in (150 ms). The class must not stay on: every
 		   redraw inserts new paths, and they would all fade in again */
 		this.svg.classList.toggle('u-fade', !!d.fade);
+		this.legendValues();
 		this.draw();
 
 		/* keep an open tooltip on its timestamp, if still in range */
@@ -191,8 +245,30 @@ const Chart = baseclass.extend({
 		return (t - ts[lo] <= ts[hi] - t) ? lo : hi;
 	},
 
+	/* a series' own number format: the strip's y2fmt, else fmt */
+	fmtOf(k) {
+		return this.o.series[k]?.axis == 'y2' ? (this.o.y2fmt || String) : this.fmt;
+	},
+
+	has(k) {
+		return (this.d.values[k] || []).some((v) => v != null);
+	},
+
+	/* values: true: each chip shows the series' newest value; no data, no chip */
+	legendValues() {
+		if (!this.o.values)
+			return;
+
+		[ ...this.legend.children ].forEach((chip, k) => {
+			const v = (this.d.values[k] || []).findLast((x) => x != null);
+
+			chip.hidden = v === undefined;
+			chip.lastChild.textContent = v === undefined ? '' : this.fmtOf(k)(v);
+		});
+	},
+
 	toggle(i) {
-		const vis = this.o.series.filter((s, k) => !this.hidden.has(k)).length;
+		const vis = this.o.series.filter((s, k) => !this.hidden.has(k) && (!this.o.values || this.has(k))).length;
 
 		if (!this.hidden.has(i) && vis <= 1)
 			return;
@@ -212,15 +288,19 @@ const Chart = baseclass.extend({
 
 	draw() {
 		const H = this.H, pad = this.pad, n = this.n, S = this.o.series;
-		/* visible values of the main (two = false) or the second scale */
+		/* visible values of the main (two = false) or the strip's scale */
 		const vals = (two) => this.d.values.flatMap((v, k) => this.hidden.has(k) || (S[k]?.axis == 'y2') != two ? [] : v.filter((x) => x != null));
-		const top = Math.max(1, ...vals(false));
-		const max = top * 1.1;
-		const top2 = this.dual ? nice(Math.max(1, ...vals(true)) / 4) * 4 : 1;
+		const two = this.second >= 0 ? vals(true) : [];
+		/* the strip under the plot, and the space between them */
+		const strip = two.length ? (this.o.strip || 64) : 0, gap = strip ? 16 : 0;
+		const base = H - pad - strip - gap;	/* the main plot's zero line */
+		const top = scaleTop(Math.max(0, ...vals(false)), 4, this.o.min);
+		const top2 = strip ? scaleTop(Math.max(0, ...two), 2) : 1;
 		const x = (i) => (i / (n - 1)) * W;
-		const y = (v) => H - pad - (v / max) * (H - pad - 4);
-		const y2 = (v) => H - pad - (v / (top2 * 1.1)) * (H - pad - 4);
+		const y = (v) => base - (v / top) * (base - 4);
+		const y2 = (v) => H - pad - (v / top2) * (strip - 4);
 		const frag = document.createDocumentFragment();
+		const line = (x1, y1, x2, y2) => frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': x1, 'x2': x2, 'y1': y1, 'y2': y2 }));
 
 		this.x = x;
 		this.y = y;
@@ -229,47 +309,51 @@ const Chart = baseclass.extend({
 		const grid = this.o.grid;
 
 		if (grid) {
-			const yt = y(top), yb = H - pad;
-
 			/* rows on the scale (a multiple of its 4 labelled steps), so every
 			   label sits on a line */
 			for (let r = 0; r <= grid.rows; r++)
-				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * r / grid.rows), 'y2': y(top * r / grid.rows) }));
-			for (let c = 0; c <= grid.cols; c++)
-				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': W * c / grid.cols, 'x2': W * c / grid.cols, 'y1': yt, 'y2': yb }));
+				line(0, y(top * r / grid.rows), W, y(top * r / grid.rows));
+			for (let c = 0; c <= grid.cols; c++) {
+				line(W * c / grid.cols, y(top), W * c / grid.cols, base);
+				if (strip)
+					line(W * c / grid.cols, y2(top2), W * c / grid.cols, H - pad);
+			}
 		}
 		else
 			for (let g = 0; g <= 4; g++)
-				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * g / 4), 'y2': y(top * g / 4) }));
+				line(0, y(top * g / 4), W, y(top * g / 4));
+
+		if (strip)
+			[ 0, 1, 2 ].forEach((g) => line(0, y2(top2 * g / 2), W, y2(top2 * g / 2)));
 
 		/* vgrid: a vertical line at each time label */
 		if (this.o.vgrid && !grid)
-			this.d.labels.forEach(([ i ]) => frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': x(i), 'x2': x(i), 'y1': 0, 'y2': H - pad })));
+			this.d.labels.forEach(([ i ]) => line(x(i), 0, x(i), H - pad));
 
 		S.forEach((s, k) => {
-			if (this.hidden.has(k))
+			const lower = s.axis == 'y2';
+
+			if (this.hidden.has(k) || (lower && !strip))
 				return;
 
-			const fy = s.axis == 'y2' ? y2 : y;
-			const pts = (this.d.values[k] || []).map((v, j) => (v == null) ? null : [ x(j + this.off(k)), fy(v) ]).filter(Boolean);
+			const fy = lower ? y2 : y, zero = lower ? H - pad : base;
 
-			if (pts.length < 2)
-				return;
+			runs(this.d.values[k] || [], s.bridge ?? 1, (j, v) => [ x(j + this.off(k)), fy(v) ]).forEach((pts) => {
+				const d = this.path(pts);
 
-			const line = smooth(pts);
-
-			if (s.axis != 'y2')
-				frag.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${line}L${pts[pts.length - 1][0].toFixed(1)},${H - pad}L${pts[0][0].toFixed(1)},${H - pad}Z` }));
-			frag.appendChild(svgEl('path', { 'class': `u-line ${s.cls}`, 'd': line, 'vector-effect': 'non-scaling-stroke' }));
+				if (pts.length > 1)
+					frag.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${d}L${pts[pts.length - 1][0].toFixed(1)},${zero}L${pts[0][0].toFixed(1)},${zero}Z` }));
+				frag.appendChild(svgEl('path', { 'class': `u-line ${s.cls}`, 'd': d, 'vector-effect': 'non-scaling-stroke' }));
+			});
 		});
 
-		const levels = this.dual ? [ 4, 3, 2, 1, 0 ] : [ 4, 2, 0 ];
-		const marks = (fmt, fy, t) => levels.map((g) => E('span', { 'style': `top:${(fy(t * g / 4) / H * 100).toFixed(1)}%` }, [ fmt(t * g / 4) ]));
-		const second = S.findIndex((s) => s.axis == 'y2');
+		/* labels: 0 to top in 4 steps on a tall chart, 0, half and top on a small one */
+		const levels = base >= 240 ? [ 4, 3, 2, 1, 0 ] : [ 4, 2, 0 ];
+		const at = (fy, v) => `top:${(fy(v) / H * 100).toFixed(1)}%`;
 
 		this.svg.replaceChildren(frag);
-		this.yax.replaceChildren(...marks(this.fmt, y, top));
-		this.yax2.replaceChildren(...(this.dual && !this.hidden.has(second) && vals(true).length ? marks(this.o.y2fmt || String, y2, top2) : []));
+		this.yax.replaceChildren(...levels.map((g) => E('span', { 'style': at(y, top * g / 4) }, [ tick(this.fmt, top * g / 4) ])));
+		this.yax2.replaceChildren(...(strip ? [ 2, 0 ].map((g) => E('span', { 'style': at(y2, top2 * g / 2) }, [ tick(this.o.y2fmt || String, top2 * g / 2) ])) : []));
 		this.xax.replaceChildren(...this.d.labels.map(([ i, t ]) => E('span', { 'style': `left:${(x(i) / W * 100).toFixed(1)}%` }, [ t ])));
 	},
 
@@ -386,7 +470,7 @@ const Chart = baseclass.extend({
 			if (this.hidden.has(k))
 				return [];
 			const v = this.val(k, i);
-			const val = v == null ? '—' : this.fmt(v);
+			const val = v == null ? '—' : this.fmtOf(k)(v);
 
 			return [ { label: s.label, cls: s.cls, value: `${s.arrow ? `${s.arrow} ` : ''}${val}` } ];
 		});
@@ -461,6 +545,13 @@ const Chart = baseclass.extend({
 return baseclass.extend({
 	Chart: Chart,
 	RANGES: RANGES,
+	/* for the host test (tests/data/chart.js) */
+	nice: nice,
+	scaleTop: scaleTop,
+	tick: tick,
+	runs: runs,
+	linear: linear,
+	smooth: smooth,
 
 	create(opts) {
 		return new Chart(opts);
