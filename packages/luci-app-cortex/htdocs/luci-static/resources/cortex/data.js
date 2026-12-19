@@ -148,6 +148,41 @@ function relayed(netcfg) {
 	return out;
 }
 
+/* Bridge mode (cortex/bridge.js): the fibre WAN with proto BRIDGE_PROTO
+ * on a bridge device ("config device", type bridge) that joins a LAN port
+ * and the fibre (pon0 or a VLAN on it). This router stays the ONT; a router
+ * behind that LAN port dials PPPoE itself. bridgeOf(w, devs) is the
+ * firmware's rule (in g2425g.voice; its answer comes in cortex.voice status,
+ * read by cortex/bridgeui.js), copied for the pages and checked against it
+ * by tests/wan: { device, sid, ports } or null. bridgedWan(netcfg) finds the
+ * interface (uci sections, an array or keyed by name) whose bridge has a
+ * fibre port: { iface, device, sid, ports, lan, pon, vid } or null. */
+const BRIDGE_PROTO = 'none';
+
+function bridgeOf(w, devs) {
+	if (w?.proto != BRIDGE_PROTO || typeof w.device != 'string' || w.device == '')
+		return null;
+
+	const d = Object.values(devs || {}).find((x) => x?.type == 'bridge' && x.name == w.device && (x['.type'] == null || x['.type'] == 'device'));
+
+	return d ? { device: d.name, sid: d['.name'] ?? null, ports: L.toArray(d.ports).filter(Boolean) } : null;
+}
+
+function bridgedWan(netcfg) {
+	const all = Object.values(netcfg || {});
+	const devs = all.filter((s) => s?.['.type'] == 'device');
+
+	for (const s of all) {
+		const b = s?.['.type'] == 'interface' ? bridgeOf(s, devs) : null;
+		const pon = b?.ports.find((p) => isPon(p));
+
+		if (pon)
+			return Object.assign(b, { iface: s['.name'], lan: b.ports.filter((p) => !isPon(p)), pon, vid: (/\.(\d+)$/.exec(pon) || [])[1] || null });
+	}
+
+	return null;
+}
+
 function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
@@ -573,7 +608,7 @@ return baseclass.extend({
 	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
-	splitList, isMainTable, RELAY_PROTO, relayed,
+	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
 	SIGNAL_TIERS, signalLevel,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
@@ -892,9 +927,11 @@ return baseclass.extend({
 		const wans = [];
 		const cands = [];
 		const relay = relayed(d.netcfg);
+		/* a WAN in bridge mode has no address of its own: neither a WAN nor the uplink */
+		const brw = bridgedWan(d.netcfg);
 
 		d.ifaces.forEach((i) => {
-			if (i.interface == 'loopback')
+			if (i.interface == 'loopback' || i.interface == brw?.iface)
 				return;
 
 			const cfg = (d.netcfg || {})[i.interface] || {};
@@ -1169,6 +1206,8 @@ return baseclass.extend({
 			wifaces: d.wifaces,
 			uplink: uplink,
 			wans: wans,
+			/* bridgedWan() and whether netifd has it up */
+			bridge: brw ? Object.assign({ up: !!d.ifaces.find((i) => i.interface == brw.iface)?.up }, brw) : null,
 			lan: d.ifaces.filter((i) => i.interface == 'lan')[0] || null,
 			ports: ports,
 			clients: list,
@@ -1301,6 +1340,13 @@ return baseclass.extend({
 		if (/^wan/i.test(d) || role == 'wan') return _('WAN');
 
 		return d;
+	},
+
+	/* bridge mode b (bridgedWan(), snap.bridge) in words: "LAN 4 ↔ Fibre (VLAN 100)" */
+	bridgeText(b) {
+		const lan = (b?.lan || []).map((p) => this.portLabel(p)).join(', ') || '-';
+
+		return b?.vid ? _('%s ↔ Fibre (VLAN %s)').format(lan, b.vid) : _('%s ↔ Fibre (all VLANs)').format(lan);
 	},
 
 	/* The device whose counters represent "internet" traffic. */

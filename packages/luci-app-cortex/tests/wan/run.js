@@ -50,7 +50,8 @@ function world(sections, mwan, zones) {
 	const crypto = { getRandomValues: (b) => { b.forEach((_, i) => { b[i] = 0x11 * (i + 1); }); return b; } };
 	/* the real LAN bridge lookup of cortex/vlan.js, over this uci */
 	const vreal = new Function('baseclass', 'L', '_', fs.readFileSync(path.join(RES, 'cortex/vlan.js'), 'utf8'))({ extend: (o) => o }, L, _);
-	const vlan = { lanBridge: vreal.lanBridge }, vui = { io: { sections: uci.sections } };
+	const vlan = { lanBridge: vreal.lanBridge, model: vreal.model, write: vreal.write };
+	const vui = { io: { sections: uci.sections, add: uci.add, remove: uci.remove, put: (c, sid, o, v) => set.put(c, sid, o, v) } };
 	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', 'crypto', code)({ extend: (o) => o }, uci, set, vlan, vui, L, _, crypto);
 
 	return { wan, set, data, uci, confs, net: (sid) => find('network', sid) || null };
@@ -633,6 +634,173 @@ t('repeater: the station counts as the LAN in the dashboard, not as a WAN', () =
 	eq([ snap.uplink?.kind, snap.uplink?.wifi?.ssid, snap.wans.length ], [ 'repeater', 'Upstream', 0 ], 'repeater uplink, no WAN');
 	eq(snap.clients.map((c) => c.mac), [ '02:00:00:00:00:05' ], 'a device on the extended network is a client');
 	eq(data.relayed([ { '.name': 'b', '.type': 'interface', proto: 'relay', network: 'lan wwan' } ]), { lan: 'b', wwan: 'b' }, 'relayed()');
+});
+
+/* ------------------------------------------------------- Bridge mode */
+
+/* a fibre box: PPPoE on pon0.100, wan6 on @wan, the provider's VoIP on
+   pon0.200, LAN 1-4 in br-lan, WAN Mode on (documentation values only) */
+function bworld(o) {
+	o = o || {};
+	const nets = [ { '.name': 'lan', '.type': 'interface', proto: 'static', device: o.lanDev || 'br-lan', ipaddr: '198.51.100.1', netmask: '255.255.255.128' },
+		{ '.name': 'brlan', '.type': 'device', type: 'bridge', name: 'br-lan', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ] },
+		{ '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'pon0.100', username: 'u@example.net', password: 'doc-only-pass', ipv6: 'auto', g2425g_isp_device: 'pon0.100' },
+		{ '.name': 'wan6', '.type': 'interface', proto: 'dhcpv6', device: '@wan' },
+		{ '.name': 'voip', '.type': 'interface', proto: 'dhcp', device: 'pon0.200', ip4table: '1200' } ].concat(o.nets || []);
+	const zones = [ { '.name': 'lanzone', '.type': 'zone', name: 'lan', network: [ 'lan' ] },
+		{ '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan', 'wan6', 'voip' ] } ];
+	const w = world(nets, o.mwan || [ { '.name': 'main', '.type': 'main', mode: 'failover' }, { '.name': 'wan', '.type': 'wan', priority: '1', weight: '50' } ], zones);
+
+	w.br = new Function('baseclass', 'uci', 'data', 'set', 'wan', 'L', '_', fs.readFileSync(path.join(RES, 'cortex/bridge.js'), 'utf8'))(
+		{ extend: (x) => x }, w.uci, w.data, w.set, w.wan, L, _);
+	/* every config, keys sorted, so a round trip compares equal */
+	const canon = (x) => Array.isArray(x) ? x.map(canon) : x && typeof x == 'object' ? Object.keys(x).sort().reduce((a, k) => (a[k] = canon(x[k]), a), {}) : x;
+	w.snapshot = () => JSON.stringify(canon([ 'network', 'firewall', 'cortex-multiwan' ].map((c) => w.confs[c])));
+	w.dev = (name) => w.confs.network.filter((x) => x['.type'] == 'device' && x.name == name)[0] || null;
+	return w;
+}
+
+t('bridge: the fibre WAN is the candidate, LAN ports and refusals', () => {
+	const w = bworld();
+	const c = w.br.candidate();
+
+	eq([ c.n, c.dev, c.port, c.vid ], [ 'wan', 'pon0.100', 'pon0', '100' ], 'candidate');
+	eq(w.br.lanPorts(), [ 'lan1', 'lan2', 'lan3', 'lan4' ], 'LAN ports');
+	eq([ w.br.check(c, 'lan4'), w.br.check(c, 'lan9'), w.br.check(null, 'lan4') ], [ null, 'noport', 'nofibre' ], 'check');
+	eq(w.br.find(), null, 'not bridged');
+
+	const x = bworld({ nets: [ { '.name': 'mv', '.type': 'device', type: 'macvlan', name: 'mv-wan2', ifname: 'pon0.100', macaddr: '02:00:00:00:00:02' },
+		{ '.name': 'wan2', '.type': 'interface', proto: 'pppoe', device: 'mv-wan2' } ] });
+	x.uci.set('firewall', 'wanzone', 'network', [ 'wan', 'wan6', 'voip', 'wan2' ]);
+	eq(x.br.check(x.br.candidate(), 'lan4'), 'shared', 'a second session on the VLAN is refused');
+	eq(bworld({ nets: [] }).br.candidate()?.n, 'wan', 'only fibre WANs');
+});
+
+t('bridge: stage writes the bridge, keeps the login and saves what it replaces', () => {
+	const w = bworld();
+
+	w.br.stage(w.br.candidate(), { lan: 'lan4', vid: '100', voip: true });
+	const wn = w.net('wan');
+	const d = w.dev('br-wan');
+
+	eq([ wn.proto, wn.device, wn.username, wn.password, wn.ipv6 ], [ 'none', 'br-wan', 'u@example.net', 'doc-only-pass', 'auto' ], 'network.wan: proto none on the bridge, login kept');
+	eq([ d.type, d.ports, d.ipv6 ], [ 'bridge', [ 'lan4', 'pon0.100' ], '0' ], 'bridge device');
+	eq(w.uci.get('network', 'brlan', 'ports'), [ 'lan1', 'lan2', 'lan3' ], 'LAN 4 left the LAN bridge');
+	eq([ w.net('wan6').disabled, w.net('voip').disabled ], [ '1', undefined ], 'wan6 off, VoIP kept');
+	eq(w.uci.get('cortex-multiwan', 'wan'), undefined, 'out of WAN Mode');
+	eq(w.uci.get('firewall', 'wanzone', 'network'), [ 'wan', 'wan6', 'voip' ], 'firewall unchanged');
+	eq(JSON.stringify(d.cortex_saved).indexOf('doc-only-pass') < 0 && JSON.stringify(d.cortex_saved).indexOf('u@example.net') < 0, true, 'no login in the saved list');
+
+	const b = w.br.find();
+
+	eq([ b.iface, b.device, b.lan, b.pon, b.vid, b.ours ], [ 'wan', 'br-wan', [ 'lan4' ], 'pon0.100', '100', true ], 'find()');
+	eq(w.data.bridgeText(b), 'LAN 4 ↔ Fibre (VLAN 100)', 'bridgeText');
+	eq(w.wan.wans().map((x) => x['.name']), [ 'voip' ], 'the bridged WAN is out of the WAN lists');
+});
+
+t('bridge: undo restores every option exactly', () => {
+	const w = bworld();
+	const before = w.snapshot();
+
+	w.br.stage(w.br.candidate(), { lan: 'lan4', vid: '100', voip: true });
+	w.br.unstage(w.br.find());
+	eq(w.snapshot(), before, 'round trip');
+
+	const x = bworld();
+	const b4 = x.snapshot();
+
+	x.br.stage(x.br.candidate(), { lan: 'lan2', vid: null, voip: false });
+	eq([ x.dev('br-wan').ports, x.net('voip').disabled, x.uci.get('network', 'brlan', 'ports') ], [ [ 'lan2', 'pon0' ], '1', [ 'lan1', 'lan3', 'lan4' ] ],
+		'every VLAN (pon0), VoIP off, LAN 2 out');
+	x.br.unstage(x.br.find());
+	eq(x.snapshot(), b4, 'round trip with VoIP off');
+});
+
+t('bridge: undo with VLAN filtering gives the port its VLAN profile back', () => {
+	const w = bworld({ lanDev: 'br-lan.1', nets: [
+		{ '.name': 'bv1', '.type': 'bridge-vlan', device: 'br-lan', vlan: '1', ports: [ 'lan1:u*', 'lan2:u*', 'lan3:u*', 'lan4:u*' ] },
+		{ '.name': 'bv20', '.type': 'bridge-vlan', device: 'br-lan', vlan: '20', ports: [ 'lan4:t' ] },
+		{ '.name': 'iot', '.type': 'interface', proto: 'static', device: 'br-lan.20', ipaddr: '198.51.100.129', netmask: '255.255.255.128' } ] });
+	const before = w.snapshot();
+
+	w.br.stage(w.br.candidate(), { lan: 'lan4', vid: '100' });
+	eq([ w.uci.get('network', 'bv1', 'ports'), w.uci.get('network', 'bv20', 'ports') || [] ].map((l) => L.toArray(l).filter((p) => /^lan4/.test(p))), [ [], [] ], 'LAN 4 left every bridge VLAN');
+	w.br.unstage(w.br.find());
+	eq([ L.toArray(w.uci.get('network', 'bv1', 'ports')), L.toArray(w.uci.get('network', 'bv20', 'ports')) ],
+		[ [ 'lan1:u*', 'lan2:u*', 'lan3:u*', 'lan4:u*' ], [ 'lan4:t' ] ], 'VLAN profile back');
+	eq(w.uci.get('network', 'brlan', 'ports'), [ 'lan1', 'lan2', 'lan3', 'lan4' ], 'port order back');
+	void before;
+});
+
+t('bridge: one set up elsewhere goes back to PPPoE on the fibre VLAN', () => {
+	const w = bworld({ nets: [ { '.name': 'brx', '.type': 'device', type: 'bridge', name: 'br-x', ports: [ 'lan4', 'pon0.100' ] } ] });
+
+	w.uci.set('network', 'wan', 'proto', 'none');
+	w.uci.set('network', 'wan', 'device', 'br-x');
+	w.uci.set('network', 'brlan', 'ports', [ 'lan1', 'lan2', 'lan3' ]);
+	const b = w.br.find();
+
+	eq([ b.ours, b.device ], [ false, 'br-x' ], 'found, not ours');
+	w.br.unstage(b);
+	eq([ w.net('wan').proto, w.net('wan').device, w.dev('br-x'), w.uci.get('network', 'brlan', 'ports') ],
+		[ 'pppoe', 'pon0.100', null, [ 'lan1', 'lan2', 'lan3', 'lan4' ] ], 'PPPoE again, LAN 4 back');
+});
+
+t('bridge: the dashboard shows the bridge, not a WAN', () => {
+	const { data } = bworld();
+	const netcfg = { lan: { '.name': 'lan', '.type': 'interface', proto: 'static', device: 'br-lan' },
+		wan: { '.name': 'wan', '.type': 'interface', proto: 'none', device: 'br-wan' },
+		cfg0a: { '.name': 'cfg0a', '.type': 'device', type: 'bridge', name: 'br-wan', ports: [ 'lan4', 'pon0.100' ] } };
+	const snap = data.build({ board: {}, info: {}, devices: {}, radios: [], wifaces: [], hints: {}, leases: {}, ports: [], fdb: {}, nlbw: null, ident: null, netcfg,
+		ifaces: [ { interface: 'lan', up: true, device: 'br-lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '198.51.100.1', mask: 25 } ], route: [] },
+			{ interface: 'wan', up: true, device: 'br-wan', l3_device: 'br-wan', route: [] } ] });
+
+	eq([ snap.wans.length, snap.uplink, snap.bridge?.iface, snap.bridge?.up, snap.bridge?.vid ], [ 0, null, 'wan', true, '100' ], 'snapshot');
+	eq(data.bridgeText({ lan: [ 'lan2' ], vid: null }), 'LAN 2 ↔ Fibre (all VLANs)', 'every VLAN');
+	eq(data.bridgedWan({ wan: netcfg.wan, x: Object.assign({}, netcfg.cfg0a, { ports: [ 'lan4', 'eth1' ] }) }), null, 'a bridge without the fibre is no Bridge mode');
+});
+
+/* the firmware's rule (g2425g.voice wan_bridge(), the one home) against
+   data.js bridgeOf(): G2425G_FW names a g2425g-openwrt checkout, UCODE
+   (and UCODE_HOST) the host ucode */
+const BR_CASES = [
+	{ w: { proto: 'none', device: 'br-wan' }, devs: [ { '.type': 'device', type: 'bridge', name: 'br-wan', ports: [ 'lan4', 'pon0.100' ] } ] },
+	{ w: { proto: 'none', device: 'br-wan' }, devs: { a: { type: 'bridge', name: 'br-wan', ports: 'pon0 lan4' } } },
+	{ w: { proto: 'pppoe', device: 'br-wan' }, devs: [ { type: 'bridge', name: 'br-wan', ports: [ 'lan4' ] } ] },
+	{ w: { proto: 'none', device: 'br-wan' }, devs: [ { type: '8021q', name: 'br-wan' } ] },
+	{ w: { proto: 'none', device: 'br-wan' }, devs: [ { '.type': 'interface', type: 'bridge', name: 'br-wan' } ] },
+	{ w: { proto: 'none', device: 'pon0.100' }, devs: [] },
+	{ w: { proto: 'none', device: '' }, devs: [ { type: 'bridge', name: '' } ] },
+	{ w: null, devs: [] }
+];
+
+t('bridge: bridgeOf() is the firmware\'s wan_bridge()', () => {
+	const { data } = bworld();
+	const ui = BR_CASES.map((c) => { const b = data.bridgeOf(c.w, c.devs); return b ? { device: b.device, ports: b.ports } : null; });
+	const fw = process.env.G2425G_FW;
+	const ucode = process.env.UCODE;
+
+	eq(ui.map((x) => !!x), [ true, true, false, false, false, false, false, false ], 'the UI copy');
+	if (!fw || !ucode || !fs.existsSync(path.join(fw, 'packages/g2425g-voice/files/voice.uc'))) {
+		console.log('skip bridge: firmware cross-check (set G2425G_FW and UCODE)');
+		return;
+	}
+
+	const cp = require('child_process');
+	const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || require('os').tmpdir(), 'brx-'));
+
+	try {
+		fs.mkdirSync(path.join(tmp, 'g2425g'));
+		fs.symlinkSync(path.join(fw, 'packages/g2425g-voice/files/voice.uc'), path.join(tmp, 'g2425g/voice.uc'));
+		fs.writeFileSync(path.join(tmp, 'cases.json'), JSON.stringify(BR_CASES));
+		fs.writeFileSync(path.join(tmp, 'x.uc'), "import * as voice from 'g2425g.voice';\nimport { readfile } from 'fs';\n" +
+			"print(sprintf('%J', map(json(readfile(ARGV[0])), (c) => voice.wan_bridge(c.w, c.devs))));\n");
+		const lib = path.join(process.env.UCODE_HOST || path.dirname(path.dirname(ucode)), 'lib/ucode');
+		const out = cp.execFileSync(ucode, [ '-L', lib, '-L', tmp, path.join(tmp, 'x.uc'), path.join(tmp, 'cases.json') ], { encoding: 'utf8' });
+
+		eq(ui, JSON.parse(out), 'the same answers as the firmware');
+	}
+	finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 console.log(`${pass} passed, ${fail} failed`);

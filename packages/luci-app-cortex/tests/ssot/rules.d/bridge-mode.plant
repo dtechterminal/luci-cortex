@@ -1,0 +1,3 @@
+	if (cfg.proto == 'none') skip();
+	const b = uci.get('network', 'br-wan');
+	const on = !!status.cwmp.wan_bridge;

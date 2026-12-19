@@ -866,7 +866,9 @@ return view.extend({
 					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (ui) { ev.preventDefault(); this.ispPanel(); } },
 						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : upName(s.uplink)} · AS${+isp.asn}` : null },
 						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? upName(s.uplink) : _('Internet') ]),
-						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
+						/* Bridge mode (cortex/bridge.js): the router behind it is online, not this one */
+						ui ? this.ispEl : s.bridge ? _('Passed to the router behind') : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
+					s.bridge ? [ _('Bridge Mode'), E('a', { 'href': L.url('admin/settings/internet') }, [ data.bridgeText(s.bridge) ]) ] : null,
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),

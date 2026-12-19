@@ -16,6 +16,8 @@
 'require cortex.wifiwanui as wwui';
 'require cortex.repeater as repeater';
 'require cortex.repeaterui as rpui';
+'require cortex.bridge as bridge';
+'require cortex.bridgeui as brui';
 'require cortex.chanai as chanai';
 'require cortex.ui as cui';
 'require ui';
@@ -33,7 +35,10 @@
  * cortex/multiwan.js, saved at once), and WiFi as the Internet connection
  * (cortex/wifiwan.js, wifiwanui.js) with the notice for a WAN whose
  * addresses clash with a local network, and the WiFi repeater
- * (cortex/repeater.js, repeaterui.js), which is no WAN. Edits are staged as UCI changes.
+ * (cortex/repeater.js, repeaterui.js), which is no WAN, and Bridge mode
+ * (cortex/bridge.js, bridgeui.js): the fibre WAN joined to a LAN port for
+ * a router behind it, shown as a row of its own in the WAN table and kept
+ * out of the WAN lists (WAN Mode, ISP lookup, peak use). Edits are staged as UCI changes.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -222,6 +227,8 @@ return view.extend({
 	 */
 	list() {
 		history.replaceState(null, '', location.pathname);
+		const br = bridge.find();
+		const isBr = (s) => !!br && s['.name'] == br.iface;
 		const wans = this.wans();
 		const gw = this.snap?.uplink;
 		/* the uplink: the Internet Latency targets; another WAN: the
@@ -229,7 +236,7 @@ return view.extend({
 		const lat = (s) => {
 			const n = s['.name'];
 
-			if (!this.live[n]?.up)
+			if (!this.live[n]?.up || isBr(s))
 				return null;
 			if (this.isUplink(n)) {
 				const t = this.lat?.targets?.filter((x) => x.enabled !== false && x.current != null)[0];
@@ -242,7 +249,7 @@ return view.extend({
 			return m ? `${Math.round(m.rtt)} ms` : null;
 		};
 		const cols = [
-			[ _('ISP'), (s) => this.ispCell(s) ],
+			[ _('ISP'), (s) => isBr(s) ? null : this.ispCell(s) ],
 			[ _('Name'), (s) => {
 				const st = this.live[s['.name']];
 				const el = set.status(st?.up, data.netLabel(s['.name']));
@@ -251,9 +258,10 @@ return view.extend({
 				if (why) { el.append(E('span', { 'class': 'u-muted' }, [ ` · ${why[0]}` ])); el.dataset.tip = why[1]; }
 				return el;
 			} ],
-			[ _('Interface'), (s) => TYPE[s.proto] || s.proto ],
+			[ _('Interface'), (s) => isBr(s) ? _('Bridge') : TYPE[s.proto] || s.proto ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => {
+				if (isBr(s)) return null;
 				const n = s['.name'], ifs = [ this.live[`${n}6`], this.live[`${n}_6`], this.live[n] ].filter(Boolean);
 				const a = ifs.flatMap((i) => i['ipv6-address'] || []).filter((x) => !data.isLinkLocal(x.address))[0];
 				const p = ifs.flatMap((i) => i['ipv6-prefix'] || [])[0];
@@ -261,6 +269,7 @@ return view.extend({
 				return a ? a.address : p ? `${p.address}/${p.mask}` : (ifs.flatMap((i) => i['ipv6-address'] || [])[0] || {}).address;
 			} ],
 			[ _('Port'), (s) => {
+				if (isBr(s)) return _('Bridge mode: %s').format(data.bridgeText(br));
 				const [ dev, vid ] = wan.baseDev(s.device).split('.');
 				const u = wifiwan.uplink(s['.name']);
 
@@ -268,10 +277,11 @@ return view.extend({
 					dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null;
 			} ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
-			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
+			[ _('Peak Util.'), (s) => isBr(s) ? null : this.peakUtil(s) ],
 			[ _('Latency'), lat ]
 		];
-		const wanOf = (dev) => wans.filter((s) => wan.baseDev(s.device).split('.')[0] == dev).map((s) => data.netLabel(s['.name']));
+		const wanOf = (dev) => wans.filter((s) => wan.baseDev(s.device).split('.')[0] == dev).map((s) => data.netLabel(s['.name']))
+			.concat(br && (br.lan || []).indexOf(dev) >= 0 ? [ _('Bridge mode (%s)').format(data.netLabel(br.iface)) ] : []);
 		const portRows = (this.snap?.ports || []);
 		const advanced = this.advanced ??= !!location.hash;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
@@ -310,8 +320,12 @@ return view.extend({
 		dom.content(this.root, [
 			/* the WiFi repeater: not a WAN, so above the WAN list */
 			rp ? rpui.box(rp, Object.values(this.live), () => this.editWifi(rp, true)) : rpui.pending(wifiwan.uplink(), Object.values(this.live)),
+			/* Bridge mode: the fibre WAN passed to a LAN port, above the WAN list */
+			br ? brui.box(br, this.snap) : '',
 			...wwui.clashBoxes(Object.values(this.live)),
-			set.box(null, null, set.table(cols, wans, (s) => this.edit(s)), [ [ _('Create New'), () => this.edit(null) ] ]),
+			set.box(null, null, set.table(cols, br ? wans.concat([ br.s ]) : wans, (s) => isBr(s) ? brui.undo(br) : this.edit(s)), [ [ _('Create New'), () => this.edit(null) ],
+				/* offered for a WAN on the fibre port */
+				!br && bridge.candidate() ? [ _('Bridge Mode'), () => brui.turnOn(this.snap) ] : null ]),
 			/* failover / load balance (package cortex-multiwan) */
 			this.mwan ? E('div', { 'id': 'u-multiwan' }, set.box(_('WAN Mode'), 'split', multiwan.settings(set, this.mwan,
 				() => multiwan.status().then((m) => { this.mwan = m; this.list(); })), null, 'internet-multiwan')) : '',
@@ -328,7 +342,7 @@ return view.extend({
 					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.')) :
 						_('The speed test is not installed.') ]) ]) ])
 			]),
-			wans.length || rp ? '' : set.info([ _('No Internet connection is configured on this router.'),
+			wans.length || rp || br ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.netLabel(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			fold,
@@ -604,6 +618,7 @@ return view.extend({
 			data.fibreState(st) == 'no-rxinit' ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 				_('The fibre service is waiting: this unit\'s optics are not the ones the built-in receive setup is for (%s). Put this unit\'s bank6.txt and bank3.txt in /root/gpon-rxinit/.').format(st.service.last || _('no details')) ]) ]) :
 			st && t.registered ? E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [
+				bridge.find() ? _('Registered with your provider (O5). Bridge mode passes the fibre to the router behind %s.').format(data.bridgeText(bridge.find())) :
 				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (above) or pick Fibre in the setup wizard.') ]) ]) :
 			st && t.tx && /calibrated/.test(st.service?.last ?? '') ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 				_('The laser stays off: the optics hold no transmitter calibration, and the router could not load it from this unit\'s factory data (see the system log for "TX calibration"). Booting the stock firmware once loads it; then come back to OpenWrt.') ]) ]) :

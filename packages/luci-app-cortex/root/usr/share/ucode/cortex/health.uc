@@ -12,6 +12,14 @@ export const LOG = '/etc/cortex/health.log';
 // from cortex.health status (target)
 export const TARGET = { name: 'Cloudflare', host: '1.1.1.1', count: 5 };
 
+// a WAN with addresses of its own, so it can ping: not one with proto
+// none (Bridge mode, cortex/bridge.js and data.js BRIDGE_PROTO: a router
+// behind this one dials the Internet, and an hourly "down" would be an
+// outage that is not one)
+export function measurable(proto) {
+	return proto != 'none';
+};
+
 // a log line; ms null = down
 export function format(hour, iface, ms) {
 	return sprintf('%d %s %s', hour, iface, ms == null ? 'down' : sprintf('%.1f', ms));

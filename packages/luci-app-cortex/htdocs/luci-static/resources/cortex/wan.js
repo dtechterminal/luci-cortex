@@ -499,18 +499,46 @@ return baseclass.extend({
 		}
 
 		/* the port leaves the LAN bridge */
+		this.lanOut(v.port);
+	},
+
+	/* port p leaves the LAN bridge and every bridge VLAN (cortex/vlan.js).
+	   -> { ports: the bridge's ports before, profile: p's VLAN profile
+	   (with VLAN filtering) } or null when p was not in it */
+	lanOut(p) {
 		const b = this.bridge();
 
-		if (b && L.toArray(b.ports).indexOf(v.port) >= 0) {
-			const vm = vlan.model(vui.io);	/* before the port list changes */
-			const rest = L.toArray(b.ports).filter((p) => p != v.port);
+		if (!b || L.toArray(b.ports).indexOf(p) < 0)
+			return null;
 
-			set.put('network', b['.name'], 'ports', rest);
+		const vm = vlan.model(vui.io);	/* before the port list changes */
+		const was = L.toArray(b.ports);
+		const rest = was.filter((x) => x != p);
 
-			/* and every bridge VLAN (cortex/vlan.js) */
-			if (vm?.filtering)
-				vlan.write(vui.io, vm, { ports: rest });
-		}
+		set.put('network', b['.name'], 'ports', rest);
+		if (vm?.filtering)
+			vlan.write(vui.io, vm, { ports: rest });
+
+		return { ports: was, profile: vm?.filtering && vm.ports?.[p] ? vm.ports[p] : null };
+	},
+
+	/* port p back into the LAN bridge: at its place in order (the ports
+	   lanOut() gave) when the others are as they were, else last; with
+	   VLAN filtering with profile pr, else Default untagged + Allow All */
+	lanIn(p, order, pr) {
+		const b = this.bridge();
+
+		if (!b || L.toArray(b.ports).indexOf(p) >= 0)
+			return;
+
+		const vm = vlan.model(vui.io);
+		const cur = L.toArray(b.ports);
+		const o = L.toArray(order);
+		const all = o.indexOf(p) >= 0 && same(o.filter((x) => x != p), cur) ? o : cur.concat([ p ]);
+
+		set.put('network', b['.name'], 'ports', all);
+		if (vm?.filtering)
+			vlan.write(vui.io, vm, pr ? { ports: all, profiles: { [p]: pr } } : { ports: all });
 	},
 
 	/* additional addresses: "<name>_ip" (or a free name) on "@<name>" */
@@ -628,19 +656,11 @@ return baseclass.extend({
 			if (uci.get('cortex-multiwan', n)?.['.type'] == 'wan') uci.remove('cortex-multiwan', n);
 		}
 
-		/* give the port back to the LAN when nothing else uses it */
-		const b = this.bridge();
+		/* give the port back to the LAN when nothing else uses it
+		   (back as Default untagged + Allow All) */
 		const used = uci.sections('network', 'interface').some((x) => this.baseDev(x.device).split('.')[0] == port);
 
-		if (b && port && (ports || []).indexOf(port) >= 0 && !used && L.toArray(b.ports).indexOf(port) < 0) {
-			const vm = vlan.model(vui.io);
-			const all = L.toArray(b.ports).concat([ port ]);
-
-			set.put('network', b['.name'], 'ports', all);
-
-			/* back as Default untagged + Allow All */
-			if (vm?.filtering)
-				vlan.write(vui.io, vm, { ports: all });
-		}
+		if (port && (ports || []).indexOf(port) >= 0 && !used)
+			this.lanIn(port);
 	}
 });
