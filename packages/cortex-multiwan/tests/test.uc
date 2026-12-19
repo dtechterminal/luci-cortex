@@ -73,11 +73,13 @@ eq('link down unhealthy at once', mw.health_step(cfg, { healthy: true, fails: 0,
 const allok = { wan: { healthy: true }, usb: { healthy: true } };
 let d = mw.decide(cfg, links, allok);
 eq('balance shares', d, { steer: true, active: 'wan', shares: [
-	{ name: 'wan', index: 0, mark: 0x10000, from: 0, to: 69 }, { name: 'usb', index: 1, mark: 0x20000, from: 70, to: 99 } ] });
+	{ name: 'wan', index: 0, mark: 0x10000, from: 0, to: 69 }, { name: 'usb', index: 1, mark: 0x20000, from: 70, to: 99 } ], idle: [] });
 eq('balance one unhealthy', mw.decide(cfg, links, { wan: { healthy: false }, usb: { healthy: true } }).shares,
 	[ { name: 'usb', index: 1, mark: 0x20000, from: 0, to: 99 } ]);
 eq('none healthy -> use up ones', length(mw.decide(cfg, links, { wan: { healthy: false }, usb: { healthy: false } }).shares), 2);
-eq('one link up -> no steering', mw.decide(cfg, { wan: links.wan, usb: { up: false } }, allok), { steer: false, active: 'wan', shares: [] });
+eq('one link up -> no steering', mw.decide(cfg, { wan: links.wan, usb: { up: false } }, allok), { steer: false, active: 'wan', shares: [], idle: [] });
+/* a member with Use off that is down changes nothing (lte is one) */
+eq('one link up, Use off member down -> no steering', mw.decide(cfg, { wan: links.wan, usb: { up: false }, lte: { up: false } }, allok).steer, false);
 const fo = { ...cfg, mode: 'failover' };
 eq('failover primary', mw.decide(fo, links, allok).shares, [ { name: 'wan', index: 0, mark: 0x10000, from: 0, to: 99 } ]);
 eq('failover to usb', mw.decide(fo, links, { wan: { healthy: false }, usb: { healthy: true } }).active, 'usb');
@@ -117,6 +119,100 @@ const nft = mw.nft_script(d, members);
 eq('nft map', !!match(nft, /numgen random mod 100 map \{ 0-69 : 0x00010000, 70-99 : 0x00020000 \}/), true);
 eq('nft inbound', !!match(nft, /iifname "usbwan" ct state new ct mark set 0x00020000/), true);
 eq('nft teardown only', mw.nft_script({ steer: false }, []), 'table inet cortex_mwan\ndelete table inet cortex_mwan\n');
+eq('nft no idle chain without idle WANs', !!match(nft, /chain unused/), false);
+
+/*
+ * Issue #70: Failover, WAN (PPPoE) up with Use off at priority 1, WiFi WAN
+ * up and in use at priority 2, USB in use but down. netifd gives the PPPoE
+ * default route in main no metric, so it beat the WiFi WAN's metric 30 and
+ * the LAN went out through the WAN marked "Not used": with one WAN in use
+ * up the service did not steer at all.
+ */
+{
+	const c70 = mw.parse_config({
+		main: { '.type': 'settings', '.index': 0, mode: 'failover' },
+		wan: { '.type': 'wan', '.index': 1, priority: '1', enabled: '0' },
+		usb: { '.type': 'wan', '.index': 2, priority: '3' },
+		wwan: { '.type': 'wan', '.index': 3, priority: '2' }
+	});
+	const wwan = { up: true, l3_device: 'phy1-sta0', 'ipv4-address': [ { address: '192.0.2.6', mask: 24 } ],
+		route: [ { target: '0.0.0.0', mask: 0, nexthop: '192.0.2.1' } ], 'dns-server': [ '192.0.2.1' ] };
+	const l70 = { wan: mw.link_of(pppoe), usb: { up: false }, wwan: mw.link_of(wwan) };
+	const ok70 = { wan: { healthy: true }, usb: { healthy: false }, wwan: { healthy: true } };
+	const d70 = mw.decide(c70, l70, ok70);
+	/* what the daemon passes: members in use that are up, plus the idle ones */
+	const m70 = map(filter(c70.wans, (w) => l70[w.name].up && (w.enabled || w.name in d70.idle)), (w) => ({ ...w, link: l70[w.name] }));
+	const r70 = mw.routing(d70, m70);
+	const n70 = mw.nft_script(d70, m70);
+
+	eq('#70 steers with one WAN in use up and one unused up', d70, { steer: true, active: 'wwan', shares: [
+		{ name: 'wwan', index: 2, mark: 0x30000, from: 0, to: 99 } ], idle: [ 'wan' ] });
+	eq('#70 only the WAN in use carries', mw.carriers(d70), [ 'wwan' ]);
+	/* the main table's defaults (the PPPoE one included) are skipped, the
+	 * rest goes to the WiFi WAN's table; the PPPoE keeps its own table and
+	 * rules for the router's traffic through it and inbound connections */
+	eq('#70 routes', r70.routes, [ [ '201', 'default', 'dev', 'pppoe-wan' ], [ '203', 'default', 'via', '192.0.2.1', 'dev', 'phy1-sta0', 'onlink' ] ]);
+	eq('#70 rules', r70.rules, [
+		[ 2000, 'lookup', 'main', 'suppress_prefixlength', '0' ],
+		[ 2010, 'oif', 'pppoe-wan', 'lookup', '201' ], [ 2020, 'from', '100.64.1.2', 'lookup', '201' ], [ 2030, 'to', '203.0.113.53', 'lookup', '201' ],
+		[ 2050, 'fwmark', '0x00010000/0x00ff0000', 'lookup', '201' ],
+		[ 2012, 'oif', 'phy1-sta0', 'lookup', '203' ], [ 2022, 'from', '192.0.2.6', 'lookup', '203' ], [ 2032, 'to', '192.0.2.1', 'lookup', '203' ],
+		[ 2052, 'fwmark', '0x00030000/0x00ff0000', 'lookup', '203' ],
+		[ 2090, 'lookup', '203' ] ]);
+	eq('#70 new connections only get the WiFi WAN mark', !!match(n70, /numgen random mod 100 map \{ 0-99 : 0x00030000 \}/), true);
+	eq('#70 inbound through the unused WAN keeps its mark', !!match(n70, /iifname "pppoe-wan" ct state new ct mark set 0x00010000/), true);
+	eq('#70 new IPv6 from the LAN refused out of the unused WAN', !!match(n70,
+		/chain unused \{\n\t\ttype filter hook forward priority filter - 1; policy accept;\n\t\tmeta nfproto ipv6 oifname \{ "pppoe-wan" \} ct state new reject with icmpx type admin-prohibited\n\t\}\n\}\n$/), true);
+	eq('#70 the WAN in use is not refused', !!match(n70, /oifname \{[^}]*phy1-sta0/), false);
+	/* the same in Load Balance: the one WAN in use gets every share */
+	eq('#70 balance', mw.decide({ ...c70, mode: 'balance' }, l70, ok70).shares, [ { name: 'wwan', index: 2, mark: 0x30000, from: 0, to: 99 } ]);
+	/* the LAN's connections through the PPPoE from before (main table, or
+	 * an earlier steering with it in use) are dropped on the first round
+	 * that sees it idle, and only then */
+	const a70 = { wan: '100.64.1.2', wwan: '192.0.2.6' };
+
+	eq('#70 flush the unused WAN at the first round', mw.flush_addresses(d70.idle, [], a70), [ '100.64.1.2' ]);
+	eq('#70 no flush while it stays unused', mw.flush_addresses(d70.idle, d70.idle, a70), []);
+
+	/* Use back on: both up and in use, the PPPoE (priority 1) carries again
+	 * and nothing is refused */
+	const on = mw.parse_config({
+		main: { '.type': 'settings', '.index': 0, mode: 'failover' },
+		wan: { '.type': 'wan', '.index': 1, priority: '1' },
+		usb: { '.type': 'wan', '.index': 2, priority: '3' },
+		wwan: { '.type': 'wan', '.index': 3, priority: '2' }
+	});
+	const don = mw.decide(on, l70, ok70);
+	const mon = map(filter(on.wans, (w) => l70[w.name].up && (w.enabled || w.name in don.idle)), (w) => ({ ...w, link: l70[w.name] }));
+
+	eq('#70 Use back on', [ don.active, mw.carriers(don), don.idle ], [ 'wan', [ 'wan' ], [] ]);
+	eq('#70 Use back on: no refusal', !!match(mw.nft_script(don, mon), /chain unused|reject/), false);
+	/* Use back on with only the PPPoE up: no steering, as before */
+	eq('#70 Use back on, one WAN up', mw.decide(on, { wan: l70.wan, usb: { up: false }, wwan: { up: false } }, ok70),
+		{ steer: false, active: 'wan', shares: [], idle: [] });
+	/* mode off: the Use switch does nothing, the router routes alone */
+	eq('#70 mode off', mw.decide({ ...c70, mode: 'off' }, l70, ok70), { steer: false, active: 'wwan', shares: [], idle: [] });
+
+	/* no WAN in use up, the unused one up: the LAN gets no way out (not
+	 * the unused WAN); the router's own traffic still has the main table */
+	const lb = { wan: l70.wan, usb: { up: false }, wwan: { up: false } };
+	const db = mw.decide(c70, lb, ok70);
+	const mb = map(filter(c70.wans, (w) => lb[w.name].up && (w.enabled || w.name in db.idle)), (w) => ({ ...w, link: lb[w.name] }));
+	const nb = mw.nft_script(db, mb);
+
+	eq('#70 nothing in use up', db, { steer: true, active: null, shares: [], idle: [ 'wan' ] });
+	eq('#70 nothing in use up: carriers', mw.carriers(db), []);
+	eq('#70 nothing in use up: LAN refused', mw.routing(db, mb).rules[-1], [ 2090, 'not', 'iif', 'lo', 'unreachable' ]);
+	eq('#70 nothing in use up: no pick', !!match(nb, /numgen/), false);
+	eq('#70 nothing in use up: inbound kept', !!match(nb, /iifname "pppoe-wan" ct state new ct mark set 0x00010000/), true);
+	eq('#70 nothing in use up: IPv6 refused', !!match(nb, /oifname \{ "pppoe-wan" \} ct state new reject/), true);
+}
+
+/* an idle WAN's device that a WAN in use shares is never refused */
+eq('idle devices', mw.idle_devices({ idle: [ 'a', 'b', 'c' ] }, [
+	{ name: 'a', link: { device: 'pppoe-wan' } }, { name: 'b', link: { device: 'eth1' } }, { name: 'c', link: { device: 'pppoe-wan' } },
+	{ name: 'd', link: { device: 'eth1' } } ]), [ 'pppoe-wan' ]);
+eq('idle devices none', mw.idle_devices({ steer: false }, []), []);
 
 /* ping */
 eq('ping busybox', mw.parse_ping('1 packets transmitted, 1 packets received, 0% packet loss\nround-trip min/avg/max = 4.123/4.123/4.123 ms'), { ok: true, rtt: 4.123 });

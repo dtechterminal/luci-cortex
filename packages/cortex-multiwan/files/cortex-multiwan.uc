@@ -12,7 +12,10 @@
 // changed. When the WANs that carry traffic change (failover, fail-back,
 // a WAN going down or coming up), the connections of the ones that no
 // longer do are dropped (kernel conntrack flush by address), so they
-// reconnect through the WAN in use. Status: mw.STATUS_FILE (in mw.RUN_DIR).
+// reconnect through the WAN in use. So are those of a WAN with Use off
+// when it is first seen up (at start, or when it connects): until then the
+// main table may have sent the LAN through it. Status: mw.STATUS_FILE (in
+// mw.RUN_DIR).
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -193,8 +196,10 @@ function flush_conntrack(addrs) {
 /* ---- one round ---- */
 
 let health = {};
-let last = null;
+let said = 'fewer than two WANs up: not steering';
 let carried = [];
+/* the idle WANs (up with Use off) of the last round; null before the first */
+let idle_prev = null;
 /* the last IPv4 address of each WAN: a WAN that just went down has none in
  * netifd any more, but its connections still carry it */
 const addrs = {};
@@ -224,8 +229,12 @@ function round_once() {
 	}
 
 	const decision = mw.decide(cfg, links, health);
-	const members = map(up, (w) => ({ ...w, link: links[w.name] }));
-	const changed = apply(decision, members);
+	/* the WANs in use that are up, and the idle ones: their tables and
+	 * rules stay for the router's own traffic and inbound connections */
+	const members = map(filter(cfg.wans, (w) => links[w.name].up && (w.enabled || w.name in decision.idle)),
+		(w) => ({ ...w, link: links[w.name] }));
+
+	apply(decision, members);
 
 	/* WANs that carried traffic before and no longer do, steering or not
 	 * (an outage of the main WAN leaves one WAN up: no steering; its
@@ -239,11 +248,27 @@ function round_once() {
 		log(`traffic moved: ${join(', ', carried)} -> ${join(', ', now) || 'none'}` +
 			(length(gone) ? ` (connections through ${join(', ', gone)} restarted)` : ''));
 	}
-	if (!DRY)
+	/* idle WANs seen up for the first time: drop what the LAN started
+	 * through them before the rules were in place */
+	if (!DRY) {
+		const fresh = mw.flush_addresses(decision.idle, idle_prev ?? [], addrs);
+
+		if (length(fresh)) {
+			flush_conntrack(fresh);
+			log(`connections through ${join(', ', fresh)} restarted (WAN not used)`);
+		}
 		carried = now;
-	if (changed && decision.steer != !!last?.steer)
-		log(decision.steer ? `steering ${cfg.mode} over ${join(', ', map(up, (w) => w.name))}` : 'fewer than two WANs up: not steering');
-	last = decision;
+		idle_prev = decision.idle;
+	}
+
+	const unused = length(decision.idle) ? `; not used: ${join(', ', decision.idle)}` : '';
+	const say = !decision.steer ? 'fewer than two WANs up: not steering' :
+		decision.active ? `steering ${cfg.mode} over ${join(', ', map(up, (w) => w.name))}${unused}` :
+		`no WAN in use is up: the LAN has no Internet${unused}`;
+
+	if (!DRY && say != said)
+		log(say);
+	said = say;
 
 	const total = mw.SHARES;
 	const status = {

@@ -2,7 +2,8 @@
 // does it: Failover (one WAN carries the traffic, the next healthy one by
 // priority takes over) or Load Balance (new connections are spread over the
 // healthy WANs by weight). IPv4 only; IPv6 keeps following the WANs'
-// route metrics.
+// route metrics, except that a WAN with Use off never carries it for the
+// LAN (see below).
 //
 // How traffic is steered:
 //   - every member WAN gets its own routing table (TABLE0 + index) holding
@@ -18,8 +19,21 @@
 //     every packet of the connection, so a connection never moves while its
 //     WAN stays usable (and fail-back does not cut anything).
 //
-// The service only steers when at least two member WANs are up; otherwise
-// it removes everything and the router routes exactly as without it.
+// The service only steers when at least two member WANs are up, or when
+// a member with Use off ("enabled 0") is up: netifd gives that WAN a
+// default route in main like any other, often with the lowest metric, so
+// the router would send the LAN through it (issue #70). Otherwise it
+// removes everything and the router routes exactly as without it.
+//
+// A WAN with Use off that is up ("idle") keeps its table and its oif,
+// from, DNS and mark rules, so the router's own traffic through it and
+// replies to connections that came in through it still work, but it gets
+// no share: new IPv4 connections from the LAN go to the WANs in use, and
+// new IPv6 connections from the LAN that would leave through its device
+// are refused (nft chain "unused"), so devices fall back to IPv4. With no
+// WAN in use up, the LAN gets "unreachable" (rule P_ACTIVE, forwarded
+// packets only) instead of falling back to the idle WAN: Use off means not
+// used; priority is the way to make a WAN a last resort.
 //
 // Pure functions only (no ubus, files or processes), so they are tested on
 // the build host (tests/). The constants below are the one home of the
@@ -244,19 +258,25 @@ export function health_step(cfg, prev, up, ok) {
 
 /*
  * The decision: links { name: link_of(...) }, health { name: { healthy } }.
- * Returns { steer, active, shares: [{ name, index, mark, from, to }] }:
- * steer is false when fewer than two members are up (or mode is off);
- * shares cover numgen's range 0 .. SHARES - 1 (one share in failover).
- * When no member is healthy, the up ones are used anyway (probes can fail
- * while the internet works, e.g. the targets are blocked), in priority
- * order.
+ * Returns { steer, active, shares: [{ name, index, mark, from, to }], idle }:
+ * idle names the members with Use off that are up (they carry nothing for
+ * the LAN); steer is false when mode is off, or when fewer than two
+ * members in use are up and no idle one is; shares cover numgen's range
+ * 0 .. SHARES - 1 (one share in failover). Steering with no member in use
+ * up leaves active null and shares empty: the LAN has no way out. When no
+ * member is healthy, the up ones are used anyway (probes can fail while
+ * the internet works, e.g. the targets are blocked), in priority order.
  */
 export function decide(cfg, links, health) {
 	const members = filter(cfg.wans, (w) => w.enabled);
 	const up = filter(members, (w) => links[w.name]?.up);
+	const idle = map(filter(cfg.wans, (w) => !w.enabled && links[w.name]?.up), (w) => w.name);
 
-	if (cfg.mode == 'off' || length(up) < 2)
-		return { steer: false, active: length(up) ? up[0].name : null, shares: [] };
+	if (cfg.mode == 'off' || (length(up) < 2 && !length(idle)))
+		return { steer: false, active: length(up) ? up[0].name : null, shares: [], idle: [] };
+
+	if (!length(up))
+		return { steer: true, active: null, shares: [], idle };
 
 	let use = filter(up, (w) => health[w.name]?.healthy !== false);
 
@@ -266,7 +286,7 @@ export function decide(cfg, links, health) {
 	const active = use[0];
 
 	if (cfg.mode == 'failover')
-		return { steer: true, active: active.name, shares: [ { name: active.name, index: active.index, mark: mark_of(active.index), from: 0, to: SHARES - 1 } ] };
+		return { steer: true, active: active.name, shares: [ { name: active.name, index: active.index, mark: mark_of(active.index), from: 0, to: SHARES - 1 } ], idle };
 
 	let weighted = filter(use, (w) => w.weight > 0);
 
@@ -291,7 +311,7 @@ export function decide(cfg, links, health) {
 	if (length(shares) && shares[-1].to < SHARES - 1)
 		shares[-1].to = SHARES - 1;
 
-	return { steer: true, active: active.name, shares };
+	return { steer: true, active: active.name, shares, idle };
 }
 
 function map_items(shares) {
@@ -303,9 +323,25 @@ function q(s) {
 }
 
 /*
+ * The devices of the idle members (decision.idle) that no member in use
+ * shares: new IPv6 connections from the LAN must not leave through them.
+ */
+export function idle_devices(decision, members) {
+	const idle = decision?.idle ?? [];
+	const busy = map(filter(members, (w) => !(w.name in idle)), (w) => w.link.device);
+	const out = [];
+
+	for (let w in members)
+		if ((w.name in idle) && w.link.device && !(w.link.device in busy) && !(w.link.device in out))
+			push(out, w.link.device);
+	return out;
+}
+
+/*
  * The nftables script for a decision (applied with nft -f). members: the
- * cfg wans that are up, with link_of() data as .link. Deletes and recreates
- * the table, so applying it twice is harmless.
+ * cfg wans that are up and either in use or idle, with link_of() data as
+ * .link. Deletes and recreates the table, so applying it twice is
+ * harmless.
  */
 export function nft_script(decision, members) {
 	const lines = [ `table inet ${NFT_TABLE}`, `delete table inet ${NFT_TABLE}` ];
@@ -313,7 +349,7 @@ export function nft_script(decision, members) {
 	if (!decision.steer)
 		return join('\n', lines) + '\n';
 
-	const map = join(', ', map_items(decision.shares));
+	const shares = decision.shares ?? [];
 	const inbound = [];
 
 	/* the mark bits are this service's own: nothing else on the router
@@ -322,8 +358,14 @@ export function nft_script(decision, members) {
 		push(inbound, `\t\tiifname ${q(w.link.device)} ct state new ct mark set ${hex(mark_of(w.index))}`);
 
 	const restore = `\t\tct mark and ${hex(MARK_MASK)} != 0 meta mark set ct mark and ${hex(MARK_MASK)} return`;
-	const pick = `\t\tct state new ct mark set numgen random mod ${SHARES} map { ${map} }`;
-	const apply = `\t\tmeta mark set ct mark and ${hex(MARK_MASK)}`;
+	/* no member in use up: nothing to pick (the LAN is refused by the
+	 * routing rules, the router's own traffic uses the main table) */
+	const pick = length(shares) ? [
+		'\t\tfib daddr type local return',
+		`\t\tct state new ct mark set numgen random mod ${SHARES} map { ${join(', ', map_items(shares))} }`,
+		`\t\tmeta mark set ct mark and ${hex(MARK_MASK)}`
+	] : [];
+	const idle = idle_devices(decision, members);
 
 	push(lines,
 		`table inet ${NFT_TABLE} {`,
@@ -332,19 +374,25 @@ export function nft_script(decision, members) {
 		'\t\tmeta nfproto != ipv4 return',
 		restore,
 		...inbound,
-		'\t\tfib daddr type local return',
-		pick,
-		apply,
+		...pick,
 		'\t}',
 		'\tchain out {',
 		'\t\ttype route hook output priority mangle + 1; policy accept;',
 		'\t\tmeta nfproto != ipv4 return',
 		restore,
-		'\t\tfib daddr type local return',
-		pick,
-		apply,
-		'\t}',
-		'}');
+		...pick,
+		'\t}');
+	/* IPv6 has no marks or tables here: the LAN's addresses come from a
+	 * WAN's prefix and only work through it, so a WAN with Use off is
+	 * closed to new IPv6 connections from the LAN (replies to ones that
+	 * came in through it still pass); devices fall back to IPv4 */
+	if (length(idle))
+		push(lines,
+			'\tchain unused {',
+			'\t\ttype filter hook forward priority filter - 1; policy accept;',
+			`\t\tmeta nfproto ipv6 oifname { ${join(', ', map(idle, q))} } ct state new reject with icmpx type admin-prohibited`,
+			'\t}');
+	push(lines, '}');
 
 	return join('\n', lines) + '\n';
 }
@@ -352,7 +400,9 @@ export function nft_script(decision, members) {
 /*
  * The routing state for a decision: { routes: [[table, args...]], rules:
  * [[prio, args...]] } as `ip` argument lists (without "ip -4 route
- * replace" / "ip -4 rule add"). members as for nft_script.
+ * replace" / "ip -4 rule add"). members as for nft_script. With no member
+ * in use up (no active), the last rule refuses forwarded packets ("not iif
+ * lo": the router's own traffic still reaches the main table).
  */
 export function routing(decision, members) {
 	const routes = [], rules = [];
@@ -379,6 +429,8 @@ export function routing(decision, members) {
 
 	if (act)
 		push(rules, [ RULE_PRIO + P_ACTIVE, 'lookup', '' + table_of(act.index) ]);
+	else
+		push(rules, [ RULE_PRIO + P_ACTIVE, 'not', 'iif', 'lo', 'unreachable' ]);
 
 	return { routes, rules };
 }
