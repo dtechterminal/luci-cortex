@@ -516,5 +516,124 @@ t('subnet clash: the LAN in a.b.c.d/n form keeps that form; a /24 moves to the n
 	eq(w.ww.moveTarget('wan', []), null, 'no static address: nothing to move');
 });
 
+/*
+ * cortex/repeater.js: the WiFi repeater (relayd), turned on from a WiFi
+ * uplink that is connected, and undone back to routed or removed
+ */
+function rworld(o) {
+	o = o || {};
+	const w = wworld(Object.assign({ dhcp: [ { '.name': 'lan', '.type': 'dhcp', interface: 'lan', start: '100', limit: '150', ra: 'server', dhcpv6: 'server' },
+		{ '.name': 'wan', '.type': 'dhcp', interface: 'wan', ignore: '1' } ] }, o));
+	const LL = Object.assign({}, L, { hasSystemFeature: (f) => f == 'relayd' && o.relayd !== false });
+
+	w.rp = new Function('baseclass', 'uci', 'data', 'set', 'wan', 'wifiwan', 'L', '_', fs.readFileSync(path.join(RES, 'cortex/repeater.js'), 'utf8'))(
+		{ extend: (x) => x }, w.uci, w.data, w.set, w.wan, w.ww, LL, _);
+	w.dhcp = (sid) => w.confs.dhcp.filter((x) => x['.name'] == sid)[0] || null;
+	w.zone = (sid) => w.uci.get('firewall', sid, 'network');
+	return w;
+}
+/* the uplink connected: the main router gave it 203.0.113.23/24 (the LAN is 198.51.100.0/25) */
+const UP = [ { interface: 'wwan', up: true, 'ipv4-address': [ { address: '203.0.113.23', mask: 24 } ] } ];
+
+t('repeater: relayd missing, not connected or a clashing subnet is refused', () => {
+	const w = rworld({ relayd: false });
+
+	w.ww.save(null, JOIN);
+	eq([ w.rp.available(), w.rp.check(w.ww.uplink(), UP).why ], [ false, 'relayd' ], 'no relayd');
+
+	const x = rworld();
+
+	x.ww.save(null, JOIN);
+	eq(x.rp.check(x.ww.uplink(), []).why, 'down', 'not connected');
+	eq(x.rp.check(x.ww.uplink(), [ { interface: 'wwan', up: true, 'ipv4-address': [ { address: '198.51.100.50', mask: 24 } ] } ]),
+		{ why: 'clash', lan: 'lan', lanAddr: '198.51.100.1', lanNet: '198.51.100.0/25', address: '198.51.100.50', upNet: '198.51.100.0/24', clash: 'lan', v6: true }, 'clash');
+	eq(x.rp.check(x.ww.uplink(), UP),
+		{ why: null, lan: 'lan', lanAddr: '198.51.100.1', lanNet: '198.51.100.0/25', address: '203.0.113.23', upNet: '203.0.113.0/24', clash: null, v6: true }, 'ok');
+});
+
+t('repeater: stage writes the relay bridge, zones, DHCP relay and the extra AP', () => {
+	const w = rworld();
+
+	w.ww.save(null, JOIN);
+	w.rp.stage(w.ww.uplink(), { lan: 'lan', ap: true });
+	eq([ w.net('repeater').proto, w.net('repeater').network ], [ 'relay', [ 'lan', 'wwan' ] ], 'relay bridge');
+	eq([ w.zone('lanzone'), w.zone('wanzone') ], [ [ 'lan', 'wwan', 'wwan6' ], [ 'wan' ] ], 'wwan and wwan6 in the lan zone');
+	eq(w.uci.get('firewall', 'lanzone', 'forward'), 'ACCEPT', 'lan zone forwards');
+	eq(w.uci.get('cortex-multiwan', 'wwan'), undefined, 'out of WAN Mode');
+	const d = w.dhcp('lan');
+	eq([ d.ignore, d.ra, d.dhcpv6, d.ndp, d.start ], [ '1', 'relay', 'relay', 'relay', '100' ], 'LAN: no DHCP server, IPv6 relayed');
+	const m = w.confs.dhcp.filter((x) => x.interface == 'wwan6')[0];
+	eq([ m.master, m.ra, m.dhcpv6, m.ndp ], [ '1', 'relay', 'relay', 'relay' ], 'wwan6 is the relay master');
+	const ap = w.uci.get('wireless', 'repeater_ap');
+	eq([ ap.device, ap.mode, ap.network, ap.ssid, ap.encryption, ap.key ], [ 'radio0', 'ap', 'lan', 'Upstream', 'sae-mixed', 'upstream-pass' ], 'extra AP');
+	eq(w.ww.uplink(), null, 'no longer a WiFi WAN');
+	eq(w.wan.wans().map((x) => x['.name']), [ 'wan' ], 'not in the WAN list');
+	eq(w.set.lans().map((x) => x['.name']), [ 'lan' ], 'the relay bridge is no local network');
+	const r = w.rp.find();
+	eq([ r.net, r.relay, r.lan, r.radio, r.ours, w.rp.radios(), w.rp.hasAp() ], [ 'wwan', 'repeater', 'lan', 'radio0', true, [ 'radio0' ], true ], 'found');
+	eq(w.rp.parse(w.net('repeater').cortex_saved), { vals: { zone: { forward: null }, lan: { ignore: null, ra: 'server', dhcpv6: 'server', ndp: null, master: null } }, made: { up6: true } }, 'saved');
+});
+
+t('repeater: IPv4 only turns the LAN\'s IPv6 server off and adds no relay master', () => {
+	const w = rworld();
+
+	w.ww.save(null, Object.assign({}, JOIN, { v6: false }));
+	w.rp.stage(w.ww.uplink(), { lan: 'lan' });
+	const d = w.dhcp('lan');
+	eq([ d.ignore, d.ra, d.dhcpv6, d.ndp ], [ '1', 'disabled', 'disabled', 'disabled' ], 'LAN');
+	eq([ w.confs.dhcp.length, w.zone('lanzone'), w.rp.hasAp() ], [ 2, [ 'lan', 'wwan' ], false ], 'no master, no AP');
+});
+
+t('repeater: back to routed restores the LAN and the WiFi WAN', () => {
+	const w = rworld({ fw: [] });
+
+	w.ww.save(null, JOIN);
+	w.uci.set('firewall', 'lanzone', 'forward', 'REJECT');
+	const routed = w.snapshot();
+	w.rp.stage(w.ww.uplink(), { lan: 'lan', ap: true });
+	w.rp.unstage(w.rp.find(), true);
+	eq(w.rp.find(), null, 'no repeater');
+	eq(w.snapshot(), routed, 'as it was while routed');
+});
+
+t('repeater: removing it puts everything back as before the WiFi connection', () => {
+	const w = rworld();
+	const before = w.snapshot();
+
+	w.ww.save(null, JOIN);
+	w.rp.stage(w.ww.uplink(), { lan: 'lan', ap: true });
+	w.rp.unstage(w.rp.find(), false);
+	eq(w.snapshot(), before, 'network, firewall, wireless, dhcp, WAN Mode as before');
+});
+
+t('repeater: one set up in LuCI (no saved values) gets the LAN DHCP server back', () => {
+	const w = rworld({ nets: [ { '.name': 'wwan', '.type': 'interface', proto: 'dhcp' }, { '.name': 'stabridge', '.type': 'interface', proto: 'relay', network: [ 'lan', 'wwan' ] } ],
+		wireless: [ { '.name': 'wifinet2', '.type': 'wifi-iface', device: 'radio0', mode: 'sta', network: 'wwan', ssid: 'Old', encryption: 'psk2', key: 'old-password' } ] });
+	w.uci.set('dhcp', 'lan', 'ignore', '1');
+	w.uci.set('firewall', 'lanzone', 'network', [ 'lan', 'wwan' ]);
+	const r = w.rp.find();
+
+	eq([ r.sid, r.relay, r.lan, r.ours ], [ 'wifinet2', 'stabridge', 'lan', false ], 'found');
+	w.rp.unstage(r, true);
+	eq([ w.dhcp('lan').ignore, w.dhcp('lan').ra, w.net('stabridge'), w.zone('lanzone'), w.zone('wanzone') ], [ undefined, 'server', null, [ 'lan' ], [ 'wan', 'wwan' ] ], 'routed again');
+	eq(w.ww.uplink()?.sid, 'wifinet2', 'a WiFi WAN again');
+});
+
+t('repeater: the station counts as the LAN in the dashboard, not as a WAN', () => {
+	const { data } = rworld();
+	const radio = { name: 'radio0', band: '2.4 GHz', bandId: '2g', ifaces: [] };
+	const sta = { radio, section: 'wifinet2', ifname: 'phy0-sta0', ssid: 'Upstream', mode: 'sta', sta: true, network: 'wwan', up: true, clients: [] };
+	const snap = data.build({ board: {}, info: {}, devices: {}, radios: [ radio ], wifaces: [ sta ], hints: { '02:00:00:00:00:05': { ipaddrs: [ '203.0.113.40' ] } },
+		leases: {}, ports: [], fdb: {}, nlbw: null, ident: null,
+		netcfg: { wwan: { '.type': 'interface', proto: 'dhcp' }, lan: { '.type': 'interface', proto: 'static' }, repeater: { '.name': 'repeater', '.type': 'interface', proto: 'relay', network: [ 'lan', 'wwan' ] } },
+		ifaces: [ { interface: 'lan', up: true, device: 'br-lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '198.51.100.1', mask: 25 } ], route: [] },
+			{ interface: 'wwan', up: true, device: 'phy0-sta0', l3_device: 'phy0-sta0', 'ipv4-address': [ { address: '203.0.113.23', mask: 24 } ],
+				route: [ { target: '0.0.0.0', mask: 0, nexthop: '203.0.113.1' } ] } ] });
+
+	eq([ snap.uplink?.kind, snap.uplink?.wifi?.ssid, snap.wans.length ], [ 'repeater', 'Upstream', 0 ], 'repeater uplink, no WAN');
+	eq(snap.clients.map((c) => c.mac), [ '02:00:00:00:00:05' ], 'a device on the extended network is a client');
+	eq(data.relayed([ { '.name': 'b', '.type': 'interface', proto: 'relay', network: 'lan wwan' } ]), { lan: 'b', wwan: 'b' }, 'relayed()');
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

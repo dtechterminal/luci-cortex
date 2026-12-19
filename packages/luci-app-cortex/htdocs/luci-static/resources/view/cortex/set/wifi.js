@@ -12,6 +12,7 @@
 'require cortex.vlanui as vui';
 'require cortex.voice as voice';
 'require cortex.wifiwan as wifiwan';
+'require cortex.repeater as repeater';
 
 /*
  * Settings > WiFi: WiFi networks (one row per name, broadcast on one or
@@ -166,9 +167,11 @@ return view.extend({
 	},
 
 	/* a radio that carries the WiFi Internet connection (cortex/wifiwan.js)
-	   uses the channel of the network it joined */
+	   or the repeater (cortex/repeater.js) uses the channel of the network it joined */
 	uplinkNote(name) {
-		return wifiwan.uplinkRadios().indexOf(name) >= 0 ?
+		return repeater.radios().indexOf(name) >= 0 ?
+			_('This radio carries the WiFi repeater, so it uses the channel of the network it extends. The channel set here and the Channel Plan apply only while it is not connected, and its own WiFi is off until it connects.') :
+			wifiwan.uplinkRadios().indexOf(name) >= 0 ?
 			_('This radio carries the WiFi Internet connection, so it uses the channel of the network it joined. The channel set here and the Channel Plan apply only while it is not connected, and its own WiFi is off until it connects.') : null;
 	},
 
@@ -216,7 +219,7 @@ return view.extend({
 				[ _('Clients'), (g) => String(this.clients(g)), 'u-wfc-c' ],
 				/* a station joins another network: the WiFi Internet connection */
 				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) :
-					g.mode == 'sta' ? _('Internet connection') : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
+					g.mode == 'sta' ? (g.ifaces.some((x) => x['.name'] == repeater.find()?.sid) ? _('WiFi Repeater') : _('Internet connection')) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
 			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = g.mode == 'sta' ? `${L.url('admin/settings/internet')}#wifi` : L.url('admin/network/wireless'),
 			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
 			devs.length ? this.plan(devs) : '',

@@ -3,6 +3,7 @@
 'require dom';
 'require uci';
 'require cortex.set as set';
+'require cortex.repeater as repeater';
 'require cortex.data as data';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
@@ -305,7 +306,9 @@ return view.extend({
 			f.check('inet', '', true, _('Allow Internet Access'), { show: (v) => v.fw == 'isolate' });
 
 		f.radios('dhcp', _('DHCP Mode'), d && d.ignore != '1' ? 'server' : (n ? 'none' : 'server'), [ [ 'none', _('None') ], [ 'server', _('DHCP Server') ], [ 'relay', _('DHCP Relay'), true ] ], {
-			helpPopover: true, help: _('DHCP Relay needs the relayd package, which this firmware does not include.') });
+			helpPopover: true, help: repeater.available() ?
+				_('To put this router\'s devices on another router\'s network, with that router\'s addresses, set up a WiFi repeater: Settings › Internet › Create New › WiFi.') :
+				_('DHCP Relay needs the relayd package, which this firmware does not include.') });
 		f.input('start', _('DHCP Range Start'), startIp, { show: (v) => v.dhcp == 'server', validate: inSub, placeholder: _('auto') });
 		f.input('end', _('DHCP Range Stop'), endIp, { show: (v) => v.dhcp == 'server', placeholder: _('auto'),
 			validate: (v, all) => inSub(v, all) || (set.ip2n(v) < set.ip2n(all.start) ? _('The range ends before it starts.') : null) });

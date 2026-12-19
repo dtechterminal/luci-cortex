@@ -1,0 +1,5 @@
+set.put('network', 'br', 'proto', 'relay');
+const ap = uci.get('wireless', 'repeater_ap');
+list.push('cortex_saved');
+sessionStorage.setItem('cortex.repeater.want', x);
+const ok = L.hasSystemFeature("relayd");

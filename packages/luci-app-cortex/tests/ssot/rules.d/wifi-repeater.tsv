@@ -1,0 +1,7 @@
+# wifi-repeater: the WiFi repeater (relayd) of Settings > Internet (cortex/repeater.js,
+# repeaterui.js); its relay bridge is detected by data.js relayed().
+proto['"]?( ?[=:,]+ ?)['"]relay['"]	relayd's protocol name: cortex/data.js RELAY_PROTO (relayed(), set.lans())	cortex/data.js	-	if (s.proto == 'relay') return;
+'(network|wireless)', ['"]repeater(_ap)?['"]	the repeater's relay bridge and extra AP sections: cortex/repeater.js RELAY, AP_SID	cortex/repeater.js	-	uci.get('network', 'repeater');
+['"](repeater_ap|cortex_saved)['"]	the repeater's extra AP and its saved LAN settings: cortex/repeater.js AP_SID, SAVED	cortex/repeater.js	-	const SAVED = 'cortex_saved';
+cortex\.repeater\.want	the new WiFi connection meant to become a repeater: cortex/repeater.js want()	cortex/repeater.js	-	sessionStorage.getItem('cortex.repeater.want');
+hasSystemFeature\(['"]relayd['"]\)	is relayd installed: cortex/repeater.js available()	cortex/repeater.js	-	if (L.hasSystemFeature('relayd')) offer();

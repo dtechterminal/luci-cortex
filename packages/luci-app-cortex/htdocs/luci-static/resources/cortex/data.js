@@ -131,6 +131,23 @@ function netLabel(n) {
 	return NETNAMES[s.toLowerCase()] || (s.length <= 4 || /^(wan|lan)/i.test(s) ? s.toUpperCase() : s);
 }
 
+/* A WiFi repeater (cortex/repeater.js): relayd's pseudo-bridge, a network
+ * of this protocol whose "network" list joins the LAN and the station's
+ * network. relayed(netcfg) -> { member network: relay section } over the
+ * network config (uci sections, as an array or keyed by name). */
+const RELAY_PROTO = 'relay';
+
+function relayed(netcfg) {
+	const out = {};
+
+	Object.values(netcfg || {}).forEach((s) => {
+		if (s?.proto == RELAY_PROTO && s['.type'] == 'interface')
+			L.toArray(s.network).forEach((n) => out[n] = s['.name']);
+	});
+
+	return out;
+}
+
 function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
@@ -556,7 +573,7 @@ return baseclass.extend({
 	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
-	splitList, isMainTable,
+	splitList, isMainTable, RELAY_PROTO, relayed,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
 	SIGNAL_TIERS, signalLevel,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
@@ -874,6 +891,7 @@ return baseclass.extend({
 		let uplink = null;
 		const wans = [];
 		const cands = [];
+		const relay = relayed(d.netcfg);
 
 		d.ifaces.forEach((i) => {
 			if (i.interface == 'loopback')
@@ -895,14 +913,17 @@ return baseclass.extend({
 				i['dns-server'] = Array.isArray(cfg.dns) ? cfg.dns : String(cfg.dns).split(/\s+/);
 
 			const routes6 = own(cfg.ip6table) ? [] : (i.route || []).filter((r) => r.target == '::' && r.mask == 0);
-			const isWan = /^wan|^wwan|^pppoe|^gpon|^modem/.test(i.interface) || routes.length || routes6.length;
+			/* a repeater's station network (or its IPv6 companion on "@net")
+			 * is the LAN's own network, not a WAN */
+			const rel = relay[i.interface] || relay[(/^@(.+)$/.exec(cfg.device || '') || [])[1]];
+			const isWan = !rel && (/^wan|^wwan|^pppoe|^gpon|^modem/.test(i.interface) || routes.length || routes6.length);
 
 			if (isWan && i.interface != 'lan')
 				wans.push(i);
 
 			if (i.up && (routes.length || routes6.length))
 				cands.push({ iface: i, gateway: (routes[0] || routes6[0]).nexthop, v4: routes.length > 0,
-					metric: +((routes[0] || routes6[0]).metric ?? i.metric ?? 0), wan: isWan && i.interface != 'lan' });
+					metric: +((routes[0] || routes6[0]).metric ?? i.metric ?? 0), wan: isWan && i.interface != 'lan', relay: !!rel });
 		});
 		/* IPv4 routes first (the dashboard's address and gateway are IPv4),
 		 * then metric, then a WAN before the LAN */
@@ -918,7 +939,8 @@ return baseclass.extend({
 
 			uplink = { iface: i, gateway: c.gateway, metric: c.metric,
 				/* fibre: PPPoE/IPoE on the GPON netdev (pon0 or a VLAN on it) */
-				kind: /^pon\d/.test(dev) ? 'fibre' : sta && c.wan ? 'wifi' : c.wan ? 'wan' : 'lan',
+				/* repeater: a WiFi station relayed into the LAN (cortex/repeater.js) */
+				kind: /^pon\d/.test(dev) ? 'fibre' : c.relay ? 'repeater' : sta && c.wan ? 'wifi' : c.wan ? 'wan' : 'lan',
 				wifi: sta || null,
 				device: i.l3_device || dev, port: dev.split('.')[0],
 				vlan: (/\.(\d+)$/.exec(dev) || [])[1] || null, proto: cfg.proto || i.proto,
@@ -987,7 +1009,7 @@ return baseclass.extend({
 		});
 
 		/* a client is the upstream gateway only when the route goes through it */
-		const gw = uplink?.kind == 'lan' ? uplink.gateway : null;
+		const gw = uplink?.kind == 'lan' || uplink?.kind == 'repeater' ? uplink.gateway : null;
 		const hidden = [];
 
 		/* IPv4 subnets of the configured interfaces, to name a client's network. */

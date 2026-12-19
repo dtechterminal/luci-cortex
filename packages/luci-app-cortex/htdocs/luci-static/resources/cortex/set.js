@@ -653,10 +653,11 @@ return baseclass.extend({
 	wanZone: () => uci.sections('firewall', 'zone').filter((z) => z.name == WAN_ZONE)[0],
 	isWanZone: isWanZone,
 
-	/* the local networks: not upstream, VPN or tunnel, not in the wan zone */
+	/* the local networks: not upstream, VPN or tunnel, not in the wan zone,
+	   not a repeater's relay bridge (data.RELAY_PROTO: it has no address) */
 	lans() {
 		return uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback' &&
-			isLocalProto(s.proto) && !isWanZone(zonesOf(s['.name'])[0]));
+			isLocalProto(s.proto) && s.proto != data.RELAY_PROTO && !isWanZone(zonesOf(s['.name'])[0]));
 	},
 
 	/* the Internet connections: wan-zone interfaces with an upstream protocol */
