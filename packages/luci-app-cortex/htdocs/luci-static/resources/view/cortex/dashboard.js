@@ -60,6 +60,8 @@ function chainItem(icon, n, label) {
 }
 
 const upLong = (s) => data.fmtDuration(s, { long: true });
+/* the uplink's short name: Fibre, WiFi Repeater (cortex/repeater.js), or its network */
+const upName = (u) => u.kind == 'fibre' ? _('Fibre') : u.kind == 'repeater' ? _('WiFi Repeater') : data.netLabel(u.iface?.interface);
 
 /* the device whose counters stand for Internet traffic (see the header) */
 function uplinkDev(s) {
@@ -862,8 +864,8 @@ return view.extend({
 				E('div', {}, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (ui) { ev.preventDefault(); this.ispPanel(); } },
-						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : data.netLabel(ui.interface)} · AS${+isp.asn}` : null },
-						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (s.uplink.kind == 'fibre' ? _('Fibre') : data.netLabel(ui.interface)) : _('Internet') ]),
+						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : upName(s.uplink)} · AS${+isp.asn}` : null },
+						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? upName(s.uplink) : _('Internet') ]),
 						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
@@ -923,10 +925,10 @@ return view.extend({
 			return;
 
 		const fibre = s.uplink.kind == 'fibre';
-		/* a WiFi uplink: the station's link to the network it joined */
-		const sta = s.uplink.kind == 'wifi' ? s.uplink.wifi : null;
+		/* a WiFi uplink or repeater: the station's link to the network it joined */
+		const sta = s.uplink.kind == 'wifi' || s.uplink.kind == 'repeater' ? s.uplink.wifi : null;
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
-		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : data.netLabel(ui.interface)})`;
+		const title = `${isp?.name || _('Internet')} (${upName(s.uplink)})`;
 		const body = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
 		const dev = s.devices?.[ui.l3_device || ui.device] || {};
 		const lower = s.devices?.[ui.device] || {};

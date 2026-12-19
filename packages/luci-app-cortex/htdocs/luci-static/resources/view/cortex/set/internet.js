@@ -14,6 +14,8 @@
 'require cortex.multiwan as multiwan';
 'require cortex.wifiwan as wifiwan';
 'require cortex.wifiwanui as wwui';
+'require cortex.repeater as repeater';
+'require cortex.repeaterui as rpui';
 'require cortex.chanai as chanai';
 'require cortex.ui as cui';
 'require ui';
@@ -30,7 +32,8 @@
  * (cortex/speedtest.js), and the WAN Mode (failover / load balance,
  * cortex/multiwan.js, saved at once), and WiFi as the Internet connection
  * (cortex/wifiwan.js, wifiwanui.js) with the notice for a WAN whose
- * addresses clash with a local network. Edits are staged as UCI changes.
+ * addresses clash with a local network, and the WiFi repeater
+ * (cortex/repeater.js, repeaterui.js), which is no WAN. Edits are staged as UCI changes.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -72,7 +75,7 @@ return view.extend({
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null);
-		else if (location.hash == '#wifi') { this.list(); this.editWifi(wifiwan.uplink()); }
+		else if (location.hash == '#wifi') { this.list(); repeater.find() ? this.editWifi(repeater.find(), true) : this.editWifi(wifiwan.uplink()); }
 		else this.list();
 
 		if (fibre || speed || accel || latHash)
@@ -302,7 +305,11 @@ return view.extend({
 				_('Pause frames are negotiated by the port hardware (%d of %d ports).').format(on, known.length) : _('Not reported by the ports.') ]) ]);
 		});
 
+		const rp = repeater.find();
+
 		dom.content(this.root, [
+			/* the WiFi repeater: not a WAN, so above the WAN list */
+			rp ? rpui.box(rp, Object.values(this.live), () => this.editWifi(rp, true)) : rpui.pending(wifiwan.uplink(), Object.values(this.live)),
 			...wwui.clashBoxes(Object.values(this.live)),
 			set.box(null, null, set.table(cols, wans, (s) => this.edit(s)), [ [ _('Create New'), () => this.edit(null) ] ]),
 			/* failover / load balance (package cortex-multiwan) */
@@ -321,7 +328,7 @@ return view.extend({
 					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.')) :
 						_('The speed test is not installed.') ]) ]) ])
 			]),
-			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),
+			wans.length || rp ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.netLabel(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			fold,
@@ -736,7 +743,7 @@ return view.extend({
 	 */
 	newPage(kind, body) {
 		const radios = wifiwan.radios().length > 0;
-		const up = wifiwan.uplink();
+		const up = wifiwan.uplink() || repeater.find();
 		const k = new set.Form();
 
 		k.cards('kind', _('Connect Through'), kind, [
@@ -759,8 +766,9 @@ return view.extend({
 		]));
 	},
 
-	/* the WiFi connection: uplink u in the drawer, or a new one on the page */
-	editWifi(u) {
+	/* the WiFi connection: uplink u in the drawer (rep: u is the repeater,
+	   repeater.find()), or a new one on the page */
+	editWifi(u, rep) {
 		const devs = wifiwan.radios();
 
 		if (!devs.length && !u)
@@ -771,7 +779,20 @@ return view.extend({
 
 			devs.forEach((d, i) => freqs[d.name] = fl[i] || []);
 
-			const { form: f, save } = wwui.build(u, { rinfo, ai, freqs });
+			const { form: f, save } = wwui.build(u, { rinfo, ai, freqs, repeater: !!rep,
+				extend: () => rpui.extend(u, Object.values(this.live)) });
+
+			/* a repeater is stopped or removed from its box (repeaterui.undo()),
+			   which picks the apply that keeps the router reachable */
+			if (u && rep) {
+				cui.drawer(_('WiFi Repeater'), (close) => set.editor({
+					form: f,
+					back: () => close(),
+					saved: () => { close(); this.list(); },
+					save: save
+				}));
+				return;
+			}
 
 			if (u) {
 				let gone = false;

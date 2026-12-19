@@ -181,6 +181,7 @@ return view.extend({
 			uplink: gw ? [ gw.via, gw.tech ].filter(Boolean).join(' ') :
 				s.uplink?.kind == 'fibre' ? [ _('Fibre (GPON)'), s.uplink.proto == 'pppoe' ? 'PPPoE' : '' ].filter(Boolean).join(' · ') :
 				s.uplink?.kind == 'wifi' ? [ _('WiFi'), s.uplink.wifi?.ssid ].filter(Boolean).join(' · ') :
+				s.uplink?.kind == 'repeater' ? [ _('WiFi Repeater'), s.uplink.wifi?.ssid ].filter(Boolean).join(' · ') :
 				s.uplink?.kind == 'wan' ? _('WAN') : null,
 			parent: gw ? gw.display : null,
 			ch2: ch(band(data.BAND['2g'])),

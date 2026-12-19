@@ -7,11 +7,14 @@
 'require cortex.set as set';
 'require cortex.chanai as chanai';
 'require cortex.wifiwan as wifiwan';
+'require cortex.repeater as repeater';
 
 /*
  * Settings › Internet › WiFi: the editor of the WiFi Internet connection
  * (staged by cortex/wifiwan.js): pick a band, scan, pick a network (or
- * type a hidden one), enter its password. And the notice for a WAN whose
+ * type a hidden one), enter its password; a new one may be meant to
+ * become a repeater (cortex/repeater.js) once it is connected. The same
+ * form edits a repeater's WiFi (ctx.repeater). And the notice for a WAN whose
  * addresses are the same as a local network's, with the action that moves
  * the local network (applied without rollback, as the setup wizard does
  * for a new LAN address). Licensed to the public under the Apache License
@@ -24,11 +27,16 @@ const say = (el, text, bad) => { el.className = bad ? 'u-fhelp u-bad' : 'u-fhelp
 return baseclass.extend({
 	/*
 	 * The form for uplink u (null: a new one). ctx: { rinfo (set.radios()),
-	 * ai (Channel AI status or null), freqs: { radio: iwinfo freqlist } }.
+	 * ai (Channel AI status or null), freqs: { radio: iwinfo freqlist },
+	 * repeater (u is repeater.find()), extend() (offer the switch of a
+	 * routed u to a repeater) }.
 	 * -> { form, save(values) }
 	 */
 	build(u, ctx) {
 		const r = wifiwan.read(u);
+		const rep = !!ctx.repeater;
+		/* a new connection may be meant to become a repeater */
+		const canRep = !u && repeater.available();
 		const radios = wifiwan.radios(ctx.rinfo);
 		const f = new set.Form();
 		const bandOf = (n) => radios.find((x) => x.name == n)?.band;
@@ -53,7 +61,16 @@ return baseclass.extend({
 			return { channel: p.channel, span: chanai.span(dfs) };
 		};
 
-		f.text('', set.info(_('This router joins another WiFi network and uses it for the Internet, like a cable to a modem. It keeps its own network, addresses and firewall behind it.')));
+		f.text('', set.info(rep ? _('This router extends this WiFi network (repeater): devices on its LAN ports and WiFi get their addresses from the main router.') :
+			_('This router joins another WiFi network and uses it for the Internet, like a cable to a modem. It keeps its own network, addresses and firewall behind it.')), { show: (v) => v.mode != 'repeater' });
+		if (canRep) {
+			f.radios('mode', _('Mode'), 'routed', [ [ 'routed', _('Routed: its own network behind the one it joins') ], [ 'repeater', _('Extend the network it joins (repeater)') ] ], {
+				help: _('A repeater puts the devices on this router\'s LAN ports and WiFi on the main router\'s network, with the main router\'s addresses.') });
+			f.text('', set.info(_('First this router joins the network as a routed connection, to learn the main router\'s addresses. Once it is connected, this page asks you to finish the switch to a repeater and tells you where to find this router afterwards.')),
+				{ show: (v) => v.mode == 'repeater' });
+		}
+		else if (u && !rep && ctx.extend && repeater.available())
+			f.text(_('Mode'), E('span', {}, [ _('Routed'), ' ', E('button', { 'type': 'button', 'class': 'btn', 'click': () => ctx.extend() }, [ _('Extend this network instead…') ]) ]));
 
 		f.radios('radio', _('Band'), r.radio || (radios.find((x) => x.band == '2g') || radios[0])?.name || '',
 			radios.map((x) => [ x.name, x.disabled ? _('%s (radio off: turned on with this)').format(bandName(x.name)) : bandName(x.name) ]), {
@@ -122,7 +139,8 @@ return baseclass.extend({
 		f.check('lock', _('Access Point'), !!r.bssid, _('Join only this access point'), {
 			show: (v) => !!(picked?.ssid == v.ssid && picked.bssid),
 			help: _('For a network with several access points: stay on the one picked above instead of moving to the strongest. Leave it off unless that one works better.') });
-		f.check('v6', 'IPv6', r.v6, _('Get IPv6 from this network too'));
+		if (!rep)
+			f.check('v6', 'IPv6', r.v6, _('Get IPv6 from this network too'));
 
 		/* the notes that depend on the band and the network picked */
 		const dfsText = E('span', {});
@@ -137,9 +155,11 @@ return baseclass.extend({
 			return true;
 		} });
 		f.text('', set.info(_('While this router is not connected to that network (wrong password, main router off or out of range), its own WiFi on the same band is off. The LAN ports and the other band keep working.')));
-		f.text('', set.info(_('Limits: devices here and on the main router are on separate networks, so casting, printers and device discovery do not work across them. Traffic passes two routers (double NAT): a port forward needs one on the main router too.')));
+		f.text('', set.info(_('Limits: devices here and on the main router are on separate networks, so casting, printers and device discovery do not work across them. Traffic passes two routers (double NAT): a port forward needs one on the main router too.')),
+			{ show: (v) => !rep && v.mode != 'repeater' });
 		if (lan)
-			f.text('', set.info(_('This router\'s own network is %s. If the main router uses the same addresses, this page offers to move this router\'s network once it is connected.').format(lan)));
+			f.text('', set.info(_('This router\'s own network is %s. If the main router uses the same addresses, this page offers to move this router\'s network once it is connected.').format(lan)),
+				{ show: () => !rep });
 
 		/* a new band: the old scan is for the other radio */
 		f.node.addEventListener('cortex-form-change', () => {
@@ -155,8 +175,13 @@ return baseclass.extend({
 
 		return {
 			form: f,
-			save: (v) => wifiwan.save(u, { radio: v.radio, ssid: v.ssid, enc: v.enc, key: v.key, v6: v.v6,
-				bssid: v.lock ? (picked?.ssid == v.ssid && picked.bssid || r.bssid) : '' })
+			save: (v) => {
+				wifiwan.save(u, { radio: v.radio, ssid: v.ssid, enc: v.enc, key: v.key, v6: rep ? r.v6 : v.v6,
+					bssid: v.lock ? (picked?.ssid == v.ssid && picked.bssid || r.bssid) : '' });
+				/* the repeater's extra AP keeps the main network's name and password */
+				if (rep && repeater.hasAp()) repeater.syncAp(uci.get('wireless', u.sid), u.lan);
+				if (!u) repeater.want(v.mode == 'repeater' ? v.ssid : null);
+			}
 		};
 	},
 
