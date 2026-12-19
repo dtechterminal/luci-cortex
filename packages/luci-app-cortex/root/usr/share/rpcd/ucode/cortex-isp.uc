@@ -19,8 +19,11 @@
 // another uplink (default gateway and device), status starts
 // /usr/libexec/cortex-isp in the background (one at a time, at most one
 // attempt per 10 minutes for the same uplink; a new uplink is looked up at
-// once) and returns what it has; the dashboard asks again later. That asks Cloudflare once, from the router; see cortex-isp. Off:
-// nothing is fetched and the cache is removed.
+// once) and returns what it has; the dashboard asks again later. That asks Cloudflare once, from the router, through
+// the uplink's device (curl --interface): the answer must belong to that
+// WAN even when the router's own traffic goes out another one (WAN Mode
+// with Use off on it, issue #70); see cortex-isp. Off: nothing is fetched
+// and the cache is removed.
 //
 // Licensed to the public under the Apache License 2.0.
 'use strict';
@@ -38,16 +41,25 @@ function enabled() {
 	return v == null || !(v == '0' || v == 'false' || v == 'off');
 }
 
-/* what the cached answer belongs to: the IPv4 default route's gateway and device */
-function uplink_key() {
+/* the uplink: the main table's IPv4 default route, its device and gateway */
+function uplink() {
 	for (let l in split(readfile('/proc/net/route') ?? '', '\n')) {
 		const f = split(trim(l), /\s+/);
 
 		if (length(f) > 3 && f[1] == '00000000' && f[7] == '00000000')
-			return `${f[0]}/${f[2]}`;
+			return { dev: f[0], gw: f[2] };
 	}
 
 	return null;
+}
+
+/* what the cached answer belongs to: that device and gateway, asked
+   through the device ("/dev": an answer from before, asked along the
+   router's own route, is not reused) */
+function uplink_key() {
+	const u = uplink();
+
+	return u ? `${u.dev}/${u.gw}/dev` : null;
 }
 
 /*
@@ -87,7 +99,9 @@ const methods = {
 			if (!enabled())
 				return { enabled: false, asn: null, name: null, country: null, time: null, error: null, pending: false };
 
-			const { c, pending } = lookup(isp.paths(), uplink_key());
+			const u = uplink();
+			const { c, pending } = lookup(isp.paths(), uplink_key(),
+				u && valid_netdev(u.dev) ? ` '${u.dev}' 4 uplink` : null);
 
 			return { enabled: true, asn: c?.asn ?? null, name: c?.name ?? null, country: c?.country ?? null,
 				time: c?.time ?? null, error: c?.error ?? null, pending };
@@ -107,7 +121,7 @@ const methods = {
 
 			u?.disconnect();
 
-			const uplink = split(uplink_key() ?? '', '/')[0];
+			const up_dev = uplink()?.dev;
 			const out = {}, seen = {};
 
 			/* one lookup per device (usb and usb6 share usbwan): IPv4 first */
@@ -120,7 +134,7 @@ const methods = {
 				const v6 = filter(routes, (r) => r.target == '::' && +r.mask == 0)[0] &&
 					filter(i['ipv6-address'] ?? [], (a) => !match(a.address, /^fe[89ab][0-9a-f]:/i))[0]?.address;
 
-				if (!(i.interface in want) || !i.up || !dev || dev == uplink || seen[dev] || !valid_netdev(dev) || (!v4 && !v6))
+				if (!(i.interface in want) || !i.up || !dev || dev == up_dev || seen[dev] || !valid_netdev(dev) || (!v4 && !v6))
 					continue;
 				seen[dev] = true;
 
