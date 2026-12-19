@@ -7,15 +7,16 @@
 // (cortex.health LOG, line format: cortex.health format())
 // "down": the WAN is down or nothing answered. A WAN that is down is
 // written only once it has a line already (it was in use), so an unused
-// repeater uplink does not show as an outage. Hours without a line are the
-// hours the router was off. 31 days are kept (a few kB on flash, rewritten
+// repeater uplink does not show as an outage. A WAN in Bridge mode has
+// no address to ping from and is skipped (cortex.health measurable()).
+// Hours without a line are the hours the router was off. 31 days are kept (a few kB on flash, rewritten
 // once an hour); the file is kept over firmware updates.
 //   cortex-health [--force]   measure now (--force: even if this hour has a line)
 'use strict';
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import { LOG, TARGET, format, parse } from 'cortex.health';
+import { LOG, TARGET, format, parse, measurable } from 'cortex.health';
 const KEEP = 31 * 86400;
 const now = time();
 const hour = now - now % 3600;
@@ -39,11 +40,12 @@ for (let l in lines) {
 
 const c = cursor();
 c.load('firewall');
+c.load('network');
 let wans = [];
 c.foreach('firewall', 'zone', (z) => {
 	if (z.name == 'wan')
 		for (let n in (type(z.network) == 'array' ? z.network : split(z.network ?? '', /\s+/)))
-			if (length(n) && !match(n, /6$/)) push(wans, n);
+			if (length(n) && !match(n, /6$/) && measurable(c.get('network', n, 'proto'))) push(wans, n);
 });
 
 const dump = json(sh('ubus call network.interface dump 2>/dev/null') || '{}')?.interface ?? [];

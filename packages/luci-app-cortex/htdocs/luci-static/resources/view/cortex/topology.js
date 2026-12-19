@@ -254,7 +254,7 @@ return view.extend({
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
 
 		return { id: 'net', glyph: 'd-cloud', label: isp ? isp.name : _('Internet'), img: data.ispLogo(isp?.asn),
-			sub: u?.kind == 'fibre' ? _('via fibre (GPON)') : u?.kind == 'wifi' ? _('via WiFi') : u?.kind == 'repeater' ? _('via WiFi repeater') : u?.kind == 'wan' || (!u && s.wans.length) ? '' : _('via LAN gateway'),
+			sub: s.bridge && (!u || u.kind == 'lan') ? _('Bridge mode: %s').format(data.bridgeText(s.bridge)) : u?.kind == 'fibre' ? _('via fibre (GPON)') : u?.kind == 'wifi' ? _('via WiFi') : u?.kind == 'repeater' ? _('via WiFi repeater') : u?.kind == 'wan' || (!u && s.wans.length) ? '' : _('via LAN gateway'),
 			children: [ up || self ] };
 	},
 

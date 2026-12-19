@@ -48,6 +48,11 @@ const isLocalProto = (p) => p == 'static' || !(WAN_PROTO.test(p || '') || VPN_PR
 const EDITABLE_PROTO = [ 'dhcp', 'static', 'pppoe' ];
 const PROTO_LABEL = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
 
+/* the option on a section a mode switch adds (the WiFi repeater's relay
+ * interface, Bridge mode's bridge device) that lists the values it replaced,
+ * so undoing it puts them back (cortex/repeater.js, cortex/bridge.js) */
+const SAVED_OPT = 'cortex_saved';
+
 /* the firewall zone of the Internet side; fw4 zone names are at most 11 characters */
 const WAN_ZONE = 'wan';
 const ZONE_NAME_MAX = 11;
@@ -384,7 +389,7 @@ return baseclass.extend({
 	SEC_NAME: SEC_NAME,
 
 	WAN_PROTO, VPN_PROTO, TUNNEL_PROTO, isLocalProto, EDITABLE_PROTO, PROTO_LABEL,
-	WAN_ZONE, ZONE_NAME_MAX, DHCP_DEFAULTS, VLAN_MIN, VLAN_MAX, MTU_MIN, MTU_MAX, ADMIN_PW_MIN,
+	WAN_ZONE, ZONE_NAME_MAX, SAVED_OPT, DHCP_DEFAULTS, VLAN_MIN, VLAN_MAX, MTU_MIN, MTU_MAX, ADMIN_PW_MIN,
 	PERSONAL_SEC, OPEN_ENC, enc, utf8len,
 	personal: (e) => PERSONAL_SEC.indexOf(e) >= 0,
 	isOpen: (e) => OPEN_ENC.indexOf(e) >= 0,

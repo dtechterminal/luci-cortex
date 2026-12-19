@@ -42,7 +42,7 @@
 
 const RELAY = 'repeater';
 const AP_SID = 'repeater_ap';
-const SAVED = 'cortex_saved';
+const SAVED = set.SAVED_OPT;
 /* the LAN's dhcp options in repeater mode: [ with IPv6, IPv4 only ] */
 const LAN_DHCP = { ignore: [ '1', '1' ], ra: [ 'relay', 'disabled' ], dhcpv6: [ 'relay', 'disabled' ], ndp: [ 'relay', 'disabled' ], master: [ null, null ] };
 /* the station's IPv6 companion relays to the LAN */

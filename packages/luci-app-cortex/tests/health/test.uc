@@ -2,7 +2,7 @@
 'use strict';
 
 import { readfile } from 'fs';
-import { LOG, TARGET, format, parse } from 'cortex.health';
+import { LOG, TARGET, format, parse, measurable } from 'cortex.health';
 
 let failed = 0, passed = 0;
 
@@ -26,6 +26,8 @@ eq(parse(format(7200, 'wwan', 4)), [ 7200, 'wwan', 4.0 ], 'parse(format())');
 eq(parse('3600 wan'), null, 'parse: too few fields');
 eq(parse('3600 w-an 1'), null, 'parse: not an interface name');
 eq(parse(''), null, 'parse: empty');
+eq(measurable('pppoe') && measurable('dhcp') && measurable(null), true, 'measurable: a WAN with addresses');
+eq(measurable('none'), false, 'measurable: not a WAN in Bridge mode (proto none)');
 eq(type(TARGET.name) == 'string' && match(TARGET.host, /^[0-9.]+$/) != null && TARGET.count > 0, true, 'target: name, address, count');
 
 const keep = split(readfile(PKG + '/root/lib/upgrade/keep.d/luci-app-cortex') ?? '', '\n');

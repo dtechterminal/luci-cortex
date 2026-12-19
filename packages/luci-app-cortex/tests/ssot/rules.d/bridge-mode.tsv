@@ -1,0 +1,7 @@
+# bridge-mode: Bridge mode of Settings > Internet (cortex/bridge.js, bridgeui.js):
+# the fibre WAN joined to a LAN port for a router behind. What counts as
+# bridge mode is the firmware's g2425g.voice wan_bridge(), copied in data.js
+# bridgeOf() / bridgedWan() and checked against it by tests/wan (G2425G_FW).
+(proto|type)['")]* *[!=]=+ *['"]none['"]	a WAN in bridge mode has proto none: cortex/data.js BRIDGE_PROTO, bridgeOf() (firmware: g2425g.voice WAN_BRIDGE_PROTO); ucode: cortex.health measurable()	cortex/data.js,cortex/health.uc	all	if (s.proto == 'none') return;
+['"]br-wan['"]	the bridge device Bridge mode creates: cortex/bridge.js DEV, devName()	cortex/bridge.js	-	const dev = 'br-wan';
+wan_bridge	network.wan in bridge mode, as the router sees it: cortex.voice status cwmp.wan_bridge, read by cortex/bridgeui.js only	cortex/bridgeui.js	-	if (st.cwmp.wan_bridge) show();
