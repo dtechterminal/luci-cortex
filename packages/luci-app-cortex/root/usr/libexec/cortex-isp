@@ -14,11 +14,14 @@
 // the rules around them are in /usr/share/ucode/cortex/isp.uc: the
 // firmware's voice generator reads these files, so they are a contract.
 //
-// usage: cortex-isp <key> [<device> 4|6]
+// usage: cortex-isp <key> [<device> 4|6 [uplink]]
 //   key: what the result belongs to (see cortex-isp.uc). With a device: ask
 //   through that WAN (curl --interface, IPv4 or IPv6) and write
 //   /tmp/cortex/isp-<device>.json instead, for the other WANs' rows on
 //   Settings > Internet (needs curl; without it the answer is an error).
+//   With "uplink": the device is the uplink's; the answer goes to
+//   /tmp/cortex/isp.json (without curl it is asked along the router's own
+//   route, as with no device).
 //
 // Licensed to the public under the Apache License 2.0.
 
@@ -49,11 +52,13 @@ function known_name(asn) {
 
 mkdir(isp.DIR);
 
-const DEV = valid_netdev(ARGV[1]) ? ARGV[1] : null;
+const CURL = access('/usr/bin/curl', 'x');
+const UPLINK = ARGV[3] == 'uplink';
+const DEV = valid_netdev(ARGV[1]) && (CURL || !UPLINK) ? ARGV[1] : null;
 const FAM = ARGV[2] == '6' ? '6' : '4';
-const files = isp.paths(DEV);
+const files = isp.paths(UPLINK ? null : DEV);
 const cmd = !DEV ? `uclient-fetch -q -T ${isp.TIMEOUT} -U '${AGENT}' --header='${REFERER}' -O - '${URL}'` :
-	access('/usr/bin/curl', 'x') ? `curl -s -m ${isp.TIMEOUT} -${FAM} --interface '${DEV}' -A '${AGENT}' -H '${REFERER}' '${URL}'` : null;
+	CURL ? `curl -s -m ${isp.TIMEOUT} -${FAM} --interface '${DEV}' -A '${AGENT}' -H '${REFERER}' '${URL}'` : null;
 const p = cmd ? popen(`${cmd} 2>/dev/null`, 'r') : null;
 const body = p?.read('all');
 
