@@ -94,16 +94,21 @@ return baseclass.extend({
 			E('div', { 'class': 'u-fctl' }, [ ctl, help ? E('div', { 'class': 'u-fhelp' }, [ help ]) : '' ]) ]);
 
 		let state;
+		/* a WAN with Use off carries nothing for the LAN (IPv4 or IPv6), even
+		 * when it is the only one up; the service steers while one is up */
+		const unused = st.wans.some((w) => !w.enabled) ? ' ' + _('WANs with Use off carry no traffic from your devices.') : '';
 
 		if (!st.running)
 			state = [ 'triangle-alert', _('The WAN monitor is not running.') ];
 		else if (st.mode == 'off')
 			state = [ 'info', _('Off. Traffic uses the WAN with the lowest metric; no failover.') ];
 		else if (!st.steering)
-			state = [ 'info', _('Waiting for a second WAN. With only one WAN up, the router routes as usual. Plug a phone (USB tethering) or a 4G/5G dongle into the USB port to add the USB WAN.') ];
+			state = [ 'info', _('Waiting for a second WAN. With only one WAN up, all traffic goes through it. Plug a phone (USB tethering) or a 4G/5G dongle into the USB port to add the USB WAN.') ];
+		else if (!st.active)
+			state = [ 'triangle-alert', _('No WAN in use is up, so your devices have no Internet. WANs with Use off carry no traffic from your devices; switch Use on for one of them to go online through it.') ];
 		else
-			state = [ 'circle-check', st.mode == 'failover' ? _('Traffic goes through %s; the next healthy WAN takes over if it fails.').format(data.netLabel(st.active))
-				: _('New connections are spread over the healthy WANs by weight.') ];
+			state = [ 'circle-check', (st.mode == 'failover' ? _('Traffic goes through %s; the next healthy WAN takes over if it fails.').format(data.netLabel(st.active))
+				: _('New connections are spread over the healthy WANs by weight.')) + unused ];
 
 		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': (ev) => {
 			const t = data.splitList(targets.value);
@@ -130,7 +135,7 @@ return baseclass.extend({
 		dom.content(root, [
 			E('div', { 'class': 'u-sinfo' }, [ data.icon(state[0]), E('span', {}, [ state[1] ]) ]),
 			E('div', { 'class': 'u-form' }, [
-				row(_('WAN Mode'), modeSel, _('Failover: one WAN at a time, by priority. Load Balance: new connections are shared by weight; a connection stays on its WAN. IPv4 only; IPv6 follows the WAN metrics.')),
+				row(_('WAN Mode'), modeSel, _('Failover: one WAN at a time, by priority. Load Balance: new connections are shared by weight; a connection stays on its WAN. IPv4 only; IPv6 follows the WAN metrics, but never goes out through a WAN with Use off.')),
 				row(_('WANs'), rows_box),
 				row(_('Health Check Targets'), targets, _('Pinged through every WAN. A WAN that answers none of them %d times in a row is taken out until it answers again.').format(st.down)),
 				row(_('Check Every'), interval),
