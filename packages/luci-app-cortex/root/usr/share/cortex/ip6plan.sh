@@ -7,6 +7,15 @@
 # WireGuard: a client gets <prefix>::f:0:<cortex_v6_id in hex>, the
 # server <prefix>::f:0:0
 IP6_WG=f:0
+# a client's configuration holds the address from the prefix of the day it
+# was made. When the ISP hands out a new prefix, the router keeps the last
+# IP6_KEEP prefixes (newest last, in IP6_PFXLOG, kept over upgrades by
+# lib/upgrade/keep.d/luci-app-cortex), still accepts each client's address
+# from all of them and translates the old ones to the current address on
+# the way out (nftables table IP6_NAT)
+IP6_KEEP=8
+IP6_PFXLOG=/etc/cortex/ip6share.prefixes
+IP6_NAT=cortex_ip6share
 # wired and wireless networks: the router's <prefix>::f:1:<ifindex in hex>
 IP6_NET=f:1
 # a unique local address (fc00::/7), never the shared prefix

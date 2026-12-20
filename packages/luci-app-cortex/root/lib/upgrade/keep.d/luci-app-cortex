@@ -4,3 +4,6 @@
 /etc/config/cortex
 # the hourly health check (cortex.health LOG; checked by tests/health)
 /etc/cortex/health.log
+# the LAN's earlier IPv6 prefixes, for WireGuard clients with an older
+# configuration (cortex-ip6share, ip6plan.sh IP6_PFXLOG)
+/etc/cortex/ip6share.prefixes
