@@ -307,7 +307,8 @@ return baseclass.extend({
 	/*
 	 * Stage connection n (null: a new one named v.name).
 	 * v: read()'s fields, or the wizard's { port, tagged, vlan, proto,
-	 *    address, netmask, gateway, user, pass, dnsmode, dns, v6, mtu, name }
+	 *    address, netmask, gateway, user, pass, dnsmode, dns, v6, mtu, name },
+	 *    plus v6after4 (the IPv6 companion on @<name>, as set.jioFiber())
 	 * ports: the router's built-in Ethernet port names.
 	 */
 	save(n, v, ports) {
@@ -471,9 +472,12 @@ return baseclass.extend({
 				join(six);
 			}
 
-			if (!cs || v6ch || protoCh || devCh) {
+			/* v.v6after4: DHCPv6 on the connection (@name), so it starts once IPv4 is up */
+			const on4 = ppp || !!v.v6after4 || csDev == `@${name}`;
+
+			if (!cs || v6ch || protoCh || devCh || (v.v6after4 && csDev != `@${name}`)) {
 				put(six, 'proto', want);
-				put(six, 'device', ppp || csDev == `@${name}` ? `@${name}` : dev);
+				put(six, 'device', on4 ? `@${name}` : dev);
 				if (cs && csProto != want)
 					(want == 'static' ? [ 'reqaddress', 'reqprefix', 'sendopts', 'peerdns' ] : [ 'ip6addr', 'ip6gw', 'ip6prefix' ]).forEach((k) => put(six, k, null));
 				if (want == 'dhcpv6') {

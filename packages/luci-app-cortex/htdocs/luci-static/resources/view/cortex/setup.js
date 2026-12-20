@@ -228,6 +228,8 @@ return view.extend({
 			wuser: w?.username || '',
 			wpass: w?.password || '',
 			gid: this.gidConf ? set.gponId() : set.gponIdNorm(null),
+			/* set up for JioFiber (set.jioFiber()): the old box's label MAC */
+			jiomac: this.gidConf && w ? set.jioMac(set.gponId(), wan.read(w)) || '' : '',
 			wv6: w ? (w.proto == 'pppoe' ? w.ipv6 == 'auto' || w.ipv6 == '1' : companion?.proto == 'dhcpv6') : true,
 			lanStatic: !!cidr,
 			lanIp: lanIp || '',
@@ -450,11 +452,16 @@ return view.extend({
 		const isNet = (v) => isPort(v) || (isFibre(v) && !byIsp(v));
 		/* the serial clone: its fields, and the change it makes (null: none) */
 		const idOn = (v) => this.gidConf && isFibre(v) && !!v.clone;
+		/* JioFiber: the identity and the connection come from the old box's MAC */
+		const jioOn = (v) => idOn(v) && !!v.jio;
+		const jio = (v) => jioOn(v) ? set.jioFiber(v.jiomac) : null;
+		/* the connection as it is saved: JioFiber's DHCP on its VLAN */
+		const eff = (v) => jioOn(v) ? Object.assign({}, v, { proto: 'dhcp', ftagged: true, fvlan: set.JIO.vlan }) : v;
 		const idNext = (v) => {
 			if (!this.gidConf || !isFibre(v))
 				return null;
 
-			const n = set.gponIdNorm(idOn(v) ? v : null);
+			const n = set.gponIdNorm(jioOn(v) ? jio(v)?.id : idOn(v) ? v : null);
 
 			return JSON.stringify(n) == JSON.stringify(set.gponIdNorm(c.gid)) ? null : n;
 		};
@@ -491,7 +498,7 @@ return view.extend({
 				ftagged: !!fibreVid, fvlan: fibreVid,
 				gwaddr: c.lanGw, gwdns: c.lanDns, dhcpoff: c.lanGw ? !c.dhcpOn : true,
 				/* the serial clone: on while an override is saved */
-				clone: set.gponIdSet(c.gid), ...c.gid
+				clone: set.gponIdSet(c.gid), ...c.gid, jio: !!c.jiomac, jiomac: c.jiomac
 			}),
 			build: (f, d) => {
 				f.cards('mode', _('How is the router connected?'), d.mode, [
@@ -523,7 +530,14 @@ return view.extend({
 					f.check('clone', _('Replacing a fibre box'), d.clone, _('Use the identity of the fibre box this router replaces (GPON serial clone)'), {
 						toggle: true, icon: 'shield', show: isFibre,
 						help: _('Many providers register a fibre connection by the serial number (GPON SN) of the box they installed and serve no other. If this router takes that box\'s place, enter its serial: it is on the old box\'s label or status page. Fill in the other fields only if your provider checks them. Keep the old box off the fibre: two boxes with one serial knock each other off. Off: this router uses its own identity.') });
-					set.gponIdFields(f, d, { show: idOn, need: idOn });
+					f.check('jio', _('JioFiber'), d.jio, _('It is a JioFiber box'), {
+						toggle: true, icon: 'tag', show: idOn,
+						help: _('JioFiber knows your line by its fibre box and its MAC address. With the MAC address from the old box\'s label, the router sets up everything else: the box\'s serial and OUI, the Internet on VLAN %s with that MAC address, and the DHCP options Jio checks.').format(set.JIO.vlan) });
+					f.input('jiomac', _('Old box\'s MAC address'), d.jiomac, { show: jioOn, placeholder: 'aa:bb:cc:dd:ee:ff',
+						help: _('On the label of the JioFiber box (a Sercomm box such as the JCOW414). If the Internet does not come up after the switch, keep the fibre unplugged for about 5 minutes so Jio drops the old box\'s session, then plug it in again.'),
+						validate: (v) => set.jioFiber(v) ? null : _('Enter the MAC address from the old box\'s label, such as aa:bb:cc:dd:ee:ff.') });
+					f.text(_('Connection'), _('Automatic (DHCP) on VLAN %s, with the old box\'s MAC address').format(set.JIO.vlan), { show: jioOn });
+					set.gponIdFields(f, d, { show: (v) => idOn(v) && !v.jio, need: (v) => idOn(v) && !v.jio });
 				}
 
 				f.select('port', _('Internet port'), d.port, [ [ '', _('Select a port') ] ].concat(Array.from(ports, (p) =>
@@ -536,7 +550,7 @@ return view.extend({
 					[ 'dhcp', _('Automatic (DHCP)'), _('The modem gives the router its address. The most common choice.'), 'wand-sparkles' ],
 					[ 'pppoe', 'PPPoE', _('Your provider gave you a user name and password.'), 'key-round' ],
 					[ 'static', _('Static IP'), _('Your provider gave you a fixed address.'), 'map-pin' ]
-				], { show: isNet });
+				], { show: (v) => isNet(v) && !jioOn(v) });
 				f.input('user', _('PPPoE user name'), d.user, { show: (v) => isNet(v) && v.proto == 'pppoe', validate: (v) => v ? null : _('Enter the user name from your provider.') });
 				f.input('pass', _('PPPoE password'), d.pass, { show: (v) => isNet(v) && v.proto == 'pppoe', password: true, trim: false });
 				f.input('address', _('IP address'), d.address, { show: (v) => isNet(v) && v.proto == 'static', validate: (v) => set.vIp(v, true) });
@@ -549,10 +563,10 @@ return view.extend({
 				f.check('tagged', _('VLAN'), d.tagged, _('My provider gave me a VLAN ID'), { toggle: true, icon: 'tag', show: isPort,
 					help: _('Some fibre providers send the Internet on a numbered VLAN. Leave this off unless your provider gave you a VLAN ID.') });
 				f.input('vlan', _('VLAN ID'), d.vlan, { show: (v) => isPort(v) && v.tagged, validate: set.vVlan });
-				f.check('ftagged', _('VLAN'), d.ftagged, _('The Internet runs on a VLAN'), { toggle: true, icon: 'tag', show: (v) => isFibre(v) && !byIsp(v),
+				f.check('ftagged', _('VLAN'), d.ftagged, _('The Internet runs on a VLAN'), { toggle: true, icon: 'tag', show: (v) => isFibre(v) && !byIsp(v) && !jioOn(v),
 					help: pvid ? _('Your provider set up VLAN %s for the Internet over the fibre. Keep it unless your provider told you otherwise.').format(pvid)
 						: _('Most fibre providers carry the Internet on a VLAN. Its ID is on your old fibre box\'s WAN page or comes from your provider.') });
-				f.input('fvlan', _('VLAN ID'), d.fvlan, { show: (v) => isFibre(v) && !byIsp(v) && v.ftagged, validate: set.vVlan });
+				f.input('fvlan', _('VLAN ID'), d.fvlan, { show: (v) => isFibre(v) && !byIsp(v) && !jioOn(v) && v.ftagged, validate: set.vVlan });
 
 				f.input('gwaddr', _('Main router address'), d.gwaddr, { show: (v) => v.mode == 'gw', placeholder: '192.168.1.1',
 					help: c.lanStatic ? _('The address of the router that connects your network to the Internet. It must be on this router\'s network (%s/%s).').format(c.lanIp, c.lanBits) : null,
@@ -565,6 +579,9 @@ return view.extend({
 			},
 			stage: (v) => {
 				const id = idNext(v);
+				const j = jio(v);
+
+				v = eff(v);
 
 				if (id)
 					set.gponIdStage(id);
@@ -583,7 +600,9 @@ return view.extend({
 						address: v.address, netmask: v.netmask, gateway: v.gateway, user: v.user, pass: v.pass,
 						dnsmode: v.proto == 'static' ? 'auto' : (c.wdns || c.wan?.peerdns == '0' ? 'manual' : 'auto'),
 						dns: v.proto == 'static' ? v.dns : c.wdns,
-						v6: c.wv6, mtu: c.wan?.mtu || '', name: n || wan.freeName()
+						v6: c.wv6, mtu: c.wan?.mtu || '', name: n || wan.freeName(),
+						/* JioFiber: the old box's MAC and DHCP options */
+						...(j ? j.wan : {})
 					}, this.portList);
 
 					/* fibre: the link comes up at boot (and now) */
@@ -613,7 +632,9 @@ return view.extend({
 				const idLine = !id ? [] : [ [ _('Fibre identity'), !set.gponIdSet(id) ? _('This router\'s own') :
 					id.serial ? _('The replaced box\'s, serial %s').format(id.serial) : _('The replaced box\'s') ] ];
 
-				return internet.netReview(v).concat(idLine);
+				const jl = jioOn(v) ? [ [ _('JioFiber'), _('The old box\'s MAC address %s').format(jio(v)?.wan.macaddr || '-') ] ] : [];
+
+				return internet.netReview(eff(v)).concat(idLine, jl);
 			},
 			/* the connection lines of the review */
 			netReview: (v) => {

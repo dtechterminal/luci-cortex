@@ -804,5 +804,31 @@ t('bridge: bridgeOf() is the firmware\'s wan_bridge()', () => {
 	finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+/* JioFiber (set.jioFiber()): everything from the replaced box's label MAC */
+t('JioFiber: identity and connection from the label MAC', () => {
+	const { set } = world([]);
+
+	eq(set.jioFiber('not a mac'), null, 'not a MAC');
+	const j = set.jioFiber(' 02:00:5E:10:20:3A ');
+
+	eq(j.id, { serial: 'SCOM5E10203A', oui: '02005E', hwver: '0001' }, 'identity');
+	eq(j.wan, { proto: 'dhcp', tagged: true, vlan: '1015', macaddr: '02:00:5e:10:20:3a', hostname: '*',
+		vendorid: '02:00:5E:10:20:3A', clientid: '0102005e10203a', v6after4: true }, 'connection');
+});
+
+t('JioFiber: saved on the fibre, IPv6 after IPv4, read back as JioFiber', () => {
+	const { wan, set, net, confs } = world([ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'pon0.100', username: 'u', password: 'p', ipv6: 'auto' } ]);
+	const j = set.jioFiber('02:00:5e:10:20:3a');
+
+	wan.save('wan', Object.assign({ port: 'pon0', dnsmode: 'auto', dns: '', v6: true, mtu: '', name: 'wan' }, j.wan), [ 'lan1' ]);
+	const w = net('wan');
+
+	eq([ w.proto, w.device, w.hostname, w.vendorid, w.clientid, w.username ], [ 'dhcp', 'pon0.1015', '*', '02:00:5E:10:20:3A', '0102005e10203a', undefined ], 'interface');
+	eq(confs.network.filter((s) => s.name == 'pon0.1015').map((s) => [ s.type, s.ifname, s.vid, s.macaddr ]), [ [ '8021q', 'pon0', '1015', '02:00:5e:10:20:3a' ] ], 'VLAN device with the MAC');
+	eq([ net('wan6')?.proto, net('wan6')?.device ], [ 'dhcpv6', '@wan' ], 'DHCPv6 after IPv4');
+	eq(set.jioMac({ serial: 'scom5e10203a' }, wan.read(w)), '02:00:5e:10:20:3a', 'recognised');
+	eq(set.jioMac({ serial: 'ALCL00000001' }, wan.read(w)), null, 'another serial: not JioFiber');
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
