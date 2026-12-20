@@ -341,6 +341,14 @@ export function redactor(secrets) {
 		s = join('\n', map(split(s, '\n'), line_rules));
 
 		s = replace(s, /[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}/g, (m) => token('mac', lc(replace(m, '-', ':'))));
+		/* brctl show: the bridge id is its priority and MAC, 8000.0211223344aa */
+		s = replace(s, /([0-9A-Fa-f]{4}\.)([0-9A-Fa-f]{12})/g, function(m, prio, h) {
+			let b = [];
+
+			for (let i = 0; i < 12; i += 2)
+				push(b, substr(h, i, 2));
+			return prio + token('mac', lc(join(':', b)));
+		});
 
 		s = replace(s, /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, function(m) {
 			let at = index(m, '@');
