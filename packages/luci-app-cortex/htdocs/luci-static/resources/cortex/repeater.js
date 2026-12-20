@@ -20,7 +20,12 @@
  * subnet, and that address is where this router answers afterwards.
  *
  * stage(u, o) turns WiFi uplink u into a repeater:
- *   network RELAY    proto data.RELAY_PROTO, network [ LAN, NET ]
+ *   network RELAY    proto data.RELAY_PROTO, network [ LAN, NET ],
+ *                    LOCAL the address the main router gave this router
+ *                    (relayd -L: without it, replies to devices behind the
+ *                    repeater leave through the station and this router
+ *                    cannot be reached from them, issue #70). The
+ *                    45-cortex-relay hotplug keeps it equal to the lease.
  *   firewall         NET (and NET6) leave the wan zone for the LAN's zone,
  *                    whose forward policy becomes ACCEPT (relayd routes)
  *   cortex-multiwan  NET leaves WAN Mode
@@ -43,6 +48,8 @@
 const RELAY = 'repeater';
 const AP_SID = 'repeater_ap';
 const SAVED = set.SAVED_OPT;
+/* relayd's local address option (relay.init: -L) */
+const LOCAL = 'ipaddr';
 /* the LAN's dhcp options in repeater mode: [ with IPv6, IPv4 only ] */
 const LAN_DHCP = { ignore: [ '1', '1' ], ra: [ 'relay', 'disabled' ], dhcpv6: [ 'relay', 'disabled' ], ndp: [ 'relay', 'disabled' ], master: [ null, null ] };
 /* the station's IPv6 companion relays to the LAN */
@@ -92,7 +99,7 @@ function moveZones(nets, z) {
 }
 
 return baseclass.extend({
-	RELAY, AP_SID, SAVED, LAN_DHCP, UP6_DHCP, LAN_DEFAULT, FORWARD, parse,
+	RELAY, AP_SID, SAVED, LOCAL, LAN_DHCP, UP6_DHCP, LAN_DEFAULT, FORWARD, parse,
 
 	/* relayd is installed (LuCI's rpc luci getFeatures; false on firmware without it) */
 	available: () => typeof L.hasSystemFeature == 'function' && !!L.hasSystemFeature('relayd'),
@@ -164,8 +171,9 @@ return baseclass.extend({
 
 	/*
 	 * Stage WiFi uplink u (wifiwan.uplink()) as a repeater of LAN o.lan;
-	 * o.ap: also broadcast the main network's name and password. IPv6 is
-	 * relayed when the uplink has its IPv6 companion.
+	 * o.local: u's IPv4 address (check().address); o.ap: also broadcast
+	 * the main network's name and password. IPv6 is relayed when the
+	 * uplink has its IPv6 companion.
 	 */
 	stage(u, o) {
 		const lan = o.lan, n = u.net, six = wifiwan.net6(n);
@@ -176,6 +184,7 @@ return baseclass.extend({
 		if (!uci.get('network', RELAY)) uci.add('network', 'interface', RELAY);
 		set.put('network', RELAY, 'proto', data.RELAY_PROTO);
 		set.put('network', RELAY, 'network', [ lan, n ]);
+		set.put('network', RELAY, LOCAL, o.local || null);
 
 		moveZones(v6 ? [ n, six ] : [ n ], lz?.name || null);
 		if (lz) {

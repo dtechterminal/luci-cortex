@@ -121,7 +121,7 @@ return baseclass.extend({
 			limits(),
 			E('p', {}, [ _('Applied with the automatic rollback: if this page cannot reach the router afterwards, it goes back to the previous settings by itself after %d seconds.').format(L.env.apply_rollback || 90) ])
 		], _('Extend Network'), async () => {
-			repeater.stage(u, { lan: c.lan, ap: ap.checked });
+			repeater.stage(u, { lan: c.lan, local: c.address, ap: ap.checked });
 			repeater.want(null);
 			await apply(true);
 		});

@@ -556,8 +556,9 @@ t('repeater: stage writes the relay bridge, zones, DHCP relay and the extra AP',
 	const w = rworld();
 
 	w.ww.save(null, JOIN);
-	w.rp.stage(w.ww.uplink(), { lan: 'lan', ap: true });
+	w.rp.stage(w.ww.uplink(), { lan: 'lan', local: '198.51.100.50', ap: true });
 	eq([ w.net('repeater').proto, w.net('repeater').network ], [ 'relay', [ 'lan', 'wwan' ] ], 'relay bridge');
+	eq(w.net('repeater')[w.rp.LOCAL], '198.51.100.50', 'relayd local address (#70)');
 	eq([ w.zone('lanzone'), w.zone('wanzone') ], [ [ 'lan', 'wwan', 'wwan6' ], [ 'wan' ] ], 'wwan and wwan6 in the lan zone');
 	eq(w.uci.get('firewall', 'lanzone', 'forward'), 'ACCEPT', 'lan zone forwards');
 	eq(w.uci.get('cortex-multiwan', 'wwan'), undefined, 'out of WAN Mode');
