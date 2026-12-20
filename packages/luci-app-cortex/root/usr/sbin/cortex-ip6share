@@ -18,8 +18,16 @@
 #    into the tunnel and proxied on the LAN and the shared networks; its
 #    allowed-ips follow the prefix (UCI and the running interface).
 #
-# The prefix is never stored: it is read from the LAN, so a new delegation
-# is followed on the next lan/wan event (hotplug 60-cortex-ip6share).
+# The prefix is read from the LAN, so a new delegation is followed on the
+# next lan/wan event (hotplug 60-cortex-ip6share). A client's configuration
+# keeps the address of the prefix it was made with, and some ISPs (Airtel
+# PPPoE) hand out a new prefix on every reconnect. So the last prefixes are
+# remembered (IP6_PFXLOG, written only when the prefix changes): each client
+# is still accepted from its address in each of them, that address is routed
+# back into the tunnel, and traffic from it leaving through another network
+# is translated to the client's current address (nftables table IP6_NAT,
+# replies come back through conntrack). The client keeps working IPv6 until
+# IP6_KEEP more prefix changes; a fresh configuration has the current one.
 # State of what was added: /var/run/cortex-ip6share, undone on every run.
 #
 #   cortex-ip6share apply    set up from the current config and prefix
@@ -34,6 +42,7 @@
 . "${IP6PLAN:-/usr/share/cortex/ip6plan.sh}"
 
 STATE=/var/run/cortex-ip6share
+PFXLOG=${PFXLOG:-$IP6_PFXLOG}
 LANIF=lan
 
 log() { logger -t cortex-ip6share "$*"; }
@@ -64,8 +73,31 @@ lan_prefix() {
 	}'
 }
 
+# remember prefix $1: newest last, at most IP6_KEEP, the file written only
+# when the prefix changed
+remember() {
+	[ "$(tail -n 1 "$PFXLOG" 2>/dev/null)" = "$1" ] && return 0
+	mkdir -p "${PFXLOG%/*}"
+	{ grep -vxF "$1" "$PFXLOG" 2>/dev/null; echo "$1"; } | tail -n "$IP6_KEEP" > "$PFXLOG.new" &&
+		mv "$PFXLOG.new" "$PFXLOG"
+}
+
+# the remembered prefixes other than the current one ($1), newest first
+old_prefixes() {
+	grep -vxF "$1" "$PFXLOG" 2>/dev/null | grep -E '^[0-9a-f]{1,4}(:[0-9a-f]{1,4}){3}$' |
+		awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
+}
+
+# a WireGuard client's IPv6 allowed-ips: its address from the current prefix
+# $1, then from each earlier one ($2...)
+peer_v6() {
+	local id=$1 p; shift
+	for p in "$@"; do printf '%s/128\n' "$(wg_addr "$p" "$id")"; done
+}
+
 undo() {
 	local l
+	command -v nft >/dev/null 2>&1 && nft delete table ip6 "$IP6_NAT" 2>/dev/null
 	[ -f "$STATE/added" ] || return 0
 	while read -r l; do
 		set -- $l
@@ -100,22 +132,31 @@ wg_peer() {
 	case "$id" in ''|*[!0-9]*) return 0 ;; esac
 	[ "$id" -ge 1 ] && [ "$id" -le 65535 ] && [ -n "$pub" ] && [ "$dis" != 1 ] || return 0
 	a6=$(wg_addr "$PFX" "$id")
-	# the peer's allowed-ips: its IPv4 entries plus this /128. Written back to
-	# UCI when the prefix changed (netifd reads it on the next ifup) and set
-	# on the running interface now.
-	local ips old new
+	# the peer's allowed-ips: its IPv4 entries plus its /128 from the current
+	# and the earlier prefixes. Written back to UCI when that changed (netifd
+	# reads it on the next ifup) and set on the running interface now.
+	local ips old new v6 o
 	config_get ips "$s" allowed_ips
+	v6=$(peer_v6 "$id" "$PFX" $OLDPFX | tr '\n' ' ')
 	old=$(for a in $ips; do echo "$a"; done | grep ':' | tr '\n' ' ')
 	new=$(for a in $ips; do echo "$a"; done | grep -v ':' | tr '\n' ' ')
-	if [ "$old" != "$a6/128 " ]; then
+	if [ "$old" != "$v6" ]; then
 		uci -q delete "network.$s.allowed_ips"
-		for a in $new "$a6/128"; do uci -q add_list "network.$s.allowed_ips=$a"; done
+		for a in $new $v6; do uci -q add_list "network.$s.allowed_ips=$a"; done
 		CHANGED=1
 	fi
-	wg set "$WGIF" peer "$pub" allowed-ips "$(echo $new "$a6/128" | tr ' ' ',')" 2>/dev/null
+	wg set "$WGIF" peer "$pub" allowed-ips "$(echo $new $v6 | tr ' ' ',')" 2>/dev/null
 	ip -6 route replace "$a6/128" dev "$WGIF" && add route "$a6/128" "$WGIF"
 	for d in $PROXYDEVS; do
 		ip -6 neigh replace proxy "$a6" dev "$d" && add proxy "$a6" "$d"
+	done
+	# an older configuration's address: routed into the tunnel, and
+	# translated to the current address when it leaves through another network
+	for o in $OLDPFX; do
+		o=$(wg_addr "$o" "$id")
+		ip -6 route replace "$o/128" dev "$WGIF" && add route "$o/128" "$WGIF"
+		NAT="$NAT
+		oifname != \"$WGIF\" ip6 saddr $o snat to $a6"
 	done
 }
 
@@ -123,13 +164,17 @@ apply() {
 	local s d a PROXYDEVS=
 	mkdir -p "$STATE"
 	undo
-	SHARED= WGS= CHANGED=
+	SHARED= WGS= CHANGED= NAT= OLDPFX=
 	config_load network
 	config_foreach collect interface
 	PFX=$(lan_prefix)
 	echo "${PFX:+$PFX::/64}" > "$STATE/prefix"
 	echo "$SHARED $WGS" > "$STATE/networks"
 	[ -n "$PFX" ] && [ -n "$SHARED$WGS" ] || return 0
+	if [ -n "$WGS" ]; then
+		remember "$PFX"
+		OLDPFX=$(old_prefixes "$PFX" | tr '\n' ' ')
+	fi
 
 	LANDEV=$(l3dev "$LANIF"); [ -n "$LANDEV" ] || LANDEV=br-lan
 	PROXYDEVS=$LANDEV
@@ -154,7 +199,11 @@ apply() {
 		config_foreach wg_peer "$WG_PEER$s"
 	done
 	[ "$CHANGED" = 1 ] && uci -q commit network
-	log "sharing $PFX::/64 with:$SHARED$WGS"
+	if [ -n "$NAT" ] && command -v nft >/dev/null 2>&1; then
+		printf 'table ip6 %s {\n\tchain post {\n\t\ttype nat hook postrouting priority srcnat + 5; policy accept;%s\n\t}\n}\n' \
+			"$IP6_NAT" "$NAT" | nft -f - || log "could not set up the translation of earlier client addresses"
+	fi
+	log "sharing $PFX::/64 with:$SHARED$WGS${OLDPFX:+ (clients also from earlier prefixes: $OLDPFX)}"
 }
 
 ifindex() { cat "/sys/class/net/$1/ifindex" 2>/dev/null || echo 0; }
@@ -164,6 +213,7 @@ ifindex() { cat "/sys/class/net/$1/ifindex" 2>/dev/null || echo 0; }
 	status)
 		echo "prefix: $(cat "$STATE/prefix" 2>/dev/null)"
 		echo "networks: $(cat "$STATE/networks" 2>/dev/null)"
+		echo "prefixes remembered: $(tr '\n' ' ' < "$PFXLOG" 2>/dev/null)"
 		cat "$STATE/added" 2>/dev/null ;;
-	*) sed -n '2,25p' "$0"; exit 1 ;;
+	*) sed -n '2,35p' "$0"; exit 1 ;;
 esac

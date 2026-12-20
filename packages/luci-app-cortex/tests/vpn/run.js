@@ -11,6 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { execFileSync } = require('child_process');
 
 const pkg = path.join(__dirname, '../..');
@@ -133,6 +134,41 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 		const { wg } = world(base());
 
 		eq([ wg.lanPrefix([]), wg.v6addr('', 1), wg.gw6(''), wg.v6addr('2001:db8::', 0) ], [ '', '', '', '' ], 'empty');
+	});
+
+	/* earlier prefixes (#148): remember() keeps the last IP6_KEEP, newest last,
+	   and writes only on a change; old_prefixes() is the rest, newest first;
+	   peer_v6() is a client's /128 from the current then each earlier prefix,
+	   the same address wg.js wrote into its configuration then */
+	await t('earlier prefixes stay with WireGuard clients', () => {
+		const { wg } = world(base());
+		const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'ip6share-'));
+		const log = path.join(dir, 'etc/prefixes');
+		const run = (script) => execFileSync('sh', [ '-c', `. "$SRC"\n${script}` ], { env: Object.assign({}, process.env, { INCLUDE_ONLY: '1', IP6PLAN: PLAN, SRC: SH, PFXLOG: log }), encoding: 'utf8' });
+		const keep = +plan.IP6_KEEP;
+		const pfx = (i) => `2001:db8:${i.toString(16)}:1`;
+
+		run(`remember ${pfx(1)}`);
+		const t0 = fs.statSync(log).mtimeMs;
+		run(`remember ${pfx(1)}`);
+		eq([ fs.readFileSync(log, 'utf8'), fs.statSync(log).mtimeMs ], [ `${pfx(1)}\n`, t0 ], 'same prefix: file untouched');
+		for (let i = 2; i <= keep + 3; i++) run(`remember ${pfx(i)}`);
+		const want = [];
+		for (let i = 4; i <= keep + 3; i++) want.push(pfx(i));
+		eq(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean), want, `the last ${keep}, newest last`);
+		/* a prefix that comes back moves to the end instead of twice */
+		run(`remember ${pfx(5)}`);
+		eq(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean), want.filter((p) => p !== pfx(5)).concat(pfx(5)), 'returning prefix');
+		const old = run(`old_prefixes ${pfx(5)}`).split('\n').filter(Boolean);
+		eq(old, want.filter((p) => p !== pfx(5)).reverse(), 'old prefixes, newest first');
+		/* junk lines are never used as a prefix */
+		fs.appendFileSync(log, 'not-a-prefix\n;rm -rf /\n');
+		eq(run(`old_prefixes ${pfx(5)}`).split('\n').filter(Boolean), old, 'junk skipped');
+		/* the client's addresses are the ones wg.js builds from each prefix */
+		for (const id of [ 1, 10, 65535 ])
+			eq(run(`peer_v6 ${id} ${pfx(5)} ${old.join(' ')}`).split('\n').filter(Boolean),
+				[ pfx(5) ].concat(old).map((p) => `${wg.v6addr(p, id)}/128`), `peer ${id}`);
+		fs.rmSync(dir, { recursive: true });
 	});
 
 	await t('servers, tunnels and peers', () => {
