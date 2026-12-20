@@ -571,6 +571,8 @@ return view.extend({
 			if (t.tx) {
 				f.text(_('ONU-ID'), t.onuId);
 				f.text(_('Transmit Power'), t.txpower);
+				f.text(_('Laser Bias Current'), t.bias);
+				f.text(_('Deactivations'), t.deact, { help: _('How often the provider sent the fibre link back to the start of registration since the fibre service started. A few at the first registration can happen; a steady count points to a problem on the line or with the provider\'s setup.') });
 				f.text(_('Traffic'), t.traffic);
 			}
 			f.text(_('TX Disable'), t.txdis);
