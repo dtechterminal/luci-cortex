@@ -36,10 +36,12 @@ Mon Dec  7 15:48:56 2026 user.info x: wan6 2a02:898:1234:5678::1/64 pd 2a02:898:
 Mon Dec  7 15:48:56 2026 user.info x: ula fdad:1234:5678::1 v4mapped ::ffff:81.2.69.160 doc 2001:db8::1 loop ::1 mc ff02::1
 Mon Dec  7 15:48:57 2026 user.info x: version 23.2.2 kernel 6.18.12 r38665+51 time 07:42:01 bytes 1796610957 id 12:34:56
 Mon Dec  7 15:48:58 2026 user.info x: wg peer key aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5MTI= mail a.b@example.com
-Mon Dec  7 15:48:58 2026 user.info x: the root user`;
+Mon Dec  7 15:48:58 2026 user.info x: the root user
+br-lan		8000.021122334455	no		lan2`;
 
 let o = r.text(log);
 ok(!has(o, '02:11:22:33:44:55') && !has(o, '3c:22:fb:00:11:22') && has(o, '<mac-1>'), 'MACs hidden');
+ok(!has(o, '021122334455') && has(o, 'br-lan\t\t8000.<mac-') && has(o, '\tno\t\tlan2'), 'bridge id MAC hidden (brctl show)');
 ok(!has(o, '100.64.0.10') && has(o, '<cgnat-1>'), 'CGNAT address hidden');
 ok(!has(o, '81.2.69.160') && has(o, '<v4-1>'), 'public IPv4 hidden');
 ok(has(o, '203.0.113.9') && has(o, '172.16.0.53') && has(o, '8.8.8.8'), 'documentation, private and public DNS kept');
