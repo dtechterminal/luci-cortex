@@ -68,6 +68,10 @@ return baseclass.extend({
 				st?.laser ? _('Laser: %s').format(st.laser) : null,
 			txpower: tx != null ? `${tx.toFixed(1)} dBm` : dash,
 			onuId: onu?.onu_id != null ? String(onu.onu_id) : dash,
+			/* laser bias current (µA from the optics) and how often the
+			 * provider sent the ONU back to start (Deactivate_ONU-ID) */
+			bias: n(onu?.bias_ua) == null ? dash : `${(n(onu.bias_ua) / 1000).toFixed(1)} mA${cal}`,
+			deact: n(onu?.deactivations) == null ? dash : String(n(onu.deactivations)),
 			traffic: onu ? _('OMCI %d in / %d out · data %d in / %d out').format(onu.omci?.rx || 0, onu.omci?.tx || 0, onu.data?.rx || 0, onu.data?.tx || 0) : dash,
 			txdis: st?.tx_disable?.gpio21 == 'asserted' ? _('Asserted (laser held off)') : st?.tx_disable?.gpio21 == 'not-asserted' ? _('Not asserted') : dash,
 			rx: rx == null || rx === 0 ? dash : `${rx.toFixed(1)} dBm${cal}`,
