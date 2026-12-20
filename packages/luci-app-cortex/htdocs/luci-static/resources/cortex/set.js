@@ -95,6 +95,14 @@ const GPON_ID_CONF = 'g2425g-gpon';
 const GPON_ID_OPT = { serial: 'serial', ploam: 'ploam_password', hwver: 'hw_version', oui: 'oui', loid: 'loid', loidpw: 'loid_password' };
 const GPON_ID_UPPER = [ 'serial', 'oui' ];
 
+/* JioFiber: IPoE on VLAN vlan. Jio knows the line by the replaced box (a
+ * Sercomm ONT such as the JCOW414), all from the MAC on its label: GPON
+ * serial vendor + the MAC's last 8 hex digits, OUI its first 6, hardware
+ * version hwver; DHCPv4 from that MAC, Option 60 the MAC, Option 61 "01" +
+ * the MAC, hostname hostname; DHCPv6 starts after DHCPv4. Values from the README's JioFiber section
+ * (g2425g-openwrt #90, tested on a JioFiber line); jioFiber() applies them. */
+const JIO = { vlan: '1015', vendor: 'SCOM', hwver: '0001', hostname: '*', clientid: '01' };
+
 function quiet(p, fb) {
 	return Promise.resolve(p).catch(() => fb);
 }
@@ -763,6 +771,35 @@ return baseclass.extend({
 	   OUI upper-cased */
 	gponIdNorm: (v) => Object.fromEntries(Object.keys(GPON_ID_OPT).map((k) =>
 		[ k, GPON_ID_UPPER.indexOf(k) >= 0 ? String(v?.[k] || '').toUpperCase() : String(v?.[k] || '') ])),
+
+	JIO,
+
+	/*
+	 * JioFiber from the replaced box's label MAC m: { id: the GPON identity
+	 * by form key, wan: wan.save()'s connection values }; null: m is not a MAC.
+	 */
+	jioFiber(m) {
+		if (!data.MAC_RE.test(String(m || '').trim()))
+			return null;
+
+		const mac = String(m).trim().toLowerCase();
+		const hex = mac.replace(/:/g, '');
+
+		return {
+			id: { serial: JIO.vendor + hex.slice(4).toUpperCase(), oui: hex.slice(0, 6).toUpperCase(), hwver: JIO.hwver },
+			wan: { proto: 'dhcp', tagged: true, vlan: JIO.vlan, macaddr: mac, hostname: JIO.hostname,
+				vendorid: mac.toUpperCase(), clientid: JIO.clientid + hex, v6after4: true }
+		};
+	},
+
+	/* the label MAC when GPON identity id (gponId()) and connection w
+	   (wan.read()) are set up as jioFiber() does, else null */
+	jioMac(id, w) {
+		const j = this.jioFiber(w?.macaddr);
+
+		return j && String(id?.serial || '').toUpperCase() == j.id.serial && w.tagged && w.vlan == JIO.vlan &&
+			w.proto == 'dhcp' && w.clientid == j.wan.clientid ? j.wan.macaddr : null;
+	},
 
 	/* stage the override (values by form key; empty clears that part) */
 	gponIdStage(v) {

@@ -1,0 +1,3 @@
+const vid = '1015';
+id.serial = 'SCOM' + mac.slice(4);
+id.hwver = "0001";

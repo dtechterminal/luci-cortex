@@ -1,0 +1,3 @@
+# jiofiber: JioFiber's IPoE values (VLAN, the replaced Sercomm box's serial
+# vendor ID and hardware version), applied by cortex/set.js jioFiber().
+['"](1015|SCOM|0001)['"]	JioFiber's VLAN, serial vendor ID and hardware version: cortex/set.js JIO	cortex/set.js	-	const JIO_VLAN = '1015';
