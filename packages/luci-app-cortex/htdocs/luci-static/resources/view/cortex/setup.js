@@ -457,6 +457,10 @@ return view.extend({
 		const jio = (v) => jioOn(v) ? set.jioFiber(v.jiomac) : null;
 		/* the connection as it is saved: JioFiber's DHCP on its VLAN */
 		const eff = (v) => jioOn(v) ? Object.assign({}, v, { proto: 'dhcp', ftagged: true, fvlan: set.JIO.vlan }) : v;
+		/* Jio's TR-069 server: on firmware that has the preset */
+		const jioAcs = (v) => jioOn(v) && voice.acsPresets(this.vs).includes('jio');
+		const jioAcsSet = this.vs?.cwmp?.preset == 'jio';
+		const jioAcsNew = (v) => jioAcs(v) && !!v.jioserial && !!v.jioacspw;
 		const idNext = (v) => {
 			if (!this.gidConf || !isFibre(v))
 				return null;
@@ -498,7 +502,9 @@ return view.extend({
 				ftagged: !!fibreVid, fvlan: fibreVid,
 				gwaddr: c.lanGw, gwdns: c.lanDns, dhcpoff: c.lanGw ? !c.dhcpOn : true,
 				/* the serial clone: on while an override is saved */
-				clone: set.gponIdSet(c.gid), ...c.gid, jio: !!c.jiomac, jiomac: c.jiomac
+				clone: set.gponIdSet(c.gid), ...c.gid, jio: !!c.jiomac, jiomac: c.jiomac,
+				/* JioFiber's TR-069: empty keeps what is set */
+				jioserial: '', jioacspw: ''
 			}),
 			build: (f, d) => {
 				f.cards('mode', _('How is the router connected?'), d.mode, [
@@ -537,6 +543,15 @@ return view.extend({
 						help: _('On the label of the JioFiber box (a Sercomm box such as the JCOW414). If the Internet does not come up after the switch, keep the fibre unplugged for about 5 minutes so Jio drops the old box\'s session, then plug it in again.'),
 						validate: (v) => set.jioFiber(v) ? null : _('Enter the MAC address from the old box\'s label, such as aa:bb:cc:dd:ee:ff.') });
 					f.text(_('Connection'), _('Automatic (DHCP) on VLAN %s, with the old box\'s MAC address').format(set.JIO.vlan), { show: jioOn });
+					/* JioFiber's TR-069 server (cortex.voice set_acs_preset) */
+					f.input('jioserial', _('Old box\'s serial number'), d.jioserial, { show: jioAcs,
+						placeholder: jioAcsSet ? _('unchanged') : _('optional'),
+						help: jioAcsSet ? _('This router already reports to Jio\'s TR-069 server as the old box. Leave this empty to keep it.') :
+							_('Optional. With the serial number from the old box\'s label and its TR-069 password, Jio\'s TR-069 server (ACS) sees this router as the old box and can set up the phone line. It cannot change the Internet settings or the firmware.'),
+						validate: (v) => !v || new RegExp(this.vs?.cwmp?.serial_re || '.').test(v) ? null : _('Enter the serial number from the old box\'s label (letters and digits).') });
+					f.input('jioacspw', _('Old box\'s TR-069 password'), d.jioacspw, { show: (v) => jioAcs(v) && !!v.jioserial, password: true, trim: false,
+						help: _('Each Jio box has its own. On the old box it is in the file /tmp/acs_passwd, or in its configuration backup once decrypted.'),
+						validate: (v) => v ? null : _('Enter the old box\'s TR-069 password.') });
 					set.gponIdFields(f, d, { show: (v) => idOn(v) && !v.jio, need: (v) => idOn(v) && !v.jio });
 				}
 
@@ -594,16 +609,21 @@ return view.extend({
 				if (v.mode == 'port' || v.mode == 'fibre') {
 					const n = c.wan?.['.name'] || null;
 					const fib = v.mode == 'fibre';
+					const name = n || wan.freeName();
 
 					wan.save(n, {
 						port: fib ? pon : v.port, tagged: fib ? v.ftagged : v.tagged, vlan: fib ? v.fvlan : v.vlan, proto: v.proto,
 						address: v.address, netmask: v.netmask, gateway: v.gateway, user: v.user, pass: v.pass,
 						dnsmode: v.proto == 'static' ? 'auto' : (c.wdns || c.wan?.peerdns == '0' ? 'manual' : 'auto'),
 						dns: v.proto == 'static' ? v.dns : c.wdns,
-						v6: c.wv6, mtu: c.wan?.mtu || '', name: n || wan.freeName(),
+						v6: c.wv6, mtu: c.wan?.mtu || '', name: name,
 						/* JioFiber: the old box's MAC and DHCP options */
 						...(j ? j.wan : {})
 					}, this.portList);
+
+					/* JioFiber: report to Jio's ACS as the old box */
+					if (jioAcsNew(v))
+						this.tasks.push(() => voice.setAcsPreset('jio', v.jioserial, v.jioacspw, name));
 
 					/* fibre: the link comes up at boot (and now) */
 					if (fib) {
@@ -633,6 +653,9 @@ return view.extend({
 					id.serial ? _('The replaced box\'s, serial %s').format(id.serial) : _('The replaced box\'s') ] ];
 
 				const jl = jioOn(v) ? [ [ _('JioFiber'), _('The old box\'s MAC address %s').format(jio(v)?.wan.macaddr || '-') ] ] : [];
+
+				if (jioAcsNew(v))
+					jl.push([ _('TR-069'), _('Jio\'s server, as the old box (serial %s)').format(v.jioserial) ]);
 
 				return internet.netReview(eff(v)).concat(idLine, jl);
 			},

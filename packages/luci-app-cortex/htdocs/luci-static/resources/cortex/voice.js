@@ -35,6 +35,7 @@ const callStatus = rpc.declare({ object: 'cortex.voice', method: 'status', expec
 const callMode = rpc.declare({ object: 'cortex.voice', method: 'set_mode', params: { mode: 1, allow_firmware_download: 1, voice_only_mgmt: 1, apply_all: 1 }, expect: { '': {} } });
 const callAcs = rpc.declare({ object: 'cortex.voice', method: 'set_acs', params: { url: 1, username: 1, password: 1, periodic_enable: 1, periodic_interval: 1,
 	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1, mode: 1 }, expect: { '': {} } });
+const callAcsPreset = rpc.declare({ object: 'cortex.voice', method: 'set_acs_preset', params: { preset: 1, serial: 1, password: 1, interface: 1 }, expect: { '': {} } });
 const callAccount = rpc.declare({ object: 'cortex.voice', method: 'set_account', params: ACC, expect: { '': {} } });
 const callDelAccount = rpc.declare({ object: 'cortex.voice', method: 'del_account', params: { id: 1 }, expect: { '': {} } });
 const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1, wan_interface: 1, call_log: 1, call_log_keep: 1 }, expect: { '': {} } });
@@ -306,6 +307,11 @@ return baseclass.extend({
 	catalog: catalog,
 	setService: (enabled) => callService({ enabled: !!enabled }),
 	setRegion: (region) => callVoice({ region: region }),
+	/* a provider's TR-069 preset (status cwmp.presets; older firmware has
+	 * none): the ACS with this router standing in for the box it replaces,
+	 * staged in this session; resolves { ok, error, fields } */
+	acsPresets: (st) => st?.cwmp?.presets || [],
+	setAcsPreset: (preset, serial, password, iface) => callAcsPreset({ preset: preset, serial: serial, password: password, interface: iface }),
 
 	/* DXS_FW.bin + DXS_BBD_IBB12.bin from this router's stock firmware
 	 * (slot A, read-only, SHA-256 checked); resolves { ok, error, output } */

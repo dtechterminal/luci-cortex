@@ -190,5 +190,11 @@ const NEW = Object.assign({}, base, {
 	await voice.calls(5);
 	eq(calls.map((c) => c[1]), [ {}, { limit: 5 } ], 'call log: the router\'s size unless asked');
 	eq(voice.callKind({ direction: 'in', answered: false }), [ 'phone-missed', 'Missed' ], 'callKind');
+	eq(voice.acsPresets(OLD), [], 'old: no TR-069 presets');
+	eq(voice.acsPresets({ cwmp: { presets: [ 'jio' ] } }), [ 'jio' ], 'new: TR-069 presets');
+	calls.length = 0;
+	reply = { set_acs_preset: { ok: true } };
+	await voice.setAcsPreset('jio', 'TEST0001', 'pw-example', 'wan');
+	eq(calls, [ [ 'set_acs_preset', { preset: 'jio', serial: 'TEST0001', password: 'pw-example', interface: 'wan' } ] ], 'setAcsPreset: its arguments');
 	if (!process.exitCode) console.log('ok   cortex/voice.js: rules from the router, fallbacks for an older one');
 })();
