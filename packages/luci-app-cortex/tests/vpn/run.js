@@ -171,6 +171,27 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 		fs.rmSync(dir, { recursive: true });
 	});
 
+	/* netifd routes IPv6 by source ("default from <prefix>::/64"): an earlier
+	   client address gets the current LAN prefix's default routes (#148),
+	   found whatever way `ip` writes the prefix, and no other ones */
+	await t('default routes of the LAN prefix', () => {
+		const routes = [
+			'default from 2001:db8:0:a0::/64 via fe80::1 dev pppoe-wan proto static metric 512 pref medium',
+			'default from 2001:db8:0:a0::5 via fe80::1 dev pppoe-wan proto static metric 512 pref medium',
+			'default from 2001:db8:7:7::/64 via fe80::2 dev wan2 proto static metric 10 pref medium',
+			'default from 2001:db8:0:a0::/64 dev ppp1 proto static pref medium',
+			'2001:db8:0:a0::/64 dev br-lan proto static metric 1024 pref medium',
+			'2001:db8:0:a0::f:0:1 dev wg0 metric 1024 pref medium'
+		];
+		const run = (pfx) => execFileSync('sh', [ '-c', `. "$SRC"\nip() { printf '%s\\n' "$ROUTES"; }\nlan_defaults ${pfx}` ],
+			{ env: Object.assign({}, process.env, { INCLUDE_ONLY: '1', IP6PLAN: PLAN, SRC: SH, ROUTES: routes.join('\n') }), encoding: 'utf8' })
+			.split('\n').filter(Boolean);
+
+		eq(run('2001:db8:0:a0'), [ 'fe80::1 pppoe-wan 512', '- ppp1 0' ], 'the LAN prefix\'s');
+		eq(run('2001:db8:7:7'), [ 'fe80::2 wan2 10' ], 'another prefix');
+		eq(run('2001:db8:9:9'), [], 'none');
+	});
+
 	await t('servers, tunnels and peers', () => {
 		const { wg } = world(base());
 
