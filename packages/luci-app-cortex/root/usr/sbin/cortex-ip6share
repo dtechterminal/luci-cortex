@@ -24,8 +24,9 @@
 # PPPoE) hand out a new prefix on every reconnect. So the last prefixes are
 # remembered (IP6_PFXLOG, written only when the prefix changes): each client
 # is still accepted from its address in each of them, that address is routed
-# back into the tunnel, and traffic from it leaving through another network
-# is translated to the client's current address (nftables table IP6_NAT,
+# back into the tunnel, gets the LAN prefix's default routes (netifd routes
+# by source), and traffic from it leaving through another network is
+# translated to the client's current address (nftables table IP6_NAT,
 # replies come back through conntrack). The client keeps working IPv6 until
 # IP6_KEEP more prefix changes; a fresh configuration has the current one.
 # State of what was added: /var/run/cortex-ip6share, undone on every run.
@@ -61,7 +62,12 @@ lan_prefix() {
 	a=$(ip -6 addr show dev "$dev" scope global 2>/dev/null |
 		sed -n 's|.*inet6 \([0-9a-f:]*\)/64 .*|\1|p' | grep -v -i "$IP6_ULA" | head -1)
 	[ -n "$a" ] || return 0
-	echo "$a" | awk '{
+	echo "$a" | pfx64
+}
+
+# the first 64 bits of the addresses on stdin as "2001:db8:1:2"
+pfx64() {
+	awk '{
 		n = split($0, g, ":"); out = ""; k = 0
 		for (i = 1; i <= n; i++) {
 			if (g[i] == "") {
@@ -71,6 +77,27 @@ lan_prefix() {
 		}
 		split(out, h, ":"); printf "%s:%s:%s:%s\n", h[1], h[2], h[3], h[4]
 	}'
+}
+
+# the default routes for traffic from the prefix $1 ("default from
+# <prefix>::/64", netifd's source routing), one "<via or -> <dev> <metric>"
+# a line. An earlier client address gets the same routes: without them its
+# traffic matches no default route and is dropped before it can be translated.
+lan_defaults() {
+	local want=$1 l from via dev metric
+	ip -6 route show 2>/dev/null | while read -r l; do
+		set -- $l
+		[ "$1" = default ] || continue
+		from= via=- dev= metric=0
+		while [ $# -ge 2 ]; do
+			case "$1" in
+				from) from=$2 ;; via) via=$2 ;; dev) dev=$2 ;; metric) metric=$2 ;;
+			esac
+			shift
+		done
+		[ "${from#*/}" = 64 ] && [ -n "$dev" ] || continue
+		[ "$(echo "${from%/*}" | pfx64)" = "$want" ] && echo "$via $dev $metric"
+	done
 }
 
 # remember prefix $1: newest last, at most IP6_KEEP, the file written only
@@ -104,6 +131,12 @@ undo() {
 		case "$1" in
 			proxy) ip -6 neigh del proxy "$2" dev "$3" 2>/dev/null ;;
 			route) ip -6 route del "$2" dev "$3" 2>/dev/null ;;
+			srcroute)
+				if [ "$3" = - ]; then
+					ip -6 route del default from "$2" dev "$4" metric "$5"
+				else
+					ip -6 route del default from "$2" via "$3" dev "$4" metric "$5"
+				fi 2>/dev/null ;;
 			addr) ip -6 addr del "$2" dev "$3" 2>/dev/null ;;
 		esac
 	done < "$STATE/added"
@@ -125,7 +158,7 @@ collect() {
 }
 
 wg_peer() {
-	local s=$1 id pub dis a6 d
+	local s=$1 id pub dis a6 d via dev metric
 	config_get id "$s" cortex_v6_id
 	config_get pub "$s" public_key
 	config_get dis "$s" disabled 0
@@ -155,6 +188,14 @@ wg_peer() {
 	for o in $OLDPFX; do
 		o=$(wg_addr "$o" "$id")
 		ip -6 route replace "$o/128" dev "$WGIF" && add route "$o/128" "$WGIF"
+		echo "$DEFS" | while read -r via dev metric; do
+			[ -n "$dev" ] || continue
+			if [ "$via" = - ]; then
+				ip -6 route replace default from "$o/128" dev "$dev" metric "$metric"
+			else
+				ip -6 route replace default from "$o/128" via "$via" dev "$dev" metric "$metric"
+			fi && add srcroute "$o/128" "$via" "$dev" "$metric"
+		done
 		NAT="$NAT
 		oifname != \"$WGIF\" ip6 saddr $o snat to $a6"
 	done
@@ -164,7 +205,7 @@ apply() {
 	local s d a PROXYDEVS=
 	mkdir -p "$STATE"
 	undo
-	SHARED= WGS= CHANGED= NAT= OLDPFX=
+	SHARED= WGS= CHANGED= NAT= OLDPFX= DEFS=
 	config_load network
 	config_foreach collect interface
 	PFX=$(lan_prefix)
@@ -174,6 +215,7 @@ apply() {
 	if [ -n "$WGS" ]; then
 		remember "$PFX"
 		OLDPFX=$(old_prefixes "$PFX" | tr '\n' ' ')
+		[ -n "$OLDPFX" ] && DEFS=$(lan_defaults "$PFX")
 	fi
 
 	LANDEV=$(l3dev "$LANIF"); [ -n "$LANDEV" ] || LANDEV=br-lan
@@ -215,5 +257,5 @@ ifindex() { cat "/sys/class/net/$1/ifindex" 2>/dev/null || echo 0; }
 		echo "networks: $(cat "$STATE/networks" 2>/dev/null)"
 		echo "prefixes remembered: $(tr '\n' ' ' < "$PFXLOG" 2>/dev/null)"
 		cat "$STATE/added" 2>/dev/null ;;
-	*) sed -n '2,35p' "$0"; exit 1 ;;
+	*) sed -n '2,36p' "$0"; exit 1 ;;
 esac
