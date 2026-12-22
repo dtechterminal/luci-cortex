@@ -124,6 +124,8 @@ ok(rep.ipv6_kind('1:2:3:4:5:6:7:8:9') == null && rep.ipv6_kind('1::2::3') == nul
 /* sensitive options */
 ok(rep.sensitive_option('network', 'password') && rep.sensitive_option('wireless', 'ssid') && rep.sensitive_option('dhcp', 'name') &&
 	rep.sensitive_option('g2425g-voice', 'user') && rep.sensitive_option('g2425g-gpon', 'ploam_password'), 'sensitive options');
+ok(rep.sensitive_option('g2425g-gpon', 'loid') && rep.sensitive_option('g2425g-gpon', 'loid_password') &&
+	!rep.sensitive_option('g2425g-gpon', 'hw_version'), 'fibre LOID and LOID password are private, the hardware version is not');
 ok(!rep.sensitive_option('firewall', 'name') && !rep.sensitive_option('network', 'proto') && !rep.sensitive_option('g2425g-voice', 'registrar'), 'ordinary options');
 
 /* public resolvers stay: cortex.common's list */
