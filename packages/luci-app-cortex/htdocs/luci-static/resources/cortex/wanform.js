@@ -511,6 +511,8 @@ return baseclass.extend({
 
 		f.head(_('IPv4 Configuration'));
 		f.radios('proto', _('Connection'), r.proto, set.EDITABLE_PROTO.map((p) => [ p, set.PROTO_LABEL[p] ]));
+		f.check('voice', _('Phone Only'), r.voice, _('Use this connection only for the phone (VoIP)'), { show: (v) => !ppp(v),
+			help: _('For a provider\'s separate VoIP connection. Your devices never go online through it, even while the Internet connection is down. Choose it as the SIP Interface under Settings › Phone.') });
 		/* a static connection may be IPv6 only (a provider's voice VLAN):
 		 * then the IPv4 fields may stay empty */
 		const v4opt = (all) => all.v6mode == 'static' && !all.address;
@@ -527,7 +529,9 @@ return baseclass.extend({
 		this.list(f, 'sendopts', _('DHCP Client Options'), r.sendopts, { show: dhcp, code: CODES4, placeholder: _('Value'),
 			item: (v) => OPT4.test(v) ? null : _('Enter an option code and a value without spaces.') });
 		f.check('dns4auto', '', r.dns4auto, _('Auto DNS Server'), { show: (v) => !stat(v) });
-		f.input('dns1', _('Primary Server'), r.dns1, { show: (v) => stat(v) || !v.dns4auto, placeholder: '1.1.1.1', validate: vIp4s(true) });
+		f.input('dns1', _('Primary Server'), r.dns1, { show: (v) => stat(v) || !v.dns4auto, placeholder: '1.1.1.1',
+			/* a phone-only connection may have no DNS server */
+			validate: (v, all) => vIp4s(ppp(all) || !all.voice)(v) });
 		f.input('dns2', _('Secondary Server'), r.dns2, { show: (v) => stat(v) || !v.dns4auto, placeholder: '8.8.8.8', validate: vIp4s(false) });
 
 		f.head(_('IPv6 Configuration'));

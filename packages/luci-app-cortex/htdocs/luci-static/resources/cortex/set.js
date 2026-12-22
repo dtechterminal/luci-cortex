@@ -393,6 +393,7 @@ return baseclass.extend({
 	v6expand: v6expand,
 	n2ip: n2ip,
 	splitList: data.splitList,
+	isMainTable: data.isMainTable,
 	quiet: quiet,
 	SEC_NAME: SEC_NAME,
 

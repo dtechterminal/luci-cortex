@@ -365,6 +365,65 @@ t('a larger MTU on the port is kept', () => {
 	eq(net('wan'), null, 'removed');
 });
 
+/* a phone-only connection (g2425g-openwrt#172): the provider's VoIP VLAN */
+const VOICE = { '.name': 'VoIP', '.type': 'interface', proto: 'static', device: 'pon0.42', ipaddr: '198.51.100.7', netmask: '255.255.255.128',
+	gateway: '198.51.100.1', dns: '192.0.2.53' };
+const VMWAN = MWAN.concat([ { '.name': 'VoIP', '.type': 'wan', priority: '3', weight: '50' } ]);
+const tables = (s) => [ s?.ip4table, s?.ip6table ];
+
+t('phone only: its own routing table, out of WAN Mode, and back', () => {
+	const w = world([ FIBRE, VOICE ], VMWAN);
+	const before = JSON.stringify(w.net('VoIP'));
+
+	eq(w.wan.read(w.net('VoIP')).voice, false, 'off at first');
+	w.wan.save('VoIP', w.wan.read(w.net('VoIP')), []);
+	eq([ JSON.stringify(w.net('VoIP')), w.confs['cortex-multiwan'].length ], [ before, 4 ], 'an untouched save changes nothing');
+
+	w.wan.save('VoIP', Object.assign(w.wan.read(w.net('VoIP')), { voice: true }), []);
+	eq(tables(w.net('VoIP')), [ '1042', '1042' ], 'tables: 1000 + VLAN, as cwmp.uc voip_table()');
+	eq([ w.net('VoIP').gateway, w.net('VoIP').dns ], [ '198.51.100.1', '192.0.2.53' ], 'gateway and DNS kept');
+	eq(w.confs['cortex-multiwan'].map((s) => s['.name']), [ 'main', 'wan', 'usb' ], 'out of WAN Mode');
+	eq(tables(w.net('wan')), [ undefined, undefined ], 'the Internet connection untouched');
+	eq(w.wan.read(w.net('VoIP')).voice, true, 'read back');
+
+	w.wan.save('VoIP', Object.assign(w.wan.read(w.net('VoIP')), { voice: false }), []);
+	eq(JSON.stringify(w.net('VoIP')), before, 'off again');
+});
+
+t('phone only: the voice VLAN the firmware set up reads as such and stays as it is', () => {
+	const w = world([ { '.name': 'voip', '.type': 'interface', proto: 'dhcp', device: 'pon0.42', ip4table: '1042', ip6table: '1042', peerdns: '0' } ]);
+	const before = JSON.stringify(w.confs);
+	const r = w.wan.read(w.net('voip'));
+
+	eq([ r.voice, r.dns4auto ], [ true, true ], 'read');
+	w.wan.save('voip', r, []);
+	eq(JSON.stringify(w.confs), before, 'untouched');
+
+	w.wan.save('voip', Object.assign(w.wan.read(w.net('voip')), { voice: false }), []);
+	eq([ ...tables(w.net('voip')), w.net('voip').peerdns ], [ undefined, undefined, undefined ], 'an ordinary DHCP connection');
+});
+
+t('phone only: a new DHCP one with DHCPv6, then PPPoE', () => {
+	const w = world([ FIBRE ], MWAN);
+	const v = Object.assign(w.wan.read(null), { name: 'phone', port: 'pon0', tagged: true, vlan: '42', proto: 'dhcp', voice: true });
+
+	w.wan.save(null, v, []);
+	eq([ ...tables(w.net('phone')), w.net('phone').peerdns ], [ '1042', '1042', '0' ], 'interface');
+	eq([ w.net('phone6').ip6table, w.net('phone6').peerdns ], [ '1042', '0' ], 'IPv6 companion');
+	eq(w.confs['cortex-multiwan'].length, 3, 'not in WAN Mode');
+
+	w.wan.save('phone', Object.assign(w.wan.read(w.net('phone')), { proto: 'pppoe', user: 'u', pass: 'p' }), []);
+	eq([ ...tables(w.net('phone')), w.net('phone').peerdns ], [ undefined, undefined, undefined ], 'PPPoE is never phone only');
+});
+
+t('phone only: a second lease on the Internet VLAN stays out of WAN Mode', () => {
+	const w = world([ { '.name': 'wan', '.type': 'interface', proto: 'dhcp', device: 'pon0.10' } ], MWAN);
+
+	w.wan.save(null, Object.assign(w.wan.read(null), { name: 'phone', port: 'pon0', tagged: true, vlan: '10', proto: 'dhcp', v6mode: 'off', voice: true }), []);
+	eq([ w.net('phone').device, w.net('phone').ip4table ], [ 'mv-phone', '1010' ], 'macvlan and table');
+	eq(w.uci.get('cortex-multiwan', 'phone'), undefined, 'not in WAN Mode');
+});
+
 /* the ACME certificate directory: cortex-wan.uc ACME_DIR (sent in certs)
  * and the hotplug script that hands a certificate to the web page */
 t('the hotplug script uses cortex-wan.uc ACME_DIR', () => {
