@@ -141,6 +141,7 @@ export function report_ports(board, brif, pon) {
 /* UCI option names whose values are private */
 export const SENSITIVE = regexp('^(password|passwd|pass|key|psk|sae_password|secret|token|' +
 	'private_key|preshared_key|public_key|username|user|auth_user|ssid|serial|ploam_password|' +
+	'loid|loid_password|' +
 	'hostname|macaddr|mac|lookup_host|endpoint_host|display_name|callerid_name|callerid_number|' +
 	'identity|anonymous_identity|email|url|acs_url|connreq_username|connreq_password|' +
 	'cr_username|cr_password|ca_cert|client_cert|priv_key|wpa_psk|key[0-9]|' +
