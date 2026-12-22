@@ -34,6 +34,12 @@
  *                 the first. The MAC is random and locally administered
  *                 (marked cortex_auto) unless the editor's MAC clone sets
  *                 one. The connection joins WAN Mode (cortex-multiwan).
+ *
+ * A phone-only connection ("voice": the provider's separate VoIP VLAN)
+ * keeps its routes in a table of its own (ip4table/ip6table), so only
+ * traffic from its own address uses it. In the main table its default
+ * route carried the devices whenever the Internet connection was down
+ * (g2425g-openwrt#172). It is no member of WAN Mode.
  */
 
 /* the upstream protocols and the wan zone are cortex/set.js's */
@@ -57,6 +63,9 @@ const one = (l) => l.length > 1 ? l : (l[0] || null);
 const slaac = (c) => c.reqaddress == 'none' && c.reqprefix == 'no';
 /* a static connection with its static IPv6 on the interface itself */
 const inline6 = (s) => s?.proto == 'static' && L.toArray(s.ip6addr).length > 0;
+/* a phone-only connection's routing table, the number the firmware gives a
+   voice VLAN it sets up itself (g2425g-cwmp cwmp.uc voip_table()) */
+const voiceTable = (vid) => String(1000 + (+vid || 0));
 /* protocols that can run twice on one port/VLAN, each from its own MAC */
 const SHARED = [ 'pppoe', 'dhcp' ];
 
@@ -252,6 +261,8 @@ return baseclass.extend({
 		const ka = set.splitList(s?.keepalive);
 		const [ addr, bits ] = proto == 'static' ? (set.cidr(s) || '').split('/') : [];
 		const pd = String((ppp && !c6 ? s?.reqprefix : c6?.reqprefix) || '');
+		/* phone only: peerdns 0 is part of it, not a choice of servers */
+		const voice = !!s && !set.isMainTable(s.ip4table);
 		let mode = s ? 'off' : 'dhcpv6';
 
 		if (ppp && s.ipv6 != '0')
@@ -262,7 +273,7 @@ return baseclass.extend({
 			mode = 'static';
 
 		return {
-			port: port || '', tagged: !!vid, vlan: vid || '', proto,
+			port: port || '', tagged: !!vid, vlan: vid || '', proto, voice,
 			address: addr || '', netmask: bits ? set.bits2mask(+bits) : '', gateway: s?.gateway || '',
 			user: s?.username || '', pass: s?.password || '',
 			/* a session's random MAC is not a clone */
@@ -272,12 +283,12 @@ return baseclass.extend({
 			lcpfail: ka[0] ?? '5', lcpint: ka[1] ?? (ka.length ? '5' : '1'), lcpadaptive: s?.keepalive_adaptive != '0',
 			demand: s?.demand || '', padiattempts: s?.padi_attempts || '', paditimeout: s?.padi_timeout || '', pppdopts: s?.pppd_options || '',
 			hostname: s?.hostname || '', vendorid: s?.vendorid || '', clientid: s?.clientid || '', sendopts: L.toArray(s?.sendopts),
-			dns4auto: proto != 'static' && !(d4.length || s?.peerdns == '0' && !(ppp && d6.length)),
+			dns4auto: proto != 'static' && !(d4.length || s?.peerdns == '0' && !voice && !(ppp && d6.length)),
 			dns1: d4[0] || '', dns2: d4.slice(1).join(' '),
 			extraips: n ? this.aliasIps(this.alias(n)) : [],
 			v6mode: mode, v6opts: L.toArray(c6?.proto == 'dhcpv6' ? c6.sendopts : null),
 			pdauto: !/^\d+$/.test(pd), pdsize: /^\d+$/.test(pd) ? pd : '',
-			dns6auto: !(d6.length || !ppp && c6?.peerdns == '0'),
+			dns6auto: !(d6.length || !ppp && !voice && c6?.peerdns == '0'),
 			dns6a: d6[0] || '', dns6b: d6.slice(1).join(' '),
 			ip6addr: L.toArray(st6?.ip6addr).join(' '),
 			ip6gw: st6?.ip6gw || '',
@@ -329,6 +340,8 @@ return baseclass.extend({
 		const ch = (...ks) => ks.some((k) => v[k] !== undefined && (protoCh || JSON.stringify(v[k]) !== JSON.stringify(was[k])));
 		const val = (k) => v[k] !== undefined ? v[k] : was[k];
 		const ppp = v.proto == 'pppoe';
+		/* phone only (not offered for PPPoE) */
+		const own = !ppp && !!val('voice');
 		const base = v.tagged ? `${v.port}.${v.vlan}` : v.port;
 		const oldMv = n ? this.mvSec(oldDev) : null;
 		/* a second session/lease on the port or VLAN: its own macvlan */
@@ -385,7 +398,7 @@ return baseclass.extend({
 				const top = this.wans().filter((w) => w['.name'] != name).reduce((a, w) => Math.max(a, +w.metric || 0), 0);
 
 				put(name, 'metric', String(top + 10));
-				this.mwanJoin(name);
+				if (!own) this.mwanJoin(name);
 			}
 		}
 		else {
@@ -424,8 +437,8 @@ return baseclass.extend({
 			/* IPv4 and IPv6 servers share the interface's list */
 			if (ch('dns1', 'dns2', 'dns6a', 'dns6b', 'v6mode')) putEq(name, 'dns', l4.concat(mode == 'static' ? l6 : []));
 		}
-		else if (!ppp && ch('dns4auto', 'dns1', 'dns2')) {
-			if (v.proto != 'static') putEq(name, 'peerdns', man4 ? '0' : null, '1');
+		else if (!ppp && ch('dns4auto', 'dns1', 'dns2', 'voice')) {
+			if (v.proto != 'static') putEq(name, 'peerdns', man4 || own ? '0' : null, '1');
 			putEq(name, 'dns', man4 ? l4 : null);
 		}
 
@@ -494,16 +507,33 @@ return baseclass.extend({
 				putEq(six, 'ip6gw', val('ip6gw'));
 				putEq(six, 'ip6prefix', one(dnsServers(val('ip6prefix'))));
 			}
-			if (!ppp && (fresh || v6ch || ch('dns6auto', 'dns6a', 'dns6b'))) {
+			if (!ppp && (fresh || v6ch || ch('dns6auto', 'dns6a', 'dns6b', 'voice'))) {
 				const man6 = want == 'static' || !val('dns6auto');
 
-				if (want != 'static') putEq(six, 'peerdns', man6 ? '0' : null, '1');
+				if (want != 'static') putEq(six, 'peerdns', man6 || own ? '0' : null, '1');
 				putEq(six, 'dns', man6 ? l6 : null);
 			}
 		}
 
+		/* phone only: the routing table, and out of WAN Mode */
+		if (own && (ch('voice') || want && !cs && !in6)) {
+			const cur = uci.get('network', name, 'ip4table');
+
+			this.ownTable(name, set.isMainTable(cur) ? voiceTable(v.tagged ? v.vlan : 0) : cur);
+			if (uci.get('cortex-multiwan', name)?.['.type'] == 'wan') uci.remove('cortex-multiwan', name);
+		}
+		else if (!own && was.voice && (protoCh || ch('voice')))
+			this.ownTable(name, null);
+
 		/* the port leaves the LAN bridge */
 		this.lanOut(v.port);
+	},
+
+	/* the routing table of connection name and its IPv6 companion (null: main) */
+	ownTable(name, table) {
+		putEq(name, 'ip4table', table);
+		putEq(name, 'ip6table', table);
+		if (this.companion(name)?.ours) putEq(`${name}6`, 'ip6table', table);
 	},
 
 	/* port p leaves the LAN bridge and every bridge VLAN (cortex/vlan.js).
