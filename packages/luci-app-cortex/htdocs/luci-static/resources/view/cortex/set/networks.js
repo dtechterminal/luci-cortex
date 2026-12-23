@@ -17,11 +17,6 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const DOPT = { 6: 'dns-server', 43: 'vendor-encap', 44: 'netbios-ns', 66: 'tftp-server', 67: 'bootfile-name' };
-const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
-/* the first value of DHCP option n in a dhcp section, its arguments joined with j */
-const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
-
 const label = (n) => data.netLabel(n);
 
 /* the network device tailscaled creates (cortex-tailscale: tailscale0) */
@@ -202,8 +197,8 @@ return view.extend({
 		const sb = s ? this.sub(s) : null;
 		const f = new set.Form();
 		const taken = uci.sections('network', 'interface').map((x) => x['.name']);
-		const dns = optOf(d, 6, ' ');
-		const o43 = optOf(d, 43), wins = optOf(d, 44, ' '), bsrv = optOf(d, 66), bfile = optOf(d, 67);
+		const dns = set.dhcpOpt(d, 6, ' '), gw = set.dhcpOpt(d, 3);
+		const o43 = set.dhcpOpt(d, 43), wins = set.dhcpOpt(d, 44, ' '), bsrv = set.dhcpOpt(d, 66), bfile = set.dhcpOpt(d, 67);
 		const zones = uci.sections('firewall', 'zone').map((z) => [ z.name, z.name ]);
 		const vm = vlan.model(vui.io);
 		const net = vm?.nets.filter((x) => x.name == n)[0];
@@ -309,9 +304,16 @@ return view.extend({
 			helpPopover: true, help: repeater.available() ?
 				_('To put this router\'s devices on another router\'s network, with that router\'s addresses, set up a WiFi repeater: Settings › Internet › Create New › WiFi.') :
 				_('DHCP Relay needs the relayd package, which this firmware does not include.') });
-		f.input('start', _('DHCP Range Start'), startIp, { show: (v) => v.dhcp == 'server', validate: inSub, placeholder: _('auto') });
-		f.input('end', _('DHCP Range Stop'), endIp, { show: (v) => v.dhcp == 'server', placeholder: _('auto'),
+		const rStart = f.input('start', _('DHCP Range Start'), startIp, { show: (v) => v.dhcp == 'server', validate: inSub, placeholder: _('auto') });
+		const rEnd = f.input('end', _('DHCP Range Stop'), endIp, { show: (v) => v.dhcp == 'server', placeholder: _('auto'),
 			validate: (v, all) => inSub(v, all) || (set.ip2n(v) < set.ip2n(all.start) ? _('The range ends before it starts.') : null) });
+		/* a changed subnet takes the range along */
+		set.rangeFollows(f, [ rStart, rEnd ], (v) => { const x = /^([\d.]+)\/(\d+)$/.exec(v.cidr || ''); return x && !set.vCidr(v.cidr) ? [ x[1], +x[2] ] : null; });
+		f.radios('gwmode', _('Default Gateway'), gw ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ], { show: srv,
+			helpPopover: true, help: _('Where devices on this network send their Internet traffic. Auto: this router. Manual: another router on this network, for example when this one is only an access point.') });
+		/* the entry as it was passes only while the subnet is as it was, too */
+		f.input('gw', '', gw, { show: (v) => srv(v) && v.gwmode == 'manual', placeholder: _('Router address'),
+			validate: (v, all) => gw && v == gw && all.cidr == `${sb?.ip}/${sb?.bits}` ? null : set.vIp(v, true) || inSub(v, all) });
 		f.radios('dnsmode', _('DNS Server'), dns ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ], { show: (v) => v.dhcp == 'server' });
 		f.input('dns', '', dns, { show: (v) => v.dhcp == 'server' && v.dnsmode == 'manual', placeholder: '1.1.1.1 8.8.8.8',
 			validate: same(dns, ips) });
@@ -493,20 +495,23 @@ return view.extend({
 			const list = (x) => data.splitList(x).join(',');
 			/* an option the form left as it was keeps its entries byte for byte (spelling, order, duplicates);
 			   only a changed one is rewritten, and options this form does not know are never touched */
-			const chg = {
-				6: (v.dnsmode == 'manual' ? v.dns : '') != optOf(d, 6, ' '),
-				43: (v.o43on ? v.o43 : '') != optOf(d, 43),
-				44: (v.winsOn ? v.wins : '') != optOf(d, 44, ' '),
-				66: (v.bootOn ? `${v.bsrv}\n${v.bfile}` : '\n') != `${optOf(d, 66)}\n${optOf(d, 67)}`
+			const next = {
+				3: v.gwmode == 'manual' ? v.gw : '',
+				6: v.dnsmode == 'manual' ? v.dns : '',
+				43: v.o43on ? v.o43 : '',
+				44: v.winsOn ? v.wins : '',
+				66: v.bootOn ? v.bsrv : '',
+				67: v.bootOn ? v.bfile : ''
 			};
+			const chg = {};
 
-			chg[67] = chg[66];
+			[ 3, 6, 43, 44, 66, 67 ].forEach((k) => {
+				const isList = k == 6 || k == 44;
 
-			if (Object.values(chg).some(Boolean))
-				put('dhcp', sid, 'dhcp_option', L.toArray(d?.dhcp_option).filter((o) => !Object.keys(chg).some((k) => chg[k] && dopt(k).test(o))).concat(
-					chg[6] && v.dnsmode == 'manual' ? [ `6,${list(v.dns)}` ] : [], chg[43] && v.o43on ? [ `43,${v.o43}` ] : [],
-					chg[44] && v.winsOn ? [ `44,${list(v.wins)}` ] : [],
-					chg[66] && v.bootOn && v.bsrv ? [ `66,${v.bsrv}` ] : [], chg[66] && v.bootOn && v.bfile ? [ `67,${v.bfile}` ] : []));
+				if (next[k] != set.dhcpOpt(d, k, isList ? ' ' : null))
+					chg[k] = isList ? list(next[k]) : next[k];
+			});
+			set.putDhcpOpt(sid, chg);
 		}
 
 		/* Share LAN /64: RA of the shared prefix, not on-link (hosts send everything

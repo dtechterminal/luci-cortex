@@ -66,6 +66,11 @@ const dhcpsOf = (n) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface |
 const vIfName = (v) => /^[a-zA-Z0-9_]{1,15}$/.test(v || '') ? null : _('Use 1-15 letters, digits or underscores.');
 
 /* dnsmasq's DHCP pool defaults (OpenWrt), what an empty option means */
+/* DHCP options the pages edit: number -> dnsmasq's name */
+const DHCP_OPT = { 3: 'router', 6: 'dns-server', 43: 'vendor-encap', 44: 'netbios-ns', 66: 'tftp-server', 67: 'bootfile-name' };
+/* an entry of option n ("3,192.0.2.1", "option:router,..."; "3" alone: send none) */
+const isDhcpOpt = (n, e) => new RegExp(`^(${n}|option:${DHCP_OPT[n]})(,|$)`).test(e);
+
 const DHCP_DEFAULTS = { start: 100, limit: 150, leasetime: '12h' };
 
 const VLAN_MIN = 1, VLAN_MAX = 4094;
@@ -699,6 +704,43 @@ return baseclass.extend({
 		const first = net + opt(d?.start, DHCP_DEFAULTS.start), size = opt(d?.limit, DHCP_DEFAULTS.limit);
 
 		return { first, size, last: first + size - 1 };
+	},
+
+	/* the first value of DHCP option n in a dhcp section, its arguments joined with j ('' when unset) */
+	dhcpOpt: (d, n, j) => L.toArray(d?.dhcp_option).filter((e) => isDhcpOpt(n, e)).map((e) => e.split(',').slice(1).join(j || ','))[0] || '',
+
+	/* replace the DHCP options in vals ({ number: value, '' removes }); every other entry stays as it is */
+	putDhcpOpt(sid, vals) {
+		const ns = Object.keys(vals);
+
+		if (ns.length)
+			this.put('dhcp', sid, 'dhcp_option', L.toArray(uci.get('dhcp', sid, 'dhcp_option')).filter((e) => !ns.some((n) => isDhcpOpt(n, e)))
+				.concat(ns.filter((n) => vals[n]).map((n) => `${n},${vals[n]}`)));
+	},
+
+	/* an address at the same place in another subnet ([ ip, bits ] each), at most
+	   its last usable one; an address outside the old subnet stays */
+	moveIp(ip, from, to) {
+		if (!IP4.test(ip) || !data.inCidr(ip, from.join('/')))
+			return ip;
+
+		return n2ip(data.netOf(to[0], +to[1]) + Math.min(ip2n(ip) - data.netOf(from[0], +from[1]), 2 ** (32 - to[1]) - 2));
+	},
+
+	/* the form's DHCP range (its two rows) moves along when the subnet changes;
+	   subnet(values) -> [ ip, bits ], or null while it is not a valid one */
+	rangeFollows(f, rows, subnet) {
+		let last = subnet(f.values());
+
+		f.node.addEventListener('cortex-form-change', () => {
+			const now = subnet(f.values());
+
+			if (!now || now.join('/') == last?.join('/'))
+				return;
+			if (last)
+				rows.forEach((r) => r.set(this.moveIp(r.get(), last, now)));
+			last = now;
+		});
 	},
 
 	/* first/last address -> dnsmasq's start and limit options (strings) */

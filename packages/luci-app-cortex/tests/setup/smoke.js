@@ -384,6 +384,98 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(sec('dhcp', 'lan').start == '50' && sec('dhcp', 'lan').limit == '50', `DHCP range on 192.168.1.0/24 (${sec('dhcp', 'lan').start}+${sec('dhcp', 'lan').limit})`);
 }
 
+/* ---- 3a2. behind a router on another network, and DHCP's default gateway ---- */
+{
+	const at = (dhcp) => {
+		uci = new Uci(FRESH);
+		Object.assign(sec('dhcp', 'lan'), dhcp || {});
+		const w = wizard();
+		w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE }));
+		w.draw = () => {};
+		return w;
+	};
+	const step = (w, id) => w.steps.find((s) => s.id == id);
+	const cut = (w) => w.steps.findIndex((s) => s.id == 'perf');
+	const gwIn = { mode: 'gw', gwaddr: '192.0.2.1', gwdns: '', dhcpoff: true };
+
+	let w = at();
+	check(!step(w, 'local').required && !w.lanOff(), 'local step can be kept');
+	confirm(w, 'internet', gwIn);
+	check(step(w, 'local').required && w.lanOff(), 'main router elsewhere: the local step is needed');
+	confirm(w, 'local', null, true);
+	w.go(cut(w));
+	check(w.steps[w.idx].id == 'local' && !!w.notice, 'no way past it');
+	confirm(w, 'local');
+	check(w.val('local').address == '192.0.2.254' && w.val('local').start == '192.0.2.100', `address on the main router's network (${w.val('local').address})`);
+	w.go(cut(w));
+	check(w.steps[w.idx].id == 'perf' && w.notice == null, 'then on');
+	check(w.lanChange() == '192.0.2.254', 'LAN change');
+	w.stageAll();
+	check(sec('network', 'lan').ipaddr == '192.0.2.254' && sec('network', 'lan').gateway == '192.0.2.1' && sec('dhcp', 'lan').ignore == '1', 'moved, main router as gateway, DHCP off');
+	check(sec('dhcp', 'lan').dhcp_option == null, 'DHCP off: no gateway option');
+
+	w = at();
+	confirm(w, 'internet', Object.assign({}, gwIn, { gwaddr: '192.0.2.254' }));
+	confirm(w, 'local');
+	check(w.val('local').address == '192.0.2.253', 'not the main router\'s own address');
+	w = at();
+	confirm(w, 'internet', Object.assign({}, gwIn, { gwaddr: '192.168.1.254' }));
+	confirm(w, 'local');
+	check(w.val('local').address == '192.168.1.253' && !w.lanOff(), 'main router with this router\'s address: this one moves');
+
+	/* this router keeps handing out addresses: with the main router as gateway */
+	for (const kept of [ true, false ]) {
+		w = at({ dhcp_option: [ '42,192.0.2.9' ] });
+		confirm(w, 'internet', Object.assign({}, gwIn, { gwaddr: '192.168.1.1', dhcpoff: false }));
+		confirm(w, 'local', null, kept);
+		const lines = [].concat(...w.summary().map((r) => r.lines)).filter((l) => l[0] == 'Default gateway');
+		check(JSON.stringify(lines) == '[["Default gateway","192.168.1.1"]]', `gateway in the review once (local kept: ${kept}, ${JSON.stringify(lines)})`);
+		w.stageAll();
+		check(JSON.stringify(sec('dhcp', 'lan').dhcp_option) == '["42,192.0.2.9","3,192.168.1.1"]', `clients go to the main router (local kept: ${kept})`);
+	}
+	w = at();
+	confirm(w, 'internet', Object.assign({}, gwIn, { gwaddr: '192.168.1.1', dhcpoff: false }));
+	confirm(w, 'local', { gw: '' });
+	w.stageAll();
+	check(!L.toArray(sec('dhcp', 'lan').dhcp_option).length, 'left empty: this router');
+
+	/* an access point that gets its own Internet: the old main router goes */
+	uci = new Uci(FRESH);
+	sec('network', 'lan').gateway = '192.168.1.1';
+	sec('network', 'lan').dns = [ '192.168.1.1' ];
+	sec('dhcp', 'lan').dhcp_option = [ '3,192.168.1.1' ];
+	w = wizard();
+	w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE }));
+	confirm(w, 'internet');
+	confirm(w, 'local');
+	check([].concat(...w.summary().map((r) => r.lines)).filter((l) => /gateway/i.test(l[0])).length == 0, 'unchanged: nothing about the gateway in the review');
+	confirm(w, 'internet', { mode: 'port', port: 'lan4', proto: 'dhcp' });
+	confirm(w, 'local', null, true);
+	w.stageAll();
+	check(!L.toArray(sec('dhcp', 'lan').dhcp_option).length && !sec('network', 'lan').gateway, 'own Internet: devices use this router again');
+
+	/* another main router: DNS, asked of the old one, follows; other DNS servers stay */
+	for (const [ was, now ] of [ [ '192.168.1.1', '192.168.1.2' ], [ '192.0.2.53', '192.0.2.53' ] ]) {
+		uci = new Uci(FRESH);
+		Object.assign(sec('network', 'lan'), { gateway: '192.168.1.1', dns: [ was ] });
+		w = wizard();
+		w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE }));
+		confirm(w, 'internet');
+		w.stageAll();
+		check(JSON.stringify(sec('network', 'lan').dns) == JSON.stringify([ was ]), `DNS ${was} unchanged`);
+		confirm(w, 'internet', { gwaddr: '192.168.1.2' });
+		w.stageAll();
+		check(JSON.stringify(sec('network', 'lan').dns) == JSON.stringify([ now ]), `new main router: DNS ${now}`);
+	}
+
+	/* nothing touched on a fresh router: no option appears */
+	w = at();
+	confirm(w, 'internet', { mode: 'port', port: 'lan4', proto: 'dhcp' });
+	confirm(w, 'local');
+	w.stageAll();
+	check(sec('dhcp', 'lan').dhcp_option == null, 'fresh router: no gateway option');
+}
+
 /* ---- 3b. fibre (GPON): the provider's VLAN prefilled, the fibre service on ---- */
 {
 	uci = new Uci(Object.assign(JSON.parse(JSON.stringify(FRESH)), {

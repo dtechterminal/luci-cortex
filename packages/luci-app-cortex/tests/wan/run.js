@@ -889,5 +889,97 @@ t('JioFiber: saved on the fibre, IPv6 after IPv4, read back as JioFiber', () => 
 	eq(set.jioMac({ serial: 'ALCL00000001' }, wan.read(w)), null, 'another serial: not JioFiber');
 });
 
+/* set/networks.js on this uci: the LAN editor's fields (key -> its first
+ * value and options), and save() with those values and changes */
+function lanPage(dhcp) {
+	const w = world([ { '.name': 'lan', '.type': 'interface', proto: 'static', device: 'br-lan', ipaddr: '192.0.2.254', netmask: '255.255.255.0' } ], null,
+		[ { '.name': 'z1', '.type': 'zone', name: 'lan', network: [ 'lan' ] } ]);
+
+	w.confs.dhcp = [ Object.assign({ '.name': 'lan', '.type': 'dhcp', interface: 'lan', start: '100', limit: '150', leasetime: '12h' }, dhcp) ];
+	w.confs.system = [];
+
+	const fields = {};
+	const vals = (ch) => Object.assign(Object.fromEntries(Object.entries(fields).map(([ k, x ]) => [ k, x.v ])), ch);
+	const field = (key, v, o) => { const r = { v, o: o || {}, get: () => r.v, set: (x) => { r.v = x; } }; if (key) fields[key] = r; return r; };
+	let changed = () => {};
+	const set = Object.assign({}, w.set, { Form: function() {
+		Object.assign(this, { node: { addEventListener: (ev, fn) => { const was = changed; changed = () => { was(); fn(); }; } }, text: () => {}, head: () => {}, fold: () => {}, values: () => vals(),
+			input: (k, label, v, o) => field(k, v, o), check: (k, label, v, text, o) => field(k, v, o),
+			radios: (k, label, v, items, o) => field(k, v, o), select: (k, label, v, items, o) => field(k, v, o) });
+	} });
+	const page = new Function('view', 'dom', 'uci', 'set', 'repeater', 'data', 'vlan', 'vui', 'cui', 'L', '_', 'E', 'location',
+		fs.readFileSync(path.join(RES, 'view/cortex/set/networks.js'), 'utf8'))(
+		{ extend: (o) => o }, { content: () => {} }, w.uci, set, { available: () => false }, w.data, { model: () => null, LAN_BRIDGE: 'br-lan' },
+		{ io: {}, remote: () => '' }, { drawer: () => {} }, Object.assign({ url: (x) => x }, L), _, () => ({}), { hostname: '', hash: '', pathname: '' });
+
+	page.live = {};
+	page.edit(w.net('lan'));
+
+	return { fields, type: (k, x) => { fields[k].v = x; changed(); }, vals, opts: () => w.confs.dhcp[0].dhcp_option, dhcp: () => w.confs.dhcp[0], save: (ch) => page.save('lan', vals(ch)),
+		bad: (ch) => { const v = vals(ch); return fields.gw.o.validate(v.gw, v); }, shown: (ch) => fields.gw.o.show(vals(ch)) };
+}
+
+t('Default Gateway: read from DHCP option 3', () => {
+	const read = (o) => { const { fields } = lanPage({ dhcp_option: o }); return [ fields.gwmode.v, fields.gw.v ]; };
+
+	eq(read(undefined), [ 'auto', '' ], 'none');
+	eq(read([ '6,192.0.2.53' ]), [ 'auto', '' ], 'another option');
+	eq(read('3,192.0.2.1'), [ 'manual', '192.0.2.1' ], 'a plain string');
+	eq(read([ 'option:router,192.0.2.1' ]), [ 'manual', '192.0.2.1' ], 'by name');
+});
+
+t('Default Gateway: an untouched save keeps every option as it was', () => {
+	for (const o of [ undefined, '3,192.0.2.1', [ 'option:router,192.0.2.1', '6,192.0.2.53', '42,192.0.2.9' ], [ '3' ], [ '3,192.0.2.1,192.0.2.2' ] ]) {
+		const p = lanPage({ dhcp_option: o });
+
+		p.save();
+		eq(p.opts(), o, `untouched ${JSON.stringify(o)}`);
+	}
+});
+
+t('Default Gateway: set, changed and back to Auto, other options kept', () => {
+	const save = (o, ch) => { const p = lanPage({ dhcp_option: o }); p.save(ch); return L.toArray(p.opts()); };
+
+	eq(save(undefined, { gwmode: 'manual', gw: '192.0.2.1' }), [ '3,192.0.2.1' ], 'set');
+	eq(save([ '42,192.0.2.9', 'option:router,192.0.2.1' ], { gw: '192.0.2.2' }), [ '42,192.0.2.9', '3,192.0.2.2' ], 'changed');
+	eq(save([ '3', '6,192.0.2.53' ], { gwmode: 'manual', gw: '192.0.2.1' }), [ '6,192.0.2.53', '3,192.0.2.1' ], 'a bare 3 (send none) is replaced');
+	eq(save([ '3,192.0.2.1', '6,192.0.2.53' ], { gwmode: 'auto' }), [ '6,192.0.2.53' ], 'back to Auto');
+	eq(save([ '3,192.0.2.1' ], { gwmode: 'auto' }), [], 'back to Auto, the only option');
+	eq(save([ '33,192.0.2.7' ], { gwmode: 'manual', gw: '192.0.2.1' }), [ '33,192.0.2.7', '3,192.0.2.1' ], 'option 33 is not option 3');
+});
+
+t('Default Gateway: only an address inside the subnet', () => {
+	const p = lanPage({});
+	const bad = (gw, ch) => p.bad(Object.assign({ gwmode: 'manual', gw }, ch));
+
+	eq(bad('192.0.2.1'), null, 'inside');
+	eq([ bad(''), bad('router'), bad('198.51.100.1') ].every(Boolean), true, 'empty, a name, outside');
+	eq([ p.shown({ gwmode: 'auto' }), p.shown({ gwmode: 'manual' }), p.shown({ gwmode: 'manual', dhcp: 'none' }) ], [ false, true, false ], 'shown');
+
+	const q = lanPage({ dhcp_option: [ '3,198.51.100.1' ] });
+	eq(q.bad(), null, 'an entry left as it was passes');
+	eq(!!q.bad({ cidr: '203.0.113.1/24' }), true, 'but not on a new subnet');
+});
+
+t('a changed subnet takes the DHCP range along', () => {
+	const p = lanPage({});
+	const range = () => [ p.fields.start.v, p.fields.end.v ];
+
+	for (const x of [ '203.0.113.', '203.0.113.254', '203.0.113.254/', '203.0.113.254/2' ]) { p.type('cidr', x); eq(range(), [ '192.0.2.100', '192.0.2.249' ], `typing ${x}`); }
+	p.type('cidr', '203.0.113.254/24');
+	eq(range(), [ '203.0.113.100', '203.0.113.249' ], 'same places');
+	eq([ 'start', 'end' ].map((k) => p.fields[k].o.validate(p.fields[k].v, p.vals())), [ null, null ], 'valid');
+	p.save();
+	eq([ p.dhcp().start, p.dhcp().limit ], [ '100', '150' ], 'the same offsets');
+	p.type('cidr', '203.0.113.1/25');
+	eq(range(), [ '203.0.113.100', '203.0.113.126' ], 'a smaller subnet cuts the end');
+
+	const q = lanPage({});
+	q.type('start', '192.0.2.50'); q.type('cidr', '198.51.100.1/24');
+	eq([ q.fields.start.v, q.fields.end.v ], [ '198.51.100.50', '198.51.100.249' ], 'a typed address moves too');
+	q.type('start', ''); q.type('cidr', '192.0.2.1/24');
+	eq([ q.fields.start.v, q.fields.end.v ], [ '', '192.0.2.249' ], 'auto stays auto');
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
