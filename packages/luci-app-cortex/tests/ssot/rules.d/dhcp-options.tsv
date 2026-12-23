@@ -1,0 +1,1 @@
+'(vendor-encap|netbios-ns|bootfile-name)'|\^\(\$\{n\}\|option:	DHCP options the pages edit: set.DHCP_OPT through dhcpOpt(), putDhcpOpt()	cortex/set.js	ui	const DOPT = { 6: 'dns-server', 43: 'vendor-encap' };

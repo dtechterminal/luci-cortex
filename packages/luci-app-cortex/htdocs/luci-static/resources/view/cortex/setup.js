@@ -236,6 +236,7 @@ return view.extend({
 			lanBits: lanBits || '24',
 			lanGw: lan?.gateway || '',
 			lanDns: L.toArray(lan?.dns).join(' '),
+			dhcpGw: set.dhcpOpt(dhcp, 3),
 			dhcpOn: !!dhcp && dhcp.ignore != '1',
 			dhcpStart: pool ? set.n2ip(pool.first) : '',
 			dhcpEnd: pool ? set.n2ip(pool.last) : '',
@@ -485,6 +486,33 @@ return view.extend({
 			'no-light': _('No light: check that the fibre cable is plugged in')
 		}[data.fibreState(gs)] || _('Starting (%s)').format(gs.service?.last || gs.service?.phase || gs.onu_state || '-');
 
+		/* the DNS servers behind another router: '' while the main router is asked, so a new one is too */
+		const gwDns = c.lanDns == c.lanGw ? '' : c.lanDns;
+		/* behind another router: the address that puts this router on that
+		   router's network (its place in its own network, when free), or null
+		   when it is there already; i: the Internet step's values */
+		const joinAddr = (i) => {
+			if (i?.mode != 'gw' || !c.lanStatic || !set.IP4.test(i.gwaddr) || (inSubnet(i.gwaddr, c.lanIp, +c.lanBits) && i.gwaddr != c.lanIp))
+				return null;
+
+			const net = data.netOf(i.gwaddr, +c.lanBits), last = net + 2 ** (32 - c.lanBits) - 2;
+
+			return [ set.moveIp(c.lanIp, [ c.lanIp, c.lanBits ], [ i.gwaddr, c.lanBits ]), set.n2ip(last), set.n2ip(last - 1) ].filter((x) => x != i.gwaddr)[0];
+		};
+		/* the gateway DHCP should hand out ('' = this router) after the Internet
+		   step: the main router when this one sits behind it and keeps its DHCP
+		   server; the old main router no more once this router has the Internet */
+		const gwDef = () => {
+			const i = this.val('internet');
+
+			if (!i || i.mode == 'none' || byIsp(i) || (i.mode == 'gw' && i.gwaddr == c.lanGw && (i.dhcpoff || c.dhcpOn)))
+				return c.dhcpGw;
+
+			return i.mode == 'gw' && !i.dhcpoff ? i.gwaddr : c.dhcpGw == c.lanGw ? '' : c.dhcpGw;
+		};
+		const stageGw = (gw) => { if (this.dhcpSid && gw != set.dhcpOpt(uci.get('dhcp', this.dhcpSid), 3)) set.putDhcpOpt(this.dhcpSid, { 3: gw }); };
+		const gwLine = (gw) => gw == c.dhcpGw ? [] : [ [ _('Default gateway'), gw || _('This router') ] ];
+
 		const internet = {
 			id: 'internet', icon: 'cable', label: _('Internet'),
 			title: _('Connect to the Internet'),
@@ -500,7 +528,7 @@ return view.extend({
 				 * temporary one, never shown as the owner's */
 				login: 'isp', user: waiting ? '' : c.wuser, pass: waiting ? '' : c.wpass, tagged: !!c.wvid, vlan: c.wvid,
 				ftagged: !!fibreVid, fvlan: fibreVid,
-				gwaddr: c.lanGw, gwdns: c.lanDns, dhcpoff: c.lanGw ? !c.dhcpOn : true,
+				gwaddr: c.lanGw, gwdns: gwDns, dhcpoff: c.lanGw ? !c.dhcpOn : true,
 				/* the serial clone: on while an override is saved */
 				clone: set.gponIdSet(c.gid), ...c.gid, jio: !!c.jiomac, jiomac: c.jiomac,
 				/* JioFiber's TR-069: empty keeps what is set */
@@ -584,8 +612,10 @@ return view.extend({
 				f.input('fvlan', _('VLAN ID'), d.fvlan, { show: (v) => isFibre(v) && !byIsp(v) && !jioOn(v) && v.ftagged, validate: set.vVlan });
 
 				f.input('gwaddr', _('Main router address'), d.gwaddr, { show: (v) => v.mode == 'gw', placeholder: '192.168.1.1',
-					help: c.lanStatic ? _('The address of the router that connects your network to the Internet. It must be on this router\'s network (%s/%s).').format(c.lanIp, c.lanBits) : null,
-					validate: (v) => set.vIp(v, true) || (c.lanStatic && !inSubnet(v, c.lanIp, +c.lanBits) ? _('This address is not on this router\'s network.') : null) });
+					help: c.lanStatic ? _('The address of the router that connects your network to the Internet.') : null,
+					validate: (v) => set.vIp(v, true) });
+				f.text('', _('This router is on another network now (%s/%s). The Local network step moves it to the main router\'s network.').format(c.lanIp, c.lanBits),
+					{ show: (v) => v.mode == 'gw' && c.lanStatic && !set.vIp(v.gwaddr, true) && !!joinAddr(v) });
 				f.input('gwdns', _('DNS servers'), d.gwdns, { show: (v) => v.mode == 'gw', placeholder: _('the main router'),
 					help: _('Optional. Leave empty to ask the main router.'),
 					validate: (v) => wan.dnsServers(v).every((ip) => set.IP4.test(ip)) ? null : _('Enter IPv4 addresses.') });
@@ -637,6 +667,7 @@ return view.extend({
 						set.put('network', 'lan', 'gateway', null);
 						set.put('network', 'lan', 'dns', null);
 					}
+					stageGw(gwDef());
 				}
 				else if (v.mode == 'gw' && c.lanStatic) {
 					const dns = wan.dnsServers(v.gwdns);
@@ -645,6 +676,7 @@ return view.extend({
 					set.put('network', 'lan', 'dns', dns.length ? dns : [ v.gwaddr ]);
 					if (this.dhcpSid)
 						set.put('dhcp', this.dhcpSid, 'ignore', v.dhcpoff ? '1' : null);
+					stageGw(gwDef());
 				}
 			},
 			review: (v) => {
@@ -657,7 +689,8 @@ return view.extend({
 				if (jioAcsNew(v))
 					jl.push([ _('TR-069'), _('Jio\'s server, as the old box (serial %s)').format(v.jioserial) ]);
 
-				return internet.netReview(eff(v)).concat(idLine, jl);
+				/* the local step lists it once confirmed */
+				return internet.netReview(eff(v)).concat(idLine, jl, this.val('local') ? [] : gwLine(gwDef()));
 			},
 			/* the connection lines of the review */
 			netReview: (v) => {
@@ -677,7 +710,7 @@ return view.extend({
 				if (v.mode == 'gw') {
 					const dns = wan.dnsServers(v.gwdns).join(', ') || v.gwaddr;
 
-					return v.gwaddr == c.lanGw && v.gwdns == c.lanDns && v.dhcpoff == !c.dhcpOn ? [] : [
+					return v.gwaddr == c.lanGw && v.gwdns == gwDns && v.dhcpoff == !c.dhcpOn ? [] : [
 						[ _('Internet'), _('Through the main router %s (DNS %s)').format(v.gwaddr, dns) ],
 						[ _('DHCP server'), v.dhcpoff ? _('Off: the main router hands out addresses') : _('On') ]
 					];
@@ -812,25 +845,42 @@ return view.extend({
 			}
 		};
 
-		const gwOff = () => { const i = this.val('internet'); return i?.mode == 'gw' && i.dhcpoff; };
+		const inet = () => this.val('internet');
+		const isGw = () => inet()?.mode == 'gw';
+		const gwOff = () => isGw() && !!inet().dhcpoff;
+		/* asked only where it matters: behind another router, or already set */
+		const gwAsk = (v) => v.dhcp && !gwOff() && (isGw() || !!c.dhcpGw);
+		/* what the local step filled in by itself, to follow a changed Internet step */
+		let filled = { address: null, gw: '' };
 
 		const local = {
 			id: 'local', icon: 'network', label: _('Local network'),
 			title: _('Your local network'),
 			intro: _('Devices at home get addresses from the router on its own network. The defaults suit almost every home; change them only if they clash with another network you connect to, such as a VPN or another router.'),
 			when: () => c.lanStatic,
-			defaults: () => ({ address: c.lanIp, mask: MASKS.some(([ b ]) => b == c.lanBits) ? c.lanBits : '24', dhcp: c.dhcpOn, start: c.dhcpStart, end: c.dhcpEnd }),
-			build: (f, d) => {
-				let last = [ d.address, d.mask ];
-				const rows = {};
+			/* no "Keep" while this router has to move to the main router's network */
+			get required() { return !!joinAddr(inet()); },
+			defaults: () => {
+				const to = joinAddr(inet());
+				const move = (ip) => to ? set.moveIp(ip, [ c.lanIp, c.lanBits ], [ to, c.lanBits ]) : ip;
 
-				f.input('address', _('Router address'), d.address, {
+				return { address: to || c.lanIp, mask: c.lanBits, dhcp: c.dhcpOn || (isGw() && !gwOff()), start: move(c.dhcpStart), end: move(c.dhcpEnd), gw: gwDef() };
+			},
+			build: (f, d) => {
+				const rows = this.localRows = {};
+
+				filled = { address: joinAddr(inet()), gw: d.gw };
+				rows.address = f.input('address', _('Router address'), d.address, {
 					help: _('The address of this page on your network. Changing it disconnects every device until it reconnects.'),
 					validate: (v, a) => {
 						if (!set.IP4.test(v)) return _('Enter a valid IPv4 address.');
 						const n = set.ip2n(v), m = data.maskOf(+a.mask);
-						return (n & ~m) == 0 || (n | ~m) >>> 0 == n ? _('This is the network or broadcast address; choose another, e.g. one ending in .1.') : null;
+						return (n & ~m) == 0 || (n | ~m) >>> 0 == n ? _('This is the network or broadcast address; choose another, e.g. one ending in .1.') :
+							isGw() && !inSubnet(inet().gwaddr, v, +a.mask) ? _('The main router %s is not on this network. This router needs an address on the main router\'s network.').format(inet().gwaddr) :
+							isGw() && v == inet().gwaddr ? _('This is the main router\'s address.') : null;
 					} });
+				f.text('', _('Your main router is on another network, so this router gets an address there. Use one that no other device has.'),
+					{ show: () => !!joinAddr(inet()) });
 				f.select('mask', _('Network size'), d.mask, MASKS.concat(MASKS.some(([ b ]) => b == d.mask) ? [] : [ [ d.mask, `/${d.mask}` ] ]),
 					{ help: _('How many addresses the network has. 253 devices is plenty for a home.') });
 				f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
@@ -850,26 +900,23 @@ return view.extend({
 				rows.end = f.input('end', _('Last address'), d.end, { show: (v) => v.dhcp && !gwOff(),
 					validate: (v, a) => range(v, a) || (set.ip2n(v) < set.ip2n(a.start) ? _('The range ends before it starts.') : null) });
 
+				rows.gw = f.input('gw', _('Default gateway'), d.gw, { show: gwAsk, placeholder: _('this router'),
+					help: _('Where devices send their Internet traffic. Behind another router, use the main router\'s address, so the traffic does not take a detour through this one. Leave it empty for this router.'),
+					validate: (v, a) => !v ? null : set.vIp(v) || (inSubnet(v, a.address, +a.mask) ? null : _('This address is not on the network %s/%s.').format(a.address, a.mask)) });
+
 				/* a new network: move the range along with the same offsets */
-				f.node.addEventListener('cortex-form-change', () => {
-					const v = f.values();
+				set.rangeFollows(f, [ rows.start, rows.end ], (v) => set.IP4.test(v.address) ? [ v.address, +v.mask ] : null);
+			},
+			/* shown again: follow an Internet step that changed meanwhile, but keep what was typed */
+			enter: (f) => {
+				const rows = this.localRows, v = f.values(), to = joinAddr(inet()), gw = gwDef();
 
-					if (!set.IP4.test(v.address) || (v.address == last[0] && v.mask == last[1]))
-						return;
-
-					const oldNet = data.netOf(last[0], +last[1]);
-					const newNet = data.netOf(v.address, +v.mask);
-					const size = 2 ** (32 - +v.mask);
-
-					[ 'start', 'end' ].forEach((k) => {
-						const n = set.ip2n(v[k]);
-
-						if (n != null && set.IP4.test(last[0]) && inSubnet(v[k], last[0], +last[1]) && (n - oldNet) < size)
-							rows[k].set(set.n2ip((newNet + (n - oldNet)) >>> 0));
-					});
-
-					last = [ v.address, v.mask ];
-				});
+				if (to != filled.address && (v.address == (filled.address || c.lanIp)))
+					rows.address.set(to || c.lanIp);
+				if (v.gw == filled.gw)
+					rows.gw.set(gw);
+				filled = { address: to, gw };
+				f.changed();
 			},
 			stage: (v) => {
 				if (v.address != c.lanIp || v.mask != c.lanBits) {
@@ -883,6 +930,8 @@ return view.extend({
 				const net = data.netOf(v.address, +v.mask);
 
 				set.put('dhcp', this.dhcpSid, 'ignore', v.dhcp ? null : '1');
+				if (gwAsk(v))
+					stageGw(v.gw);
 
 				if (v.dhcp && (v.start != c.dhcpStart || v.end != c.dhcpEnd || v.address != c.lanIp || v.mask != c.lanBits)) {
 					const o = set.dhcpOpts(net, v.start, v.end);
@@ -895,7 +944,7 @@ return view.extend({
 				v.address != c.lanIp || v.mask != c.lanBits ? [ _('Router address'), `${v.address}/${v.mask}` ] : null,
 				!gwOff() && v.dhcp != c.dhcpOn ? [ _('DHCP server'), v.dhcp ? _('On') : _('Off') ] : null,
 				!gwOff() && v.dhcp && (v.start != c.dhcpStart || v.end != c.dhcpEnd) ? [ _('Address range'), `${v.start} – ${v.end}` ] : null
-			].filter(Boolean)
+			].filter(Boolean).concat(gwLine(gwAsk(v) ? v.gw : gwDef()))
 		};
 
 		const recovered = this.ppe.recovered && !this.ppe.active;
@@ -1125,6 +1174,15 @@ return view.extend({
 		return v && (v.address != this.cur.lanIp || v.mask != this.cur.lanBits) ? v.address : null;
 	},
 
+	/* behind another router, but this router's address (as chosen, else as it
+	   is) is not on that router's network: the Internet would not work */
+	lanOff() {
+		const i = this.val('internet'), l = this.val('local'), c = this.cur;
+		const ip = l?.address ?? c.lanIp;
+
+		return i?.mode == 'gw' && c.lanStatic && (!inSubnet(i.gwaddr, ip, +(l?.mask ?? c.lanBits)) || i.gwaddr == ip);
+	},
+
 	/* stage every confirmed step and the done marker in uci (not saved) */
 	stageAll() {
 		this.tasks = [];
@@ -1247,6 +1305,9 @@ return view.extend({
 			s.build(f, s.defaults());
 			st.form = f;
 		}
+		else {
+			s.enter?.(st.form);
+		}
 
 		st.form.refresh();
 
@@ -1258,6 +1319,15 @@ return view.extend({
 			return;
 
 		this.notice = null;
+
+		/* no way past the local step while this router is off the main router's network */
+		const local = this.steps.findIndex((s) => s.id == 'local');
+
+		if (local >= 0 && i > local && this.lanOff()) {
+			i = local;
+			this.notice = _('This router needs an address on the main router\'s network. Check it here, then select Next.');
+		}
+
 		this.idx = i;
 		this.draw();
 		window.scrollTo?.(0, 0);
