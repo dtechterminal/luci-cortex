@@ -49,6 +49,8 @@ ok(!has(o, '1234:5678:9abc') && has(o, 'fe80::<ll-1>'), 'link-local interface id
 ok(!has(o, 'johns-laptop') && !has(o, 'DHCPACK') && !has(o, 'aa:bb:cc'), 'DHCP line dropped');
 ok(has(o, '0x1fb55090 0xa02000e0') && has(o, '[29534.242495]') && has(o, '1fb64000.gpon-rxmon'), 'kernel hex and timestamps kept');
 ok(!has(o, 'ALCL0000ABCD') && !has(o, 'ALCLFFFF1234') && has(o, '<gpon-serial-'), 'GPON serials hidden');
+let sers = r.text('ABCD00000001\nABCD00000002\nABCD00000003 ABCD00000004\nid=ABCD00000005,x ABCD000000067 0xABCD00000008');
+ok(!match(sers, /ABCD0000000[1-5]/) && has(sers, 'ABCD000000067') && has(sers, '0xABCD00000008'), 'GPON serials on lines and words next to each other all hidden, longer words kept');
 ok(!has(o, 'pppoe-user') && !has(o, 'Sup3rS3cret') && has(o, 'nic-pon0.100'), 'pppd credentials hidden');
 ok(!has(o, 'My Home WiFi') && has(o, '<ssid-1>'), 'SSID hidden');
 ok(has(o, '2a02:898:<v6-') && !has(o, '1234:5678::1') && !has(o, '56ab'), 'global IPv6 keeps the provider /32 only');

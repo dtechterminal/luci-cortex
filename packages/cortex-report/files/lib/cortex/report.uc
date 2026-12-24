@@ -367,9 +367,11 @@ export function redactor(secrets) {
 		 * display name ("5550100000" <sip:...>) */
 		s = replace(s, /"([0-9]{6,15})"/g, (m, num) => '"' + token('phone', num) + '"');
 
-		/* GPON serial: 4 letters (vendor) + 8 hex digits */
-		s = replace(s, /(^|[^A-Za-z0-9])([A-Z]{4}[0-9A-Fa-f]{8})($|[^A-Za-z0-9])/g,
-			(m, a, ser, b) => a + token('gpon-serial', ser) + b);
+		/* GPON serial: 4 letters (vendor) + 8 hex digits, a whole word. The
+		 * match takes the word only, not what is around it: a newline or
+		 * space it took would hide the next serial from it */
+		s = replace(s, /[A-Za-z0-9]*[A-Z]{4}[0-9A-Fa-f]{8}[A-Za-z0-9]*/g,
+			(m) => length(m) == 12 ? token('gpon-serial', m) : m);
 
 		/* SSH key fingerprints (dropbear's log: whose key logged in) */
 		s = replace(s, /(SHA256:)([A-Za-z0-9+\/]{43})/g, (m, pre, fp) => pre + token('ssh-key', fp));
