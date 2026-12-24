@@ -174,7 +174,8 @@ function dt_status(path) {
 
 	const s = readfile(`${DT}/${path}/status`);
 
-	return s == null ? 'okay' : replace(s, /\0/g, '');
+	/* a device-tree string ends in NUL; newer ucode refuses /\0/ */
+	return s == null ? 'okay' : rtrim(s, '\x00');
 }
 
 const methods = {
