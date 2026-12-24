@@ -128,6 +128,10 @@ sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, d
   - Use ES modules.
   - No `\s \d \w` inside `[...]`.
   - musl caps regex repeats at 255.
+  - `^` and `$` match only the start and end of the whole text since the ucode
+    of 2026-12-13; before, they matched at every line. For a line inside a
+    text, split it into lines first, or write `(^|\n)`. That works on both.
+  - No NUL (`\0`) in a regex: that ucode refuses it. Use `rtrim(s, '\x00')`.
 
 ## 4. Data hygiene (this repo is public)
 
