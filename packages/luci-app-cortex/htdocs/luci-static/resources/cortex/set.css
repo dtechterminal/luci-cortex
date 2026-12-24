@@ -162,7 +162,6 @@
 .u-steps > li > .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--u-t3); }
 .u-steps > li.done > .cx-icon { color: var(--u-green); }
 .u-steps > li.next > .cx-icon { color: var(--u-blue); }
-.u-steps > li.owner > .cx-icon { color: var(--u-orange); }
 .u-steps strong { display: block; color: var(--u-t1); font-weight: 400; }
 .u-steps strong a { color: var(--u-t1); text-decoration: none; }
 .u-steps strong a:hover { color: var(--u-blue); text-decoration: underline; }

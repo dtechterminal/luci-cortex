@@ -6,7 +6,7 @@
 /*
  * Fibre (GPON), phone (FXS) and flow offloading status for the Cortex
  * pages, from the read-only rpcd object cortex.hw
- * (root/usr/share/rpcd/ucode/cortex-hw.uc), plus the bring-up checklists.
+ * (root/usr/share/rpcd/ucode/cortex-hw.uc), plus the fibre bring-up checklist.
  * Nothing here changes the router. Licensed to the public under the Apache
  * License 2.0.
  */
@@ -28,7 +28,6 @@ const NOTES = data.repoUrl('/blob/main/notes/research/');
 const STATE = {
 	done: [ 'circle-check', _('Done') ],
 	next: [ 'circle-dashed', _('Next') ],
-	owner: [ 'lock', _('Needs the owner') ],
 	fibre: [ 'clock', _('Needs a fibre line') ]
 };
 
@@ -130,38 +129,6 @@ return baseclass.extend({
 				text: _('The fibre link comes up automatically at boot, without a time limit on the laser.') },
 			{ state: 'next', title: _('Transmitter calibration without the stock firmware'), href: plan,
 				text: _('Today the optics lose their transmitter calibration on a power cut, and only a boot of the stock firmware loads it again.') }
-		];
-	},
-
-	/* f: the cortex.hw fxs result */
-	fxsSteps(f) {
-		const n = (a) => `${NOTES}fxs.md#${a}`;
-		const run = n('85-bring-up-stages-each-one-needs-the-owners-go-ahead-at-that-moment');
-		const dtOn = !!f && Object.values(f.dt || {}).every((s) => s == 'okay');
-		const fwOk = !!f && Array.isArray(f.firmware_missing) && f.firmware_missing.length === 0;
-		const or = (ok, st) => ok ? 'done' : st;
-
-		return [
-			{ state: or(f?.installed, 'next'), title: _('Phone port software'), href: n('81-what-ships'),
-				text: _('Drivers, the g2425g-fxs service and a test tool, shipped in the firmware.') },
-			{ state: or(dtOn, f?.installed ? 'next' : 'owner'), title: _('Firmware with the phone port enabled'), href: n('84-build-an-fxs-capable-image-step-1-build-host-only'),
-				text: _('A private build with the PCM, CSI and SLIC device-tree nodes switched on.') },
-			{ state: or(fwOk, 'owner'), title: _('Voice chip firmware files'), href: n('83-firmware-never-committed-never-downloaded'),
-				text: _('Copied from the owner\'s own backup; never downloaded or published.') },
-			{ state: or(f?.modules?.drv_tapi_dxs, 'owner'), title: _('Read-only pre-check'), href: run,
-				text: _('Device tree, firmware and module state; the reset line level.') },
-			{ state: or(f?.modules?.drv_tapi_dxs, 'owner'), title: _('Identify test'), href: run,
-				text: _('Talks to the SLIC over CSI only: no firmware, no line voltage.') },
-			{ state: 'done', title: _('SLIC reset line (GPIO2)'), href: run,
-				text: _('Not needed: the SLIC works with GPIO2 as it is (it reads high), so nothing drives it.') },
-			{ state: or(f?.devices?.length, 'owner'), title: _('Staged start up to voice'), href: run,
-				text: _('Firmware, start, BBD, calibration (puts voltage on the line), then the voice device.') },
-			{ state: 'owner', title: _('Line checks and PCM slots'), href: run,
-				text: _('With en75xx-test, before a phone is connected.') },
-			{ state: or(f?.boot, 'owner'), title: _('Start at boot'), href: run,
-				text: _('Only once every stage above works.') },
-			{ state: or(f?.asterisk, 'owner'), title: _('Asterisk and SIP'), href: run,
-				text: _('Installed from the same build, then the line and SIP account are configured.') }
 		];
 	}
 });

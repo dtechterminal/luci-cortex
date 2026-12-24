@@ -11,9 +11,8 @@
  * line, the web phone, the call log and TR-069 provisioning (cortex.voice, see
  * cortex/voice.js), then
  * the analog phone port (FXS): what the g2425g-fxs package reports
- * (bring-up stage, device-tree nodes, firmware files, loaded modules) and
- * the bring-up checklist, read-only. Licensed to the public under the
- * Apache License 2.0.
+ * (bring-up stage, device-tree nodes, firmware files, loaded modules),
+ * read-only. Licensed to the public under the Apache License 2.0.
  */
 
 const STAGE = {
@@ -69,11 +68,7 @@ return view.extend({
 			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',
 			vs?.webphone ? set.box(_('Web Phone'), 'phone-call', voice.webphone(vs), null, 'phone-web') : '',
 			vs?.call_log ? set.box(_('Call Log'), 'history', voice.callLog(vs), null, 'phone-calls') : '',
-			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : '',
-			set.box(_('Bring-up'), 'list-filter', [
-				E('p', { 'class': 'u-muted' }, [ _('How the phone port was brought up on this router, stage by stage. Each driver stage writes chip registers and is run over SSH.') ]),
-				hw.steps(hw.fxsSteps(f))
-			], null, 'phone-steps')
+			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : ''
 		]);
 	},
 
