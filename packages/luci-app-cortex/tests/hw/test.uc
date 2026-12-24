@@ -57,6 +57,10 @@ put('/dev/test-fxs0', '');
 put('/dev/test-fxs1', '');
 put('/dev/en75xx-fxs0', '');
 put('/usr/sbin/asterisk', '');
+/* device-tree strings end in NUL; a node without a status is on */
+put('/proc/device-tree/pcm@1fbd0000/status', 'okay\x00');
+put('/proc/device-tree/spi@1fbd1000/status', 'disabled\x00');
+put('/proc/device-tree/dxs-fxs/name', 'dxs-fxs\x00');
 let f = call('fxs');
 eq([ f.installed, f.enabled, f.mode ], [ true, true, 'voice' ], 'installed, enabled, mode');
 eq(f.firmware, [ 'blob-one.bin', 'blob-two.bin' ], 'firmware in FW_DIR');
@@ -64,6 +68,7 @@ eq(f.firmware_missing, [ 'blob-two.bin' ], 'firmware_missing from FW_LIST (an em
 eq(f.modules, { 'mod-a': true, mod_b: false, 'mod-c': true }, 'modules from MODULES, in order');
 eq(f.last, { mode: 'voice', result: 'passed', time: 86400, line: 'bridge up' }, 'last: STATE_KEYS only');
 eq(f.devices, [ 'test-fxs0', 'test-fxs1' ], 'devices: LINE_DEV<n>');
+eq(f.dt, { pcm: 'okay', csi: 'disabled', dxs: 'okay' }, 'dt: status without its NUL');
 eq([ f.asterisk, f.asterisk_running ], [ true, null ], 'asterisk installed (no dead asterisk_running)');
 
 /* firmware from before fxs.env: the plugin's one fallback table */
@@ -84,6 +89,7 @@ eq(f.asterisk, false, 'no asterisk');
 /* no blob list at all: the names the phone port needs are still reported */
 clean();
 f = call('fxs');
+eq(f.dt, { pcm: 'absent', csi: 'absent', dxs: 'absent' }, 'dt: no nodes');
 eq([ f.firmware_missing, f.last, f.devices ], [ [ 'DXS_FW.bin', 'DXS_BBD_IBB12.bin' ], null, [] ], 'nothing installed yet');
 
 /* gpon: the fibre netdev from g2425g-gpon's include, else pon0 */
