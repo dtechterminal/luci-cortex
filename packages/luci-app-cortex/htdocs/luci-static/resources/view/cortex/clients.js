@@ -717,6 +717,9 @@ return view.extend({
 					uci.set('firewall', sid, 'src', '*');
 					uci.set('firewall', sid, 'src_mac', c.mac);
 					uci.set('firewall', sid, 'dest', '*');
+					/* without it fw4 takes TCP and UDP only; /etc/init.d/cortex-block
+					 * ends the connections that are open */
+					uci.set('firewall', sid, 'proto', 'all');
 					uci.set('firewall', sid, 'target', 'REJECT');
 					ui.hideModal();
 
