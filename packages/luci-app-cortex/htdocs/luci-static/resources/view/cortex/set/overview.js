@@ -32,7 +32,7 @@ return view.extend({
 		const vlans = vlanui.model();
 		const capacity = (s) => {
 			const d = dhcp(s['.name']), sub = set.subnet(s);
-			if (!d || d.ignore == '1' || !sub)
+			if (!set.dhcpOn(d) || !sub)
 				return null;
 			/* dnsmasq's pool: an empty start or limit is the default */
 			const { first, size } = set.dhcpPool(data.ip2n(sub.split('/')[0]), d);
@@ -80,7 +80,7 @@ return view.extend({
 				   addresses, so netifd has none) */
 				[ _('Subnet'), (s) => set.subnet(s) || (tailscale.isDev(s.device) ? data.TAILNET4 : null) ],
 				[ _('IPv6 Subnet'), (s) => { const p = (live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : tailscale.isDev(s.device) ? data.TAILNET6 : null; } ],
-				[ _('DHCP'), (s) => dhcp(s['.name']) && dhcp(s['.name']).ignore != '1' ? _('Server') : _('None') ],
+				[ _('DHCP'), (s) => set.dhcpOn(dhcp(s['.name'])) ? _('Server') : _('None') ],
 				[ _('IP Leases'), (s) => { const pool = capacity(s); return pool ? `${pool.used} / ${pool.limit}` : null; } ],
 				[ _('Available'), (s) => { const pool = capacity(s); return pool ? Math.max(0, pool.limit - pool.used) : null; } ]
 			], set.lans(), () => location.href = S('networks'), _('No local networks.')),

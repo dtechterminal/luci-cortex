@@ -405,6 +405,50 @@ function isolate(io, net, zone, o) {
 	return z;
 }
 
+/*
+ * A network without a VLAN (WiFi only) has a bridge of its own. netifd puts
+ * just one WiFi interface on a network without a bridge, so with two bands
+ * the devices on one of them got no address. bridge_empty: the network is up
+ * before a WiFi network joins it, so its DHCP range is there from the start.
+ */
+const IFNAME_MAX = 15;
+
+/* the own bridge of device name dev, that nothing but WiFi uses, or null */
+function ownBridge(io, dev) {
+	return io.sections('network', 'device').filter((d) => dev && d.name == dev && d.type == 'bridge' &&
+		d.bridge_empty == '1' && !words(d.ports).length)[0] || null;
+}
+
+/* give network net its own bridge, unless it has a device already */
+function addOwnBridge(io, net) {
+	const s = io.sections('network', 'interface').filter((x) => x['.name'] == net)[0];
+
+	if (!s || s.device)
+		return;
+
+	const taken = io.sections('network', 'device').map((d) => d.name);
+	const base = `br-${net}`;
+	let dev = base.slice(0, IFNAME_MAX);
+
+	for (let i = 2; taken.indexOf(dev) >= 0; i++)
+		dev = `${base.slice(0, IFNAME_MAX - 1 - String(i).length)}_${i}`;
+
+	const sid = io.add('network', 'device');
+
+	io.put('network', sid, 'name', dev);
+	io.put('network', sid, 'type', 'bridge');
+	io.put('network', sid, 'bridge_empty', '1');
+	io.put('network', net, 'device', dev);
+}
+
+/* remove the own bridge dev once no network is on it */
+function dropOwnBridge(io, dev) {
+	const d = ownBridge(io, dev);
+
+	if (d && !io.sections('network', 'interface').some((s) => s.device == dev))
+		io.remove('network', d['.name']);
+}
+
 /* Remove a zone this module made for a network, when nothing else is in it. */
 function unisolate(io, net) {
 	io.sections('firewall', 'zone').forEach((z) => {
@@ -475,5 +519,8 @@ return baseclass.extend({
 	zoneName: zoneName,
 	isolate: isolate,
 	unisolate: unisolate,
+	ownBridge: ownBridge,
+	addOwnBridge: addOwnBridge,
+	dropOwnBridge: dropOwnBridge,
 	netifd: netifd
 });

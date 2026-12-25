@@ -50,4 +50,8 @@ echo "== uci-defaults 82_luci-cortex-setup"
 sh -n "$pkg/root/etc/uci-defaults/82_luci-cortex-setup"
 sh "$here/defaults.sh" "$pkg/root/etc/uci-defaults/82_luci-cortex-setup" "$here/fake-uci" "$tmp/defaults"
 
+echo "== uci-defaults 85_luci-cortex-dhcp"
+sh -n "$pkg/root/etc/uci-defaults/85_luci-cortex-dhcp"
+sh "$here/dhcp-defaults.sh" "$pkg/root/etc/uci-defaults/85_luci-cortex-dhcp" "$here/fake-uci" "$tmp/dhcp"
+
 echo "all ok"
