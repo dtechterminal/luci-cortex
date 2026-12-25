@@ -69,6 +69,11 @@ let r2 = rep.redactor([]);
 let t2 = r2.text('a 81.2.69.160 b 81.2.69.160 c 81.2.69.161');
 ok(t2 == 'a <v4-1> b <v4-1> c <v4-2>', `stable tokens: ${t2}`);
 
+/* the fibre driver's frame headers: both MACs, with the token they have elsewhere */
+let fr = rep.redactor([]).text('peer 02:11:22:33:44:55\n' +
+	'gpon-onu 1fb64000.gpon-rxmon: rx GEM 100 len 60: 02112233445502aabbccddee810000648864 .. 00000000');
+ok(fr == 'peer <mac-1>\ngpon-onu 1fb64000.gpon-rxmon: rx GEM 100 len 60: <mac-1><mac-2>810000648864 .. 00000000', `fibre frame MACs hidden: ${fr}`);
+
 /* SIP trace */
 let sr = rep.redactor([ [ '+910000000001', 'id' ], [ '+910000000001@ka.ims.example.in', 'id' ] ]);
 let sip = sr.text(`<--- Transmitting SIP request (512 bytes) to UDP:[2a01:4f8:c0:7f::3]:5060 --->
