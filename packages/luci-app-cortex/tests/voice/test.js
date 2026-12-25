@@ -6,7 +6,7 @@
 'use strict';
 String.prototype.format = function (...a) { let i = 0; return this.replace(/%[sd]/g, () => String(a[i++])); };
 const fs = require('fs');
-const el = (tag, attrs, kids) => ({ tag, attrs: attrs || {}, kids, setAttribute() {}, appendChild() {}, addEventListener() {},
+const el = (tag, attrs, kids) => ({ tag, attrs: attrs || {}, kids, setAttribute() {}, appendChild() {}, addEventListener(ev, fn) { this[`on${ev}`] = fn; },
 	querySelectorAll: () => [], classList: { toggle() {}, add() {}, remove() {} } });
 const E = (tag, attrs, kids) => el(tag, attrs, kids);
 const document = { createElementNS: (ns, t) => el(t) };
@@ -196,5 +196,39 @@ const NEW = Object.assign({}, base, {
 	reply = { set_acs_preset: { ok: true } };
 	await voice.setAcsPreset('jio', 'TEST0001', 'pw-example', 'wan');
 	eq(calls, [ [ 'set_acs_preset', { preset: 'jio', serial: 'TEST0001', password: 'pw-example', interface: 'wan' } ] ], 'setAcsPreset: its arguments');
+
+	/* Settings > Management with a provider the firmware knows (Hathway) */
+	const HW = (cw) => Object.assign({}, NEW, { cwmp: Object.assign({}, NEW.cwmp, { mode: 'off', preset: null }, cw,
+		{ preset_info: { jio: { label: 'JioFiber', login: 'box', stock: false }, hathway: { label: 'Hathway', login: 'user', stock: !!cw.stock } } }) });
+	const manage = async (st, vals) => {
+		let f = null;
+		const F = set.Form;
+		set.Form = class extends F { constructor(c) { super(c); f = this; } };
+		const [ , row ] = voice.management(st);
+		set.Form = F;
+		Object.entries(vals).forEach(([ k, v ]) => { f.f[k].val = v; });
+		calls.length = 0;
+		reply = { set_acs_preset: { ok: true }, set_mode: { ok: true }, set_acs: { ok: true } };
+		row.kids[1].kids[0].onclick();
+		await new Promise((r) => setTimeout(r, 5));
+		return f.f;
+	};
+	let p = await manage(HW({ stock: true }), { enabled: true, policy: 'provision', provider: 'hathway' });
+	eq(p.provider.choices.map((x) => x[0]), [ 'hathway', '' ], 'preset: only providers with a user name and password, then Other');
+	eq(calls[0], [ 'set_acs_preset', { preset: 'hathway' } ], 'preset: the original firmware\'s login');
+	eq(calls.map((x) => x[0]).includes('set_acs'), false, 'preset: no server address of its own');
+	const shown = (r, v) => r.o.show(Object.assign({ enabled: true }, v));
+	eq([ shown(p.url, { provider: 'hathway' }), shown(p.username, { provider: 'hathway' }), shown(p.username, { provider: 'hathway', other: true }), shown(p.url, { provider: '' }) ],
+		[ false, false, true, true ], 'preset: which fields show');
+	p = await manage(HW({}), { enabled: true, policy: 'full', provider: 'hathway', username: 'u', password: 'p', url: 'https://left.example.net/' });
+	eq(calls.map((x) => x[0]), [ 'set_acs_preset', 'set_mode' ], 'preset: then the mode picked');
+	eq([ calls[0][1], calls[1][1].mode ], [ { preset: 'hathway', username: 'u', password: 'p' }, 'full' ], 'preset: a typed login');
+	eq(p.username.o.validate('', { provider: 'hathway' }) != null, true, 'preset: a login is needed');
+	p = await manage(HW({ preset: 'hathway', mode: 'provision' }), { enabled: true, policy: 'provision' });
+	eq(calls, [], 'preset: unchanged');
+	eq(p.username.o.validate('', { provider: 'hathway' }), null, 'preset: a login that is set is kept');
+	eq(p.url.o.validate('', { provider: '' }) != null, true, 'preset: Other needs an address');
+	await manage(HW({ preset: 'hathway', mode: 'provision' }), { enabled: true, policy: 'provision', provider: '', url: 'https://acs.example.net/' });
+	eq(calls.map((x) => [ x[0], x[1].url ]), [ [ 'set_acs', 'https://acs.example.net/' ] ], 'preset: another server');
 	if (!process.exitCode) console.log('ok   cortex/voice.js: rules from the router, fallbacks for an older one');
 })();
