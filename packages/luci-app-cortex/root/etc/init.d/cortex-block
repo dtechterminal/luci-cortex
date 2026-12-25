@@ -1,0 +1,62 @@
+#!/bin/sh /etc/rc.common
+# Clients > Block (view/cortex/clients.js) adds a firewall rule. The firewall
+# lets connections that are already open through before it looks at any rule,
+# so a blocked device would keep its call or download. This ends them once the
+# rule is active: the device cannot open them again.
+
+START=95
+USE_PROCD=1
+EXTRA_COMMANDS=end_open
+EXTRA_HELP="	end_open	end the open connections of blocked devices"
+
+CT=${CORTEX_CONNTRACK:-/proc/net/nf_conntrack}
+
+# the MAC addresses of the rules that block a device whole; a rule for some
+# ports, addresses or hours leaves the rest of its connections alone
+blocked() {
+	local o v mac
+	for o in enabled dest target src_mac proto; do
+		config_get "$o" "$1" "$o"
+	done
+	[ "$enabled" != 0 ] && [ "$dest" = '*' ] && [ -n "$src_mac" ] || return 0
+	case "$target" in REJECT|DROP) ;; *) return 0 ;; esac
+	case "$proto" in ''|all|any|'*'|'tcp udp'|tcpudp) ;; *) return 0 ;; esac
+	for o in src_ip src_port dest_ip dest_port ipset mark start_date stop_date start_time stop_time weekdays monthdays; do
+		config_get v "$1" "$o"
+		[ -z "$v" ] || return 0
+	done
+	for mac in $src_mac; do macs="$macs $mac"; done
+}
+
+end_open() {
+	. "${CORTEX_FUNCTIONS:-/lib/functions.sh}"
+	local enabled dest target src_mac proto macs= mac a n=0
+	config_load firewall
+	config_foreach blocked rule
+	for mac in $macs; do
+		# the firewall reloads on the same event: wait for the rule
+		while ! nft list chain inet fw4 forward 2>/dev/null | grep -qiF "$mac"; do
+			n=$((n + 1)); [ "$n" -le 20 ] || return 0
+			sleep 1
+		done
+		mac=$(echo "$mac" | tr A-F a-f)
+		for a in $(ip neigh show | awk -v m="$mac" '{ for (i = 2; i < NF; i++) if ($i == "lladdr" && tolower($(i + 1)) == m) print $1 }'); do
+			# OpenWrt's flush by address (600-netfilter_conntrack_flush). One
+			# write, no newline: without an address it drops EVERY connection
+			case "$a" in ''|*[!0-9a-fA-F.:]*) continue ;; esac
+			printf %s "$a" > "$CT"
+		done
+	done
+}
+
+# a job of its own: procd runs the reload triggers one after another, so
+# waiting for the firewall in this one would hold the firewall back
+start_service() {
+	procd_open_instance
+	procd_set_param command /etc/init.d/cortex-block end_open
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_config_trigger "config.change" "firewall" /etc/init.d/cortex-block start
+}
