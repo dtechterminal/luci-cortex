@@ -35,7 +35,7 @@ const callStatus = rpc.declare({ object: 'cortex.voice', method: 'status', expec
 const callMode = rpc.declare({ object: 'cortex.voice', method: 'set_mode', params: { mode: 1, allow_firmware_download: 1, voice_only_mgmt: 1, apply_all: 1 }, expect: { '': {} } });
 const callAcs = rpc.declare({ object: 'cortex.voice', method: 'set_acs', params: { url: 1, username: 1, password: 1, periodic_enable: 1, periodic_interval: 1,
 	cr_port: 1, cr_username: 1, cr_password: 1, identity: 1, mode: 1 }, expect: { '': {} } });
-const callAcsPreset = rpc.declare({ object: 'cortex.voice', method: 'set_acs_preset', params: { preset: 1, serial: 1, password: 1, interface: 1 }, expect: { '': {} } });
+const callAcsPreset = rpc.declare({ object: 'cortex.voice', method: 'set_acs_preset', params: { preset: 1, serial: 1, username: 1, password: 1, interface: 1 }, expect: { '': {} } });
 const callAccount = rpc.declare({ object: 'cortex.voice', method: 'set_account', params: ACC, expect: { '': {} } });
 const callDelAccount = rpc.declare({ object: 'cortex.voice', method: 'del_account', params: { id: 1 }, expect: { '': {} } });
 const callVoice = rpc.declare({ object: 'cortex.voice', method: 'set_voice', params: { region: 1, wan_interface: 1, call_log: 1, call_log_keep: 1 }, expect: { '': {} } });
@@ -840,6 +840,15 @@ return baseclass.extend({
 		const f = new set.Form();
 		const mode0 = c.mode || 'off';
 		const on = (v) => v.enabled;
+		/* the providers whose ACS the firmware knows and that ask for a user
+		 * name and password (the others are set up in the setup wizard) */
+		const info = c.preset_info || {};
+		const known = Object.keys(info).filter((k) => info[k].login == 'user');
+		const preset0 = known.includes(c.preset) ? c.preset : '';
+		const own = (v) => on(v) && !v.provider;
+		/* the login in this router's own stock firmware: nothing to type */
+		const stock = (v) => !!info[v.provider]?.stock;
+		const typed = (v) => on(v) && (!v.provider || !stock(v) || !!v.other);
 
 		f.check('enabled', _('TR-069 (CWMP)'), mode0 != 'off', _('Let your provider\'s management server (ACS) set up this router'), { toggle: true,
 			help: _('Off: nothing runs and nothing listens. Settings already taken from the provider stay as they are.') });
@@ -855,10 +864,21 @@ return baseclass.extend({
 			_('Everything lets your provider change any setting, reboot or reset this router.') ]) ]), { show: (v) => on(v) && v.policy == 'full' });
 
 		f.head(_('Management Server (ACS)'), { show: on });
-		f.input('url', _('ACS URL'), '', { show: on, placeholder: c.acs?.host ? _('Set (%s); leave empty to keep').format(c.acs.host) : 'https://acs.provider.example/',
-			validate: (v) => !v || r.urlOk(v) ? null : _('An http:// or https:// URL.') });
-		f.input('username', _('ACS User'), '', { show: on, placeholder: c.acs?.username_set ? KEEP : _('Not set') });
-		f.input('password', _('ACS Password'), '', { show: on, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set') });
+		if (known.length) {
+			f.select('provider', _('Provider'), preset0, known.map((k) => [ k, info[k].label || k ]).concat([ [ '', _('Other') ] ]), { show: on,
+				help: _('A provider in this list needs no server address. It can read this router and set up the phone; the Internet settings it sends are recorded and not applied.') });
+			f.text(_('Login'), _('From this router\'s original firmware'), { show: (v) => on(v) && stock(v) && !v.other });
+			f.check('other', _('Other Login'), false, _('Use a different user name and password'), { show: (v) => on(v) && stock(v) });
+		}
+		f.input('url', _('ACS URL'), '', { show: own, placeholder: c.acs?.host && !preset0 ? _('Set (%s); leave empty to keep').format(c.acs.host) : 'https://acs.provider.example/',
+			validate: (v) => (v ? r.urlOk(v) : !preset0) ? null : _('An http:// or https:// URL.') });
+		/* a provider picked now needs both; one that is set keeps its login */
+		const need = (msg) => (v, vals) => v || !vals?.provider || (vals.provider == preset0 && !vals.username && !vals.password) ? null : msg;
+		f.input('username', _('ACS User'), '', { show: typed, placeholder: c.acs?.username_set ? KEEP : _('Not set'),
+			help: known.length ? _('For a provider in the list: from the TR-069 page or a configuration backup of the box it gave you.') : null,
+			validate: need(_('Enter the user name.')) });
+		f.input('password', _('ACS Password'), '', { show: typed, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set'),
+			validate: need(_('Enter the password.')) });
 		f.check('periodic_enable', _('Periodic Inform'), c.acs?.periodic_enable !== false, _('Contact the ACS regularly'), { show: on });
 		const ival = String(c.acs?.periodic_interval || r.inform.default);
 		const pmax = r.inform.max;
@@ -879,19 +899,27 @@ return baseclass.extend({
 		return card(f, (v) => {
 			const mode = v.enabled ? v.policy : 'off';
 			const acs = {};
-			let n = 0;
+			const login = typed(v) && !!(v.username || v.password);
+			/* the provider's address and rules, with the login typed in or
+			 * (none given) the original firmware's */
+			const preset = v.enabled && v.provider && (v.provider != preset0 || login);
+			let n = preset ? 1 : 0;
 
 			if (v.enabled) {
-				[ 'url', 'username', 'password', 'cr_username', 'cr_password' ].forEach((k) => { if (v[k]) { acs[k] = v[k]; n++; } });
+				[ 'url', 'username', 'password', 'cr_username', 'cr_password' ].forEach((k) => {
+					if (v[k] && !(v.provider && [ 'url', 'username', 'password' ].includes(k))) { acs[k] = v[k]; n++; }
+				});
 				if (!same(v.periodic_interval, init.periodic_interval)) { acs.periodic_interval = +v.periodic_interval; n++; }
 				if (v.periodic_enable != init.periodic_enable) { acs.periodic_enable = v.periodic_enable; n++; }
 			}
 
 			const all = mode == 'provision' && v.apply_all != !!c.apply_all;
-			const m = mode != mode0 || all;
+			/* a preset stages its own mode: the one picked here goes after it */
+			const m = mode != mode0 || all || (preset && mode != 'provision');
 
-			return Promise.resolve(m ? callMode(Object.assign({ mode }, all ? { apply_all: v.apply_all } : {})).then(check(f, keys)) : null)
-				.then(() => n ? callAcs({ ...acs, mode }).then(check(f, keys)) : null)
+			return Promise.resolve(preset ? callAcsPreset(Object.assign({ preset: v.provider }, login ? { username: v.username, password: v.password } : {})).then(check(f, keys)) : null)
+				.then(() => m ? callMode(Object.assign({ mode }, all ? { apply_all: v.apply_all } : {})).then(check(f, keys)) : null)
+				.then(() => Object.keys(acs).length ? callAcs({ ...acs, mode }).then(check(f, keys)) : null)
 				.then(() => n + (m ? 1 : 0));
 		});
 	},
