@@ -675,6 +675,10 @@ return view.extend({
 				put('maclist', v.macfilter ? data.splitList(v.maclist).map((m) => m.toUpperCase()) : null);
 			}
 		}
+
+		/* a WiFi-only network made by an older version has no bridge for the second band */
+		if (uci.get('network', v.network, 'proto') == 'static')
+			vlan.addOwnBridge(vui.io, v.network);
 	},
 
 	editRadio(name) {

@@ -111,7 +111,7 @@ return view.extend({
 	pool(s, d) {
 		const sb = this.sub(s);
 
-		if (!sb || !d || d.ignore == '1') return null;
+		if (!sb || !set.dhcpOn(d)) return null;
 
 		const { first, size } = set.dhcpPool(sb.net, d);
 		const used = this.leases.filter((l) => { const n = set.ip2n(l.ipaddr); return n >= first && n < first + size; }).length;
@@ -133,7 +133,7 @@ return view.extend({
 				[ _('Router'), () => host, 'u-nwc-r' ],
 				[ _('Subnet'), (s) => this.sub(s)?.cidr || this.tail(s, 4), 'u-nwc-s' ],
 				[ _('IPv6 Subnet'), (s) => { const p = (this.live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : this.tail(s, 6); }, 'u-nwc-6' ],
-				[ _('DHCP'), (s) => { const d = set.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); }, 'u-nwc-d' ],
+				[ _('DHCP'), (s) => set.dhcpOn(set.dhcpOf(s['.name'])) ? _('Server') : _('None'), 'u-nwc-d' ],
 				[ _('IP Leases'), (s) => { const p = this.pool(s, set.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; }, 'u-nwc-l' ],
 				[ _('Available'), (s) => { const p = this.pool(s, set.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
 			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
@@ -287,7 +287,7 @@ return view.extend({
 			? _('Carried tagged on the ports set to Allow All (%s); change ports under Port Profiles. Leave empty for a WiFi-only network.').format(allow.join(', '))
 			: _('No port is set to Allow All; add it to ports under Port Profiles. Leave empty for a WiFi-only network.');
 
-		if (!n || vidNow != null || (vm && !s.device)) {
+		if (!n || vidNow != null || (vm && (!s.device || vlan.ownBridge(vui.io, s.device)))) {
 			const fv = f.input('vlan', _('VLAN ID'), vidNow != null ? String(vidNow) : '', { type: 'number', placeholder: _('none'), validate: vVlan, help: vlanHelp });
 			/* a number input reads '' for text it cannot parse; that is an error, not "no VLAN" */
 			fv.get = () => fv.ctl.validity.badInput ? '?' : fv.ctl.value.trim();
@@ -300,7 +300,7 @@ return view.extend({
 		if (!n)
 			f.check('inet', '', true, _('Allow Internet Access'), { show: (v) => v.fw == 'isolate' });
 
-		f.radios('dhcp', _('DHCP Mode'), d && d.ignore != '1' ? 'server' : (n ? 'none' : 'server'), [ [ 'none', _('None') ], [ 'server', _('DHCP Server') ], [ 'relay', _('DHCP Relay'), true ] ], {
+		f.radios('dhcp', _('DHCP Mode'), set.dhcpOn(d) || !n ? 'server' : 'none', [ [ 'none', _('None') ], [ 'server', _('DHCP Server') ], [ 'relay', _('DHCP Relay'), true ] ], {
 			helpPopover: true, help: repeater.available() ?
 				_('To put this router\'s devices on another router\'s network, with that router\'s addresses, set up a WiFi repeater: Settings › Internet › Create New › WiFi.') :
 				_('DHCP Relay needs the relayd package, which this firmware does not include.') });
@@ -418,6 +418,7 @@ return view.extend({
 		const br = vm?.bridge.name || vlan.LAN_BRIDGE;
 		const oldVid = vm?.nets.filter((x) => x.name == n && !x.def)[0]?.vid ?? null;
 		const newVid = v.vlan ? +v.vlan : null;
+		const oldDev = n ? uci.get('network', n, 'device') : null;
 
 		if (!n) {
 			uci.add('network', 'interface', name);
@@ -449,6 +450,10 @@ return view.extend({
 			else
 				vlan.write(vui.io, vlan.model(vui.io), {});
 		}
+
+		/* no VLAN: a bridge of its own, for the WiFi networks on every band */
+		vlan.addOwnBridge(vui.io, name);
+		vlan.dropOwnBridge(vui.io, oldDev);
 
 		put('network', name, 'proto', 'static');
 		put('network', name, 'ipaddr', m[1]);
@@ -484,11 +489,14 @@ return view.extend({
 			put('dhcp', sid, 'interface', name);
 		}
 
-		put('dhcp', sid, 'ignore', v.dhcp == 'server' ? null : '1');
+		/* one that was off already stays off in its own way */
+		put('dhcp', sid, 'ignore', v.dhcp == 'server' ? null : d && !set.dhcpOn(d) ? d.ignore : '1');
 
 		if (v.dhcp == 'server') {
 			const o = set.dhcpOpts(net, v.start, v.end);
 
+			/* newer OpenWrt takes a section without it as DHCP off */
+			put('dhcp', sid, 'dhcpv4', 'server');
 			put('dhcp', sid, 'start', o.start);
 			put('dhcp', sid, 'limit', o.limit);
 			put('dhcp', sid, 'leasetime', v.lease);
@@ -540,8 +548,11 @@ return view.extend({
 		const vm = vlan.model(vui.io);
 		const vid = vm?.nets.filter((x) => x.name == n && !x.def)[0]?.vid;
 
+		const dev = uci.get('network', n, 'device');
+
 		vlan.unisolate(vui.io, n);
 		uci.remove('network', n);
+		vlan.dropOwnBridge(vui.io, dev);
 
 		/* its bridge VLAN goes too, unless another network shares it */
 		if (vid != null && !vm.nets.some((x) => x.vid == vid && x.name != n))

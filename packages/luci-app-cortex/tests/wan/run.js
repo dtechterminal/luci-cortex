@@ -909,7 +909,7 @@ function lanPage(dhcp) {
 	} });
 	const page = new Function('view', 'dom', 'uci', 'set', 'repeater', 'data', 'vlan', 'vui', 'cui', 'L', '_', 'E', 'location',
 		fs.readFileSync(path.join(RES, 'view/cortex/set/networks.js'), 'utf8'))(
-		{ extend: (o) => o }, { content: () => {} }, w.uci, set, { available: () => false }, w.data, { model: () => null, LAN_BRIDGE: 'br-lan' },
+		{ extend: (o) => o }, { content: () => {} }, w.uci, set, { available: () => false }, w.data, { model: () => null, LAN_BRIDGE: 'br-lan', ownBridge: () => null, addOwnBridge: () => {}, dropOwnBridge: () => {} },
 		{ io: {}, remote: () => '' }, { drawer: () => {} }, Object.assign({ url: (x) => x }, L), _, () => ({}), { hostname: '', hash: '', pathname: '' });
 
 	page.live = {};
@@ -935,6 +935,17 @@ t('Default Gateway: an untouched save keeps every option as it was', () => {
 		p.save();
 		eq(p.opts(), o, `untouched ${JSON.stringify(o)}`);
 	}
+});
+
+t('DHCP server: written out as on, and an off one stays off', () => {
+	const save = (o, ch) => { const p = lanPage(o); p.save(ch); return [ p.fields.dhcp.v, p.dhcp().dhcpv4, p.dhcp().ignore ]; };
+
+	eq(save({}), [ 'server', 'server', undefined ], 'an older section without the option');
+	eq(save({ dhcpv4: 'server' }), [ 'server', 'server', undefined ], 'on');
+	eq(save({ dhcpv4: 'disabled' }), [ 'none', 'disabled', undefined ], 'off by dhcpv4, saved untouched');
+	eq(save({ ignore: '1' }), [ 'none', undefined, '1' ], 'off by ignore, saved untouched');
+	eq(save({ dhcpv4: 'disabled' }, { dhcp: 'server' }), [ 'none', 'server', undefined ], 'switched on');
+	eq(save({ dhcpv4: 'server' }, { dhcp: 'none' }), [ 'server', 'server', '1' ], 'switched off');
 });
 
 t('Default Gateway: set, changed and back to Auto, other options kept', () => {

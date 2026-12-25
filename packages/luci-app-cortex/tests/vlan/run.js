@@ -221,6 +221,40 @@ const CASES = {
 		check('40 not on lan2 (block all) or lan3 (custom)', m2.ports.lan2.tagged.indexOf(40) < 0 && m2.ports.lan3.tagged.indexOf(40) < 0);
 	} },
 
+	/* a network without a VLAN (WiFi only) gets a bridge of its own, for every band; a VLAN takes its place */
+	'wifi-only': { fixture: 'box.uci', run(io) {
+		const dev = (n) => io.get('network', n, 'device');
+
+		io.named('network', 'interface', 'guest', { proto: 'static', ipaddr: '192.168.50.1', netmask: '255.255.255.0' });
+		V.addOwnBridge(io, 'guest');
+		check('guest sits on br-guest', dev('guest') == 'br-guest');
+		check('br-guest is up without a member', V.ownBridge(io, 'br-guest')?.bridge_empty == '1');
+
+		const n = io.changes.length;
+
+		V.addOwnBridge(io, 'guest');
+		V.addOwnBridge(io, 'lan');
+		V.addOwnBridge(io, 'nosuch');
+		check('a network with a device keeps it', io.changes.length == n, io.changes.slice(n));
+
+		/* Linux device names: at most 15 characters, and no two the same */
+		[ 'cameras_garage1', 'cameras_garage2' ].forEach((x) => {
+			io.named('network', 'interface', x, { proto: 'static' });
+			V.addOwnBridge(io, x);
+		});
+		check('long names are cut and stay unique', dev('cameras_garage1') == 'br-cameras_gara' && dev('cameras_garage2') == 'br-cameras_ga_2',
+			[ dev('cameras_garage1'), dev('cameras_garage2') ]);
+
+		check('not on the LAN bridge', V.model(io).nets.every((x) => x.name != 'guest'));
+		V.dropOwnBridge(io, 'br-guest');
+		check('a bridge in use stays', !!V.ownBridge(io, 'br-guest'));
+		V.dropOwnBridge(io, 'br-lan');
+		check('the LAN bridge is never one', !!V.lanBridge(io) && !V.ownBridge(io, 'br-lan'));
+		io.put('network', 'guest', 'device', 'br-lan.50');
+		V.dropOwnBridge(io, 'br-guest');
+		check('br-guest goes when guest gets a VLAN', !V.ownBridge(io, 'br-guest'));
+	} },
+
 	/* VLAN ID change keeps the bridge-vlan section (and its unknown options) */
 	'rename-vid': { fixture: 'trunk.uci', run(io, m) {
 		V.write(io, m, {});

@@ -669,6 +669,8 @@ return baseclass.extend({
 	zoneOf: (n) => zonesOf(n)[0],
 	dhcpsOf: dhcpsOf,
 	dhcpOf: (n) => dhcpsOf(n)[0],
+	/* does DHCP section d give out IPv4 addresses? */
+	dhcpOn: (d) => !!d && d.ignore != '1' && d.dhcpv4 != 'disabled',
 	wanZone: () => uci.sections('firewall', 'zone').filter((z) => z.name == WAN_ZONE)[0],
 	isWanZone: isWanZone,
 
