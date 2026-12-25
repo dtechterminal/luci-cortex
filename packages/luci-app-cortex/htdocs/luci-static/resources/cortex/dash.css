@@ -78,7 +78,8 @@
 .u-dash .u-chart-card .u-cx-chip[hidden] { display: none; }
 .u-dash .u-chart-card .u-cx-chip .u-cx-box { display: none; }
 .u-dash .u-chart-card .u-cx-chip .u-sw { width: 12px; height: 3px; }
-.u-dash .u-chart-card .u-cx-cv { color: var(--u-t3); font-variant-numeric: tabular-nums; }
+/* Reserve room for a live rate so updates don't move the legend buttons. */
+.u-dash .u-chart-card .u-cx-cv { min-width: 8ch; text-align: right; white-space: nowrap; color: var(--u-t3); font-variant-numeric: tabular-nums; }
 .u-dash .u-chart-card .u-cx-chip[aria-pressed="false"] .u-sw { opacity: .3; }
 .u-dash .u-chart-card .u-cx-chip[aria-pressed="false"] > span { text-decoration: line-through; }
 /* health line: a row per WAN under the chart, a cell per hour, lined up with the plot */
@@ -187,11 +188,15 @@
 	.u-dash .u-chart-card .u-chart-wrap { height: 300px !important; }
 }
 @media (max-width: 768px) {
+	.u-dash .u-chart-card .u-cx-chip { gap: 4px; padding-inline: 6px; }
 	.u-dash .u-chart-card .u-chart-bar > select { flex: 1 1 100%; max-width: none; }
 	.u-dwifi-r, .u-dwifi-r.n1 { grid-template-columns: minmax(0, 1fr); }
 	.u-dband { grid-template-columns: repeat(3, 1fr); }
 	.u-dband > button:last-child { grid-column: auto; }
 	.u-dtop { gap: 12px 16px; }
+}
+@media (max-width: 359px) {
+	.u-dash .u-chart-card .u-cx-chip { gap: 3px; padding-inline: 3px; font-size: 11px; }
 }
 
 /* Traffic Prioritization card: one tile per kind of traffic cake serves first */
