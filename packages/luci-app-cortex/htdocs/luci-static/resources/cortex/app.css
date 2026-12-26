@@ -367,6 +367,8 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 	font-size: 9px; font-style: normal; font-weight: 600; line-height: 1;
 }
 a.u-port:hover { color: #fff; filter: brightness(1.1); }
+.u-port.connected { background: var(--u-n09, var(--u-t2)); }
+:root[data-darkmode="true"] .u-port.connected { background: var(--u-n05); }
 .u-port.fe { background: #9fc03b; }
 .u-port.ge { background: var(--u-green); }
 .u-port.mg { background: var(--u-blue); }
