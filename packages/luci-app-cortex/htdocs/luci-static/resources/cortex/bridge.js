@@ -9,6 +9,10 @@
  * Bridge mode (Settings › Internet): this router stays the fibre ONT
  * (registration, OMCI, the phone) and joins one LAN port at layer 2 to the
  * fibre's Internet VLAN, so a router behind that port dials PPPoE itself.
+ * Shared port (o.tagged, the default with a VLAN on the fibre): only that
+ * VLAN of the port is bridged. The port stays in the LAN, so this router is
+ * still reached through it, and the router behind dials with the VLAN tag.
+ * Whole port: it leaves the LAN, for a router that can only dial untagged.
  * What counts as bridge mode is data.js bridgeOf() / bridgedWan() (the
  * firmware's rule in g2425g.voice, whose TR-069 and OMCI provisioning
  * then leave the WAN alone).
@@ -16,12 +20,15 @@
  * stage(o) turns the fibre WAN n (on pon0.<vid> or pon0) into bridge mode:
  *   network <DEV>    a new bridge device (type bridge) with ports
  *                    [ o.lan, the fibre VLAN pon0.<o.vid> or pon0 ],
- *                    "ipv6 0": the router has no address on it at all
+ *                    "ipv6 0": the router has no address on it at all.
+ *                    Shared port: <o.lan>.<o.vid> instead of o.lan
+ *   network device   shared port: the 802.1q device <o.lan>.<o.vid>
  *   network n        proto data.BRIDGE_PROTO, device <DEV>. The PPPoE
  *                    login and every other option stay (netifd ignores
  *                    them with proto none), so undo restores two options
  *                    and no login is ever copied anywhere
- *   network LAN      o.lan leaves the LAN bridge (and its bridge VLANs)
+ *   network LAN      whole port: o.lan leaves the LAN bridge (and its bridge
+ *                    VLANs); shared port: unchanged
  *   network others   interfaces on "@n" or on n's old device (wan6, extra
  *                    addresses) get disabled 1; with o.voip false the VoIP
  *                    interface too
@@ -32,9 +39,11 @@
  *   "o:<conf>/<sid>/<opt>=<JSON value>" (no "=": the option was unset),
  *   "s:<conf>/<sid>/<type>" (a section it removed), "p:<port>" (the port
  *   that left the LAN bridge), "l:<JSON ports>" (the LAN bridge's ports
- *   before), "v:<JSON profile>" (the port's VLAN profile, VLAN filtering).
+ *   before), "v:<JSON profile>" (the port's VLAN profile, VLAN filtering),
+ *   "d:<name>" (the 802.1q device it made for a shared port).
  * unstage() puts each back. A bridge made elsewhere (no SAVED list) goes
- * back to PPPoE on the fibre VLAN when the WAN has a login, else DHCP.
+ * back to PPPoE on the fibre VLAN when the WAN has a login, else DHCP; a
+ * whole port returns to the LAN, a shared one loses its 802.1q device.
  * Everything here only stages UCI changes; applying is LuCI's.
  * Licensed to the public under the Apache License 2.0.
  */
@@ -48,7 +57,7 @@ const VOIP = 'voip';
 const sections = () => uci.sections('network');
 
 function parse(list) {
-	const out = { opts: [], made: [], port: null, order: null, profile: null };
+	const out = { opts: [], made: [], devs: [], port: null, order: null, profile: null };
 
 	L.toArray(list).forEach((e) => {
 		const m = /^([a-z]):(.*)$/.exec(String(e));
@@ -65,6 +74,7 @@ function parse(list) {
 
 			if (o) out.made.push({ conf: o[1], sid: o[2], type: o[3] });
 		}
+		else if (m[1] == 'd') out.devs.push(m[2]);
 		else if (m[1] == 'p') out.port = m[2];
 		else if (m[1] == 'l') out.order = js(m[2]);
 		else if (m[1] == 'v') out.profile = js(m[2]);
@@ -111,17 +121,30 @@ return baseclass.extend({
 	},
 
 	/*
-	 * Can WAN candidate c become a bridge on LAN port lan? -> null, or why:
+	 * Can WAN candidate c become a bridge on LAN port lan (vid: only that
+	 * VLAN of the port, a shared port)? -> null, or why:
 	 *   'nofibre'  no Internet connection on the fibre port
 	 *   'noport'   lan is not in the LAN bridge
 	 *   'shared'   another session uses the fibre VLAN (its own MAC on a
 	 *              macvlan, which cannot sit on a bridge port)
+	 *   'lanvlan'  the LAN has a VLAN with this ID: the port cannot carry both
+	 *   'used'     something else uses that VLAN of the port
 	 */
-	check(c, lan) {
+	check(c, lan, vid) {
 		if (!c) return 'nofibre';
 		if (this.lanPorts().indexOf(lan) < 0) return 'noport';
 		if (wan.wans().some((w) => w['.name'] != c.n && wan.mvSec(w.device) && wan.baseDev(w.device) == c.dev)) return 'shared';
+		if (vid && wan.lanVlan(vid)) return 'lanvlan';
+		if (vid && wan.devUsed(`${lan}.${+vid}`)) return 'used';
 		return null;
+	},
+
+	/* is lan the only LAN port with a link? ports: data.load()'s ports. Then
+	   bridging the whole port leaves no wired way to this router */
+	lastPort(lan, ports) {
+		const l = this.lanPorts();
+
+		return !(ports || []).some((p) => p.up && p.device != lan && l.indexOf(p.device) >= 0);
 	},
 
 	/* a free name for the bridge device */
@@ -137,8 +160,8 @@ return baseclass.extend({
 
 	/*
 	 * Stage bridge mode for WAN candidate c: o.lan the LAN port, o.vid the
-	 * fibre VLAN ('' or null: pon0 itself, every VLAN), o.voip false turns
-	 * the VoIP interface off.
+	 * fibre VLAN ('' or null: pon0 itself, every VLAN), o.tagged a shared
+	 * port (needs o.vid), o.voip false turns the VoIP interface off.
 	 */
 	stage(c, o) {
 		const n = c.n;
@@ -169,17 +192,28 @@ return baseclass.extend({
 			uci.remove('cortex-multiwan', n);
 		}
 
-		const out = wan.lanOut(o.lan);
+		let lan = o.lan;
 
-		saved.push(`p:${o.lan}`);
-		if (out) saved.push(`l:${JSON.stringify(out.ports)}`);
-		if (out?.profile) saved.push(`v:${JSON.stringify(out.profile)}`);
+		if (o.tagged && o.vid) {
+			lan = `${o.lan}.${+o.vid}`;
+			if (!wan.devSec(lan)) {
+				wan.addDev(lan);
+				saved.push(`d:${lan}`);
+			}
+		}
+		else {
+			const out = wan.lanOut(o.lan);
+
+			saved.push(`p:${o.lan}`);
+			if (out) saved.push(`l:${JSON.stringify(out.ports)}`);
+			if (out?.profile) saved.push(`v:${JSON.stringify(out.profile)}`);
+		}
 
 		const sid = uci.add('network', 'device');
 
 		set.put('network', sid, 'type', 'bridge');
 		set.put('network', sid, 'name', name);
-		set.put('network', sid, 'ports', [ o.lan, pon ]);
+		set.put('network', sid, 'ports', [ lan, pon ]);
 		set.put('network', sid, 'ipv6', '0');
 		set.put('network', sid, SAVED, saved);
 	},
@@ -209,6 +243,12 @@ return baseclass.extend({
 			set.put('network', n, 'device', b.pon);
 		}
 
-		L.toArray(sv.port || b.lan).forEach((p) => wan.lanIn(p, sv.order, sv.profile));
+		/* a shared port never left the LAN: only its 802.1q device goes */
+		(b.ours ? sv.devs : b.members.filter((x) => x.vid).map((x) => x.dev)).forEach((d) => {
+			const s = wan.devSec(d);
+
+			if (s?.type == '8021q' && !wan.devUsed(d)) uci.remove('network', s['.name']);
+		});
+		(sv.port ? [ sv.port ] : b.members.filter((x) => !x.vid).map((x) => x.port)).forEach((p) => wan.lanIn(p, sv.order, sv.profile));
 	}
 });

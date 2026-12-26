@@ -816,8 +816,93 @@ t('bridge: the dashboard shows the bridge, not a WAN', () => {
 			{ interface: 'wan', up: true, device: 'br-wan', l3_device: 'br-wan', route: [] } ] });
 
 	eq([ snap.wans.length, snap.uplink, snap.bridge?.iface, snap.bridge?.up, snap.bridge?.vid ], [ 0, null, 'wan', true, '100' ], 'snapshot');
-	eq(data.bridgeText({ lan: [ 'lan2' ], vid: null }), 'LAN 2 ↔ Fibre (all VLANs)', 'every VLAN');
+	eq(data.bridgeText({ members: [ { dev: 'lan2', port: 'lan2', vid: null } ], vid: null }), 'LAN 2 ↔ Fibre (all VLANs)', 'every VLAN');
 	eq(data.bridgedWan({ wan: netcfg.wan, x: Object.assign({}, netcfg.cfg0a, { ports: [ 'lan4', 'eth1' ] }) }), null, 'a bridge without the fibre is no Bridge mode');
+});
+
+t('bridge: a shared port stays in the LAN, only its Internet VLAN is bridged', () => {
+	const w = bworld();
+	const before = w.snapshot();
+
+	w.br.stage(w.br.candidate(), { lan: 'lan1', vid: '100', tagged: true, voip: true });
+	const v = w.dev('lan1.100');
+
+	eq([ v.type, v.ifname, v.vid ], [ '8021q', 'lan1', '100' ], 'VLAN device on the port');
+	eq([ w.dev('br-wan').ports, w.dev('br-wan').ipv6 ], [ [ 'lan1.100', 'pon0.100' ], '0' ], 'bridge of the two VLANs');
+	eq(w.uci.get('network', 'brlan', 'ports'), [ 'lan1', 'lan2', 'lan3', 'lan4' ], 'LAN bridge untouched');
+	eq([ w.net('wan').proto, w.net('wan').device, w.net('wan6').disabled, w.net('voip').device, w.net('voip').disabled ],
+		[ 'none', 'br-wan', '1', 'pon0.200', undefined ], 'WAN bridged, wan6 off, VoIP as it was');
+
+	const b = w.br.find();
+
+	eq([ b.members, b.lan, b.pon, b.vid, b.ours ], [ [ { dev: 'lan1.100', port: 'lan1', vid: '100' } ], [ 'lan1' ], 'pon0.100', '100', true ], 'find()');
+	eq(w.data.bridgeText(b), 'LAN 1 (VLAN 100) ↔ Fibre (VLAN 100)', 'bridgeText');
+	w.br.unstage(b);
+	eq(w.snapshot(), before, 'round trip');
+});
+
+t('bridge: a shared port keeps its bridge VLANs, and a VLAN device that was there before', () => {
+	const w = bworld({ lanDev: 'br-lan.1', nets: [
+		{ '.name': 'bv1', '.type': 'bridge-vlan', device: 'br-lan', vlan: '1', ports: [ 'lan1:u*', 'lan2:u*', 'lan3:u*', 'lan4:u*' ] },
+		{ '.name': 'bv20', '.type': 'bridge-vlan', device: 'br-lan', vlan: '20', ports: [ 'lan4:t' ] },
+		{ '.name': 'vd', '.type': 'device', type: '8021q', name: 'lan4.100', ifname: 'lan4', vid: '100', mtu: '1500' } ] });
+	const before = w.snapshot();
+
+	w.br.stage(w.br.candidate(), { lan: 'lan4', vid: '100', tagged: true });
+	eq([ w.uci.get('network', 'bv1', 'ports').length, w.uci.get('network', 'bv20', 'ports') ], [ 4, [ 'lan4:t' ] ], 'bridge VLANs untouched');
+	eq(w.confs.network.filter((x) => x.name == 'lan4.100').length, 1, 'the VLAN device is reused');
+	w.br.unstage(w.br.find());
+	eq(w.snapshot(), before, 'round trip');
+});
+
+t('bridge: a VLAN the LAN or another connection uses cannot be shared', () => {
+	const w = bworld({ nets: [ { '.name': 'iot', '.type': 'interface', proto: 'static', device: 'br-lan.30', ipaddr: '198.51.100.129', netmask: '255.255.255.128' },
+		{ '.name': 'other', '.type': 'interface', proto: 'dhcp', device: 'lan2.100' } ] });
+	const c = w.br.candidate();
+
+	eq([ w.br.check(c, 'lan4', '100'), w.br.check(c, 'lan4', '30'), w.br.check(c, 'lan4', '1'), w.br.check(c, 'lan2', '100') ],
+		[ null, 'lanvlan', 'lanvlan', 'used' ], 'shared port');
+	eq([ w.br.check(c, 'lan4'), w.br.check(c, 'lan2') ], [ null, null ], 'whole port');
+});
+
+t('bridge: lastPort() is true when no other LAN port has a link', () => {
+	const w = bworld();
+	const P = (...up) => [ 'lan1', 'lan2', 'lan3', 'lan4' ].map((p) => ({ device: p, up: up.indexOf(p) >= 0 })).concat([ { device: 'pon0', up: true } ]);
+
+	eq([ w.br.lastPort('lan1', P('lan1')), w.br.lastPort('lan1', P('lan1', 'lan3')), w.br.lastPort('lan1', P()), w.br.lastPort('lan1', undefined) ],
+		[ true, false, true, true ], 'the fibre does not count, unknown links warn');
+});
+
+t('bridge: a shared port set up by hand is recognised and undone', () => {
+	const w = bworld({ nets: [ { '.name': 'vd', '.type': 'device', type: '8021q', ifname: 'lan1', vid: '100', name: 'lan1.100' },
+		{ '.name': 'brw', '.type': 'device', type: 'bridge', name: 'br-wan', ipv6: '0', ports: [ 'lan1.100', 'pon0.100' ] } ] });
+
+	w.uci.set('network', 'wan', 'proto', 'none');
+	w.uci.set('network', 'wan', 'device', 'br-wan');
+	const b = w.br.find();
+
+	eq([ b.ours, b.lan, b.members[0].vid, b.vid ], [ false, [ 'lan1' ], '100', '100' ], 'found, not ours');
+	w.br.unstage(b);
+	eq([ w.net('wan').proto, w.net('wan').device, w.dev('br-wan'), w.dev('lan1.100'), w.uci.get('network', 'brlan', 'ports') ],
+		[ 'pppoe', 'pon0.100', null, null, [ 'lan1', 'lan2', 'lan3', 'lan4' ] ], 'PPPoE again, the LAN as it was');
+	eq(w.data.bridgedWan([ { '.name': 'wan', '.type': 'interface', proto: 'none', device: 'br-x' },
+		{ '.type': 'device', type: '8021q', name: 'tag', ifname: 'lan2', vid: '100' },
+		{ '.type': 'device', type: 'bridge', name: 'br-x', ports: [ 'tag', 'pon0.100' ] } ]).members, [ { dev: 'tag', port: 'lan2', vid: '100' } ], 'a VLAN device with a name of its own');
+});
+
+t('bridge: with a shared port the dashboard keeps the port and its devices in the LAN', () => {
+	const { data } = bworld();
+	const snap = data.build({ board: {}, info: {}, devices: {}, radios: [], wifaces: [], leases: {}, nlbw: null, ident: null,
+		hints: { '02:00:00:00:00:05': { ipaddrs: [ '198.51.100.40' ] } }, ports: [ { device: 'lan1', role: 'lan' } ],
+		fdb: { '02:00:00:00:00:05': { port: 'lan1.100', bridge: 'br-wan' } },
+		netcfg: { lan: { '.name': 'lan', '.type': 'interface', proto: 'static', device: 'br-lan' },
+			wan: { '.name': 'wan', '.type': 'interface', proto: 'none', device: 'br-wan' },
+			vd: { '.name': 'vd', '.type': 'device', type: '8021q', ifname: 'lan1', vid: '100', name: 'lan1.100' },
+			brw: { '.name': 'brw', '.type': 'device', type: 'bridge', name: 'br-wan', ports: [ 'lan1.100', 'pon0.100' ] } },
+		ifaces: [ { interface: 'lan', up: true, device: 'br-lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '198.51.100.1', mask: 25 } ], route: [] },
+			{ interface: 'wan', up: true, device: 'br-wan', l3_device: 'br-wan', route: [] } ] });
+
+	eq([ snap.ports[0].role, snap.clients[0]?.port, snap.bridge.lan ], [ 'lan', 'lan1', [ 'lan1' ] ], 'port, client, bridge');
 });
 
 /* the firmware's rule (g2425g.voice wan_bridge(), the one home) against
@@ -831,7 +916,9 @@ const BR_CASES = [
 	{ w: { proto: 'none', device: 'br-wan' }, devs: [ { '.type': 'interface', type: 'bridge', name: 'br-wan' } ] },
 	{ w: { proto: 'none', device: 'pon0.100' }, devs: [] },
 	{ w: { proto: 'none', device: '' }, devs: [ { type: 'bridge', name: '' } ] },
-	{ w: null, devs: [] }
+	{ w: null, devs: [] },
+	{ w: { proto: 'none', device: 'br-wan' }, devs: [ { '.type': 'device', type: '8021q', name: 'lan1.100', ifname: 'lan1', vid: '100' },
+		{ '.type': 'device', type: 'bridge', name: 'br-wan', ports: [ 'lan1.100', 'pon0.100' ] } ] }
 ];
 
 t('bridge: bridgeOf() is the firmware\'s wan_bridge()', () => {
@@ -840,7 +927,7 @@ t('bridge: bridgeOf() is the firmware\'s wan_bridge()', () => {
 	const fw = process.env.G2425G_FW;
 	const ucode = process.env.UCODE;
 
-	eq(ui.map((x) => !!x), [ true, true, false, false, false, false, false, false ], 'the UI copy');
+	eq(ui.map((x) => !!x), [ true, true, false, false, false, false, false, false, true ], 'the UI copy');
 	if (!fw || !ucode || !fs.existsSync(path.join(fw, 'packages/g2425g-voice/files/voice.uc'))) {
 		console.log('skip bridge: firmware cross-check (set G2425G_FW and UCODE)');
 		return;

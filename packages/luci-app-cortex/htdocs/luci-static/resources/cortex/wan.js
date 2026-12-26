@@ -575,6 +575,19 @@ return baseclass.extend({
 			vlan.write(vui.io, vm, pr ? { ports: all, profiles: { [p]: pr } } : { ports: all });
 	},
 
+	/* is VLAN vid one of the LAN bridge's (a network on it, or a bridge VLAN)? */
+	lanVlan(vid) {
+		const m = vlan.model(vui.io);
+
+		return !!m && m.managed.concat(m.unmanaged).indexOf(+vid) >= 0;
+	},
+
+	/* does anything in the network config use device d (its own section aside)? */
+	devUsed(d) {
+		return uci.sections('network').some((x) => x['.type'] == 'interface' ? x.device == d :
+			x['.type'] == 'device' && (x.ifname == d || L.toArray(x.ports).indexOf(d) >= 0));
+	},
+
 	/* additional addresses: "<name>_ip" (or a free name) on "@<name>" */
 	aliasSave(name, list, al, join) {
 		if (!list.length) {
@@ -606,6 +619,21 @@ return baseclass.extend({
 		return d ? uci.sections('network', 'device').filter((x) => x.name == d)[0] || null : null;
 	},
 
+	/* a new "config device" section for dev (an 802.1q one for "port.vid") -> its id */
+	addDev(dev) {
+		const [ port, vid ] = dev.split('.');
+		const sid = uci.add('network', 'device');
+
+		if (vid) {
+			set.put('network', sid, 'type', '8021q');
+			set.put('network', sid, 'ifname', port);
+			set.put('network', sid, 'vid', vid);
+		}
+		set.put('network', sid, 'name', dev);
+
+		return sid;
+	},
+
 	/*
 	 * MAC clone. netifd ignores "macaddr" on an interface whose device is a
 	 * VLAN (pon0.4051): it goes on the device's own section, reused or
@@ -626,20 +654,7 @@ return baseclass.extend({
 			return;
 		}
 
-		let sid = sec?.['.name'];
-
-		if (!sid) {
-			const [ port, vid ] = dev.split('.');
-
-			sid = uci.add('network', 'device');
-			if (vid) {
-				set.put('network', sid, 'type', '8021q');
-				set.put('network', sid, 'ifname', port);
-				set.put('network', sid, 'vid', vid);
-			}
-			set.put('network', sid, 'name', dev);
-		}
-		set.put('network', sid, 'macaddr', String(mac).toLowerCase());
+		set.put('network', sec?.['.name'] || this.addDev(dev), 'macaddr', String(mac).toLowerCase());
 	},
 
 	/* "mtu 1508" on device d: a "config device" section, reused or created;
