@@ -614,6 +614,12 @@ return baseclass.extend({
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
 	HHMM, vHHMM, ago, fmtMs, fmtCallDur, phoneLabel, CALL_DIR, callIcon,
 	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
+
+	portTone(p) {
+		if (!p.up) return 'down';
+		if (!(p.speed > 0)) return 'na';
+		return p.speed > 1000 ? 'mg' : p.speed == 1000 ? 'ge' : 'fe';
+	},
 	FP_CDN: FP_BASE, ispLogo, RRD_DIR, rrdPath,
 	REPO_FALLBACK, repoUrl, PHONE_PAGE,
 	svgEl, store, chip,
