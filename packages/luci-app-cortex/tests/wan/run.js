@@ -1079,5 +1079,101 @@ t('a changed subnet takes the DHCP range along', () => {
 	eq([ q.fields.start.v, q.fields.end.v ], [ '', '192.0.2.249' ], 'auto stays auto');
 });
 
-console.log(`${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+/* the Bridge mode dialogs (cortex/bridgeui.js) on w: the real module with a
+   form that keeps rows and values only. guarded: the port the browser is on */
+function dialogs(w, guarded) {
+	const E = (tag, attrs, kids) => ({ tag, attrs, kids, addEventListener(ev, fn) { this[ev] = fn; } });
+	const o = { applied: 0 };
+
+	class Form {
+		constructor() { o.form = this; this.rows = []; this.node = E('div'); }
+		row(key, val, r) { this.rows.push(Object.assign({ key, val }, r)); }
+		select(key, label, val, choices, r) { this.row(key, val, r); }
+		radios(key, label, val, choices, r) { this.row(key, val, r); }
+		check(key, label, val, text, r) { this.row(key, val, r); }
+		input(key, label, val, r) { this.row(key, val, r); }
+		text(label, node, r) { this.row('text', undefined, r); }
+		refresh() {}
+		values() { return this.rows.reduce((a, r) => { if (r.key != 'text') a[r.key] = r.val; return a; }, {}); }
+		set(v) { this.rows.forEach((r) => { if (r.key in v) r.val = v[r.key]; }); }
+		on(r) { return !r.show || !!r.show(this.values()); }
+		shown() { return this.rows.filter((r) => this.on(r)).map((r) => r.key); }
+		validate() { return this.rows.every((r) => !this.on(r) || !r.validate || !r.validate(r.val, this.values())); }
+	}
+
+	const ui = { showModal: (title, nodes) => { o.go = nodes[nodes.length - 1].kids[2]; }, hideModal: () => {},
+		changes: { init: () => Promise.resolve(), apply: () => { o.applied++; } } };
+	const set = Object.assign({}, w.set, { Form, pending: () => Promise.resolve(0), info: () => '', status: (up, text) => text,
+		table: (cols, rows) => cols.map((c) => c[1](rows[0])), box: (title, icon, body) => body });
+	const data = Object.assign({}, w.data, { icon: () => '' });
+
+	o.ui = new Function('baseclass', 'dom', 'uci', 'ui', 'data', 'set', 'vui', 'voice', 'bridge', 'L', 'E', '_', fs.readFileSync(path.join(RES, 'cortex/bridgeui.js'), 'utf8'))(
+		{ extend: (x) => x }, { content: () => {} }, Object.assign({}, w.uci, { save: () => Promise.resolve() }), ui, data, set,
+		{ wanGuard: (snap, p) => p == guarded ? 'cut off' : null }, { status: () => Promise.resolve({ cwmp: { wan_bridge: null } }) }, w.br, L, E, _);
+	return o;
+}
+
+/* only LAN 1 has a cable in it */
+const ONE_PORT = { ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ].map((p) => ({ device: p, up: p == 'lan1' })) };
+const later = [];
+
+function ta(name, fn) {
+	later.push(fn().then(() => { pass++; }, (e) => { fail++; console.log(`FAIL ${name}: ${e.message}`); }));
+}
+
+ta('bridge dialog: shares the only port in use by default, from a browser on that port', async () => {
+	const w = bworld();
+	const before = w.snapshot();
+	const d = dialogs(w, 'lan1');
+
+	await d.ui.turnOn(ONE_PORT);
+	d.form.set({ lan: 'lan1' });
+	eq([ d.form.values().use, d.form.shown() ], [ 'vlan', [ 'lan', 'use', 'vid', 'voip' ] ], 'shared, no warning');
+	await d.go.click();
+	eq([ d.applied, w.dev('br-wan')?.ports, w.uci.get('network', 'brlan', 'ports') ], [ 1, [ 'lan1.100', 'pon0.100' ], [ 'lan1', 'lan2', 'lan3', 'lan4' ] ], 'staged and applied');
+
+	const row = d.ui.box(w.br.find(), ONE_PORT)[1];
+
+	eq(row.slice(2), [ 'Shared with the LAN: the router behind dials with VLAN ID 100', 'Connected' ], 'the box');
+	d.ui.undo(w.br.find());
+	await d.go.click();
+	eq([ d.applied, w.snapshot() ], [ 2, before ], 'undone');
+});
+
+ta('bridge dialog: the whole last port needs a confirmation, and never the browser\'s own port', async () => {
+	const w = bworld();
+	const d = dialogs(w, null);
+
+	await d.ui.turnOn(ONE_PORT);
+	d.form.set({ lan: 'lan1', use: 'port' });
+	eq(d.form.shown(), [ 'lan', 'use', 'text', 'last', 'all', 'vid', 'voip' ], 'warning and confirmation');
+	await d.go.click();
+	eq([ d.applied, w.dev('br-wan') ], [ 0, null ], 'not confirmed: nothing staged');
+	d.form.set({ last: true });
+	await d.go.click();
+	eq([ d.applied, w.dev('br-wan')?.ports, w.uci.get('network', 'brlan', 'ports') ], [ 1, [ 'lan1', 'pon0.100' ], [ 'lan2', 'lan3', 'lan4' ] ], 'confirmed');
+
+	const x = bworld();
+	const g = dialogs(x, 'lan1');
+
+	await g.ui.turnOn(ONE_PORT);
+	g.form.set({ lan: 'lan1', use: 'port', last: true });
+	await g.go.click();
+	eq([ g.applied, x.dev('br-wan') ], [ 0, null ], 'the port the browser is on');
+	g.form.set({ lan: 'lan2' });
+	eq(g.form.shown().indexOf('last'), -1, 'another port has a link: no warning');
+});
+
+ta('bridge dialog: without a VLAN on the fibre WAN the whole port is the default', async () => {
+	const w = bworld();
+	const d = dialogs(w, null);
+
+	w.uci.set('network', 'wan', 'device', 'pon0');
+	await d.ui.turnOn(ONE_PORT);
+	eq([ d.form.values().use, d.form.values().all ], [ 'port', true ], 'whole port, every VLAN');
+});
+
+Promise.all(later).then(() => {
+	console.log(`${pass} passed, ${fail} failed`);
+	process.exit(fail ? 1 : 0);
+});
