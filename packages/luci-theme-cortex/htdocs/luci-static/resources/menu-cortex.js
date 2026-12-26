@@ -277,11 +277,14 @@ return baseclass.extend({
 		document.addEventListener('click', closeMenu);
 		scrim?.addEventListener('click', () => this.setSideOpen(false));
 		document.addEventListener('keydown', (ev) => {
+			if (body.classList.contains('modal-overlay-active'))
+				return;
+
 			if (ev.key == 'Escape') {
 				closeMenu();
 				this.setSideOpen(false);
 			}
-			if (ev.key != 'Tab' || !body.classList.contains('u-side-open') || body.classList.contains('modal-overlay-active'))
+			if (ev.key != 'Tab' || !body.classList.contains('u-side-open'))
 				return;
 
 			const items = Array.from(byId('u-side').querySelectorAll('a[href], button:enabled, input:enabled'))
@@ -302,8 +305,12 @@ return baseclass.extend({
 
 		document.body.classList.toggle('u-side-open', open);
 		button.setAttribute('aria-expanded', String(open));
-		if (open)
-			byId('u-snav-q')?.focus();
+		if (open) {
+			const side = byId('u-side');
+
+			side.tabIndex = -1;
+			side.focus();
+		}
 		else if (restore)
 			button.focus();
 	},
