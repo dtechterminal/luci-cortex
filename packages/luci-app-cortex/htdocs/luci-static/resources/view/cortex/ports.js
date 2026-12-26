@@ -19,8 +19,8 @@ function speedName(p) {
 	return data.linkSpeed(p.speed);
 }
 
-function tone(p) {
-	return !p.up ? 'down' : p.speed > 1000 ? 'mg' : p.speed == 1000 ? 'ge' : 'fe';
+function linkState(p) {
+	return p.up ? speedName(p) || _('Connected') : _('Not Connected');
 }
 
 /* 10.6 filter order: 24h Anomaly Score, Native VLAN, Status, PoE, Link
@@ -72,8 +72,8 @@ return view.extend({
 				}
 			}) },
 			{ key: 'idx', title: _('Port'), fixed: true, phone: true, action: true, cls: 'u-c-port',
-				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ String(p.idx) ]), E('span', { 'class': 'u-name-t' }, [
-					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
+				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${data.portTone(p)}` }, [ String(p.idx) ]), E('span', { 'class': 'u-name-t' }, [
+					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ linkState(p), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
 			/* A04/PT02: the 10.6 default set (Port, Name, Anomaly, STP,
 			   Connection, Operation, PoE Mode, Speed, VLANs); Status and
 			   Interface stay available in Customize Columns */
@@ -394,7 +394,7 @@ return view.extend({
 		const st = p.stats || {};
 		const r = this.rates[p.device];
 		const role = p.role == 'wan' ? 'WAN' : _('Switching');
-		const link = p.up ? `${speedName(p)}${p.duplex ? ` · ${p.duplex}` : ''}` : _('Not Connected');
+		const link = `${linkState(p)}${p.up && p.duplex ? ` · ${p.duplex}` : ''}`;
 		const oper = E('div', {}, cui.kv([ [ _('Operation'), role ], [ _('Link Speed'), link ] ]));
 		const hist = this.history(p);
 
@@ -414,7 +414,7 @@ return view.extend({
 		return [
 			cui.section(null, [
 				cui.ident({
-					glyph: E('i', { 'class': `u-port big ${tone(p)}` }, [ String(p.idx) ]),
+					glyph: E('i', { 'class': `u-port big ${data.portTone(p)}` }, [ String(p.idx) ]),
 					off: !p.up, sub: p.device, title: p.label, when: link
 				}),
 				...cui.kv([

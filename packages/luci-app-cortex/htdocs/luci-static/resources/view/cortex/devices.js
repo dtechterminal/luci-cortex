@@ -16,12 +16,8 @@
  * state. Licensed to the public under the Apache License 2.0.
  */
 
-function speedCls(p) {
-	if (!p.up) return 'down';
-	if (p.speed > 1000) return 'mg';
-	if (p.speed == 1000) return 'ge';
-
-	return 'fe';
+function portState(p) {
+	return p.up ? data.linkSpeed(p.speed) || _('Connected') : _('Disconnected');
 }
 
 /* Port map: one square per port plus a greyed WAN/PON placeholder. */
@@ -32,14 +28,14 @@ function portMap(snap) {
 
 	return E('div', {}, [
 		E('div', { 'class': 'u-pmap', 'role': 'group', 'aria-label': _('Port map') }, ports.map((p) => E('a', {
-			'class': `u-port ${speedCls(p)}`,
-			'href': L.url('admin/ports') + `#port=${p.device}`,
-			'aria-label': `${p.label}: ${p.up ? `${p.speed} Mbps` : _('Disconnected')}`,
-			'data-tip': `${p.label}: ${p.up ? `${p.speed} Mbps ${p.duplex || ''}` : _('Disconnected')}`
+			'class': `u-port ${data.portTone(p)}`,
+			'href': L.url('admin/ports') + `#port=${encodeURIComponent(p.device)}`,
+			'aria-label': `${p.label}: ${portState(p)}`,
+			'data-tip': `${p.label}: ${portState(p)}${p.up && p.duplex ? ` ${p.duplex}` : ''}`
 		}, [ String(p.label).replace(/\D+/g, '') || p.label ])).concat([
-			E('span', { 'class': `u-port ${wan ? speedCls(wan) : fibre ? 'ge' : 'na'}`, 'role': 'img',
-				'aria-label': wan ? _('WAN port') : fibre ? _('Fibre uplink (GPON)') : _('Fibre uplink unavailable'),
-				'data-tip': wan ? `WAN: ${wan.up ? `${wan.speed} Mbps` : _('Disconnected')}` :
+			E('span', { 'class': `u-port ${wan ? data.portTone(wan) : fibre ? 'ge' : 'na'}`, 'role': 'img',
+				'aria-label': wan ? `${_('WAN port')}: ${portState(wan)}` : fibre ? _('Fibre uplink (GPON)') : _('Fibre uplink unavailable'),
+				'data-tip': wan ? `WAN: ${portState(wan)}` :
 					fibre ? _('Fibre (GPON): Internet uplink, %s').format(snap.uplink.proto == 'pppoe' ? 'PPPoE' : snap.uplink.proto || '') :
 					_('PON / WAN: not available yet') }, [ wan ? 'W' : 'P' ])
 		])),
