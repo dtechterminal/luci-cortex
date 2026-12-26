@@ -350,7 +350,7 @@ return view.extend({
 		if (s == 'ended') {
 			this.audio.srcObject = null;
 			this.call = null;
-			dom.content(this.elSub, detail ? String(detail) : '');
+			dom.content(this.elSub, [ detail ? String(detail) : '' ]);
 			setTimeout(() => { if (!this.call) this.showIdle(); }, 1500);
 			this.showEnded(c, detail);
 			if (String(detail || '').includes(sipua.NO_ADDRESS))
@@ -360,9 +360,13 @@ return view.extend({
 		}
 
 		const dir = c.dir == 'in' ? _('Incoming call') : _('Calling');
-		const who = c.peer?.name || c.peer?.number || this.elInput.value || _('Unknown');
+		/* the number first, as in the call log: some providers send a word
+		 * like "Unavailable" as every caller's name. In an array, so
+		 * dom.content() makes text of what the caller sent, not HTML */
+		const name = c.peer?.name || '';
+		const who = c.peer?.number || name || this.elInput.value || _('Unknown');
 
-		dom.content(this.elPeer, who);
+		dom.content(this.elPeer, [ who, name && name != who ? E('small', {}, [ name ]) : '' ]);
 		this.elInput.style.display = 'none';
 
 		if (s == 'ringing' && c.dir == 'in') {
