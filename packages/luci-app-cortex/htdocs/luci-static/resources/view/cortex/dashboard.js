@@ -44,7 +44,7 @@ const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expe
 /* SSL certificates of the Dynamic DNS names (Settings › Internet) */
 const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
 /* STREAM: cortex-live's period until its first sample names it (older routers do not) */
-const LIVE = 500, STREAM = 250, SPAN = 20000;
+const LIVE = 500, STREAM = 250, SPAN = 20000, STREAM_RETRY = 30000;
 /* Internet uptime at least this share of latency probes answered (percent) is healthy */
 const HEALTHY_PCT = 99;
 
@@ -318,23 +318,48 @@ return view.extend({
 	stopStream() {
 		const s = this.stream;
 
+		window.clearTimeout(this.streamTimer);
+		window.clearTimeout(this.streamTimeout);
 		this.stream = null;
 		s?.abort();
 	},
 
 	openStream() {
 		this.stopStream();
-		window.clearTimeout(this.streamTimer);
+		if (document.hidden || (this.shown && !this.root.isConnected))
+			return;
 		this.last = {};
 		this.tOff = null;
 		this.streamPeriod = null;
 
-		if (!window.ReadableStream || !window.AbortController || !L.env.sessionid || Date.now() < (this.streamRetry || 0))
+		if (!window.ReadableStream || !window.AbortController || !L.env.sessionid)
 			return this.runPoll();
 
-		const ctl = this.stream = new AbortController();
+		const remaining = (this.streamRetry || 0) - Date.now();
+		if (remaining > 0) {
+			this.streamTimer = window.setTimeout(() => this.openStream(), remaining);
+			return this.runPoll();
+		}
 
-		fetch(`${L.env.ubuspath || '/ubus/'}subscribe/cortex.live`, {
+		const ctl = this.stream = new AbortController();
+		const fallback = () => {
+			if (this.stream !== ctl)
+				return;
+
+			this.stopStream();
+			this.streamRetry = Date.now() + STREAM_RETRY;
+			this.last = {};
+			this.runPoll();
+			this.streamTimer = window.setTimeout(() => this.openStream(), STREAM_RETRY);
+		};
+		/* A proxy may keep the connection open without delivering samples. */
+		const arm = () => {
+			window.clearTimeout(this.streamTimeout);
+			this.streamTimeout = window.setTimeout(fallback, 5000);
+		};
+		arm();
+
+		fetch(`${(L.env.ubuspath || '/ubus').replace(/\/+$/, '')}/subscribe/cortex.live`, {
 			headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: ctl.signal
 		}).then((res) => {
 			if (!res.ok || !/event-stream/.test(res.headers.get('Content-Type') || ''))
@@ -346,7 +371,12 @@ return view.extend({
 				if (done)
 					throw new Error('event stream ended');
 
-				buf += dec.decode(value, { stream: true });
+				if (this.stream !== ctl)
+					return;
+				if (this.shown && !this.root.isConnected)
+					return this.stopStream();
+				this.shown ||= this.root.isConnected;
+				buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, '\n');
 
 				for (let k; (k = buf.indexOf('\n\n')) >= 0; ) {
 					const ev = buf.slice(0, k);
@@ -354,7 +384,10 @@ return view.extend({
 
 					buf = buf.slice(k + 2);
 					if (data && this.stream === ctl) {
-						try { this.feed(JSON.parse(data)); }
+						try {
+							if (this.feed(JSON.parse(data)))
+								arm();
+						}
 						catch (e) {}
 					}
 				}
@@ -363,26 +396,17 @@ return view.extend({
 			});
 
 			return pump();
-		}).catch(() => {
-			if (this.stream !== ctl)
-				return;	/* stopped on purpose */
-
-			this.stream = null;
-			this.streamRetry = Date.now() + 30000;
-			this.last = {};
-			this.runPoll();
-			this.streamTimer = window.setTimeout(() => {
-				if (!document.hidden && !this.stream)
-					this.openStream();
-			}, 30000);
-		});
+		}).catch(fallback);
 	},
 
 	/* one pushed sample: { t: router ms, period: ms, d: { netdev: [ rx_bytes, tx_bytes ] } } */
 	feed(msg) {
 		const cd = this.chartDev(), now = Date.now();
 
-		if (msg?.period > 0)
+		if (!Number.isFinite(msg?.t) || msg.t < 0 || !msg.d)
+			return false;
+
+		if (Number.isFinite(msg.period) && msg.period > 0)
 			this.streamPeriod = +msg.period;
 
 		/* place samples on the browser clock by the router's own spacing:
@@ -393,12 +417,17 @@ return view.extend({
 
 		dom.content(this.uptimeEl, upLong((this.snap.info?.uptime || 0) + (now - this.snapAt) / 1000));
 
+		let complete = true;
 		for (const n of new Set([ this.dev?.name, cd?.name ].filter(Boolean))) {
-			const c = msg?.d?.[n];
+			const c = msg.d[n];
 
-			if (Array.isArray(c))
-				this.count(n, +msg.t, c[0], c[1], +msg.t + this.tOff, cd);
+			if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) ||
+			    c[0] < 0 || c[1] < 0 || msg.t <= this.last[n]?.t)
+				complete = false;
+			else
+				this.count(n, msg.t, c[0], c[1], msg.t + this.tOff, cd);
 		}
+		return complete;
 	},
 
 	chartDev() {
@@ -414,7 +443,11 @@ return view.extend({
 		if (!names.length)
 			return Promise.resolve();
 
+		const baseline = this.last;
 		return Promise.all(names.map((n) => data.devStatus(n))).then((res) => {
+			if (baseline !== this.last)
+				return;
+
 			const now = Date.now();
 
 			names.forEach((n, i) => {
