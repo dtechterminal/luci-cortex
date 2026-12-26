@@ -118,7 +118,8 @@ return view.extend({
 				this.ok || this.rows.length ? null : [ _('Log unavailable'), _('The system log could not be read.') ] });
 
 		this.groupsBox = E('div');
-		this.note = E('p', { 'class': 'u-tbl-note', 'role': 'status' });
+		this.failure = E('span', { 'role': 'status' });
+		this.note = E('span');
 		this.sev = E('div', { 'class': 'u-sevsel', 'role': 'group', 'aria-label': _('Minimum severity') }, [ 1, 2, 3, 4 ].map((n) =>
 			E('button', { 'type': 'button', 'aria-label': `${LEVEL_NAME[n]}+`, 'data-tip': `${LEVEL_NAME[n]}+`,
 				'click': () => { this.minLevel = (this.minLevel == n) ? 0 : n; this.draw(); } }, [ sevBar(n) ])));
@@ -181,7 +182,8 @@ return view.extend({
 		this.draw();
 		data.poll(() => this.refresh(), 15);
 
-		return E('div', { 'class': 'u-list u-logs' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot, this.note ]) ]);
+		return E('div', { 'class': 'u-list u-logs' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot,
+			E('p', { 'class': 'u-tbl-note' }, [ this.failure, ' ', this.note ]) ]) ]);
 	},
 
 	detail(event) {
@@ -249,15 +251,11 @@ return view.extend({
 		this.filteredRows = rows;
 		this.table.update(rows.slice(0, MAX), (available.length && !rows.length) || q || this.minLevel || Object.keys(this.filters).length);
 
-		const note = [];
-		if (!this.ok && available.length)
-			note.push(_('Refresh failed. Showing the last available events.'));
-		if (rows.length > MAX)
-			note.push(_('Newest %d of %d shown').format(MAX, rows.length));
+		const failure = !this.ok && available.length ? _('Refresh failed. Showing the last available events.') : '';
+		if (this.failure.textContent != failure)
+			this.failure.textContent = failure;
 
-		const message = note.join(' ');
-		if (this.note.textContent != message)
-			this.note.textContent = message;
+		this.note.textContent = rows.length > MAX ? _('Newest %d of %d shown').format(MAX, rows.length) : '';
 	},
 
 	handleSave: null,
