@@ -871,6 +871,16 @@ fieldset.cbi-section {
 .cbi-title h3 { flex: 1; margin-bottom: 0; }
 #view > .cbi-section > .cbi-title { margin-bottom: 8px; }
 
+/* Native LuCI title actions, e.g. Channel Analysis. Keep the refresh
+   control level with its heading, separate from the radio tabs below. */
+#view .cbi-title-section {
+	display: flex; align-items: center; justify-content: space-between;
+	flex-wrap: wrap; gap: 8px 16px; margin: 0 0 16px;
+}
+#view .cbi-title-section > .cbi-title-field { margin: 0; }
+#view .cbi-title-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#view .cbi-title-buttons > .cbi-button { margin: 0; }
+
 .cbi-section-error {
 	margin-bottom: 12px;
 	padding: 8px 12px;
