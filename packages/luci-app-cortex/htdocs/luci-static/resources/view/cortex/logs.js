@@ -66,7 +66,7 @@ function parse(text) {
 }
 
 function sevBar(n) {
-	return E('span', { 'class': `u-sev s${n}`, 'data-tip': LEVEL_NAME[n] }, [ E('i'), E('i'), E('i'), E('i') ]);
+	return E('span', { 'class': `u-sev s${n}`, 'data-tip': LEVEL_NAME[n], 'role': 'img', 'aria-label': LEVEL_NAME[n] }, [ E('i'), E('i'), E('i'), E('i') ]);
 }
 
 function when(d) {
@@ -115,10 +115,10 @@ return view.extend({
 		], { id: 'logs', rowKey: 'id', noun: _('Events'), onclick: (r) => this.detail(r),
 			noData: [ _('No events yet'), _('The system log is empty.') ],
 			unavailable: () => this.type == 'audit' ? [ _('Audit log unavailable'), _('This router does not keep a separate audit log.') ] :
-				this.ok ? null : [ _('Log unavailable'), _('The system log could not be read.') ] });
+				this.ok || this.rows.length ? null : [ _('Log unavailable'), _('The system log could not be read.') ] });
 
 		this.groupsBox = E('div');
-		this.note = E('p', { 'class': 'u-tbl-note' });
+		this.note = E('p', { 'class': 'u-tbl-note', 'role': 'status' });
 		this.sev = E('div', { 'class': 'u-sevsel', 'role': 'group', 'aria-label': _('Minimum severity') }, [ 1, 2, 3, 4 ].map((n) =>
 			E('button', { 'type': 'button', 'aria-label': `${LEVEL_NAME[n]}+`, 'data-tip': `${LEVEL_NAME[n]}+`,
 				'click': () => { this.minLevel = (this.minLevel == n) ? 0 : n; this.draw(); } }, [ sevBar(n) ])));
@@ -200,13 +200,17 @@ return view.extend({
 	},
 
 	refresh() {
-		return L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
-			if (text != null) {
-				this.ok = true;
+		if (this.pending)
+			return this.pending;
+
+		this.pending = L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
+			this.ok = text != null;
+			if (this.ok)
 				this.rows = parse(text);
-				this.draw();
-			}
-		});
+			this.draw();
+		}).finally(() => { this.pending = null; });
+
+		return this.pending;
 	},
 
 	draw() {
@@ -245,7 +249,15 @@ return view.extend({
 		this.filteredRows = rows;
 		this.table.update(rows.slice(0, MAX), (available.length && !rows.length) || q || this.minLevel || Object.keys(this.filters).length);
 
-		this.note.textContent = rows.length > MAX ? _('Newest %d of %d shown').format(MAX, rows.length) : '';
+		const note = [];
+		if (!this.ok && available.length)
+			note.push(_('Refresh failed. Showing the last available events.'));
+		if (rows.length > MAX)
+			note.push(_('Newest %d of %d shown').format(MAX, rows.length));
+
+		const message = note.join(' ');
+		if (this.note.textContent != message)
+			this.note.textContent = message;
 	},
 
 	handleSave: null,
