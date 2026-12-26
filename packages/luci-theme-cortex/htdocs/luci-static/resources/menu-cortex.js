@@ -275,13 +275,37 @@ return baseclass.extend({
 		});
 
 		document.addEventListener('click', closeMenu);
-		scrim?.addEventListener('click', () => body.classList.remove('u-side-open'));
+		scrim?.addEventListener('click', () => this.setSideOpen(false));
 		document.addEventListener('keydown', (ev) => {
 			if (ev.key == 'Escape') {
 				closeMenu();
-				body.classList.remove('u-side-open');
+				this.setSideOpen(false);
+			}
+			if (ev.key != 'Tab' || !body.classList.contains('u-side-open') || body.classList.contains('modal-overlay-active'))
+				return;
+
+			const items = Array.from(byId('u-side').querySelectorAll('a[href], button:enabled, input:enabled'))
+				.filter((el) => el.tabIndex >= 0 && el.getClientRects().length);
+			const first = items[0], last = items[items.length - 1];
+
+			if (first && (!items.includes(document.activeElement) || document.activeElement == (ev.shiftKey ? first : last))) {
+				ev.preventDefault();
+				(ev.shiftKey ? last : first).focus();
 			}
 		});
+	},
+
+	setSideOpen(open, restore = true) {
+		const button = document.querySelector('.u-setbar');
+		if (!button || document.body.classList.contains('u-side-open') == open)
+			return;
+
+		document.body.classList.toggle('u-side-open', open);
+		button.setAttribute('aria-expanded', String(open));
+		if (open)
+			byId('u-snav-q')?.focus();
+		else if (restore)
+			button.focus();
 	},
 
 	render(tree) {
@@ -476,14 +500,20 @@ return baseclass.extend({
 			main.insertBefore(E('button', {
 				'type': 'button',
 				'class': 'u-setbar',
+				'aria-controls': 'u-side',
+				'aria-expanded': 'false',
 				'aria-label': crumbs.length ? `${_('Settings')} › ${crumbs.join(' › ')}` : _('Settings'),
-				'click': () => document.body.classList.add('u-side-open')
+				'click': () => this.setSideOpen(true)
 			}, [ icon('menu') ]), main.firstChild);
 		}
 
+		window.addEventListener('resize', () => {
+			if (document.body.classList.contains('u-side-open') && !main.querySelector('.u-setbar')?.getClientRects().length)
+				this.setSideOpen(false, false);
+		});
 		list.addEventListener('click', (ev) => {
 			if (ev.target.closest('a'))
-				document.body.classList.remove('u-side-open');
+				this.setSideOpen(false, false);
 		});
 	},
 
