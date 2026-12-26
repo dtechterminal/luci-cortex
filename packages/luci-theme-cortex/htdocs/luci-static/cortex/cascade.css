@@ -2548,7 +2548,7 @@ body.cx-blank {
 		transition: transform .2s var(--u-ease), visibility .2s;
 	}
 
-	body.u-side-open #u-side { transform: none; visibility: visible; }
+	body.u-side-open #u-side { transform: none; visibility: visible; transition-property: transform; }
 
 	#u-scrim {
 		position: fixed;
