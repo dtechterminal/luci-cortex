@@ -350,6 +350,7 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 	.u-list .u-tbl-viewport { overflow-x: auto; }
 	.u-list .u-tbl-viewport > .u-tbl { width: max-content; min-width: 100%; }
 	.u-tbl th { top: 0; }
+	.u-tbl-pagesize select { width: auto; }
 	.u-pnl { z-index: 470; }
 	.u-fold-btn { top: 107px; left: calc(var(--u-side-w) - 14px); }
 	body.u-fold .u-fold-btn { left: 0; }
