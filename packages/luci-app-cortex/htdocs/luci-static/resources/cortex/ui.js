@@ -311,6 +311,8 @@ const Panel = baseclass.extend({
 	},
 
 	draw() {
+		const focused = this.tabbar.contains(document.activeElement) ? document.activeElement.dataset.panelTab : null;
+
 		dom.content(this.tabbar, this.tabs.length > 1 ? this.tabs.map((t) => E('button', {
 			'type': 'button',
 			'role': 'tab',
@@ -318,12 +320,20 @@ const Panel = baseclass.extend({
 			'aria-selected': String(t.id == this.active),
 			'aria-label': t.label,
 			'data-tip': t.label,
-			'click': () => { this.active = t.id; this.draw(); }
+			'data-panel-tab': t.id,
+			'click': () => {
+				this.active = t.id;
+				this.draw();
+				this.opts.ontab?.(t.id);
+			}
 		}, [ data.icon(t.icon) ])) : '');
 
 		const t = this.tabs.filter((x) => x.id == this.active)[0];
 
 		dom.content(this.body, t ? t.render() : '');
+
+		if (focused)
+			this.tabbar.querySelector(`[data-panel-tab="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 	},
 
 	close() {

@@ -100,7 +100,14 @@ return view.extend({
 		], { id: 'ports', rowKey: 'device', noun: _('Ports'), onclick: (p) => this.open(p.device),
 			noData: [ _('No ports available'), _('The router did not report any network ports.') ] });
 
-		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
+		this.panel = new cui.Panel({
+			onclose: () => {
+				this.table.select(null);
+				if (new URLSearchParams(location.hash.slice(1)).has('port'))
+					history.replaceState(history.state, '', location.pathname + location.search);
+			},
+			ontab: (tab) => this.linkPort(this.table.selected, tab)
+		});
 		this.groupsBox = E('div');
 		this.stats = !!cui.store('cortex.ports.stats');
 		this.applyStats();
@@ -151,10 +158,18 @@ return view.extend({
 		this.timeline.load();
 		this.draw();
 
-		const m = /port=([\w.-]+)/.exec(location.hash);
+		const syncPanel = () => {
+			const hash = new URLSearchParams(location.hash.slice(1));
+			const dev = hash.get('port');
 
-		if (m)
-			window.setTimeout(() => this.open(m[1]), 0);
+			if (dev && this.ports.some((p) => p.device == dev))
+				this.open(dev, false, hash.get('tab'));
+			else
+				this.panel.close();
+		};
+
+		window.addEventListener('hashchange', syncPanel);
+		window.setTimeout(syncPanel, 0);
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
 		data.poll(() => data.load(true, { bandwidth: false }).then((s) => {
@@ -258,7 +273,14 @@ return view.extend({
 		this.table.update(rows, q || Object.keys(this.filters).length);
 	},
 
-	open(dev, refresh) {
+	linkPort(dev, tab) {
+		const hash = '#port=' + encodeURIComponent(dev) + (tab == 'overview' ? '&tab=overview' : '');
+
+		if (location.hash != hash)
+			history.replaceState(history.state, '', hash);
+	},
+
+	open(dev, refresh, requestedTab) {
 		const p = this.ports.filter((x) => x.device == dev)[0];
 
 		if (!p)
@@ -268,10 +290,10 @@ return view.extend({
 
 		/* PT05: a row opens Settings (the Port Manager), as in 10.6;
 		   #port=lan1&tab=overview opens the statistics instead */
-		const tab = /[#&]tab=overview/.test(location.hash) ? 'overview' : 'settings';
+		const tab = requestedTab == 'overview' ? 'overview' : 'settings';
 
 		if (!refresh)
-			history.replaceState(null, '', `#port=${dev}`);
+			this.linkPort(dev, tab);
 
 		/* 10.6: Settings (gear) and the port's statistics (chart) */
 		this.panel.open(p.label, [
