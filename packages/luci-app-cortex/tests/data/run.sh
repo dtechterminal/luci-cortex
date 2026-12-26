@@ -11,3 +11,4 @@ node "$here/test.js" "$res/data.js" "$res/set.js" "$res/radio.js" "$res/chanai.j
 node "$here/tokens.js" "$pkg/../luci-theme-cortex/htdocs/luci-static/cortex/cascade.css" "$res/app.css" "$res/update.css"
 # the chart's drawing rules: round ticks, gaps, straight lines, no overshoot
 node "$here/chart.js" "$res/chart.js"
+node "$here/dashboard.js" "$res/../view/cortex/dashboard.js"
