@@ -617,7 +617,7 @@ return baseclass.extend({
 
 	portTone(p) {
 		if (!p.up) return 'down';
-		if (!(p.speed > 0)) return 'na';
+		if (!(p.speed > 0)) return 'connected';
 		return p.speed > 1000 ? 'mg' : p.speed == 1000 ? 'ge' : 'fe';
 	},
 	FP_CDN: FP_BASE, ispLogo, RRD_DIR, rrdPath,

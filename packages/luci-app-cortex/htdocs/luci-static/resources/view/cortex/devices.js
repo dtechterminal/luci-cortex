@@ -43,6 +43,7 @@ function portMap(snap) {
 			E('span', {}, [ E('i', { 'class': 'u-port fe' }), data.linkSpeed(100) ]),
 			E('span', {}, [ E('i', { 'class': 'u-port ge' }), data.linkSpeed(1000) ]),
 			ports.some((p) => p.up && p.speed > 1000) ? E('span', {}, [ E('i', { 'class': 'u-port mg' }), _('Multi-gigabit') ]) : '',
+			snap.ports.some((p) => data.portTone(p) == 'connected') ? E('span', {}, [ E('i', { 'class': 'u-port connected' }), _('Connected') ]) : '',
 			E('span', {}, [ E('i', { 'class': 'u-port down' }), _('Disconnected') ]),
 			E('span', {}, [ E('i', { 'class': 'u-port na' }), _('Not available') ])
 		])
