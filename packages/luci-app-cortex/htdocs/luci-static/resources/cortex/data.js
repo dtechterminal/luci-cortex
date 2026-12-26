@@ -156,8 +156,20 @@ function relayed(netcfg) {
  * read by cortex/bridgeui.js), copied for the pages and checked against it
  * by tests/wan: { device, sid, ports } or null. bridgedWan(netcfg) finds the
  * interface (uci sections, an array or keyed by name) whose bridge has a
- * fibre port: { iface, device, sid, ports, lan, pon, vid } or null. */
+ * fibre port: { iface, device, sid, ports, members, lan, pon, vid } or null.
+ * members: its LAN side, [ { dev, port, vid } ]: the whole port ("lan4", vid
+ * null) or only a VLAN on it ("lan4.100", the port itself stays in the LAN);
+ * lan: the names of those ports. */
 const BRIDGE_PROTO = 'none';
+
+/* device name dev as { port, vid }: an 802.1q device section of that name in
+ * devs, else "port.vid"; vid null for a port itself */
+function vlanDev(dev, devs) {
+	const d = (devs || []).find((x) => x?.type == '8021q' && x.name == dev && x.ifname && x.vid);
+	const m = /^(.+)\.(\d+)$/.exec(dev);
+
+	return d ? { port: String(d.ifname), vid: String(d.vid) } : { port: m ? m[1] : dev, vid: m ? m[2] : null };
+}
 
 function bridgeOf(w, devs) {
 	if (w?.proto != BRIDGE_PROTO || typeof w.device != 'string' || w.device == '')
@@ -176,8 +188,11 @@ function bridgedWan(netcfg) {
 		const b = s?.['.type'] == 'interface' ? bridgeOf(s, devs) : null;
 		const pon = b?.ports.find((p) => isPon(p));
 
-		if (pon)
-			return Object.assign(b, { iface: s['.name'], lan: b.ports.filter((p) => !isPon(p)), pon, vid: (/\.(\d+)$/.exec(pon) || [])[1] || null });
+		if (pon) {
+			const members = b.ports.filter((p) => !isPon(p)).map((p) => Object.assign({ dev: p }, vlanDev(p, devs)));
+
+			return Object.assign(b, { iface: s['.name'], members, lan: Array.from(new Set(members.map((x) => x.port))), pon, vid: vlanDev(pon, devs).vid });
+		}
 	}
 
 	return null;
@@ -1088,7 +1103,8 @@ return baseclass.extend({
 			 * host that is already listed. Keep it out of the device list. */
 			c.llonly = !c.ipaddrs.length && !c.lease && !c.lease6 && !c.name && !c.wireless &&
 				c.ip6addrs.every((a) => isLinkLocal(a));
-			c.port = c.wireless ? null : port?.port;
+			/* seen on the bridged VLAN of a shared port: that port */
+			c.port = c.wireless ? null : brw?.members.find((x) => x.dev == port?.port)?.port ?? port?.port;
 			c.gateway = !!(gw && c.ipaddrs.indexOf(gw) >= 0);
 
 			/* Name: alias > identified name > lease hostname > IP. The
@@ -1348,9 +1364,10 @@ return baseclass.extend({
 		return d;
 	},
 
-	/* bridge mode b (bridgedWan(), snap.bridge) in words: "LAN 4 ↔ Fibre (VLAN 100)" */
+	/* bridge mode b (bridgedWan(), snap.bridge) in words: "LAN 4 ↔ Fibre (VLAN 100)",
+	 * "LAN 4 (VLAN 100) ↔ Fibre (VLAN 100)" when only that VLAN of the port is bridged */
 	bridgeText(b) {
-		const lan = (b?.lan || []).map((p) => this.portLabel(p)).join(', ') || '-';
+		const lan = (b?.members || []).map((x) => x.vid ? _('%s (VLAN %s)').format(this.portLabel(x.port), x.vid) : this.portLabel(x.port)).join(', ') || '-';
 
 		return b?.vid ? _('%s ↔ Fibre (VLAN %s)').format(lan, b.vid) : _('%s ↔ Fibre (all VLANs)').format(lan);
 	},
