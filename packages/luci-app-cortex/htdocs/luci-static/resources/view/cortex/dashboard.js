@@ -417,17 +417,20 @@ return view.extend({
 
 		dom.content(this.uptimeEl, upLong((this.snap.info?.uptime || 0) + (now - this.snapAt) / 1000));
 
-		let complete = true;
-		for (const n of new Set([ this.dev?.name, cd?.name ].filter(Boolean))) {
+		const names = new Set([ this.dev?.name, cd?.name ].filter(Boolean));
+		let fresh = !names.size;
+
+		for (const n of names) {
 			const c = msg.d[n];
 
 			if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) ||
 			    c[0] < 0 || c[1] < 0 || msg.t <= this.last[n]?.t)
-				complete = false;
-			else
-				this.count(n, msg.t, c[0], c[1], msg.t + this.tOff, cd);
+				continue;
+
+			this.count(n, msg.t, c[0], c[1], msg.t + this.tOff, cd);
+			fresh = true;
 		}
-		return complete;
+		return fresh;
 	},
 
 	chartDev() {
