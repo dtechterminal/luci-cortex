@@ -42,7 +42,7 @@ function rate(v, cls, arrow) {
    Fixed keys stay listed with a zero count (e.g. WiFi with radios off). */
 const GROUPS = [
 	[ 'status', _('Status'), (c) => c.online ? _('Online') : _('Offline'), [ _('Online'), _('Offline') ] ],
-	[ 'conn', _('Connection'), (c) => c.wireless ? _('WiFi') : _('Wired'), [ _('Wired'), _('WiFi') ] ],
+	[ 'conn', _('Connection'), (c) => c.wireless ? _('WiFi') : c.via ? _('Wired') : null, [ _('Wired'), _('WiFi') ] ],
 	[ 'net', _('VLANs'), (c) => c.network ],
 	[ 'port', _('Ports'), (c) => c.port ? c.via : null ],
 	[ 'vendor', _('Vendors'), (c) => c.vendor ],

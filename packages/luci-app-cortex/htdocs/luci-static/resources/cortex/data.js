@@ -202,6 +202,11 @@ function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
 
+/* Locally administered: a private (randomised) address, as phones use on WiFi. */
+function isPrivateMac(mac) {
+	return (parseInt(String(mac).slice(1, 2), 16) & 2) == 2;
+}
+
 /* IPv6 order: global first, then ULA, link-local last. */
 function rank6(a) {
 	return isLinkLocal(a) ? 2 : isULA(a) ? 1 : 0;
@@ -1087,6 +1092,8 @@ return baseclass.extend({
 			return s ? netLabel(s.name) : null;
 		};
 		const idents = {};
+		/* empty when it could not be read: then nobody is called offline by it */
+		const fdbKnown = Object.keys(d.fdb || {}).length > 0;
 
 		Object.keys(d.ident?.clients || {}).forEach((m) => idents[upper(m)] = d.ident.clients[m]);
 
@@ -1150,6 +1157,16 @@ return baseclass.extend({
 			c.up = nl ? nl.up : null;
 			c.activity = (c.down != null) ? c.down + c.up : null;
 			c.conns = nl ? nl.conns : null;
+
+			/* A phone, tablet, watch or private address that is not on WiFi,
+			 * not in the bridge table and moves no traffic has left: only its
+			 * lease (or an old neighbour entry) is still there. Other wired
+			 * devices can be silent for long, so they stay online. */
+			if (fdbKnown && !c.wireless && !c.gateway && !port && !(c.activity > 0) &&
+			    (isPrivateMac(mac) || [ 'handheld', 'watch' ].includes(CLASS_GROUP[id?.class]))) {
+				c.online = false;
+				c.via = '';
+			}
 
 			return c;
 		}).filter((c) => {
@@ -1391,7 +1408,7 @@ return baseclass.extend({
 		if (vendor)
 			return vendor;
 
-		return (parseInt(String(mac).slice(1, 2), 16) & 2) ? _('Private') : null;
+		return isPrivateMac(mac) ? _('Private') : null;
 	},
 
 	/*
