@@ -585,9 +585,8 @@ section('rates');
 // real one is downloaded on the router and never kept in this tree.
 section('fingerprint');
 {
-	const tmp = '/tmp/cortex-fp-test-' + time();
+	const tmp = fs.mkdtemp('/tmp/cortex-fp-test-XXXXXX');
 
-	fs.mkdir(tmp);
 
 	const dev = (name, v, fam, typ) => ({ name: name, vendor_id: v, os_name_id: '1', os_class_id: '1', dev_type_id: typ, family_id: fam, fb_id: null, tm_id: null, ctag_id: null });
 	const list = {
