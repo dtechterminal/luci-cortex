@@ -3,7 +3,7 @@
 // cortex-clientid.keep lists PERSIST for sysupgrade (checked by the tests).
 'use strict';
 
-// the collector's output in RAM: clients, live rates, the device picker index
+// the collector's output in RAM: clients, live rates, the device list index
 export const RUNDIR = '/tmp/cortex-clientid';
 export const CLIENTS = RUNDIR + '/clients.json';
 export const RATES = RUNDIR + '/rates.json';

@@ -1,92 +1,38 @@
 // Offline OUI vendor lookup.
 //
-// Flash holds a gzip'd pack built from the IEEE registries (see
-// tools/update-oui.py): sections "#6", "#7", "#9" for MA-L, MA-M and
-// MA-S/IAB prefixes, each line "<hex delta to previous prefix>\t<vendor>".
-// unpack() expands it once per boot into three sorted fixed-key files in
-// /tmp; lookup() binary-searches them on disk, so no table is ever held
-// in memory.
+// The firmware image holds three tables built from the IEEE registries (see
+// tools/update-oui.py --tables): oui6.tsv, oui7.tsv and oui9.tsv for the
+// MA-L, MA-M and MA-S/IAB prefixes, each line "<PREFIX>\t<vendor>", sorted.
+// lookup() binary-searches them where they are. squashfs keeps them
+// compressed, and what a lookup reads is page cache the kernel can drop, so
+// no table is held in memory or copied to /tmp.
 'use strict';
 
 import * as fs from 'fs';
 import { is_private_mac } from 'cortex.clientid.wire';
 
-export const PACK = '/usr/share/cortex-clientid/oui.gz';
+export const DIR = '/usr/share/cortex-clientid';
 const LENS = [ 9, 7, 6 ];
 
 function section_path(dir, l) {
 	return sprintf('%s/oui%d.tsv', dir, l);
 }
 
-export function ready(dir) {
-	for (let l in LENS)
-		if (!fs.access(section_path(dir, l)))
-			return false;
+// Identifies the tables (their sizes and dates), or null when one is missing:
+// vendors remembered from other tables are looked up again.
+export function stamp(dir) {
+	const out = [];
 
-	return true;
-};
+	for (let l in LENS) {
+		const st = fs.stat(section_path(dir, l));
 
-// Expand a pack stream into dir. `src` is a file path; gzip'd unless it
-// ends in ".txt" (the tests feed plain packs).
-export function unpack(src, dir) {
-	const gz = !match(src, /\.txt$/);
-	const inp = gz ? fs.popen(sprintf("gzip -dc '%s'", replace(src, "'", '')), 'r') : fs.open(src, 'r');
+		if (!st)
+			return null;
 
-	if (!inp)
-		return false;
-
-	let out = null, len = 0, cur = 0, lines = 0, fmt = null;
-	const done = [];
-
-	for (let line = inp.read('line'); length(line); line = inp.read('line')) {
-		line = rtrim(line, '\n');
-
-		if (substr(line, 0, 1) == '#') {
-			const m = match(line, /^#(\d+)$/);
-
-			if (!m)
-				continue;
-
-			if (out) {
-				out.close();
-				push(done, len);
-			}
-
-			len = +m[1];
-			cur = 0;
-			fmt = '%0' + len + 'X\t%s\n';
-			out = fs.open(section_path(dir, len) + '.new', 'w');
-
-			if (!out)
-				break;
-
-			continue;
-		}
-
-		const t = index(line, '\t');
-
-		if (!out || t < 1)
-			continue;
-
-		cur += int(substr(line, 0, t), 16);
-		out.write(sprintf(fmt, cur, substr(line, t + 1)));
-		lines++;
+		push(out, sprintf('%d-%d', st.size, st.mtime));
 	}
 
-	if (out) {
-		out.close();
-		push(done, len);
-	}
-
-	inp.close();
-
-	if (lines < 100)
-		return false;
-
-	for (let l in done)
-		fs.rename(section_path(dir, l) + '.new', section_path(dir, l));
-
-	return lines;
+	return join('.', out);
 };
 
 // Exact match of a fixed-length key in a sorted "KEY\tvalue" file.

@@ -298,27 +298,17 @@ section('netbios');
 section('oui');
 {
 	const dir = fs.mkdtemp('/tmp/cortex-clientid-test-XXXXXX');
-	const pack = dir + '/pack.txt';
-
-	// three sections, deltas in hex; filler lines to pass the sanity check
+	const table = (len, rows) => fs.writefile(sprintf('%s/oui%d.tsv', dir, len), join('', map(rows, (e) => sprintf('%0' + len + 'X\t%s\n', ...e))));
 	const mal = [ [ 0x00005E, 'Example Vendor' ] ];
 
 	for (let i = 0; i < 150; i++)
 		push(mal, [ 0x100 * (i + 1), sprintf('Filler %d', i) ]);
 
-	let p = '#cortex-oui 1\n#6\n', prev = 0;
-
-	for (let e in mal) {
-		p += sprintf('%x\t%s\n', e[0] - prev, e[1]);
-		prev = e[0];
-	}
-
-	p += '#7\n' + sprintf('%x\tSub Vendor\n', 0x00005E0);
-	p += '#9\n' + sprintf('%x\tTiny Vendor\n', 0x00005E005);
-	fs.writefile(pack, p);
-
-	ok(oui.unpack(pack, dir) > 100, 'unpack');
-	ok(oui.ready(dir), 'ready');
+	table(6, mal);
+	table(7, [ [ 0x00005E0, 'Sub Vendor' ] ]);
+	eq(oui.stamp(dir), null, 'no stamp without every table');
+	table(9, [ [ 0x00005E005, 'Tiny Vendor' ] ]);
+	ok(length(oui.stamp(dir)) > 0, 'stamp');
 	eq(oui.lookup(dir, '00:00:5E:00:53:01'), { vendor: 'Tiny Vendor', source: 'oui' }, 'MA-S wins');
 	eq(oui.lookup(dir, '00:00:5E:01:00:01'), { vendor: 'Sub Vendor', source: 'oui' }, 'MA-M next');
 	eq(oui.lookup(dir, '00:00:5E:10:00:01'), { vendor: 'Example Vendor', source: 'oui' }, 'MA-L last');
@@ -327,14 +317,11 @@ section('oui');
 	eq(oui.lookup(dir, '00:00:5D:00:00:01'), { vendor: null, source: null }, 'unknown prefix');
 	eq(oui.lookup(dir, '02:00:5E:00:53:01'), { vendor: null, source: 'private' }, 'private MAC');
 
-	// the real table, when the build produced one (tests/run.sh packs it)
-	const real = getenv('OUI_PACK');
+	// the real tables, as the package build makes them (tests/run.sh)
+	const d2 = getenv('OUI_TABLES');
 
-	if (real) {
-		const d2 = fs.mkdtemp('/tmp/cortex-clientid-test-XXXXXX');
-		const lines = oui.unpack(real, d2);
-
-		ok(lines > 50000, 'real table unpacked (' + lines + ' prefixes)');
+	if (d2) {
+		ok(oui.stamp(d2) != null, 'real tables');
 		eq(oui.lookup(d2, '00:03:93:00:00:01').vendor, 'Apple', 'well-known Apple prefix');
 		eq(oui.lookup(d2, '00:00:0C:00:00:01').vendor, 'Cisco', 'well-known Cisco prefix');
 		eq(oui.lookup(d2, 'B8:27:EB:00:00:01').vendor, 'Raspberry Pi', 'Raspberry Pi Foundation prefix');
@@ -627,7 +614,10 @@ section('fingerprint');
 
 	fs.writefile(tmp + '/list.json', sprintf('%J', list));
 	eq(fp.build(tmp + '/list.json', tmp + '/fp.idx'), 21, 'index built, bad ids skipped');
-	ok(index(fs.readfile(tmp + '/fp.idx'), 'Bad tab') > 0, 'control characters flattened');
+	const plain = fs.popen(`gzip -dc ${tmp}/fp.idx`, 'r').read('all');
+	ok(index(plain, 'Bad tab') > 0, 'control characters flattened');
+	eq(filter(map(split(plain, '\n'), (l) => split(l, '\t')), (p) => p[0] == 'D')[4], [ 'D', '19', '16', 'handheld', 'tablet', 'Apple iPad', 'Apple Test Corp.', ' apple ipad apple test' ],
+		'devices sorted by name, with glyph and search key');
 	fs.writefile(tmp + '/bad.json', '{"dev_ids": []}');
 	eq(fp.build(tmp + '/bad.json', tmp + '/bad.idx'), null, 'not a device list');
 	ok(!fs.access(tmp + '/bad.idx'), 'no index for a bad list');
@@ -683,15 +673,21 @@ section('fingerprint');
 	const unknown = private_id({ dhcp: { client_id: 'ff01020304' } });
 	eq([ unknown.class, unknown.vendor_source, m(fp.query(unknown)) ], [ 'unknown', 'private', null ], 'opaque client ID does not identify a private device');
 
-	const picker = fp.load(tmp + '/fp.idx', true);
-	const results = (q, category, limit) => fp.search(picker, q, category, limit);
+	const catalog = tmp + '/fp.idx';
+	const results = (q, category, limit) => fp.search(catalog, q, category, limit);
 	eq(map(results('Acme Laser', 'printer').devices, (d) => d.dev_id), [ 12 ], 'search matches name and category prefixes');
 	eq(map(results('Widget Networks', null).devices, (d) => d.dev_id), [ 11 ], 'search matches the vendor without the name');
 	eq(results('Acme', 'computer').devices, [], 'category constrains results');
 	eq([ length(results('Fruit', 'handheld', 2).devices), results('Fruit', 'handheld', 2).more ], [ 2, true ], 'catalog search limits results');
 	eq(results('nonexistent').devices, [], 'no hits for unknown query');
-	eq(fp.lookup_device(picker, 999), null, 'cannot override with a missing ID');
-	const selected = fp.lookup_device(picker, 12);
+	eq(results('Fruit bo', null).devices, [ { dev_id: 5, name: 'Fruit Book Pro 16" M1 Pro', vendor: 'Fruit, Inc.', category: 'computer', icon: 'desktop' } ], 'every word is a prefix, in the fields the picker shows');
+	eq(map(results('', 'watch').devices, (d) => [ d.name, d.vendor, d.icon ]), [ [ 'Fruit Watch', 'Fruit, Inc.', 'watch' ], [ 'Generic Watch', null, 'watch' ] ], 'browsing a category');
+	eq([ results("Theatre's", null).devices, length(results('theatre', null).devices) ], [ [], 1 ], 'the query is normalised like the names');
+	eq(fp.search(tmp + '/none', 'x'), null, 'no index');
+	fs.writefile(tmp + '/old.idx', '#cortex-fp 1\n');
+	eq([ fp.search(tmp + '/old.idx', 'x'), fp.load(tmp + '/old.idx') ], [ null, null ], 'not an index');
+	eq(fp.lookup_device(catalog, 999), null, 'cannot override with a missing ID');
+	const selected = fp.lookup_device(catalog, 12);
 	const override = choice.read_override({ dev_id: '' + selected.dev_id, name: selected.name, vendor: selected.vendor, glyph: selected.icon });
 	const automatic = { ...macbook, ...fp.match(db, fp.query(macbook)) };
 	const picked = choice.apply_override(automatic, override);
@@ -702,9 +698,6 @@ section('fingerprint');
 
 	// batch run as the daemon's child does it
 	fs.rename(tmp + '/fp.idx', tmp + '/' + fp.INDEX);
-	ok(fp.build_picker(tmp), 'picker index built by the worker');
-	eq(fp.search(fp.load_picker(tmp + '/' + fp.PICKER_INDEX), 'Acme Laser', 'printer'), results('Acme Laser', 'printer'),
-		'persisted picker index searches after reload');
 	fs.writefile(tmp + '/fp-query.json', sprintf('%J', { a: { model: 'Fruit Phone 14', class: 'phone' }, b: { class: 'unknown' } }));
 	ok(fp.run(tmp), 'batch run');
 
@@ -731,6 +724,17 @@ section('fingerprint');
 	const ms = (t1[0] - t0[0]) * 1000 + (t1[1] - t0[1]) / 1000000;
 
 	ok(ms < 2000, sprintf('100 matches on 8000 devices: %d ms', ms));
+
+	const t2 = clock(true);
+
+	eq(fp.search(tmp + '/big.idx', 'Brand7 Model 7999').devices, [], 'whole list searched');
+
+	const t3 = clock(true);
+	const ms2 = (t3[0] - t2[0]) * 1000 + (t3[1] - t2[1]) / 1000000;
+
+	ok(ms2 < 1000, sprintf('a search of 8000 devices: %d ms', ms2));
+
+	eq(filter(filter(keys(big.dev_ids), (k) => +k % 97 == 0), (k) => fp.lookup_device(tmp + '/big.idx', +k)?.name != big.dev_ids[k].name ), [], 'devices found across the pieces it is read in');
 
 	for (let f in fs.lsdir(tmp))
 		fs.unlink(tmp + '/' + f);

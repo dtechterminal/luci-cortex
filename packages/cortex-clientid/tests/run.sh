@@ -11,8 +11,8 @@ UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# pack the vendored table the way the package build does
-python3 "$pkg/tools/update-oui.py" --pack "$pkg/data/oui.tsv" -o "$tmp/oui.gz"
-printf 'OUI pack: %s bytes\n' "$(wc -c < "$tmp/oui.gz")"
+# split the vendored table the way the package build does
+mkdir "$tmp/oui"
+python3 "$pkg/tools/update-oui.py" --tables "$pkg/data/oui.tsv" -o "$tmp/oui"
 
-OUI_PACK="$tmp/oui.gz" "$UCODE" -S -L "$pkg/files/lib/*.uc" "$here/test.uc"
+OUI_TABLES="$tmp/oui" "$UCODE" -S -L "$pkg/files/lib/*.uc" "$here/test.uc"
