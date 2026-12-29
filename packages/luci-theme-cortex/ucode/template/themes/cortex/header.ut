@@ -217,7 +217,12 @@
 		    every module again, one dependency level per round trip. This
 		    keeps the module sources of the current version in localStorage
 		    and answers those XHRs from it; modules not stored yet are
-		    fetched in parallel right here and shared with luci.js's request.
+		    fetched right here and shared with luci.js's request, one after
+		    the other over the connection that is there: Chromium drops every
+		    new connection to such a site once and opens it again, and each
+		    costs this router a handshake (30 ms and more). Fetched side by
+		    side, a new browser's first page made 33 of them, 1 s of work.
+		    HTTP/2 has one connection for all, so nothing waits there.
 		    The menu tree (admin/menu, ~0.5 s of server time) is kept per
 		    tab by LuCI; it is also kept here per session and version so a
 		    new tab does not fetch it again, and when it must be fetched it
@@ -227,6 +232,8 @@
 		<script>
 		(function(V, P, M, MU, S) {
 			var ls = null, mem = {}, wait = {}, X = XMLHttpRequest.prototype, open = X.open, send = X.send;
+			var line = [], busy = 0, nav = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+			var SIDE = nav && nav.nextHopProtocol == 'h2' ? 16 : 1;
 			var SK = 'luci-session-store', MH = V + ':' + hash(S), MK = 'cxm:/session';
 			function hash(s) { for (var h = 2166136261, i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }
 			try {
@@ -292,8 +299,15 @@
 					delete wait[u];
 					w.forEach(function(f) { f(t); });
 				});
-				return send.apply(x, args);
+				/* what luci.js waits for goes before what is fetched ahead */
+				line[x._cxpre ? 'push' : 'unshift'](function() {
+					busy++;
+					x.addEventListener('loadend', function() { busy--; next(); });
+					send.apply(x, args);
+				});
+				next();
 			};
+			function next() { while (busy < SIDE && line.length) line.shift()(); }
 			function pre(u) { var x = new XMLHttpRequest(); x.open('GET', u); x._cxpre = true; x.send(); }
 			if (menuNeeded && MU) pre(MU);
 			M.forEach(function(r) { var u = P + r + '?v=' + V; if (get(u) == null && !wait[u]) pre(u); });
@@ -313,7 +327,6 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script>window.TR={{ '{' + replace(join(',', tr), '</', '<\\/') + '}' }};</script>
-		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time ?? 0 }}"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}${p1 == 'setup' ? ' u-wizard' : ''}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
@@ -420,3 +433,6 @@
 
 				<div id="tabmenu" style="display:none"></div>
 		{% endif %}
+		{#- behind the frame, so that the first paint does not wait for it;
+		    luci-base's header goes on right here with luci.js -#}
+		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time ?? 0 }}"></script>
