@@ -86,6 +86,9 @@ function eject(req) {
 	return json(run('/usr/sbin/cortex-nas eject ' + q(d)).out || 'null') ?? { ok: false, error: 'eject failed' };
 }
 
+// nothing here has to outlive a call: rpcd may free this plugin while idle
+global.rpcd_idle_unload = true;
+
 return {
 	'cortex.nas': {
 		status: { call: status },

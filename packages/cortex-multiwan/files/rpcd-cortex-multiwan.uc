@@ -153,6 +153,9 @@ function set(req) {
 	return { ok: true };
 }
 
+// nothing here has to outlive a call: rpcd may free this plugin while idle
+global.rpcd_idle_unload = true;
+
 return {
 	'cortex.multiwan': {
 		status: { call: status },
