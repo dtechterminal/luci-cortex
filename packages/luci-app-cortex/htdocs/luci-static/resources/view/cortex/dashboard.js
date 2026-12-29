@@ -89,7 +89,7 @@ function uplinkDev(s) {
 
 return view.extend({
 	/* the first picture does without these (cortex/net.js) */
-	late: [ 'luci-rpc.getWirelessDevices', 'cortex.clientid.list', 'cortex.update.status', 'g2425g.slot.status', 'cortex.wan.certs', 'cortex.latency.history' ],
+	late: [ 'luci-rpc.getWirelessDevices', 'cortex.clientid.list', 'cortex.update.status', 'g2425g.slot.status', 'cortex.wan.certs', 'cortex.latency.histories', 'cortex.latency.history' ],
 
 	load() {
 		const cfgs = data.loadOpt([ 'nlbwmon', 'sqm', 'ddns' ]);

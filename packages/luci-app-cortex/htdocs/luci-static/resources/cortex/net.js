@@ -26,17 +26,20 @@
  *   calls in its `now` list, what a form starts from, are always waited for.
  * - Last answers live in this page, and in sessionStorage from one page to
  *   the next: without passwords, for this LuCI session only, STALE long at
- *   most, never after a sign-out (forget(); the sign-in page removes them too).
+ *   most, never after a sign-out (forget(); the sign-in page removes them
+ *   too), and not after a call that may have changed something.
  * - start() and leave(): the theme replaces a view without loading
  *   a page (menu-cortex.js).
  *
  * Licensed to the public under the Apache License 2.0.
  */
 
-/* reads that take long, in ms on the G-2425G (2026-12-29): sent last, in this order */
+/* reads that take long, in ms on the G-2425G (2026-12-29): sent last, in this
+   order. The firmware's own (gpon, slot, wireless, voice) may be faster in a
+   newer one; asked one by one they only cost a round trip more then */
 const SLOW = {
-	'uci.changes': 19, 'cortex.clientid.list': 31, 'cortex.gpon.status': 48, 'cortex.wan.certs': 50, 'g2425g.slot.status': 71,
-	'cortex.update.status': 126, 'luci-rpc.getWirelessDevices': 129, 'cortex.latency.history': 140, 'cortex.voice.status': 590
+	'cortex.update.status': 14, 'uci.changes': 19, 'cortex.clientid.list': 31, 'cortex.gpon.status': 48, 'cortex.latency.histories': 62,
+	'g2425g.slot.status': 71, 'luci-rpc.getWirelessDevices': 129, 'cortex.latency.history': 140, 'cortex.voice.status': 590
 };
 /* reads whose last answer may show until the new one is there. Not uci get
    (forms start from the router's settings) and nothing of the phone */
@@ -44,21 +47,25 @@ const KEEP = new Set([ 'system.board', 'system.info', 'network.interface.dump',
 	'luci-rpc.getNetworkDevices', 'luci-rpc.getWirelessDevices', 'luci-rpc.getHostHints', 'luci-rpc.getDHCPLeases', 'luci.getBuiltinEthernetPorts',
 	'iwinfo.info', 'iwinfo.assoclist', 'g2425g.slot.status',
 	'cortex.clientid.list', 'cortex.clientid.get_settings', 'cortex.chanai.status', 'cortex.update.status', 'cortex.isp.status', 'cortex.wan.certs',
-	'cortex.latency.status', 'cortex.latency.history', 'cortex.latency.icons', 'cortex.health.status', 'cortex.speedtest.status', 'cortex.speedtest.history',
+	'cortex.latency.status', 'cortex.latency.histories', 'cortex.latency.history', 'cortex.latency.icons', 'cortex.health.status', 'cortex.speedtest.status', 'cortex.speedtest.history',
 	'cortex.hw.gpon', 'cortex.hw.offload', 'cortex.gpon.status', 'cortex.multiwan.status', 'iwinfo.freqlist' ]);
 /* from this time on a call goes out alone */
 const ONE = 40;
 /* file reads that may: the bridge tables and the port names */
 const KEEP_PATH = /^\/(sys\/class\/net|usr\/share\/nlbwmon)\//;
-/* other reads, by their method; any other call may change something */
-const READ = /\.(get\w*|status|list|info|board|dump|history|read|stat|changes|access|call_log|fxs|logo|wans|txpowerlist|countrylist)$/;
+/* other reads, by their method; any other call may change something: the last
+   answers are not used after it (tests/net knows them all) */
+const READ = /\.(get\w*|status|list|info|board|dump|histor(y|ies)|read|stat|changes|access|call_log|fxs|logo|wans|scan|temperature|txpowerlist|countrylist)$/;
+/* not reads, but nothing a page shows changes with them */
+const ASIDE = new Set([ 'cortex.update.check', 'cortex.voice.call_log_seen' ]);
 const COUNTERS = 'network.device.status';	/* asked for each time */
 
 /* sessionStorage: the last answers, and the clients seen earlier (data.js).
    The sign-in page removes both (theme, header.ut) */
 const STORE = 'cortex.last', SEEN = 'cortex.seen';
 const STALE = 600000;	/* ms */
-const SECRET = /key|pass|psk|secret|token/i;
+/* fields that never stay: names of secrets, and the 802.11r peers' lines, which hold keys */
+const SECRET = /key|pass|psk|secret|token|r[01]kh/i;
 
 const last = new Map();		/* call -> { t, text }: its newest answer */
 const fresh = new Map();	/* the answers since this page opened */
@@ -109,7 +116,7 @@ function save() {
 	if (forgot || !L.env.sessionid)
 		return;
 
-	const clean = (text) => SECRET.test(text) ? JSON.stringify(JSON.parse(text), (n, v) => SECRET.test(n) && typeof v != 'object' ? undefined : v) : text;
+	const clean = (text) => SECRET.test(text) ? JSON.stringify(JSON.parse(text), (n, v) => SECRET.test(n) ? undefined : v) : text;
 
 	try {
 		sessionStorage.setItem(STORE, JSON.stringify({ o: owner(),
@@ -223,6 +230,14 @@ function send(msg, opt, name, key, keep, wait) {
 	return p;
 }
 
+/* something may have changed: nothing asked before counts any more */
+function changed() {
+	writes++;
+	fly.clear();
+	fresh.clear();
+	last.clear();
+}
+
 const late = () => Object.assign(new Error('not answered yet'), { late: true });
 
 function ask(msg, opt) {
@@ -230,7 +245,7 @@ function ask(msg, opt) {
 	const key = shared ? `${name} ${JSON.stringify(msg.params[3])}` : null;
 
 	if (key == null) {
-		if (name != COUNTERS) { writes++; fly.clear(); fresh.clear(); }
+		if (name != COUNTERS && !ASIDE.has(name)) changed();
 		return send(msg, opt, name, null);
 	}
 	/* one page's opening asks the same thing once */
@@ -261,8 +276,13 @@ request.request = function(target, options) {
 	const m = options?.content;
 
 	if (options?.method != 'POST' || options.nobatch === true || m?.method != 'call' || !Array.isArray(m.params) ||
-	    typeof target != 'string' || target.indexOf(rpc.getBaseURL()) != 0)
+	    typeof target != 'string' || target.indexOf(rpc.getBaseURL()) != 0) {
+		/* LuCI's own forms: Save & Apply is one */
+		if (String(options?.method).toUpperCase() == 'POST' && String(target).indexOf(L.env.scriptname) == 0)
+			changed();
+
 		return post.apply(this, arguments);
+	}
 
 	return ask(m, options);
 };
@@ -378,6 +398,8 @@ window.addEventListener('pageshow', (ev) => { if (ev.persisted && forgot) locati
 
 return baseclass.extend({
 	SLOW, KEEP, SEEN, splitter, forget,
+	/* known as a call that changes nothing on the page (tests/net) */
+	reads: (name) => KEEP.has(name) || READ.test(name) || ASIDE.has(name),
 
 	/* the time (ms) of the oldest answer the page still shows, Infinity when
 	   something is missing, null when everything is new */
