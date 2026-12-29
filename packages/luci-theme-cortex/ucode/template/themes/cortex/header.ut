@@ -232,7 +232,8 @@
 			try {
 				ls = window.localStorage;
 				if (ls.getItem('cxm.v') != V) {
-					for (var i = ls.length - 1; i >= 0; i--) { var k = ls.key(i); if (k && k.slice(0, 4) == 'cxm:') ls.removeItem(k); }
+					/* a list first: the order of key(i) may change with a removal */
+					Object.keys(ls).forEach(function(k) { if (k.slice(0, 4) == 'cxm:') ls.removeItem(k); });
 					ls.setItem('cxm.v', V);
 				}
 			} catch (e) { ls = null; }
