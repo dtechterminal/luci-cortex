@@ -76,27 +76,23 @@ const pct = (v) => v == null ? '-' : `${v > 0 && v < 10 ? (+v).toFixed(1) : Math
 
 const ago = (t) => data.ago(t, '-');
 
-/* ---- histories: what is asked for in one go travels in one call ---- */
+/* ---- histories: one call for all the targets of a range ---- */
 
-let asked = null;	/* { ranges, answer } until the call leaves */
+const asked = {};	/* range -> answer, until its call leaves */
 /* an answer's lines, "t avg min max loss" ("-" for none) -> points */
 const points = (text) => String(text).split('\n').filter(Boolean).map((l) => l.split(' ').map((v) => v == '-' ? null : +v));
 
-/* { range, points: [[t, avg, min, max, loss%]] } of a target's last 1h or 24h (raw: the caller handles errors) */
+/* { range, points: [[t, avg, min, max, loss%]] } of a target's last 1h or 24h (raw: the caller handles errors).
+   A call per range, since cortex/net.js sends the same call once while a page opens */
 function history(target, range) {
-	if (!asked) {
-		const a = asked = { ranges: new Set() };
+	asked[range] ??= new Promise((res) => window.setTimeout(res, 0)).then(() => {
+		delete asked[range];
 
-		a.answer = new Promise((res) => window.setTimeout(res, 0)).then(() => {
-			asked = null;
+		/* not answered yet (net.js) says nothing about the firmware */
+		return callHistories([ range ]).catch((e) => { if (e?.late) throw e; return null; });
+	});
 
-			return callHistories(Array.from(a.ranges)).catch(() => null);
-		});
-	}
-
-	asked.ranges.add(range);
-
-	return asked.answer.then((r) => {
+	return asked[range].then((r) => {
 		const text = r?.[range]?.[target];
 
 		/* cortex-latency from before histories, or a target it does not list */
