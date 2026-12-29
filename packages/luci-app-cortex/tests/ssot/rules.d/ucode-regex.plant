@@ -1,0 +1,1 @@
+if (!match(d, /^[A-Za-z0-9.-]{1,253}$/)) return null;

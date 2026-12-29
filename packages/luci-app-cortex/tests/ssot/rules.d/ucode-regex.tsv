@@ -1,0 +1,4 @@
+# ucode patterns: no repeats of a hundred or more. musl unrolls a counted
+# repeat when it compiles the pattern, and ucode compiles a literal every time
+# it runs: {1,128} takes the router 128 ms and 14 MB. Check the length apart.
+\{[0-9]*,?[1-9][0-9][0-9]\}	a length: length(v) <= max next to the pattern (update.uc check_settings())	-	packages/*.uc	match(v, /^[a-z]{1,128}$/)
