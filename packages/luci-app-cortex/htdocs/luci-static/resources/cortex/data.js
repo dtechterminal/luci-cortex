@@ -951,6 +951,7 @@ return baseclass.extend({
 		 * wins a tie over a LAN gateway kept as fallback). */
 		let uplink = null;
 		const wans = [];
+		const apart = [];
 		const cands = [];
 		const relay = relayed(d.netcfg);
 		/* a WAN in bridge mode has no address of its own: neither a WAN nor the uplink */
@@ -966,7 +967,12 @@ return baseclass.extend({
 			 * lists its default route, but only traffic from its own
 			 * address uses it */
 			const own = (t) => !isMainTable(t);
-			const routes = own(cfg.ip4table) ? [] : (i.route || []).filter((r) => r.target == '0.0.0.0' && r.mask == 0);
+			const default4 = (i.route || []).filter((r) => r.target == '0.0.0.0' && r.mask == 0);
+			const routes = own(cfg.ip4table) ? [] : default4;
+
+			/* with a gateway it still leads out: the hosts on it are the ISP's */
+			if (own(cfg.ip4table) && (default4.length || cfg.gateway))
+				apart.push(i);
 
 			/* netifd does not list a static interface's gateway as a route */
 			if (!routes.length && !own(cfg.ip4table) && i.up && cfg.proto == 'static' && cfg.gateway && cfg.gateway != '0.0.0.0')
@@ -1010,9 +1016,9 @@ return baseclass.extend({
 				fallback: cands.slice(1).map((x) => x.iface.interface) };
 		}
 
-		/* the IPv4 subnets of the WAN interfaces: [ network, prefix length ] */
+		/* the IPv4 subnets of the WAN interfaces and the voice VLAN: [ network, prefix length ] */
 		const inNet = (a, net, bits) => bits > 0 && net != null && netOf(a, bits) === netOf(net, bits);
-		const wanNets = wans.flatMap((i) => (i['ipv4-address'] || []).map((x) => [ ip2n(x.address), +x.mask ]))
+		const wanNets = wans.concat(apart).flatMap((i) => (i['ipv4-address'] || []).map((x) => [ ip2n(x.address), +x.mask ]))
 			.filter(([ , bits ]) => bits >= 8 && bits < 32);
 
 		const touch = (mac) => {
