@@ -36,7 +36,7 @@
 // images from static.ui.com (see cortex.clientid.fingerprint).
 'use strict';
 
-import { readfile, writefile, access, stat } from 'fs';
+import { readfile, writefile, access } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { CLASSES, ICONS, valid_icon, valid_class, icon_for, icon_class } from 'cortex.clientid.classify';
@@ -47,20 +47,7 @@ import { RUNDIR, CLIENTS as DATA, RATES, icons_on } from 'cortex.clientid.state'
 import { SAMPLE_S } from 'cortex.clientid.history';
 
 const CONFIG = '/etc/config/cortex';
-const CATALOG = RUNDIR + '/' + fp.PICKER_INDEX;
-let catalog_index = null, catalog_stamp = null;
-
-function catalog() {
-	const st = stat(CATALOG);
-	const stamp = st ? join(':', [ st.inode, st.mtime, st.size ]) : null;
-
-	if (stamp != catalog_stamp) {
-		catalog_index = stamp ? fp.load_picker(CATALOG) : null;
-		catalog_stamp = stamp;
-	}
-
-	return catalog_index;
-}
+const CATALOG = RUNDIR + '/' + fp.INDEX;
 
 /* the collector's live per-MAC rates; null when it has not sampled
    nlbwmon in the last three periods (stopped, or nlbwmon missing) */
@@ -330,9 +317,9 @@ const methods = {
 			if (a.category && !fp.valid_category(a.category))
 				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
 
-			const db = device_icons(cursor()) ? catalog() : null;
+			const found = device_icons(cursor()) ? fp.search(CATALOG, a.q, a.category, a.limit) : null;
 
-			return { available: !!db, ...fp.search(db, a.q, a.category, a.limit) };
+			return { available: !!found, ...(found ?? { devices: [], more: false }) };
 		}
 	},
 
@@ -361,7 +348,7 @@ const methods = {
 				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
 
 			const c = cursor(), sid = override_section(mac);
-			const item = dev_id != null && device_icons(c) ? fp.lookup_device(catalog(), dev_id) : null;
+			const item = dev_id != null && device_icons(c) ? fp.lookup_device(CATALOG, dev_id) : null;
 
 			if (dev_id != null && !item)
 				return req.error(UBUS_STATUS_INVALID_ARGUMENT);

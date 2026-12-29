@@ -9,14 +9,15 @@
 # The OUI table comes from the public IEEE registries (MA-L, MA-M, MA-S,
 # IAB). IEEE rejects some automated downloads, so a compacted snapshot is
 # kept in data/oui.tsv (refresh it with tools/update-oui.py --fetch) and
-# packed for the device here. Set CORTEX_CLIENTID_OUI_FETCH=1 to fetch the
-# registries during the build instead (falls back to the snapshot).
+# split into the device's lookup tables here. Set
+# CORTEX_CLIENTID_OUI_FETCH=1 to fetch the registries during the build
+# instead (falls back to the snapshot).
 #
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-clientid
 PKG_VERSION:=1.0
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -54,9 +55,9 @@ endef
 define Build/Compile
 	if [ "$(CORTEX_CLIENTID_OUI_FETCH)" = 1 ] && \
 	   python3 ./tools/update-oui.py --fetch -o $(PKG_BUILD_DIR)/oui.tsv; then \
-		python3 ./tools/update-oui.py --pack $(PKG_BUILD_DIR)/oui.tsv -o $(PKG_BUILD_DIR)/oui.gz; \
+		python3 ./tools/update-oui.py --tables $(PKG_BUILD_DIR)/oui.tsv -o $(PKG_BUILD_DIR); \
 	else \
-		python3 ./tools/update-oui.py --pack ./data/oui.tsv -o $(PKG_BUILD_DIR)/oui.gz; \
+		python3 ./tools/update-oui.py --tables ./data/oui.tsv -o $(PKG_BUILD_DIR); \
 	fi
 endef
 
@@ -67,7 +68,7 @@ define Package/cortex-clientid/install
 	$(INSTALL_BIN) ./files/cortex-clientid.uc $(1)/usr/sbin/cortex-clientid
 	$(INSTALL_BIN) ./files/cortex-clientid.init $(1)/etc/init.d/cortex-clientid
 	$(INSTALL_DATA) ./files/lib/cortex/clientid/*.uc $(1)/usr/share/ucode/cortex/clientid/
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/oui.gz $(1)/usr/share/cortex-clientid/oui.gz
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/oui[679].tsv $(1)/usr/share/cortex-clientid/
 	$(INSTALL_DATA) ./files/rpcd-cortex-clientid.uc $(1)/usr/share/rpcd/ucode/cortex-clientid.uc
 	$(INSTALL_DATA) ./files/acl-cortex-clientid.json $(1)/usr/share/rpcd/acl.d/cortex-clientid.json
 	$(INSTALL_DATA) ./files/cortex-clientid.keep $(1)/lib/upgrade/keep.d/cortex-clientid

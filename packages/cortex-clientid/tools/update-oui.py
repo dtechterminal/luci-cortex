@@ -9,12 +9,11 @@ the way network UIs show them ("Samsung Electronics Co.,Ltd" -> "Samsung").
 
   update-oui.py --fetch -o ../data/oui.tsv        # download from IEEE
   update-oui.py -o ../data/oui.tsv oui.csv mam.csv oui36.csv iab.csv
-  update-oui.py --pack ../data/oui.tsv -o oui.gz  # device format (build)
+  update-oui.py --tables ../data/oui.tsv -o DIR   # device format (build)
 
-The device format ("pack") groups prefixes by length ("#6", "#7", "#9"
-section lines) and stores each prefix as the hex difference to the
-previous one, which roughly halves the gzip'd size. The device expands it
-into sorted lookup files in /tmp once per boot.
+The device format is one sorted file per prefix length (oui6.tsv, oui7.tsv,
+oui9.tsv), which the device searches in place: they stay in the firmware's
+squashfs, which compresses them, and nothing is expanded into RAM.
 
 The device looks prefixes up by exact match, longest first, so blocks that
 only say "IEEE Registration Authority" or "Private" are left out and the
@@ -26,7 +25,6 @@ read or sent anywhere.
 
 import argparse
 import csv
-import gzip
 import io
 import re
 import sys
@@ -253,38 +251,31 @@ def rows(text):
         yield reg, key, org
 
 
-def pack(tsv, output):
+def tables(tsv, outdir):
     sections = {}
     with open(tsv, encoding='utf-8') as f:
         for line in f:
             key, _, name = line.rstrip('\n').partition('\t')
             if re.fullmatch(r'[0-9A-F]{6}|[0-9A-F]{7}|[0-9A-F]{9}', key) and name:
-                sections.setdefault(len(key), []).append((int(key, 16), name))
-    if sum(len(v) for v in sections.values()) < 30000:
+                sections.setdefault(len(key), []).append((key, name))
+    if sum(len(v) for v in sections.values()) < 30000 or sorted(sections) != [6, 7, 9]:
         sys.exit('%s: too few prefixes' % tsv)
-    out = ['#cortex-oui 1']
-    for length in sorted(sections):
-        out.append('#%d' % length)
-        prev = 0
-        for value, name in sorted(sections[length]):
-            out.append('%x\t%s' % (value - prev, name))
-            prev = value
-    data = ('\n'.join(out) + '\n').encode('utf-8')
-    with open(output, 'wb') as raw:
-        with gzip.GzipFile(filename='', mode='wb', compresslevel=9, fileobj=raw, mtime=0) as g:
-            g.write(data)
+    for length, entries in sections.items():
+        with open('%s/oui%d.tsv' % (outdir, length), 'w', encoding='utf-8', newline='\n') as f:
+            for key, name in sorted(entries):
+                f.write('%s\t%s\n' % (key, name))
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-o', '--output', required=True)
     ap.add_argument('--fetch', action='store_true', help='download the IEEE CSVs')
-    ap.add_argument('--pack', metavar='TSV', help='write the gzip\'d device pack of TSV')
+    ap.add_argument('--tables', metavar='TSV', help='write the device\'s lookup tables of TSV into the directory OUTPUT')
     ap.add_argument('csv', nargs='*')
     a = ap.parse_args()
 
-    if a.pack:
-        pack(a.pack, a.output)
+    if a.tables:
+        tables(a.tables, a.output)
         return
 
     texts = []

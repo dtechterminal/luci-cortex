@@ -9,6 +9,14 @@
 // only keeps the answers. Icons are loaded by the browser straight from
 // Ubiquiti's server; the router never fetches them.
 //
+// The index is one gzip'd text file in RAM, which the icon picker searches
+// too, a piece at a time, so neither it nor rpcd holds the list:
+//   V <id> <name>
+//   D <id> <vendor id> <group> <icon> <name> <vendor> <search key>
+// TAB separated, vendors first, devices sorted by name. <vendor> is empty for
+// the list's "Others". The search key is every word of the name and the
+// vendor, each after a space.
+//
 // Format of devicelist.json (source 0 of the UniFi app):
 //   { dev_ids: { "<id>": { name, vendor_id, family_id, dev_type_id, ... } },
 //     vendor_ids: { "<id>": "<name>" }, family_ids: {...}, dev_type_ids: {...} }
@@ -26,7 +34,7 @@ import { brand_name, icon_for } from 'cortex.clientid.classify';
 export const CDN = 'https://static.ui.com/fingerprint/0/';
 export const URL = CDN + 'devicelist.json';
 export const MAX_BYTES = 16 * 1024 * 1024;
-const MAGIC = '#cortex-fp 1';
+const MAGIC = '#cortex-fp 2';
 
 /* ------------------------------------------------------------ text */
 
@@ -116,6 +124,19 @@ const PICKER_ICON = {
 	console: 'console', printer: 'printer', camera: 'camera', network: 'network', iot: 'iot'
 };
 
+// the picker's glyph of a device: its group's, or a closer one by name
+function picker_icon(grp, t) {
+	const has = (words) => length(filter(words, (w) => index(t, w) >= 0)) > 0;
+
+	if (grp == 'handheld' && has([ 'tablet', 'ipad', 'tab' ]))
+		return 'tablet';
+
+	if (grp == 'computer' && has([ 'laptop', 'macbook', 'notebook' ]))
+		return 'laptop';
+
+	return PICKER_ICON[grp];
+}
+
 /* ------------------------------------------------------------ build */
 
 function clean(s, n) {
@@ -149,37 +170,46 @@ export function build(src, dst) {
 		return null;
 
 	const fams = d.family_ids ?? {}, typs = d.dev_type_ids ?? {}, vens = d.vendor_ids ?? {};
-	const out = fs.open(dst + '.new', 'w');
+	const out = fs.popen(sprintf("gzip -c > '%s.new'", replace(dst, "'", '')), 'w');
 
 	if (!out)
 		return null;
+
+	const vnames = {}, vwords = {};
 
 	out.write(MAGIC + '\n');
 
 	for (let k, v in vens) {
 		const n = clean(v, 64);
 
-		if (id_ok(k) && n)
+		if (id_ok(k) && n) {
+			vnames[k] = n;
+			vwords[k] = vendor_tokens(n);
 			out.write(sprintf('V\t%s\t%s\n', k, n));
+		}
 	}
 
-	let n = 0;
+	const devs = {};
 
 	for (let k, e in d.dev_ids) {
 		const name = clean(e?.name, 96);
-		const vid = (e?.vendor_id != null) ? sprintf('%s', e.vendor_id) : '0';
 
-		if (!id_ok(k) || !name)
-			continue;
-
-		out.write(sprintf('D\t%s\t%s\t%s\t%s\n', k, id_ok(vid) ? vid : '0',
-			family_group(fams[sprintf('%s', e.family_id)], typs[sprintf('%s', e.dev_type_id)]), name));
-		n++;
+		if (id_ok(k) && name)
+			devs[sprintf('%s\t%07d', lc(name), k)] = k;
 	}
 
-	out.close();
+	for (let o in sort(keys(devs))) {
+		const k = devs[o], e = d.dev_ids[k], name = clean(e.name, 96), t = tokens(name);
+		const vid = (e.vendor_id != null) ? sprintf('%s', e.vendor_id) : '0';
+		const grp = family_group(fams[sprintf('%s', e.family_id)], typs[sprintf('%s', e.dev_type_id)]);
 
-	if (n < 10) {
+		out.write(sprintf('D\t%s\t%s\t%s\t%s\t%s\t%s\t %s\n', k, id_ok(vid) ? vid : '0', grp, picker_icon(grp, t), name,
+			vid != '1' ? vnames[vid] ?? '' : '', join(' ', [ ...t, ...(vwords[vid] ?? []) ])));
+	}
+
+	const rc = out.close(), n = length(devs);
+
+	if (rc != 0 || n < 10) {
 		fs.unlink(dst + '.new');
 		return null;
 	}
@@ -189,63 +219,32 @@ export function build(src, dst) {
 	return n;
 };
 
-/* ------------------------------------------------------------ load */
+// The index as a stream after its first line, or null when there is none
+// (or it is another version's).
+function open_index(path) {
+	if (!fs.access(path))
+		return null;
 
-function index_picker(db) {
-	db.byid = {};
-	db.bygroup = {};
-	const vendor_words = {};
-	const order = {};
+	const f = fs.popen(sprintf("gzip -dc '%s' 2>/dev/null", replace(path, "'", '')), 'r');
 
-	for (let c in db.devs)
-		order[sprintf('%s\t%07d', lc(c.name), c.id)] = c;
+	if (f && rtrim(f.read('line') ?? '', '\n') == MAGIC)
+		return f;
 
-	db.devs = map(sort(keys(order)), (k) => order[k]);
+	f?.close();
 
-	for (let vid, vendor in db.vendors)
-		vendor_words[vid] = vendor_tokens(vendor);
-
-	for (let i, c in db.devs) {
-		db.byid[c.id] = i;
-		push(db.bygroup[c.grp] ??= [], i);
-		c.icon = PICKER_ICON[c.grp];
-
-		if (c.grp == 'handheld' && (index(c.t, 'tablet') >= 0 || index(c.t, 'ipad') >= 0 || index(c.t, 'tab') >= 0))
-			c.icon = 'tablet';
-		if (c.grp == 'computer' && (index(c.t, 'laptop') >= 0 || index(c.t, 'macbook') >= 0 || index(c.t, 'notebook') >= 0))
-			c.icon = 'laptop';
-
-		c.t = [ ...c.t, ...(vendor_words[c.vid] ?? []) ];
-
-		const seen = {};
-
-		for (let w in c.t) {
-			for (let n = 1; n <= min(3, length(w)); n++) {
-				const prefix = substr(w, 0, n);
-
-				if (!seen[prefix]) {
-					seen[prefix] = true;
-					push(db.post[prefix] ??= [], i);
-				}
-			}
-		}
-	}
+	return null;
 }
 
+/* ------------------------------------------------------------ load */
 
-// The matcher and picker build their respective indexes in a child.
-export function load(path, picker) {
-	const f = fs.open(path, 'r');
+// The matcher's tables (built in a child process).
+export function load(path) {
+	const f = open_index(path);
 
 	if (!f)
 		return null;
 
-	if (rtrim(f.read('line') ?? '', '\n') != MAGIC) {
-		f.close();
-		return null;
-	}
-
-	const db = { devs: [], vendors: {}, post: {}, ...(picker ? {} : { vkey: {}, vfirst: {}, byname: {} }) };
+	const db = { devs: [], vendors: {}, post: {}, vkey: {}, vfirst: {}, byname: {} };
 
 	for (let line = f.read('line'); length(line); line = f.read('line')) {
 		const p = split(rtrim(line, '\n'), '\t');
@@ -253,7 +252,7 @@ export function load(path, picker) {
 		if (p[0] == 'V' && length(p) == 3) {
 			db.vendors[p[1]] = p[2];
 
-			const vt = picker ? [] : vendor_tokens(p[2]);
+			const vt = vendor_tokens(p[2]);
 
 			if (length(vt)) {
 				db.vkey[join(' ', vt)] ??= p[1];
@@ -263,16 +262,15 @@ export function load(path, picker) {
 					push(db.vfirst[vt[0]], p[1]);
 			}
 		}
-		else if (p[0] == 'D' && length(p) == 5) {
-			const t = tokens(p[4]);
+		else if (p[0] == 'D' && length(p) == 8) {
+			const t = tokens(p[5]), key = join(' ', t);
 			const i = length(db.devs);
 
-			push(db.devs, { id: +p[1], vid: p[2], grp: p[3], name: p[4], t: t });
+			push(db.devs, { id: +p[1], vid: p[2], grp: p[3], name: p[5], t: t });
 
-			if (picker)
-				continue;
-
-			db.byname[join(' ', t)] ??= i;
+			// two products of one name: the older entry
+			if (db.byname[key] == null || +p[1] < db.devs[db.byname[key]].id)
+				db.byname[key] = i;
 
 			const seen = {};
 
@@ -288,66 +286,103 @@ export function load(path, picker) {
 
 	f.close();
 
-	if (picker && length(db.devs))
-		index_picker(db);
-
 	return length(db.devs) ? db : null;
 };
 
+/* ------------------------------------------------------------ picker */
 
-function catalog_device(db, c) {
-	return {
-		dev_id: c.id, name: c.name, vendor: c.vid != '1' ? db.vendors[c.vid] ?? null : null,
-		category: c.grp, icon: c.icon
+const PIECE = 32768;
+
+// Hand every device whose line holds all of `words` to `take`, as the picker
+// shows it, until `take` returns false. Returns false without an index.
+// Whole pieces of the list are passed over when a word is not in them.
+function each_device(path, words, take) {
+	const f = open_index(path);
+
+	if (!f)
+		return false;
+
+	const holds = (text) => {
+		for (let w in words)
+			if (index(text, w) < 0)
+				return false;
+
+		return true;
 	};
+
+	let rest = '\n', more = true;
+
+	for (let buf = f.read(PIECE); more && length(buf); buf = f.read(PIECE)) {
+		buf = rest + buf;
+
+		// a line cut in two goes with the next piece; the newline before
+		// it stays with both, so a word can start with one
+		const end = rindex(buf, '\n');
+
+		rest = substr(buf, end);
+		buf = substr(buf, 0, end + 1);
+
+		if (!holds(buf))
+			continue;
+
+		for (let line in split(buf, '\n')) {
+			if (substr(line, 0, 1) != 'D' || !holds('\n' + line))
+				continue;
+
+			const p = split(line, '\t');
+
+			if (length(p) == 8 && !take({
+				dev_id: +p[1], name: p[5], vendor: length(p[6]) ? p[6] : null, category: p[3], icon: p[4]
+			}, p[7])) {
+				more = false;
+				break;
+			}
+		}
+	}
+
+	f.close();
+
+	return true;
 }
 
-export function lookup_device(db, id) {
-	const i = db?.byid[id];
+export function lookup_device(path, id) {
+	let hit = null;
 
-	return i != null ? catalog_device(db, db.devs[i]) : null;
+	each_device(path, [ sprintf('\nD\t%d\t', id) ], (c) => { hit = c; return false; });
+
+	return hit;
 };
 
 export function valid_category(category) {
 	return PICKER_ICON[category] != null;
 };
 
-export function search(db, q, category, limit) {
+// Devices whose name or vendor has a word starting with each word of q, in
+// name order: { devices, more }, or null without an index.
+export function search(path, q, category, limit) {
 	const out = { devices: [], more: false };
-
-	if (!db)
-		return out;
-
-	const words = tokens(substr(q ?? '', 0, 96));
-	let pool = category ? db.bygroup[category] ?? [] : null;
-
-	for (let w in words) {
-		const hits = db.post[substr(w, 0, 3)] ?? [];
-
-		if (!pool || length(hits) < length(pool))
-			pool = hits;
-	}
+	const words = map(tokens(substr(q ?? '', 0, 96)), (w) => ' ' + w);
 
 	limit = min(48, max(1, limit ?? 24));
 
-	for (let i = 0; i < length(pool ?? db.devs); i++) {
-		const c = db.devs[pool ? pool[i] : i];
+	return each_device(path, category ? [ ...words, '\t' + category + '\t' ] : words, (c, key) => {
+		if (category && c.category != category)
+			return true;
 
-		if (category && c.grp != category)
-			continue;
-
-		if (length(filter(words, (w) => !length(filter(c.t, (t) => substr(t, 0, length(w)) == w)))))
-			continue;
+		// the name itself can hold a lower-case word the key does not
+		for (let w in words)
+			if (index(key, w) < 0)
+				return true;
 
 		if (length(out.devices) == limit) {
 			out.more = true;
-			break;
+			return false;
 		}
 
-		push(out.devices, catalog_device(db, c));
-	}
+		push(out.devices, c);
 
-	return out;
+		return true;
+	}) ? out : null;
 };
 
 /* ------------------------------------------------------------ vendors */
@@ -693,25 +728,7 @@ export function match(db, q) {
 
 /* ------------------------------------------------------------ batch */
 
-export const INDEX = 'fp.idx';
-export const PICKER_INDEX = 'fp-picker.json';
-
-export function build_picker(dir) {
-	const db = load(dir + '/' + INDEX, true);
-	const out = dir + '/' + PICKER_INDEX;
-
-	return db && fs.writefile(out + '.new', sprintf('%J', db)) != null &&
-		fs.rename(out + '.new', out);
-};
-
-export function load_picker(path) {
-	try {
-		return json(fs.readfile(path) ?? 'null');
-	}
-	catch (e) {
-		return null;
-	}
-};
+export const INDEX = 'fp.idx.gz';
 
 // Download the list from Ubiquiti and index it (TLS verified by
 // uclient-fetch against the system CA store). Returns the number of
@@ -725,9 +742,6 @@ export function fetch(dir) {
 	const n = (rc == 0) ? build(part, dir + '/' + INDEX) : null;
 
 	fs.unlink(part);
-
-	if (n)
-		build_picker(dir);
 
 	return n;
 };

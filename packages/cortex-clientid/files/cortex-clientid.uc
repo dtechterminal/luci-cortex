@@ -47,20 +47,12 @@ import { RUNDIR, CLIENTS as OUT, RATES, PERSIST_DIR, PERSIST, icons_on } from 'c
 // real handler is installed (uloop.signal below, before the slow start-up).
 signal('SIGHUP', 'ignore');
 
-if (ARGV[0] == 'unpack-oui') {
-	fs.mkdir(RUNDIR);
-	exit(oui.unpack(oui.PACK, RUNDIR) ? 0 : 1);
-}
-
 // children of the device image matching (see "fingerprints" below)
 if (ARGV[0] == 'fp-fetch')
 	exit(fp.fetch(RUNDIR) ? 0 : 1);
 
 if (ARGV[0] == 'fp-match')
 	exit(fp.run(RUNDIR) ? 0 : 1);
-
-if (ARGV[0] == 'fp-index')
-	exit(fp.build_picker(RUNDIR) ? 0 : 1);
 
 /* ------------------------------------------------------------ config */
 
@@ -157,8 +149,7 @@ let rev_asked = {};        // IPv4 -> mono() of the last reverse mDNS question
 let to_resolve = {};       // instance key -> labels (PTR without SRV/TXT)
 let own_macs = {};
 let net = { dev: null, ifindex: 0, ip: null, net: 0, mask: 0, bits: 0, gw: null, dns: [] };
-let oui_ready = false;
-let oui_stamp = null;
+let oui_stamp = null;      // the vendor tables' stamp, null without them
 let txid = 1 + (time() % 30000);
 let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0 };
 let out_dirty = false, out_timer = null, persist_dirty = false, persist_last = 0;
@@ -196,10 +187,10 @@ function changed(r) {
 /* ------------------------------------------------------------ records */
 
 function lookup_vendor(r) {
-	if (!oui_ready)
+	if (!oui_stamp)
 		return;
 
-	const v = oui.lookup(RUNDIR, r.mac);
+	const v = oui.lookup(oui.DIR, r.mac);
 
 	r.oui = { vendor: v.vendor, source: v.source };
 }
@@ -824,8 +815,8 @@ function tick() {
 		if (now - p.t > 5)
 			delete pending[id];
 
-	// vendor lookups once the OUI table is unpacked
-	if (oui_ready) {
+	// vendor lookups of restored clients the cache had no vendor for
+	if (oui_stamp) {
 		let n = 0;
 
 		for (let mac, r in clients) {
@@ -877,7 +868,6 @@ let fp_answers = {};          // query signature -> match result or false
 let fp_wanted = {};           // signatures without an answer yet
 let fp_asked = {};            // signatures the matcher is working on
 let fp_busy = false, fp_ok = false, fp_last_try = -FP_RETRY;
-let fp_last_index = -FP_RETRY;
 
 function fp_enabled() {
 	return icons_on(cursor().get('cortex', 'ui', 'device_icons'));
@@ -949,15 +939,6 @@ function fp_step() {
 	if (!!st != fp_ok) {
 		fp_ok = !!st;
 		mark_out(true);    // public_view() collects the queries
-	}
-
-	if (st && now - fp_last_index >= FP_RETRY && (fs.stat(RUNDIR + '/' + fp.PICKER_INDEX)?.mtime ?? 0) < st.mtime) {
-		fp_last_index = now;
-		fp_child('fp-index', (code) => {
-			dbg('icon catalog', code == 0 ? 'indexed' : 'index failed');
-			uloop.timer(1000, fp_step);
-		});
-		return;
 	}
 
 	if (!fp_ok || !length(fp_wanted))
@@ -1197,7 +1178,7 @@ function publish() {
 		status: {
 			call: (req) => ({
 				...counts(), stats: stats, cpu_ms: prof,
-				fingerprint: { enabled: cfg.fingerprint, ready: fp_ok, answers: length(fp_answers), pending: length(fp_wanted) }, history: { clients: length(traffic.rings), bytes: hist.size(traffic), last: traffic.last }, oui_ready: oui_ready, device: net.dev, address: net.ip,
+				fingerprint: { enabled: cfg.fingerprint, ready: fp_ok, answers: length(fp_answers), pending: length(fp_wanted) }, history: { clients: length(traffic.rings), bytes: hist.size(traffic), last: traffic.last }, oui_ready: oui_stamp != null, device: net.dev, address: net.ip,
 				gateway: net.gw, dns: net.dns, rss_kb: +(match(fs.readfile('/proc/self/status') ?? '', /VmRSS:\s+(\d+)/)?.[1] ?? 0)
 			})
 		}
@@ -1322,36 +1303,6 @@ function check_net(force, rebind) {
 	poll_neigh();
 }
 
-/* ------------------------------------------------------------ OUI */
-
-function start_oui() {
-	const st = fs.stat(oui.PACK);
-
-	oui_stamp = st ? sprintf('%d-%d', st.size, st.mtime) : null;
-
-	if (!st)
-		return;
-
-	const mark = RUNDIR + '/oui.stamp';
-
-	if (oui.ready(RUNDIR) && trim(fs.readfile(mark) ?? '') == oui_stamp) {
-		oui_ready = true;
-		return;
-	}
-
-	// expand in a child so the parsing never shows up in our RSS
-	uloop.process('/usr/sbin/cortex-clientid', [ 'unpack-oui' ], { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, (code) => {
-		if (code == 0) {
-			fs.writefile(mark, oui_stamp);
-			oui_ready = true;
-			dbg('oui table ready');
-		}
-		else {
-			log('oui unpack failed', code);
-		}
-	});
-}
-
 /* ------------------------------------------------------------ main */
 
 fs.mkdir(RUNDIR, 0o755);
@@ -1373,7 +1324,14 @@ read_net();
 if (!net.ip)
 	log('no IPv4 address on', net.dev, '- probes stay idle until it has one');
 
-start_oui();
+oui_stamp = oui.stamp(oui.DIR);
+if (!oui_stamp)
+	log('no vendor tables in', oui.DIR);
+
+// what older releases of this package left in RAM (an upgrade without a reboot)
+for (let f in [ 'oui6.tsv', 'oui7.tsv', 'oui9.tsv', 'oui.stamp', 'fp.idx', 'fp-picker.json' ])
+	fs.unlink(RUNDIR + '/' + f);
+
 restore();
 open_sockets();
 sock_bound = net.ip ? net_key() : null;
