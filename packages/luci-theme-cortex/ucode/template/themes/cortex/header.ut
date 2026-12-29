@@ -12,20 +12,22 @@
 	   otherwise keep old CSS/JS next to new templates. */
 	const fs = require('fs');
 	const docroot = http.getenv('DOCUMENT_ROOT') || '/www';
-	let cxsum = 0;
+	const cxassets = [ media, `${resource}/menu-cortex.js`, `${resource}/cortex`, `${resource}/view/cortex`, `${resource}/view/cortex/set` ];
 
-	for (let f in [ `${media}/cascade.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
-		const st = fs.stat(docroot + f);
-		if (st) cxsum += st.mtime + st.size;
-	}
+	/* luci-base looks at these 65 files in 2 ms; one without it needs this loop (20 ms) */
+	const filestamp = require('luci.core').filestamp ?? ((...paths) => {
+		let sum = 0;
 
-	for (let d in [ `${resource}/cortex`, `${resource}/view/cortex`, `${resource}/view/cortex/set` ])
-		for (let n in (fs.lsdir(docroot + d) ?? [])) {
-			const st = fs.stat(`${docroot}${d}/${n}`);
-			if (st) cxsum += st.mtime + st.size;
-		}
+		for (let path in paths)
+			for (let f in map(fs.lsdir(path), (n) => `${path}/${n}`) ?? [ path ]) {
+				const st = fs.stat(f);
+				if (st?.type == 'file') sum += st.mtime + st.size;
+			}
 
-	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', cxsum % 0xffffffff)}`;
+		return sum % 0xffffffff;
+	});
+
+	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', filestamp(...map(cxassets, (p) => docroot + p)))}`;
 
 	/* Header logo: an uploaded one (Settings > System > Appearance) wins,
 	   then the theme's shipped wordmark, then the built-in glyph tile. The
@@ -73,29 +75,33 @@
 
 	/* Modules this page will L.require, found by following the 'require'
 	   lines from luci.js's own (ui, rpc, form), the menu script and the
-	   view. The module cache below fetches the missing ones in parallel
-	   right away instead of one dependency level at a time. The list and
+	   view. The module cache below fetches the missing ones right
+	   away instead of one dependency level at a time. The list and
 	   the luci.js URL are kept in /tmp per asset version and view. */
 	const cachef = '/tmp/luci-cortex-mods.json';
 	const vkey = dispatched?.action?.type == 'view' && !blank_page ? dispatched.action.path : '';
 	/* the sign-in page: the page behind it, fetched while the password is typed */
 	const nkey = !blank_page ? null : match(dispatched?.action?.path ?? '', /^cortex\//) ? dispatched.action.path : 'cortex/dashboard';
-	let mc = null;
+	/* one line per view, so that a page parses its own only: the asset
+	   version, the luci.js URL, then "view TAB list" */
+	let mc = split(fs.readfile(cachef) ?? '', '\n');
 
-	try { mc = json(fs.readfile(cachef) ?? 'null'); } catch (e) { mc = null; }
-
-	if (mc?.v != cxv) {
+	if (mc[0] != cxv) {
 		/* luci-base's header (a precompiled template) holds the luci.js URL */
 		const lb = fs.readfile('/usr/share/ucode/luci/template/header.ut') ?? '';
 		const li = index(lb, '/luci.js?v=');
 		const m = li >= 0 ? match(substr(lb, li + 11, 64), /^[^"{ \t\r\n]*-/) : null;
 
-		mc = { v: cxv, luci: m ? `${resource}/luci.js?v=${m[0]}${pkgs_update_time}` : null, mods: {} };
+		mc = [ cxv, m ? `${resource}/luci.js?v=${m[0]}${pkgs_update_time}` : '' ];
 	}
 
+	const lucijs = mc[1];
+
 	const modules = (vkey) => {
-		if (mc.mods[vkey])
-			return mc.mods[vkey];
+		const known = filter(mc, (l) => index(l, `${vkey}\t`) == 0)[0];
+
+		if (known)
+			return json(substr(known, length(vkey) + 1));
 
 		const BUILTIN = { baseclass: 1, dom: 1, poll: 1, request: 1, session: 1, view: 1 };
 		const seen = {}, list = [];
@@ -126,10 +132,10 @@
 			queue = next;
 		}
 
-		mc.mods[vkey] = list;
+		push(mc, sprintf('%s\t%J', vkey, list));
 
 		const tmpf = `${cachef}.${join('', clock())}`;
-		if (fs.writefile(tmpf, sprintf('%J', mc)))
+		if (fs.writefile(tmpf, join('\n', mc)))
 			fs.rename(tmpf, cachef);
 
 		return list;
@@ -212,8 +218,8 @@
 		    browser's port with it (neighbour table + bridge FDB) to warn before a
 		    change cuts this session off. -#}
 		<meta name="cx-remote" content="{{ replace(http.getenv('REMOTE_ADDR') ?? '', /[^0-9a-fA-F:.]/g, '') }}">
-		{% if (mc.luci && !(type(cx_out) == 'object' && cx_out.late)): %}
-		<link rel="preload" href="{{ mc.luci }}" as="script">
+		{% if (lucijs && !(type(cx_out) == 'object' && cx_out.late)): %}
+		<link rel="preload" href="{{ lucijs }}" as="script">
 		{% endif %}
 		{#- Module and menu cache. luci.js loads every module (L.require) with
 		    a GET XHR of <resources>/<name>.js?v=<version>. Browsers do not
@@ -462,13 +468,13 @@
 				<div id="tabmenu" style="display:none"></div>
 		{% endif %}
 		{% const cbijs = `${resource}/cbi.js?v=${pkgs_update_time ?? 0}`; %}
-		{% if (type(cx_out) == 'object' && cx_out.late && mc.luci): %}
+		{% if (type(cx_out) == 'object' && cx_out.late && lucijs): %}
 		{#- The sign-in page shows first and loads LuCI at its end (sysauth.ut).
 		    luci-base's header goes on right here with the luci.js tag and
 		    "L = new LuCI(...)": the tag becomes the text of an inert one
 		    (tests/theme checks that it still comes first), and the call
 		    only leaves its settings. -#}
-		{% cx_out.scripts = [ cbijs, mc.luci ]; %}
+		{% cx_out.scripts = [ cbijs, lucijs ]; %}
 		<script>window.LuCI = function(env) { window.cxEnv = env; };</script>
 		<script type="text/plain">
 		{% else %}
