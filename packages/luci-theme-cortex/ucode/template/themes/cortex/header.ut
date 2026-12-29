@@ -207,7 +207,7 @@
 		    browser's port with it (neighbour table + bridge FDB) to warn before a
 		    change cuts this session off. -#}
 		<meta name="cx-remote" content="{{ replace(http.getenv('REMOTE_ADDR') ?? '', /[^0-9a-fA-F:.]/g, '') }}">
-		{% if (mc.luci): %}
+		{% if (mc.luci && !(type(cx_out) == 'object' && cx_out.late)): %}
 		<link rel="preload" href="{{ mc.luci }}" as="script">
 		{% endif %}
 		{#- Module and menu cache. luci.js loads every module (L.require) with
@@ -443,6 +443,18 @@
 
 				<div id="tabmenu" style="display:none"></div>
 		{% endif %}
+		{% const cbijs = `${resource}/cbi.js?v=${pkgs_update_time ?? 0}`; %}
+		{% if (type(cx_out) == 'object' && cx_out.late && mc.luci): %}
+		{#- The sign-in page shows first and loads LuCI at its end (sysauth.ut).
+		    luci-base's header goes on right here with the luci.js tag and
+		    "L = new LuCI(...)": the tag becomes the text of an inert one
+		    (tests/brand checks that it still comes first), and the call
+		    only leaves its settings. -#}
+		{% cx_out.scripts = [ cbijs, mc.luci ]; %}
+		<script>window.LuCI = function(env) { window.cxEnv = env; };</script>
+		<script type="text/plain">
+		{% else %}
 		{#- behind the frame, so that the first paint does not wait for it;
 		    luci-base's header goes on right here with luci.js -#}
-		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time ?? 0 }}"></script>
+		<script src="{{ cbijs }}"></script>
+		{% endif %}

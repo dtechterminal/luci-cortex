@@ -4,7 +4,8 @@
  Licensed to the public under the Apache License 2.0.
 -#}
 
-{% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
+{# late: LuCI starts at the end of this page; a sign-in plugin's scripts may want it at once #}
+{% const cx = { late: !length(auth_assets) }; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
 {# the product photo is of the G-2425G with external antennas; other boards get the name alone
    (the pattern is cortex/brand.js PHOTO_MODEL too; tests/brand checks they match) #}
@@ -75,10 +76,16 @@
 </section>
 <aside class="u-login-hero" aria-hidden="true">
 	{% if (photo): %}
-	<img class="u-login-photo" src="{{ photo }}" width="348" height="446" alt="" decoding="async">
+	<img class="u-login-photo" src="{{ photo }}" width="348" height="446" alt="" decoding="async" loading="lazy">
 	{% endif %}
 	<p class="u-login-name">{{ striptags(board.hostname ?? '') }}</p>
 </aside>
 </main>
+{% for (let src in (cx.scripts ?? [])): %}
+<script src="{{ src }}"></script>
+{% endfor %}
+{% if (cx.scripts): %}
+<script>if (window.cxEnv) L = new LuCI(cxEnv);</script>
+{% endif %}
 
 {% include('footer', { blank_page: true }) %}
