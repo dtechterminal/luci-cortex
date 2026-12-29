@@ -30,6 +30,7 @@
 
 const callStatus = rpc.declare({ object: 'cortex.latency', method: 'status', expect: { '': {} } });
 const callHistory = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
+const callHistories = rpc.declare({ object: 'cortex.latency', method: 'histories', params: [ 'ranges' ], expect: { '': {} } });
 const callIcons = rpc.declare({ object: 'cortex.latency', method: 'icons', params: [ 'targets' ], expect: { 'icons': {} } });
 const callSet = rpc.declare({ object: 'cortex.latency', method: 'set_targets', params: [ 'targets', 'interval' ], expect: { '': {} } });
 const callRefresh = rpc.declare({ object: 'cortex.latency', method: 'refresh_icon', params: [ 'target' ], expect: { '': {} } });
@@ -74,6 +75,34 @@ const num = (v) => v == null ? '-' : String(v < 10 ? (+v).toFixed(1) : Math.roun
 const pct = (v) => v == null ? '-' : `${v > 0 && v < 10 ? (+v).toFixed(1) : Math.round(v)}%`;
 
 const ago = (t) => data.ago(t, '-');
+
+/* ---- histories: what is asked for in one go travels in one call ---- */
+
+let asked = null;	/* { ranges, answer } until the call leaves */
+/* an answer's lines, "t avg min max loss" ("-" for none) -> points */
+const points = (text) => String(text).split('\n').filter(Boolean).map((l) => l.split(' ').map((v) => v == '-' ? null : +v));
+
+/* { range, points: [[t, avg, min, max, loss%]] } of a target's last 1h or 24h (raw: the caller handles errors) */
+function history(target, range) {
+	if (!asked) {
+		const a = asked = { ranges: new Set() };
+
+		a.answer = new Promise((res) => window.setTimeout(res, 0)).then(() => {
+			asked = null;
+
+			return callHistories(Array.from(a.ranges)).catch(() => null);
+		});
+	}
+
+	asked.ranges.add(range);
+
+	return asked.answer.then((r) => {
+		const text = r?.[range]?.[target];
+
+		/* cortex-latency from before histories, or a target it does not list */
+		return text == null ? callHistory(target, range) : { target, range, points: points(text) };
+	});
+}
 
 /* ---- favicons: data: URIs, cached by modification time ---- */
 
@@ -421,7 +450,7 @@ const Widget = baseclass.extend({
 			if (!force && h && h.host == t.host && Date.now() - h.at < 300000)
 				return null;
 
-			return callHistory(t.id, '24h').then((r) => {
+			return history(t.id, '24h').then((r) => {
 				this.hist[t.id] = { host: t.host, at: Date.now(), points: r?.points || [] };
 			}).catch(() => {});
 		}));
@@ -610,8 +639,7 @@ const Widget = baseclass.extend({
 return baseclass.extend({
 	widget: (o) => new Widget(o),
 	status: () => callStatus().then((s) => Array.isArray(s?.targets) ? learn(s) : null).catch(() => null),
-	/* a target's history (raw: the caller handles errors) */
-	history: (target, range) => callHistory(target, range),
+	history,
 	/* level(t) -> good, fair, poor or none; label(level) -> its word */
 	fmt: { ms, pct, level, label: (l) => LEVEL[l] },
 	/* the grades in ms: good up to GOOD, fair up to FAIR */
