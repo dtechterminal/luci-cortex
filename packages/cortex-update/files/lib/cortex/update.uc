@@ -382,7 +382,9 @@ export function check_settings(s) {
 
 	if (!parse_time(out.time))
 		return { error: 'time', message: 'time must be HH:MM' };
-	if (!match(out.repo, /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/))
+	/* the lengths apart: with two repeats of up to a hundred in it, the
+	   pattern took the router 58 ms to compile */
+	if (!match(out.repo, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/) || length(filter(split(out.repo, '/'), (p) => length(p) > 100)))
 		return { error: 'repo', message: 'repo must be owner/name' };
 
 	return out;
