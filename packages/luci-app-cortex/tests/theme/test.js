@@ -8,7 +8,7 @@ let bad = 0;
 const ok = (c, w) => { if (!c) { bad++; console.log('FAIL', w); } };
 
 /* one page: files are answered after 2 ms each; proto is the connection's */
-function page({ local, session, proto, mods, menu, sid, version }) {
+function page({ local, session, proto, mods, menu, sid, version, next }) {
 	const sent = [], on = {}, top = { now: 0, most: 0 };
 	const store = (d) => {
 		const o = {};
@@ -30,7 +30,7 @@ function page({ local, session, proto, mods, menu, sid, version }) {
 	const run = new Function('window', 'performance', 'sessionStorage', 'XMLHttpRequest', 'location', 'addEventListener', 'document', `return ${src}`)(
 		window, window.performance, store(session), XMLHttpRequest, location, (t, fn) => { on[t] = fn; }, { addEventListener() {}, visibilityState: 'visible' });
 
-	run(version || '9-a', '/res/', mods, menu, sid);
+	run(version || '9-a', '/res/', mods, menu, sid, next || []);
 
 	return { sent, on, top, XMLHttpRequest, get: (u) => new Promise((res) => { const x = new XMLHttpRequest(); x.open('GET', u); x.addEventListener('loadend', () => res(x.responseText)); x.send(); }) };
 }
@@ -101,6 +101,15 @@ function learn(session, sid, key, value) {
 	p = page({ local: {}, session: {}, proto: 'h2', mods, menu: null, sid: 's1' });
 	await wait(30);
 	ok(p.top.most == mods.length, `HTTP/2: ${p.top.most} at a time`);
+
+	/* the sign-in page: the next page's modules after it has loaded, and nothing of the last session stays */
+	const old = { 'cortex.last': 'x', 'cortex.seen': 'x' };
+	p = page({ local: {}, session: old, proto: 'http/1.1', mods: [ 'ui.js' ], menu: null, sid: '', next: mods });
+	await wait(20);
+	ok(!Object.keys(old).some((k) => /^cortex/.test(k)) && p.sent.length == 1, `the sign-in page: ${p.sent}`);
+	p.on.load?.();
+	await wait(200);
+	ok(p.sent.length == mods.length && p.top.most == 1, `the next page's modules: ${p.sent}`);
 
 	console.log(bad ? `${bad} failed` : 'module loader: ok');
 	process.exit(bad ? 1 : 0);
