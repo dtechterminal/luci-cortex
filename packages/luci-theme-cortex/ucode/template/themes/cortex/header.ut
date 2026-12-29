@@ -257,19 +257,29 @@
 			   ~0.6 s), the preload class list and the rpc URL per tab; keep them per
 			   session and version too, and seed a new tab's copy from it */
 			var KEEP = [ 'menu', 'features', 'preload', 'rpcBaseURL' ], menuNeeded = false;
+			/* a failed call leaves an empty list, and the router marks one that
+			   lacks a program's answer: neither goes to another session or tab */
+			function whole(f) { return !!f && !f.incomplete && Object.keys(f).length > 0; }
 			try {
-				var st = JSON.parse(sessionStorage.getItem(SK) || 'null');
+				var st = JSON.parse(sessionStorage.getItem(SK) || 'null'), st0 = st;
 				var c = ls && JSON.parse(ls.getItem(MK) || 'null');
 				if (!st || typeof st[S] != 'object' || !st[S]) { st = {}; st[S] = {}; }
 				if (c && c.h == MH && c.d) {
 					KEEP.forEach(function(k) { if (st[S][k] == null && c.d[k] != null) st[S][k] = c.d[k]; });
 					sessionStorage.setItem(SK, JSON.stringify(st));
 				}
+				/* the sign-in page has just asked for the features, too */
+				var login = st0 && st0['00000000000000000000000000000000'];
+				if (S && login && whole(login.features) && st[S].features == null) {
+					st[S].features = login.features;
+					st[S].rpcBaseURL = login.rpcBaseURL;
+					sessionStorage.setItem(SK, JSON.stringify(st));
+				}
 				menuNeeded = !st[S].menu;
 				var keep = function() {
 					var st = JSON.parse(sessionStorage.getItem(SK) || 'null'), d = {};
 					if (!ls || !st || !st[S]) return;
-					KEEP.forEach(function(k) { if (st[S][k] != null) d[k] = st[S][k]; });
+					KEEP.forEach(function(k) { if (st[S][k] != null && (k != 'features' || whole(st[S][k]))) d[k] = st[S][k]; });
 					ls.setItem(MK, JSON.stringify({ h: MH, d: d }));
 				};
 				addEventListener('pagehide', keep);
