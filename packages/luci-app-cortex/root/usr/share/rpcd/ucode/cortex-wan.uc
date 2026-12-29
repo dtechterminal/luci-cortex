@@ -6,9 +6,10 @@
 //       a binary search with "don't fragment" pings (iputils ping -M do) to
 //       the first of MTU_TARGETS that answers, from the connection's own device
 //   certs                -> { certs: [ { section, domain, server, exists,
-//                             expires, issuer, web, crt, key } ], dir, log: [ lines ] }
+//                             expires, issuer, web, crt, key } ], dir }
 //       the ACME certificates (/etc/config/acme; the files in dir, ACME_DIR)
-//       and the last lines acme.sh logged
+//   certs { log: true }  -> { certs, dir, log: [ lines ] }
+//       with the last lines acme.sh logged, too (reads the whole system log)
 //   certs { paths: true } -> { dir, crt, key }
 //       only where the files of any domain are: crt and key with %s for
 //       the domain (no openssl, no log; for the WAN editor's page load)
@@ -31,6 +32,9 @@ import { cursor } from 'uci';
 import { valid_netdev } from 'cortex.netdev';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
+/* longest host name. Checked apart from its characters: as a repeat count in
+ * the pattern it takes the router 180 ms and 18 MB to compile */
+const HOST_MAX = 253;
 
 /* Detect MTU: who it pings, in this order */
 const MTU_TARGETS = [ '1.1.1.1', '8.8.8.8', '9.9.9.9' ];
@@ -100,7 +104,7 @@ const methods = {
 	},
 
 	certs: {
-		args: { paths: false },
+		args: { paths: false, log: false },
 		call: function(req) {
 			if (req.args?.paths)
 				return { dir: ACME_DIR, ...cert_paths('%s') };
@@ -122,6 +126,8 @@ const methods = {
 				push(out, { section: s['.name'], domain: d, server: s.acme_server ?? 'letsencrypt', enabled: s.enabled != '0',
 					exists: !!access(f), expires, issuer, web: s.cortex_web == '1', manual: s.cortex_manual == '1', crt: p.crt, key: p.key });
 			});
+			if (!req.args?.log)
+				return { certs: out, dir: ACME_DIR };
 			const log = filter(split(sh('logread -e acme 2>/dev/null | tail -n 6').out, '\n'), length);
 			return { certs: out, dir: ACME_DIR, log: map(log, (l) => replace(l, /CF_Token="[^"]*"/g, 'CF_Token="…"')) };
 		}
@@ -146,7 +152,7 @@ const methods = {
 			c.foreach('ddns', 'service', (s) => {
 				if (s.lookup_host == d || s.domain == d) known = true;
 			});
-			if (!known || !match(d, /^[A-Za-z0-9*_.-]{1,253}$/) || index(d, '..') >= 0)
+			if (!known || length(d) > HOST_MAX || !match(d, /^[A-Za-z0-9*_.-]+$/) || index(d, '..') >= 0)
 				return { ok: false, error: 'This name is not a Dynamic DNS name of this router.' };
 			if (length(crt) > 65536 || length(key) > 16384 || !match(crt, /-----BEGIN CERTIFICATE-----/) || !match(key, /-----BEGIN [A-Z ]*PRIVATE KEY-----/))
 				return { ok: false, error: 'Choose the certificate (fullchain, PEM) and its private key (PEM).' };
@@ -205,7 +211,7 @@ const methods = {
 				if (x == d) known = true;
 			});
 			/* a configured name only (no path from the caller) */
-			if (!known || !match(d, /^[A-Za-z0-9*_.-]{1,253}$/) || index(d, '..') >= 0)
+			if (!known || length(d) > HOST_MAX || !match(d, /^[A-Za-z0-9*_.-]+$/) || index(d, '..') >= 0)
 				return { ok: false, error: 'No certificate is set up for this name.' };
 
 			const p = cert_paths(d);
@@ -248,7 +254,7 @@ const methods = {
 
 			if (!(act in [ 'status', 'install', 'remove' ]))
 				return { ok: false, error: 'Unknown action.' };
-			if (!match(host, /^[A-Za-z0-9.:-]{1,253}$/) || !match(user, /^[a-z_][a-z0-9_-]{0,31}$/))
+			if (length(host) > HOST_MAX || !match(host, /^[A-Za-z0-9.:-]+$/) || !match(user, /^[a-z_][a-z0-9_-]{0,31}$/))
 				return { ok: false, error: 'Enter the address and user name of the router in front.' };
 
 			/* the password: a 0600 file the helper reads and deletes at once */
