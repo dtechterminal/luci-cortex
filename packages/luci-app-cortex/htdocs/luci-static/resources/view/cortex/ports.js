@@ -2,6 +2,7 @@
 'require view';
 'require dom';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.vlanui as vui';
@@ -37,6 +38,9 @@ const GROUPS = [
 const NO_ANOMALY = _('Port anomaly scores need long-term link statistics, which this router does not record.');
 
 return view.extend({
+	/* the first picture does without the WiFi and client details (cortex/net.js) */
+	late: [ 'luci-rpc.getWirelessDevices', 'cortex.clientid.list' ],
+
 	load() {
 		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
 	},
@@ -169,6 +173,7 @@ return view.extend({
 		};
 
 		window.addEventListener('hashchange', syncPanel);
+		net.onLeave(() => window.removeEventListener('hashchange', syncPanel));
 		window.setTimeout(syncPanel, 0);
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */

@@ -5,6 +5,7 @@
 'require dom';
 'require uci';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.ui as cui';
 'require cortex.slot as slot';
 'require cortex.chart as chart';
@@ -45,8 +46,13 @@ const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expe
 const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
 /* STREAM: cortex-live's period until its first sample names it (older routers do not) */
 const LIVE = 500, STREAM = 250, SPAN = 20000, STREAM_RETRY = 30000;
+/* the last throughput samples and applications, for the next visit without a page load */
+let kept = null;
 /* Internet uptime at least this share of latency probes answered (percent) is healthy */
 const HEALTHY_PCT = 99;
+
+/* not answered yet */
+const WAIT = '…';
 
 function chartEmpty(title, text) {
 	return E('div', { 'class': 'u-cgrid' }, [
@@ -82,18 +88,23 @@ function uplinkDev(s) {
 }
 
 return view.extend({
+	/* the first picture does without these (cortex/net.js) */
+	late: [ 'luci-rpc.getWirelessDevices', 'cortex.clientid.list', 'cortex.update.status', 'g2425g.slot.status', 'cortex.wan.certs', 'cortex.latency.history' ],
+
 	load() {
 		const cfgs = data.loadOpt([ 'nlbwmon', 'sqm', 'ddns' ]);
+		const ssl = () => cfgs.then((h) => h.indexOf('ddns') >= 0 ? L.resolveDefault(callCerts(), []) : []);
+		this.ssl = ssl;
+		this.stored = nlbw.periods();
 
 		return Promise.all([ data.useStyles(), data.load(), slot.status(),
-			nlbw.periods(),
 			/* one load of the optional configs (one uci changes request, not three) */
 			cfgs.then((h) => h.indexOf('nlbwmon') >= 0 ? uci.get_first('nlbwmon', 'nlbwmon', 'database_interval') : null),
-			chanai.status(), upd.rawStatus().catch(() => ({ error: _('The update service did not answer.') })), latency.status(),
+			chanai.status(), upd.rawStatus().catch((e) => e.late ? null : { error: _('The update service did not answer.') }), latency.status(),
 			nlbw.names(),
 			cfgs.then((h) => h.indexOf('sqm') >= 0 || null),
 			data.isp(null), L.resolveDefault(data.deviceIcons(), false),
-			cfgs.then((h) => h.indexOf('ddns') >= 0 ? L.resolveDefault(callCerts(), []) : []),
+			ssl(),
 			data.loadCss('dash') ]);
 	},
 
@@ -131,7 +142,7 @@ return view.extend({
 			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]), t ]);
 	},
 
-	render([ , snap, st, periods, interval, ai, us, lat, protos, sqm, isp, devIcons, certs ]) {
+	render([ , snap, st, interval, ai, us, lat, protos, sqm, isp, devIcons, certs ]) {
 		this.certs = certs || [];
 		this.snap = snap;
 		this.isp = isp;
@@ -142,7 +153,12 @@ return view.extend({
 		this.upd = us;	/* not "upd": that is the module, the refresh below calls it */
 		this.latSt = lat;
 		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
-		this.periodStart = dashw.period(periods, interval);
+		this.periodStart = dashw.period(null, interval);
+		this.stored.then((periods) => {
+			const at = dashw.period(periods, interval);
+
+			if (at != this.periodStart) { this.periodStart = at; this.draw(); }
+		});
 		this.dev = uplinkDev(snap);
 		this.names = protos;
 		const savedRange = cui.store('cortex.dash.range');
@@ -154,6 +170,8 @@ return view.extend({
 		this.last = {};
 		this.samples = [];
 		this.tail = [];
+		if (kept && kept.dev == this.dev?.name) { this.samples = kept.samples; this.live = kept.live; }
+		this.apps = kept?.apps;
 		this.hist = null;
 		this.sparkEl = data.svgEl('svg', { 'class': 'u-dspark', 'viewBox': '0 0 100 48', 'preserveAspectRatio': 'none', 'aria-hidden': 'true' });
 		this.liveEl = E('span', { 'class': 'u-live' }, [ '-' ]);
@@ -242,8 +260,9 @@ return view.extend({
 		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw));
 
 		slotDraw(st);
-		if (st)
+		if (st || net.old() != null)
 			data.poll(() => slot.status().then(slotDraw), 60);
+		net.again(() => this.ssl().then((c) => { this.certs = c; this.draw(); }));
 
 		this.draw();
 		this.history();
@@ -300,7 +319,7 @@ return view.extend({
 			});
 		};
 
-		document.addEventListener('visibilitychange', () => {
+		const seen = () => {
 			window.clearTimeout(this.liveTimer);
 			/* the gap is not one sample: start the rates again */
 			this.last = {};
@@ -310,6 +329,14 @@ return view.extend({
 				this.openStream();
 				this.glide();
 			}
+		};
+		document.addEventListener('visibilitychange', seen);
+		net.onLeave(() => {
+			document.removeEventListener('visibilitychange', seen);
+			window.clearTimeout(this.liveTimer);
+			window.clearInterval(this.testTimer);
+			this.stopStream();
+			kept = { dev: this.dev?.name, samples: this.samples, live: this.live, apps: this.apps };
 		});
 		this.openStream();
 		this.glide();
@@ -709,7 +736,19 @@ return view.extend({
 		}
 
 		const file = data.rrdPath(host, source.name);
-		return Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]).then(([ average, maximum, lat ]) => {
+		const key = `${range}/${source.name}/${metric}`;
+		const traffic = Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX') ]);
+		const all = Promise.all([ traffic, lr ? this.latHist(lr) : null ]).then(([ t, lat ]) => [ ...t, lat ]);
+
+		traffic.then(([ average ]) => {
+			if (request === this.historyRequest)
+				L.resolveDefault(callHealth(), null).then((h) => {
+					if (request === this.historyRequest)
+						this.drawHealth(average?.times || [], h);
+				});
+		});
+
+		const show = ([ average, maximum, lat ]) => {
 			if (request !== this.historyRequest)
 				return;
 			const current = metric == 'peak' ? maximum : average;
@@ -725,11 +764,6 @@ return view.extend({
 			const values = metric == 'peak' ? peak : avg;
 			const latv = this.alignLat(times, lat), latLive = latv.pop();
 
-			L.resolveDefault(callHealth(), null).then((h) => {
-				if (request === this.historyRequest)
-					this.drawHealth(times, h);
-			});
-
 			if (values[0].filter((v) => v != null).length < 5) {
 				this.hist = null;
 				this.chart.hide();
@@ -742,14 +776,17 @@ return view.extend({
 			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv }, latLive,
 				labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) };
 			/* fade in only a different chart (range, source, metric), not the minute refresh */
-			const key = `${range}/${source.name}/${metric}`;
-
 			this.drawChart(key != this.histKey);
 			this.histKey = key;
 
 			if (this.chartBody.firstChild !== this.chart.node)
 				dom.content(this.chartBody, this.chart.node);
-		});
+		};
+
+		/* a new chart starts with the traffic: the latency takes ten times as long */
+		if (lr && key != this.histKey)
+			traffic.then(show);
+		return all.then(show);
 	},
 
 	/* the history plus one live point: the 500 ms samples since its last row */
@@ -853,7 +890,7 @@ return view.extend({
 		const u = this.upd;
 		/* Cortex (this firmware's release) and the OpenWrt it is built on */
 		const fwNew = u?.compare == 'upgrade' || (u?.available && u?.compare == 'unknown' && u?.latest?.tag);
-		const fwState = fwNew ? _('Update Available') :
+		const fwState = u == null ? WAIT : fwNew ? _('Update Available') :
 			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] ||
 			/* checked, and GitHub has no release to offer: nothing newer to install */
 			(!u?.latest && u?.last_check ? _('Up to date') : u?.error ? _('Could not check') : _('Not checked yet'));
@@ -885,9 +922,9 @@ return view.extend({
 					E('i', { 'class': 'u-chain-l' }),
 					chainItem('ethernet-port', s.ports.filter((p) => p.up).length, _('Ports in use')),
 					E('i', { 'class': 'u-chain-l dot' }),
-					chainItem('wifi', aps, _('Radios on')),
+					chainItem('wifi', s.late ? WAIT : aps, _('Radios on')),
 					E('i', { 'class': 'u-chain-l dot' }),
-					chainItem('monitor-smartphone', online.length, _('Clients online'))
+					chainItem('monitor-smartphone', s.late ? WAIT : online.length, _('Clients online'))
 				]),
 				E('div', {}, cui.kv([
 					[ _('Gateway IP'), (s.lan?.['ipv4-address'] || [])[0]?.address || '-' ],
@@ -910,7 +947,7 @@ return view.extend({
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
-						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
+						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : s.late ? WAIT : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
 						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the hardware counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
 				])),
@@ -924,7 +961,7 @@ return view.extend({
 					E('span', {}, [ _('Per Radio'), cui.icon('chevron-right') ]) ]),
 				E('div', { 'class': 'u-wspeed-l' }, [ _('Channel Widths (MHz)') ]),
 				...s.radios.map(widths)
-			]) : '',
+			]) : s.late ? E('section', { 'class': 'u-box u-console u-wait' }, [ E('div', { 'style': 'height:108px' }) ]) : '',
 			this.qosCard(),
 			E('button', { 'type': 'button', 'class': 'u-link u-dlink', 'click': () => dashw.customize(this) }, [ _('Dashboard Widgets') ])
 		]);

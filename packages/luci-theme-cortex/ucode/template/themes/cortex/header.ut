@@ -146,6 +146,7 @@
 	          wizard, which also hides the rail) or the plain LuCI log tabs
 	   side - a Cortex view with a 277 px filter panel (incl. logs/events)
 	   set  - every other LuCI page: the 220 px settings navigation */
+	/* the menu script reads them from the body tag */
 	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, insights: true };
 	const p1 = ctx.path[1], p2 = ctx.path[2];
 	let kind = 'set';
@@ -244,6 +245,8 @@
 					ls.setItem('cxm.v', V);
 				}
 			} catch (e) { ls = null; }
+			/* the sign-in page: nothing the last session saw stays (cortex/net.js, data.js) */
+			if (!MU) try { sessionStorage.removeItem('cortex.last'); sessionStorage.removeItem('cortex.seen'); } catch (e) {}
 			function get(u) { if (u in mem) return mem[u]; try { return ls ? ls.getItem('cxm:' + u) : null; } catch (e) { return null; } }
 			function put(u, t) { mem[u] = t; try { if (ls) ls.setItem('cxm:' + u, t); } catch (e) {} }
 			function serve(x, u, t, ct) {
@@ -344,7 +347,7 @@
 		<script>window.TR={{ '{' + replace(join(',', tr), '</', '<\\/') + '}' }};</script>
 	</head>
 
-	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}${p1 == 'setup' ? ' u-wizard' : ''}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
+	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}${p1 == 'setup' ? ' u-wizard' : ''}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}" data-side="{{ join(' ', keys(SIDE_VIEWS)) }}">
 		{% if (!blank_page): %}
 		<header id="u-header">
 			{% if (CX_FRAME == 'classic'): %}
@@ -408,7 +411,9 @@
 			<ul id="u-railbot"></ul>
 		</nav>
 
-		{% if (kind == 'set'): %}
+		{#- the settings navigation: in the page on a settings page, else kept in
+		    a template for the menu script (it changes views without a page load) -#}
+		{{ kind == 'set' ? '' : '<template id="u-snav-tpl">' }}
 		<aside id="u-side" class="u-snav" aria-label="{{ _('Settings') }}">
 			<label class="u-search">
 				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-search"/></svg>
@@ -421,7 +426,8 @@
 				{% if (lua_active): %}<span>{{ _('Lua compatibility mode active') }}</span>{% endif %}
 			</div>
 		</aside>
-		{% elif (kind == 'side'): %}
+		{{ kind == 'set' ? '' : '</template>' }}
+		{% if (kind == 'side'): %}
 		<aside id="u-side" class="u-sidep" aria-label="{{ _('Filters') }}"></aside>
 		{% endif %}
 		<div id="u-scrim"></div>

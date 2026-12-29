@@ -2,6 +2,7 @@
 'require view';
 'require dom';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.ui as cui';
 'require cortex.vlanui as vui';
 
@@ -23,6 +24,9 @@ function sprite(name) {
 /* the ISP of the uplink (name and AS number), for the top of the map */
 
 return view.extend({
+	/* the first picture does without the WiFi details (cortex/net.js) */
+	late: [ 'luci-rpc.getWirelessDevices' ],
+
 	load() {
 		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), data.isp(null) ])
 			.then((r) => { this.isp = r[2]; return r[1]; });
@@ -79,10 +83,26 @@ return view.extend({
 		this.drawSide();
 		this.draw();
 		window.setTimeout(() => { this.size_(); this.fit(); }, 0);
-		window.addEventListener('resize', () => this.size_());
+		const size = () => this.size_();
+
+		window.addEventListener('resize', size);
+		net.onLeave(() => {
+			window.removeEventListener('resize', size);
+			document.body.classList.remove('u-topo-infra');
+		});
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
-		data.poll(() => data.load(true, { bandwidth: false }).then((s) => { this.snap = s; this.draw(); this.drawSide(); if (this.mode == 'infra') this.timeline.load(); }), 15);
+		data.poll(() => data.load(true, { bandwidth: false }).then((s) => {
+			const late = this.snap.late;
+
+			if (!this.svg.isConnected)
+				return;
+			this.snap = s;
+			this.draw();
+			this.drawSide();
+			if (late) this.fit();
+			if (this.mode == 'infra') this.timeline.load();
+		}), 15);
 
 		return root;
 	},

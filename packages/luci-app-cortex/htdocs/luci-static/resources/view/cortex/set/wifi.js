@@ -89,6 +89,10 @@ function blocksOf(fl, band, w, blocks) {
 }
 
 return view.extend({
+	/* cortex/net.js: opens with the last answers */
+	redraw: true,
+	late: [],
+
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall', 'cortex' ]), set.radios(), data.load(),
 			chanai.status(), chanai.available() ]).then((r) =>

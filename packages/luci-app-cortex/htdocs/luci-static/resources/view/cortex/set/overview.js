@@ -16,6 +16,10 @@
  */
 
 return view.extend({
+	/* cortex/net.js */
+	redraw: true,
+	late: [ 'luci-rpc.getWirelessDevices' ],
+
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'wireless', 'system' ]), set.ifaces(), set.leases(),
 			L.resolveDefault(data.wireless(), null) ]);
@@ -63,10 +67,10 @@ return view.extend({
 				 * once an AP is up, iwinfo overwrites w.mode ("Master") and
 				 * w.ssid with runtime values, so ssid/mode comparisons fail
 				 * (as the WiFi page does, wifi.js) */
-				[ _('Broadcasting APs'), (l) => wireless?.wifaces ? ((l[0].mode || 'ap') == 'ap' &&
+				[ _('Broadcasting APs'), (l) => wireless?.late ? '…' : wireless?.wifaces ? ((l[0].mode || 'ap') == 'ap' &&
 					wireless.wifaces.some((w) => w.up && l.some((s) => s['.name'] == w.section)) ? 1 : 0) : null ],
 				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(data.BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
-				[ _('Clients'), (l) => (wireless?.wifaces || []).filter((w) => l.some((s) => s['.name'] == w.section)).reduce((sum, w) => sum + w.clients.length, 0) ],
+				[ _('Clients'), (l) => wireless?.late ? '…' : (wireless?.wifaces || []).filter((w) => l.some((s) => s['.name'] == w.section)).reduce((sum, w) => sum + w.clients.length, 0) ],
 				[ _('Security'), (l) => Array.from(new Set(l.map((s) => set.SEC_NAME[s.encryption || 'none'] || s.encryption))).filter(Boolean).join(', ') ]
 			], Object.values(ssids), () => location.href = S('wifi'),
 			Object.keys(radios).length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')),

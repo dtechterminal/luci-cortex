@@ -5,6 +5,7 @@
 'require ui';
 'require rpc';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.set as set';
 'require cortex.slot as slot';
 'require cortex.update as upd';
@@ -28,6 +29,10 @@
 const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
 
 return view.extend({
+	/* cortex/net.js: the settings first, slots and TR-069 when they have answered */
+	redraw: true,
+	late: [ 'cortex.voice.status', 'cortex.update.status', 'g2425g.slot.status' ],
+
 	load() {
 		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
 			null, set.countries(), null, data.info(), data.board(), voice.status(),
@@ -52,7 +57,12 @@ return view.extend({
 		this.countries = cl || [];
 		this.root = E('div', { 'class': 'u-set u-mgmt' });
 		this.draw();
-		window.addEventListener('hashchange', () => this.jump());
+		const jump = () => this.jump();
+
+		if (this.jumps)
+			window.removeEventListener('hashchange', this.jumps);
+		window.addEventListener('hashchange', this.jumps = jump);
+		net.onLeave(() => window.removeEventListener('hashchange', jump));
 		requestAnimationFrame(() => this.jump());
 
 		return this.root;
@@ -299,6 +309,8 @@ return view.extend({
 	cwmp() {
 		const st = this.voice;
 
+		if (st?.late)
+			return [ this.row(_('TR-069'), E('span', { 'class': 'u-muted' }, [ '…' ])) ];
 		if (!st?.cwmp?.installed)
 			return [ this.row(_('TR-069'), E('span', { 'class': 'u-muted' }, [ _('Not included in this firmware.') ])) ];
 

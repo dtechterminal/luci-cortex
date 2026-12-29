@@ -1,0 +1,1 @@
+sessionStorage\.(get|set|remove)Item\('cortex\.(last|seen)'	what a page keeps of the last session (names, answers): cortex/net.js STORE and SEEN	themes/cortex/header.ut	ui	sessionStorage.getItem('cortex.seen')
