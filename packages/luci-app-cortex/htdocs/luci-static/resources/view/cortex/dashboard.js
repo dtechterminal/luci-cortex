@@ -131,7 +131,7 @@ return view.extend({
 			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]), t ]);
 	},
 
-	render([ , snap, st, periods, interval, ai, upd, lat, protos, sqm, isp, devIcons, certs ]) {
+	render([ , snap, st, periods, interval, ai, us, lat, protos, sqm, isp, devIcons, certs ]) {
 		this.certs = certs || [];
 		this.snap = snap;
 		this.isp = isp;
@@ -139,7 +139,7 @@ return view.extend({
 		this.haveSqm = sqm != null;
 		this.snapAt = Date.now();
 		this.chanai = ai;	/* not "chanai": that is the module, the refresh below calls it */
-		this.upd = upd;
+		this.upd = us;	/* not "upd": that is the module, the refresh below calls it */
 		this.latSt = lat;
 		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
 		this.periodStart = dashw.period(periods, interval);
