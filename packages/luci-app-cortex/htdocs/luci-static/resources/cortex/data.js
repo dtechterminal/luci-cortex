@@ -1097,6 +1097,13 @@ return baseclass.extend({
 
 		Object.keys(d.ident?.clients || {}).forEach((m) => idents[upper(m)] = d.ident.clients[m]);
 
+		/* the name a device gave itself; dnsmasq keeps it on one lease only */
+		const ownName = (mac) => String(clients[mac].lease?.hostname ||
+			(idents[mac]?.name_source == 'dhcp' && idents[mac].name) || '').toLowerCase();
+		/* names of the devices that are on WiFi, on a port or moving traffic */
+		const present = new Set(Object.keys(clients).filter((mac) => clients[mac].wireless || d.fdb?.[mac] ||
+			d.nlbw?.[mac]?.down + d.nlbw?.[mac]?.up > 0).map(ownName).filter(Boolean));
+
 		const list = Object.keys(clients).map((mac) => {
 			const c = clients[mac];
 			const port = d.fdb[mac];
@@ -1160,10 +1167,12 @@ return baseclass.extend({
 
 			/* A phone, tablet, watch or private address that is not on WiFi,
 			 * not in the bridge table and moves no traffic has left: only its
-			 * lease (or an old neighbour entry) is still there. Other wired
-			 * devices can be silent for long, so they stay online. */
+			 * lease (or an old neighbour entry) is still there. The same for
+			 * the unused network card of a computer that is here under the
+			 * same name with its other card. Other wired devices can be
+			 * silent for long, so they stay online. */
 			if (fdbKnown && !c.wireless && !c.gateway && !port && !(c.activity > 0) &&
-			    (isPrivateMac(mac) || [ 'handheld', 'watch' ].includes(CLASS_GROUP[id?.class]))) {
+			    (isPrivateMac(mac) || [ 'handheld', 'watch' ].includes(CLASS_GROUP[id?.class]) || present.has(ownName(mac)))) {
 				c.online = false;
 				c.via = '';
 			}
