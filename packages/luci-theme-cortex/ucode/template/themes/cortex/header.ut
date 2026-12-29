@@ -78,6 +78,8 @@
 	   the luci.js URL are kept in /tmp per asset version and view. */
 	const cachef = '/tmp/luci-cortex-mods.json';
 	const vkey = dispatched?.action?.type == 'view' && !blank_page ? dispatched.action.path : '';
+	/* the sign-in page: the page behind it, fetched while the password is typed */
+	const nkey = !blank_page ? null : match(dispatched?.action?.path ?? '', /^cortex\//) ? dispatched.action.path : 'cortex/dashboard';
 	let mc = null;
 
 	try { mc = json(fs.readfile(cachef) ?? 'null'); } catch (e) { mc = null; }
@@ -91,14 +93,13 @@
 		mc = { v: cxv, luci: m ? `${resource}/luci.js?v=${m[0]}${pkgs_update_time}` : null, mods: {} };
 	}
 
-	let preload = mc.mods[vkey];
+	const modules = (vkey) => {
+		if (mc.mods[vkey])
+			return mc.mods[vkey];
 
-	if (!preload) {
 		const BUILTIN = { baseclass: 1, dom: 1, poll: 1, request: 1, session: 1, view: 1 };
-		const seen = {};
+		const seen = {}, list = [];
 		let queue = [ 'ui', 'rpc', 'form', 'menu-cortex' ];
-
-		preload = [];
 
 		if (vkey)
 			push(queue, `view.${replace(vkey, /\//g, '.')}`);
@@ -116,7 +117,7 @@
 
 				const head = fh.read(2048) ?? '';
 				fh.close();
-				push(preload, rel);
+				push(list, rel);
 
 				for (let m in match(head, /["']require ([A-Za-z0-9_.-]+)/g) ?? [])
 					push(next, m[1]);
@@ -125,12 +126,15 @@
 			queue = next;
 		}
 
-		mc.mods[vkey] = preload;
+		mc.mods[vkey] = list;
 
 		const tmpf = `${cachef}.${join('', clock())}`;
 		if (fs.writefile(tmpf, sprintf('%J', mc)))
 			fs.rename(tmpf, cachef);
-	}
+
+		return list;
+	};
+	const preload = modules(vkey), nextmods = nkey ? modules(nkey) : [];
 
 	/* the translation catalog, inline instead of a separate CGI request */
 	const tr = [];
@@ -231,7 +235,7 @@
 		    files under the resource path and of admin/menu are touched;
 		    without localStorage it still deduplicates and prefetches. -#}
 		<script>
-		(function(V, P, M, MU, S) {
+		(function(V, P, M, MU, S, N) {
 			var ls = null, mem = {}, wait = {}, X = XMLHttpRequest.prototype, open = X.open, send = X.send;
 			var line = [], busy = 0, nav = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
 			var SIDE = nav && nav.nextHopProtocol == 'h2' ? 16 : 1;
@@ -328,8 +332,11 @@
 			function next() { while (busy < SIDE && line.length) line.shift()(); }
 			function pre(u) { var x = new XMLHttpRequest(); x.open('GET', u); x._cxpre = true; x.send(); }
 			if (menuNeeded && MU) pre(MU);
-			M.forEach(function(r) { var u = P + r + '?v=' + V; if (get(u) == null && !wait[u]) pre(u); });
-		})('{{ cxv }}', '{{ resource }}/', {{ sprintf('%J', preload) }}, {{ sprintf('%J', blank_page ? null : url('admin/menu')) }}, {{ sprintf('%J', ctx.authsession ?? '') }});
+			function mods(l) { l.forEach(function(r) { var u = P + r + '?v=' + V; if (get(u) == null && !wait[u]) pre(u); }); }
+			mods(M);
+			/* sign-in page: the next page's modules, once this page stands */
+			if (ls && N.length) addEventListener('load', function() { setTimeout(mods, 100, N); });
+		})('{{ cxv }}', '{{ resource }}/', {{ sprintf('%J', preload) }}, {{ sprintf('%J', blank_page ? null : url('admin/menu')) }}, {{ sprintf('%J', ctx.authsession ?? '') }}, {{ sprintf('%J', nextmods) }});
 		</script>
 		<link rel="preload" href="{{ media }}/fonts/GoogleSans-Latin.woff2?v=14.000" as="font" type="font/woff2" crossorigin>
 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
