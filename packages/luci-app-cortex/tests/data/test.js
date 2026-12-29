@@ -103,6 +103,20 @@ eq(mod.fmtKbit(50000), '50.0 Mbps', 'kbit'); eq(mod.fmtMbit(null), '-', 'mbit0')
 	eq(state({}), all.map(() => on), 'no bridge table: nobody is called offline');
 }
 
+/* the ISP's gateway on the voice VLAN is no client; a LAN with its own routing table keeps its devices */
+{
+	const seen = (voip, route) => mod.build({ board: {}, info: {}, devices: {}, radios: [], wifaces: [], ports: [], fdb: {}, nlbw: null, ident: null, leases: {},
+		hints: { '00:00:5E:00:53:01': { ipaddrs: [ '198.51.100.1' ] }, '00:00:5E:00:53:02': { ipaddrs: [ '192.0.2.10' ] } },
+		netcfg: { lan: { proto: 'static' }, voip },
+		ifaces: [ { interface: 'lan', up: true, device: 'br-lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '192.0.2.1', mask: 24 } ], route: [] },
+			{ interface: 'voip', up: true, device: 'pon0.42', l3_device: 'pon0.42', 'ipv4-address': [ { address: '198.51.100.7', mask: 25 } ], route } ] }).clients.map((c) => c.mac);
+	const pc = '00:00:5E:00:53:02', gw = '00:00:5E:00:53:01';
+
+	eq(seen({ proto: 'dhcp', ip4table: '1042' }, [ { target: '0.0.0.0', mask: 0, nexthop: '198.51.100.1' } ]), [ pc ], 'voice VLAN by DHCP: its gateway is no client');
+	eq(seen({ proto: 'static', ip4table: '1042', gateway: '198.51.100.1' }, []), [ pc ], 'voice VLAN with a static address: its gateway is no client');
+	eq(seen({ proto: 'static', ip4table: '1042' }, []).sort(), [ gw, pc ], 'own table without a gateway: its devices stay listed');
+}
+
 /* cortex/set.js re-exports and its own shared rules */
 if (process.argv[3]) {
 	const TE = class { encode(s) { return Buffer.from(String(s)); } };
