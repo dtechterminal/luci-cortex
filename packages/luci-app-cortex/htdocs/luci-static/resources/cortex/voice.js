@@ -290,7 +290,8 @@ function card(f, save) {
 }
 
 return baseclass.extend({
-	status: () => set.quiet(callStatus(), null).then((r) => r && r.voice ? r : null),
+	/* { late } while it has not answered yet (cortex/net.js) */
+	status: () => callStatus().catch((e) => e.late ? { late: true } : null).then((r) => r && (r.voice || r.late) ? r : null),
 
 	/* tone regions ([ [ id, label ] ], [ { id, iso } ]) of a status, and the
 	 * two settings the setup wizard stages in this session */

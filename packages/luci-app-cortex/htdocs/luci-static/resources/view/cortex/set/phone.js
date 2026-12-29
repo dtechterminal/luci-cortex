@@ -27,13 +27,18 @@ const DT = { pcm: 'PCM', csi: 'CSI', dxs: 'SLIC' };
 const MOD = { 'en75xx-lec': _('Echo canceller'), 'en75xx-pcm': 'PCM', 'en75xx-voice': _('Voice'), 'en75xx-isi-spi': 'CSI', 'drv_tapi_dxs': 'TAPI DXS', 'en75xx-slic-dxs': _('SLIC bridge') };
 
 return view.extend({
+	/* cortex/net.js: the port first, the phone service when it has answered */
+	redraw: true,
+	late: [ 'cortex.voice.status' ],
+
 	load() {
 		return Promise.all([ set.useStyles(), hw.fxs(), voice.status() ]);
 	},
 
 	render([ , f, vs ]) {
 		this.f = f;
-		this.vs = vs;
+		this.asking = !!vs?.late;
+		this.vs = this.asking ? null : vs;
 		this.staged = {};
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
@@ -58,7 +63,7 @@ return view.extend({
 			/* without this the SIP, line and web phone boxes just vanish
 			 * when cortex.voice fails, and the page looks half built */
 			vs ? '' : set.box(_('Phone Service'), 'power', [
-				E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+				this.asking ? E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [ _('Asking the phone service…') ]) ]) : E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 					_('The phone service did not answer, so SIP accounts and line settings cannot be shown.'), ' ',
 					_('Reload this page to try again.')
 				]) ])

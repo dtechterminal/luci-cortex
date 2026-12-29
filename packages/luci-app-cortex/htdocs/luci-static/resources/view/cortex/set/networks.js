@@ -23,6 +23,10 @@ const label = (n) => data.netLabel(n);
 const TAILSCALE_DEV = 'tailscale';
 
 return view.extend({
+	/* cortex/net.js: opens with the last answers */
+	redraw: true,
+	late: [],
+
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(),
 			/* addresses of every device: netifd does not know the ones tailscaled sets */

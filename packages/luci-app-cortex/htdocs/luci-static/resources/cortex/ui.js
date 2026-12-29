@@ -3,6 +3,7 @@
 'require dom';
 'require fs';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.chart as cchart';
 
 /*
@@ -292,12 +293,18 @@ const Panel = baseclass.extend({
 			this.body
 		]);
 
-		document.addEventListener('keydown', (ev) => {
+		const key = (ev) => {
 			if (ev.key == 'Escape' && this.isOpen && !document.body.classList.contains('modal-overlay-active'))
 				this.close();
-		});
+		};
 
+		document.addEventListener('keydown', key);
 		document.body.appendChild(this.node);
+		net.onLeave(() => {
+			document.removeEventListener('keydown', key);
+			if (this.isOpen) document.body.classList.remove('u-pnl-open');
+			this.node.remove();
+		});
 	},
 
 	open(title, tabs, active) {
@@ -533,6 +540,7 @@ return baseclass.extend({
 				'aria-label': _('Toggle filters'),
 				'click': () => fold(!document.body.classList.contains('u-fold'))
 			}, [ data.icon('panel-left-close') ]));
+			net.onLeave(() => document.querySelector('.u-fold-btn')?.remove());
 		}
 
 		/* G11: phones keep the filter column beside the list (10.6 web
@@ -561,12 +569,15 @@ return baseclass.extend({
 		const input = E('input', { 'type': 'search', 'placeholder': placeholder || _('Search'), 'aria-label': placeholder || _('Search') });
 
 		input.addEventListener('input', () => oninput(input.value.trim().toLowerCase()));
-		document.addEventListener('keydown', (ev) => {
+		const key = (ev) => {
 			if (ev.key == '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) {
 				ev.preventDefault();
 				input.focus();
 			}
-		});
+		};
+
+		document.addEventListener('keydown', key);
+		net.onLeave(() => document.removeEventListener('keydown', key));
 
 		return E('label', { 'class': 'u-search' }, [ data.icon('search'), input ]);
 	},
@@ -766,7 +777,8 @@ return baseclass.extend({
 	 * shared properties panel, one card per form section.
 	 */
 	drawer(title, build) {
-		const panel = this.formDrawer ??= new Panel({});
+		/* the last view took its own away */
+		const panel = this.formDrawer = this.formDrawer?.node.isConnected ? this.formDrawer : new Panel({});
 
 		const close = () => panel.close();
 		const body = build(close);

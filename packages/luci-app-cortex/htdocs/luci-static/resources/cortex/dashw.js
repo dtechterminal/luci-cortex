@@ -191,7 +191,7 @@ return baseclass.extend({
 							E('td', {}, [ E('i', { 'style': `background:${APP_COLOURS[i]}` }), E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), E('span', {}, [ a.name ]) ]),
 							E('td', { 'class': 'u-down' }, [ data.fmtBytes(a.rx) ]), E('td', { 'class': 'u-up' }, [ data.fmtBytes(a.tx) ]),
 							E('td', {}, [ data.fmtBytes(a.bytes) ]), E('td') ])) ]) ]) :
-					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running') ]), null, 'u-w-half u-dringw');
+					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No application traffic yet') : v.apps === undefined ? '…' : _('The bandwidth monitor is not running') ]), null, 'u-w-half u-dringw');
 			},
 			/* WiFi technology: clients per generation and band, their traffic, signal and number */
 			tech: () => {
@@ -271,6 +271,16 @@ return baseclass.extend({
 
 		const keys = on.filter((k) => W[k] || TOP.includes(k) || WIFI.includes(k)), out = [];
 
+		/* the WiFi and the clients are still being asked: the cards' places */
+		if (s.late) {
+			const [ top, wifi ] = [ TOP, WIFI ].map((l) => keys.find((k) => l.includes(k)));
+			const PLACE = { [top]: [ 'u-dtop', 170 ], [wifi]: [ 'u-dwifi', 190 ], devices: [ 'u-dtopw', 150 ], traffic: [ 'u-w-half', 220 ], tech: [ 'u-w-half', 220 ], channels: [ 'u-dchanw', 90 ] };
+
+			dom.content(v.widgets, keys.filter((k) => PLACE[k]).map((k) => E('section', { 'class': `u-box ${PLACE[k][0]} u-wait` },
+				[ E('div', { 'style': `height:${PLACE[k][1]}px` }) ])));
+			return;
+		}
+
 		for (let i = 0; i < keys.length;) {
 			const grp = TOP.includes(keys[i]) ? TOP : WIFI.includes(keys[i]) ? WIFI : null;
 			const run = [];
@@ -305,7 +315,7 @@ return baseclass.extend({
 			},
 			apps: () => v.apps?.length ? v.apps.slice(0, 7).map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
 				E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), a.name)) :
-				empty(v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running'))
+				empty(v.apps ? _('No application traffic yet') : v.apps === undefined ? '…' : _('The bandwidth monitor is not running'))
 		};
 
 		return E('section', { 'class': 'u-box u-dtop' }, keys.map((k) => E('div', { 'class': `u-dtop-c ${k}` }, [

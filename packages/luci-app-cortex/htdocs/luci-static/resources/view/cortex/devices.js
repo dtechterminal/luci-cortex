@@ -2,6 +2,7 @@
 'require view';
 'require dom';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require uci';
@@ -54,6 +55,9 @@ function portMap(snap) {
 const UPTIME = [ 0, 86400, 259200, 604800, 2592000, Infinity ];
 
 return view.extend({
+	/* the first picture does without the WiFi and client details (cortex/net.js) */
+	late: [ 'luci-rpc.getWirelessDevices', 'cortex.clientid.list' ],
+
 	load() {
 		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
 	},
@@ -183,7 +187,7 @@ return view.extend({
 			parent: gw ? gw.display : null,
 			ch2: ch(band(data.BAND['2g'])),
 			ch5: ch(band(data.BAND['5g'])),
-			clients: String(s.clients.filter((c) => c.online).length),
+			clients: s.late ? '…' : String(s.clients.filter((c) => c.online).length),
 			uptime: (s.info || {}).uptime
 		};
 	},
@@ -280,7 +284,7 @@ return view.extend({
 			]), { id: 'device.uplink' }),
 			cui.section(_('Radios'), s.radios.length ? cui.kv(s.radios.map((r) => [
 				r.band, r.disabled ? E('span', { 'class': 'u-muted' }, [ _('Disabled') ]) : `${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.length} SSID`
-			])) : [ cui.note(_('This router has no WiFi radios.')) ], { id: 'device.radios' })
+			])) : [ cui.note(this.snap.late ? '…' : _('This router has no WiFi radios.')) ], { id: 'device.radios' })
 		];
 	},
 

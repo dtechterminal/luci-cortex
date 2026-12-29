@@ -21,6 +21,7 @@
 'require cortex.passthroughui as ptui';
 'require cortex.chanai as chanai';
 'require cortex.ui as cui';
+'require cortex.net as net';
 'require ui';
 'require rpc';
 
@@ -54,10 +55,15 @@ const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: 
 const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
 
 return view.extend({
+	/* cortex/net.js: the forms start from the router's own answers */
+	redraw: true,
+	late: [ 'luci-rpc.getWirelessDevices', 'cortex.clientid.list' ],
+	now: [ 'cortex.latency.status', 'cortex.multiwan.status' ],
+
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system', 'dhcp' ]).then(() => set.quiet(uci.load('cortex-multiwan'), null))
-			/* no wireless config on a router without radios */
-			.then(() => set.quiet(uci.load('wireless'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+		/* one request for all; no wireless config on a router without radios */
+		return Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'network', 'firewall', 'system', 'dhcp' ]),
+			set.loadOpt([ 'cortex-multiwan', 'wireless' ]), wanform.load() ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ set.GPON_ID_CONF, 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf(set.GPON_ID_CONF) >= 0 || null),
 			data.isp(null), multiwan.status(), ptui.status() ]);
 	},
@@ -82,6 +88,7 @@ return view.extend({
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.ports = ports.map((p) => p.device).filter(Boolean);
 		this.snap = snap;
+		net.again(() => data.load().then((s) => { this.snap = s; }));
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null);
 		else if (location.hash == '#wifi') { this.list(); repeater.find() ? this.editWifi(repeater.find(), true) : this.editWifi(wifiwan.uplink()); }

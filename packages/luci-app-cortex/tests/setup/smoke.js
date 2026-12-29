@@ -140,7 +140,7 @@ function chipsOf(n, out = []) {
 const ui = { menu: { load: () => Promise.resolve({}) }, changes: { init: () => Promise.resolve(), apply() {} } };
 /* the real data.js (the shared facts and helpers), minus what needs the
    DOM or the router; port names stay short ("LAN1") for the checks below */
-const dataReal = load('cortex/data.js', { baseclass: Base, rpc, poll: { add: () => null }, uci: uciProxy });
+const dataReal = load('cortex/data.js', { baseclass: Base, rpc, poll: { add: () => null }, uci: uciProxy, net: { old: () => null, again() {} } });
 const data = Object.assign(Object.create(dataReal), { icon: () => null, portLabel: (d) => /^pon\d*$/.test(d) ? 'Fibre' : String(d || '').toUpperCase(),
 	useStyles: () => Promise.resolve(), load: () => Promise.resolve(null) });
 const view = { extend: (p) => Base.extend(p) };

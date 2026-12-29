@@ -4,6 +4,7 @@
 'require uci';
 'require ui';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.ui as cui';
 'require rpc';
 'require fs';
@@ -97,6 +98,9 @@ function canLoadDeviceImages(devices) {
 const callHistory = rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
 
 return view.extend({
+	/* the first picture does without the WiFi details (cortex/net.js) */
+	late: [ 'luci-rpc.getWirelessDevices' ],
+
 	load() {
 		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
 	},
@@ -182,11 +186,17 @@ return view.extend({
 				this.panel.close();
 		};
 		window.addEventListener('hashchange', syncPanel);
+		net.onLeave(() => window.removeEventListener('hashchange', syncPanel));
 		window.setTimeout(syncPanel, 0);
 
 		data.poll(() => data.load(true).then((s) => {
+			const late = this.snap.late;
+
 			this.snap = s;
 			this.draw();
+			/* the client of the address may only be known now */
+			if (late && !this.panel.isOpen)
+				syncPanel();
 
 			/* The Settings tab holds inputs; do not redraw under the user. */
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
@@ -279,7 +289,7 @@ return view.extend({
 
 		const ll = (this.snap.llonly || []).length;
 
-		dom.content(this.note, ll ? [
+		dom.content(this.note, this.snap.late ? _('Looking for WiFi clients…') : ll ? [
 			this.showLL
 				? _('Showing %d neighbour(s) known only by an IPv6 link-local address.').format(ll)
 				: _('%d neighbour(s) known only by an IPv6 link-local address (no IPv4, lease or name) are not counted as devices.').format(ll),

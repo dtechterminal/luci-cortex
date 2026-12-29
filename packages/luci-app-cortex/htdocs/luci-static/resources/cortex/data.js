@@ -3,6 +3,7 @@
 'require rpc';
 'require poll';
 'require uci';
+'require cortex.net as net';
 
 /*
  * Shared data layer for the Cortex views. Everything comes from rpc calls
@@ -95,7 +96,9 @@ function snapshotField(name, read, polling, fallback) {
 		return Promise.resolve(cached.value);
 
 	return read().then((value) => {
-		snapshotCache.set(name, { time: Date.now(), value });
+		/* a last answer (cortex/net.js) is asked again right after */
+		if (net.old() == null)
+			snapshotCache.set(name, { time: Date.now(), value });
 		return value;
 	}).catch(() => fallback);
 }
@@ -618,19 +621,28 @@ const repoUrl = (path, st) => `https://github.com/${st?.repo || REPO_FALLBACK}${
 /* the Phone settings page (Settings > Hardware > Phone) */
 const PHONE_PAGE = 'admin/settings/hardware/phone';
 
-/* a stylesheet of cortex/, once per page: resolves once it has loaded */
-function loadCss(name) {
-	const have = document.querySelector(`link[data-cortex-${name}]`);
+/* a stylesheet of cortex/, once per page: resolves once it has loaded.
+ * They stand in one order and go off with the view that asked for them, so
+ * a view looks the same whatever was shown before it (cortex/net.js) */
+const CSS = [ 'set', 'app', 'dash', 'update' ];
 
-	if (have)
+function loadCss(name) {
+	const sheet = (n) => document.querySelector(`link[data-cortex-${n}]`);
+	const have = sheet(name);
+
+	net.onLeave(() => { sheet(name).media = 'not all'; });
+
+	if (have) {
+		have.media = 'all';
 		return have.cxReady || Promise.resolve();
+	}
 
 	const link = E('link', { 'rel': 'stylesheet', 'href': `${L.resource(`cortex/${name}.css`)}?v=${L.env.resource_version}`, [`data-cortex-${name}`]: '' });
 
 	link.cxReady = new Promise((resolve) => {
 		link.onload = link.onerror = () => resolve();
 	});
-	document.head.appendChild(link);
+	document.head.insertBefore(link, CSS.slice(CSS.indexOf(name) + 1).map(sheet).find(Boolean) || null);
 
 	return link.cxReady;
 }
@@ -723,9 +735,12 @@ return baseclass.extend({
 
 	/* poll.add, minus the run it makes at once when it starts the poller:
 	   the view has just loaded the same data, so that run only doubled the
-	   page's first requests */
+	   page's first requests. A view that opened with last answers, or
+	   without some, runs it as soon as it shows (cortex/net.js) */
 	poll(fn, interval) {
 		const t0 = Date.now();
+
+		net.again(fn);
 
 		return poll.add(() => Date.now() - t0 < 2000 ? Promise.resolve() : fn(), interval);
 	},
@@ -868,7 +883,11 @@ return baseclass.extend({
 
 	/* Radio and association data, also used by Settings without client details. */
 	wireless() {
-		return quiet(shared('wireless', callWireless), {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})).then((wireless) => {
+		return shared('wireless', callWireless).catch((e) => e.late ? e : {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})).then((wireless) => {
+			/* not answered yet (cortex/net.js) */
+			if (wireless?.late)
+				return { radios: [], wifaces: [], late: true };
+
 			const radios = [];
 			const wifaces = [];
 
@@ -951,7 +970,7 @@ return baseclass.extend({
 		const guess = memo('bridges') || [ 'br-lan' ];
 		const fdbGuess = quiet(this.loadFdb(guess), {});
 		/* the client list carries the collector's nlbwmon rates */
-		const identP = quiet(callIdent(), null);
+		const identP = callIdent().catch((e) => e.late ? e : null);
 
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
@@ -963,10 +982,13 @@ return baseclass.extend({
 			quiet(callLeases(), {}),
 			snapshotField('ports', () => shared('ports', callPorts), polling, []),
 			quiet(callUci('network'), {}),
-			bandwidth ? identP.then((ident) => this.loadNlbw(ident)) : null,
+			bandwidth ? identP.then((ident) => ident?.late ? null : this.loadNlbw(ident)) : null,
 			identP,
 			this.deviceIcons()
-		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbw, ident ]) => {
+		]).then(([ board, info, ifaces, devices, { radios, wifaces, late }, hints, leases, ports, netcfg, nlbw, ident ]) => {
+			/* late: the WiFi or the client details have not been answered yet */
+			if (ident?.late) { late = true; ident = null; }
+
 			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
 
 			const same = bridges.slice().sort().join() == guess.slice().sort().join();
@@ -974,7 +996,7 @@ return baseclass.extend({
 			if (!same) memo('bridges', bridges);
 
 			return (same ? fdbGuess : quiet(this.loadFdb(bridges), {})).then((fdb) =>
-				this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw, ident }));
+				Object.assign(this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw, ident, late: !!late }), { late: !!late }));
 		});
 	},
 
@@ -1245,7 +1267,7 @@ return baseclass.extend({
 		   offline after they drop out of the neighbour table. */
 		let seen = {};
 
-		try { seen = JSON.parse(sessionStorage.getItem('cortex.seen')) || {}; }
+		try { seen = JSON.parse(sessionStorage.getItem(net.SEEN)) || {}; }
 		catch (e) { seen = {}; }
 
 		list.forEach((c) => {
@@ -1254,7 +1276,8 @@ return baseclass.extend({
 		});
 
 		Object.keys(seen).forEach((mac) => {
-			if (clients[mac])
+			/* late: it may still be among the WiFi clients */
+			if (clients[mac] || d.late)
 				return;
 
 			const o = seen[mac];
@@ -1269,7 +1292,8 @@ return baseclass.extend({
 			});
 		});
 
-		try { sessionStorage.setItem('cortex.seen', JSON.stringify(seen)); }
+		/* not from a page that still waits for the names */
+		try { if (net.old() == null) sessionStorage.setItem(net.SEEN, JSON.stringify(seen)); }
 		catch (e) {}
 
 		/* Physical ports (LAN/WAN), in a stable order. The board's role is

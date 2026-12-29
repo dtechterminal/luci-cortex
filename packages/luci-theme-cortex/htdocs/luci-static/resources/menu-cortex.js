@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require dom';
 'require ui';
 'require rpc';
 'require poll';
@@ -35,6 +36,12 @@ const RAIL_ALIAS = {
 	airview: [ 'status/channel_analysis', 'settings/wifi' ],
 	admins: [ 'settings/management#password', 'system/admin' ]
 };
+
+/* Cortex views that need a page of their own: the setup wizard, and the
+   web phone (a call must not outlive its page) */
+const PAGE_LOAD = { 'cortex/setup': 1, 'cortex/webphone': 1 };
+/* views whose modules have been asked for */
+const WARM = {};
 
 /* Nodes that are not settings pages. */
 const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, ports: 1, insights: 1, logout: 1, 'status/logs': 1 };
@@ -122,10 +129,162 @@ return baseclass.extend({
 	__init__() {
 		this.bindChrome();
 		this.quietApply();
-		ui.menu.load().then((tree) => { this.render(tree); return this.setupGate(tree); })
-			/* firmware update popup (luci-app-cortex + cortex-update), after the
-			   frame; never over the setup wizard or while moving to it */
-			.then((wizard) => wizard ? null : L.require('cortex.update').then((u) => u.popup())).catch(() => {});
+		const menu = ui.menu.load().then((tree) => { this.render(tree); return tree; });
+
+		/* luci-app-cortex; without it every page is loaded */
+		L.require('cortex.net').then((net) => {
+			menu.then((tree) => {
+				this.follow(tree, net);
+				return this.setupGate(tree);
+			/* firmware update popup (cortex-update) once the page has its data;
+			   never over the setup wizard or while moving to it */
+			}).then((wizard) => wizard ? null : net.idle(() => L.require('cortex.update').then((u) => u.popup()))).catch(() => {});
+		}).catch(() => {});
+	},
+
+	/* the menu node of an address when it is a Cortex view that can follow
+	   another one without a page load: { node, path (aliases resolved), asked } */
+	viewAt(tree, url) {
+		const base = L.env.scriptname;
+		const asked = url.pathname.indexOf(`${base}/admin/`) == 0 ? url.pathname.slice(base.length + 1).split('/').filter(Boolean) : null;
+		const at = (p) => p.reduce((n, k) => n?.children?.[k], tree);
+
+		if (!asked || url.origin != location.origin || url.search)
+			return null;
+
+		let path = asked, node = at(path);
+
+		for (let i = 0; i < 4 && node && node.action?.type != 'view'; i++) {
+			path = node.action?.type == 'alias' ? node.action.path.split('/') :
+				node.action?.type == 'firstchild' ? path.concat(ui.menu.getChildren(node)[0]?.name ?? '') : [];
+			node = path.length ? at(path) : null;
+		}
+
+		return node?.satisfied && /^cortex\//.test(node.action?.path) && !PAGE_LOAD[node.action.path] ? { node, path, asked } : null;
+	},
+
+	/*
+	 * From one Cortex view to another without loading a page: the frame,
+	 * the modules and the last answers stay (cortex/net.js), only the view
+	 * is replaced. The browser's navigation events cover links, addresses
+	 * set by a view, back and forward. Everything else (LuCI's own pages,
+	 * the wizard, the web phone, a reload, the page shown now, browsers
+	 * without navigation events) is a normal page load.
+	 */
+	follow(tree, net) {
+		const nav = window.navigation;
+		const main = byId('u-main');
+		const scrolls = new Map();
+
+		/* fetch what a view needs when the pointer or a finger is on its link */
+		const warm = (ev) => {
+			const a = ev.target.closest?.('a[href]');
+			const to = a && this.viewAt(tree, new URL(a.href, location.href));
+
+			if (to && net.begun() && !WARM[to.node.action.path])
+				WARM[to.node.action.path] = L.require(this.moduleOf(to.node)).catch(() => {});
+		};
+
+		document.addEventListener('click', (ev) => {
+			/* before the page goes: it must not keep what this session saw */
+			if (/\/admin\/logout$/.test(ev.target.closest?.('a[href]')?.pathname))
+				net.forget();
+		}, true);
+
+		if (!nav || !this.viewAt(tree, location))
+			return;
+
+		[ 'pointerover', 'focusin', 'touchstart' ].forEach((t) => document.addEventListener(t, warm, { passive: true }));
+
+		nav.addEventListener('navigate', (ev) => {
+			const url = new URL(ev.destination.url);
+			const back = ev.navigationType == 'traverse';
+
+			if (!ev.canIntercept || ev.hashChange || ev.downloadRequest != null || ev.formData || ev.navigationType == 'reload' ||
+			    /* a view's own pushState() */
+			    (ev.destination.sameDocument && !back) || url.pathname == location.pathname)
+				return;
+
+			const to = this.viewAt(tree, url);
+
+			if (!to)
+				return;
+
+			scrolls.set(nav.currentEntry.key, [ window.scrollY, main.scrollTop ]);
+			ev.intercept({ scroll: 'manual', handler: () => new Promise((ok) => ok(this.open(tree, net, to))).then(() => {
+				const [ y, m ] = (back && scrolls.get(nav.currentEntry.key)) || [ 0, 0 ];
+
+				window.scrollTo(0, y);
+				main.scrollTop = m;
+			}).catch((e) => {
+				/* load the page instead */
+				console.warn(e);
+				location.reload();
+			}) });
+		});
+	},
+
+	moduleOf: (node) => `view.${node.action.path.replace(/\//g, '.')}`,
+
+	/* replace the view; resolves when the new one shows */
+	open(tree, net, { node, path, asked }) {
+		const body = document.body;
+		const kind = body.dataset.side.split(' ').includes(path[1]) || path[1] == 'status' ? 'side' : path[1] == 'dashboard' ? 'app' : 'set';
+		const was = [ 'app', 'side', 'set' ].find((k) => body.classList.contains(`u-k-${k}`));
+
+		net.leave();
+		ui.hideModal();
+		ui.hideTooltip({ target: null });
+		ui.hideIndicator('poll-status');
+
+		L.env.requestpath = asked;
+		L.env.dispatchpath = path;
+		L.env.nodespec = node;
+		body.dataset.page = asked.join('-');
+		/* the frame takes its new place at once: it slides only when the user
+		   folds the side panel */
+		const main = byId('u-main');
+
+		main.style.transition = 'none';
+		body.classList.replace(`u-k-${was}`, `u-k-${kind}`);
+		document.title = `${document.title.split(' | ')[0]} | ${_(node.title || '')}`.replace(/ \| $/, '');
+
+		if (kind != 'set' || was != 'set') {
+			const side = byId('u-side');
+
+			if (was == 'set') {
+				const tpl = E('template', { 'id': 'u-snav-tpl' });
+
+				side.replaceWith(tpl);
+				tpl.content.append(side);
+			}
+			else
+				side?.remove();
+			if (kind == 'set')
+				byId('u-snav-tpl').replaceWith(byId('u-snav-tpl').content.firstElementChild);
+			else if (kind == 'side')
+				byId('u-scrim').before(E('aside', { 'id': 'u-side', 'class': 'u-sidep', 'aria-label': _('Filters') }));
+		}
+		if (kind != 'side')
+			body.classList.remove('u-fold');
+		this.setSideOpen(false, false);
+		document.querySelector('.u-setbar')?.remove();
+		this.render(tree);
+
+		dom.content(byId('view'), E('div', { 'class': 'spinning' }, [ _('Loading view…') ]));
+
+		/* the timeout: what the last view waited for ends first */
+		return Promise.all([ L.require(this.moduleOf(node)), new Promise((ok) => window.setTimeout(ok, 0)) ]).then(([ v ]) => {
+			if (L.env.dispatchpath !== path)
+				return null;
+			net.start(v);
+
+			return new Promise((ok) => net.onShow(() => {
+				main.offsetWidth;
+				main.style.transition = '';
+				ok();
+			}));
+		});
 	},
 
 	/*
@@ -390,6 +549,8 @@ return baseclass.extend({
 
 		if (!top || !bot)
 			return;
+		top.replaceChildren();
+		bot.replaceChildren();
 
 		cats.forEach((c) => {
 			has[c.name] = c;
@@ -448,6 +609,7 @@ return baseclass.extend({
 	renderSettingsNav(groups, path, native) {
 		const list = byId('u-snav-list');
 		const query = byId('u-snav-q');
+		const main = byId('maincontent');
 		const cur = (p) => (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}` || p.key == path.slice(1, 4).join('/');
 		let current = null;
 
@@ -493,14 +655,13 @@ return baseclass.extend({
 			list.replaceChildren(...nodes);
 		};
 
-		draw('');
-		query?.addEventListener('input', () => draw(query.value));
+		draw(query?.value);
+		if (query)
+			query.oninput = () => draw(query.value);
 
 		/* Phone (10.6 web at 412 px): no bar above the page; a 48 px menu
 		   button in the content's top-left corner opens the navigation as
 		   a sheet over the page. */
-		const main = byId('maincontent');
-
 		if (main) {
 			const crumbs = current ? [ current.group.title ].concat(current.page && current.group.pages.length > 1 ? [ current.page.title ] : []) : [];
 
@@ -514,14 +675,14 @@ return baseclass.extend({
 			}, [ icon('menu') ]), main.firstChild);
 		}
 
-		window.addEventListener('resize', () => {
+		window.onresize = () => {
 			if (document.body.classList.contains('u-side-open') && !main.querySelector('.u-setbar')?.getClientRects().length)
 				this.setSideOpen(false, false);
-		});
-		list.addEventListener('click', (ev) => {
+		};
+		list.onclick = (ev) => {
 			if (ev.target.closest('a'))
 				this.setSideOpen(false, false);
-		});
+		};
 	},
 
 	/* Native pages in their 11.1 sections, then "Advanced (LuCI)" holding
