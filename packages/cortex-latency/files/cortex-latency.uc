@@ -8,8 +8,9 @@
 //   cortex-latency probe HOST [--method auto|icmp|tcp] [--port N] [--count N]
 //
 // Files: /tmp/cortex-latency/status.json (rewritten every cycle),
-// /tmp/cortex-latency/hist/<id> (one line per cycle, the last day; RAM
-// only, so flash is never written by the probes), and the favicons in
+// /tmp/cortex-latency/hist/<id> (one line per cycle, the last two hours) and
+// day/<id> (one line per five minutes, the last day; RAM only, so flash is
+// never written by the probes), and the favicons in
 // /etc/cortex/latency-icons/ (written only when one is fetched; kept over
 // sysupgrade).
 //
@@ -350,12 +351,14 @@ function spawn_icons() {
  * ------------------------------------------------------------------ */
 
 function daemon() {
-	const hdir = `${opt.run}/hist`;
+	const hdir = `${opt.run}/hist`, ddir = `${opt.run}/day`;
+	const KEEP = lat.SPARK * 2, POINTS = lat.DAY / lat.DAY_STEP;
 	const state = {};
 	let icon_check = 0, cycles = 0;
 
 	fs.mkdir(opt.run);
 	fs.mkdir(hdir);
+	fs.mkdir(ddir);
 
 	while (true) {
 		const t0 = lat.now();
@@ -368,14 +371,26 @@ function daemon() {
 			live[t.id] = true;
 
 			let st = state[t.id];
-			const hf = `${hdir}/${t.id}`;
+			const hf = `${hdir}/${t.id}`, df = `${ddir}/${t.id}`;
 
-			/* new target or new host: start over; else pick up the file (restart) */
+			/* new target or new host: start over; else pick up the files (restart) */
 			if (!st || st.host != t.host) {
-				const old = lat.hist_read(hf, t.host, time() - 86400);
+				const since = time() - lat.DAY;
+				const old = lat.hist_read(hf, t.host, since);
 
-				st = state[t.id] = { host: t.host, recs: slice(old, -lat.SPARK * 2), lines: length(old), skip: 0, echo: false, miss: 0 };
-				lat.hist_write(hf, t.host, old);
+				st = state[t.id] = { host: t.host, recs: slice(old, -KEEP), skip: 0, echo: false, miss: 0,
+					points: lat.day_trim(df, t.host, since), day: { path: df, group: [] } };
+
+				/* the five minutes that were not over yet, or the whole day of a
+				   version that kept every cycle */
+				const last = lat.day_last(df, t.host);
+
+				for (let r in old)
+					if (last == null || r.t >= last + lat.DAY_STEP)
+						st.points += lat.day_add(st.day, r);
+
+				lat.hist_write(hf, t.host, st.recs);
+				st.lines = length(st.recs);
 			}
 
 			const r = measure(t, st, cfg.settings);
@@ -387,18 +402,20 @@ function daemon() {
 			st.error = r.error;
 			push(st.recs, r.rec);
 
-			if (length(st.recs) > lat.SPARK * 2)
-				st.recs = slice(st.recs, -lat.SPARK * 2);
+			if (length(st.recs) > KEEP)
+				st.recs = slice(st.recs, -KEEP);
 
 			lat.hist_append(hf, r.rec);
+			st.points += lat.day_add(st.day, r.rec);
 
-			/* keep a day: trim the file every couple of hours */
-			if (++st.lines > lat.HIST_KEEP + 120) {
-				const keep = lat.hist_read(hf, t.host, time() - 86400);
-
-				lat.hist_write(hf, t.host, keep);
-				st.lines = length(keep);
+			/* trim the files now and then, not at every cycle */
+			if (++st.lines > 2 * KEEP) {
+				lat.hist_write(hf, t.host, st.recs);
+				st.lines = length(st.recs);
 			}
+
+			if (st.points > POINTS + 36)
+				st.points = lat.day_trim(df, t.host, time() - lat.DAY);
 		}
 
 		/* targets removed or disabled */
@@ -407,8 +424,9 @@ function daemon() {
 				delete state[id];
 			}
 
-		for (let f in (fs.lsdir(hdir) ?? []))
-			if (!live[f]) fs.unlink(`${hdir}/${f}`);
+		for (let dir in [ hdir, ddir ])
+			for (let f in (fs.lsdir(dir) ?? []))
+				if (!live[f]) fs.unlink(`${dir}/${f}`);
 
 		write_json(`${opt.run}/status.json`, status_of(cfg, state, true));
 

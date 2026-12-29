@@ -6,7 +6,10 @@
 //                                     address, probe (icmp|tcp), error, current,
 //                                     avg, min, max, jitter, loss, spark: [[t, ms, loss%]],
 //                                     icon: { state: ok|pending|failed|none, mtime, type } }] }
-//   history { target, range: 1h|24h } -> { target, range, step, points: [[t, avg, min, max, loss%]], stats }
+//   history { target, range: 1h|24h } -> { target, range, step, points: [[t, avg, min, max, loss%]] }
+//   histories { ranges: [ 1h, 24h ] } -> { "1h": { id: lines }, "24h": { id: lines } }
+//                                   every enabled target's points in one answer, as text:
+//                                   one line "t avg min max loss%" per point, "-" for none
 //   icons   { targets? }       -> { icons: { id: { uri, type, mtime, url } } }
 //   set_targets { targets: [{ id?, name, host, enabled?, method? }], interval? }
 //                              -> { ok, targets } | { ok: false, error, index, field }
@@ -76,6 +79,13 @@ function icon_state(id, host) {
 	return { state: 'ok', mtime: m.time, type: m.type, stale: m.stale ?? false };
 }
 
+/* the ranges and the seconds between their points */
+const STEP = { '1h': 60, '24h': lat.DAY_STEP };
+
+function points(id, host, range) {
+	return lat.points_text(`${RUN}/hist`, `${RUN}/day`, id, host, range, time());
+}
+
 function background(cmd) {
 	system(`(${cmd}) >/dev/null 2>&1 </dev/null &`);
 }
@@ -132,7 +142,7 @@ const methods = {
 			if (!id)
 				return { error: 'target must be a target id' };
 
-			if (!(range in [ '1h', '24h' ]))
+			if (!(range in STEP))
 				return { error: 'range must be 1h or 24h' };
 
 			const host = cursor().get(CONF, id, 'host');
@@ -140,11 +150,25 @@ const methods = {
 			if (!host)
 				return { error: 'no such target' };
 
-			const span = range == '1h' ? 3600 : 86400;
-			const recs = lat.hist_read(`${RUN}/hist/${id}`, host, time() - span);
-			const step = range == '1h' ? 0 : 300;
+			return { target: id, range, step: STEP[range], points: lat.parse_points(points(id, host, range)) };
+		}
+	},
 
-			return { target: id, range, step: step || 60, points: lat.series(recs, step), stats: lat.stats(recs) };
+	histories: {
+		args: { ranges: [] },
+		call: function(req) {
+			const targets = filter(config(cursor()).targets, (t) => t.enabled);
+			const out = {};
+
+			for (let range in req.args?.ranges)
+				if (range in STEP) {
+					out[range] = {};
+
+					for (let t in targets)
+						out[range][t.id] = points(t.id, t.host, range);
+				}
+
+			return out;
 		}
 	},
 

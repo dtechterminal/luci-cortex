@@ -68,6 +68,8 @@ assert len(f['spark']) == 2 and f['spark'][1][1] is not None, f['spark']
 h = open(t + '/run/hist/tcp').read().splitlines()
 assert h[0] == '# 127.0.0.1' and len(h) == 3 and h[1].endswith(' t'), h
 assert sorted(os.listdir(t + '/run/hist')) == ['loop', 'tcp'], os.listdir(t + '/run/hist')
+assert sorted(os.listdir(t + '/run/day')) == ['loop', 'tcp'], os.listdir(t + '/run/day')
+assert open(t + '/run/day/tcp').read().splitlines()[0] == '# 127.0.0.1'
 lp = ts['loop']
 print('daemon: tcp %.2f ms over %d cycles; ::1 by %s (%s)' % (f['stats']['avg'], f['stats']['samples'], lp['method'], lp['error'] or '%.2f ms' % lp['stats']['avg']))
 m = json.load(open(t + '/icons/fav.json'))

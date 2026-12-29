@@ -124,6 +124,46 @@ eq(lat.hist_read(hf, 'b.example.com'), [], 'hist_read: other host -> nothing');
 eq(lat.series(recs, 0)[1], [ 60, 20, 20, 20, 66.7 ], 'series per cycle');
 eq(lat.series(recs, 120), [ [ 0, 13.3, 10, 20, 33.3 ], [ 120, 14, 14, 14, 50 ] ], 'series in buckets');
 
+/* ---- the day's five-minute file: the same points as from every cycle ---- */
+
+const DAYDIR = `${tmp}/day`, HISTDIR = `${tmp}/hist`, HOST = 'a.example.com';
+const START = 1700000000 - 1700000000 % lat.DAY_STEP;
+const all = [], day = { path: `${DAYDIR}/x`, group: [] };
+
+fs.mkdir(DAYDIR);
+fs.mkdir(HISTDIR);
+eq(lat.day_trim(day.path, HOST, 0), 0, 'day_trim: a new file');
+
+/* 25 hours of cycles, some lost, with an hour without any */
+for (let i = 0; i < 1500; i++) {
+	if (i >= 700 && i < 760)
+		continue;
+
+	const rec = lat.cycle(i % 90 == 7 ? [ null, null, null ] : [ 10 + i % 13, i % 17 ? 11.3 + i % 5 : null, 12.1 ], 'icmp', START + i * 60 + 7);
+
+	push(all, rec);
+	lat.day_add(day, rec);
+}
+
+lat.hist_write(`${HISTDIR}/x`, HOST, slice(all, -120));
+
+const NOW = START + 1500 * 60, from = NOW - lat.DAY;
+const old24 = lat.series(filter(all, (r) => r.t >= from), lat.DAY_STEP), old1 = lat.series(filter(all, (r) => r.t >= NOW - 3600), 0);
+
+eq(lat.parse_points(lat.points_text(HISTDIR, DAYDIR, 'x', HOST, '24h', NOW)), old24, 'points of a day: as from every cycle');
+eq(lat.parse_points(lat.points_text(HISTDIR, DAYDIR, 'x', HOST, '1h', NOW)), old1, 'points of an hour');
+eq(lat.points_text(HISTDIR, DAYDIR, 'x', 'b.example.com', '24h', NOW), '', 'points: other host -> nothing');
+eq(lat.points_text(HISTDIR, DAYDIR, 'nope', HOST, '24h', NOW), '', 'points: no file -> nothing');
+eq(lat.day_last(day.path, HOST), START + 1495 * 60 - 300, 'day_last: the last five minutes that are over');
+
+/* only every cycle on file (a daemon from before the day file) */
+fs.mkdir(`${tmp}/none`);
+lat.hist_write(`${HISTDIR}/y`, HOST, all);
+eq(lat.parse_points(lat.points_text(HISTDIR, `${tmp}/none`, 'y', HOST, '24h', NOW)), old24, 'points of a day without a day file');
+
+ok(lat.day_trim(day.path, HOST, from) <= 288, 'day_trim: a day of points');
+eq(lat.parse_points(lat.points_text(HISTDIR, DAYDIR, 'x', HOST, '24h', NOW)), old24, 'points of a day after day_trim');
+
 /* ---- ICMP packets ---- */
 
 eq(lat.checksum(chr(0x45, 0, 0, 0x73, 0, 0, 0x40, 0, 0x40, 0x11, 0, 0, 0xc0, 0xa8, 0, 1, 0xc0, 0xa8, 0, 0xc7)), 0xb861, 'checksum (RFC 1071 style example)');

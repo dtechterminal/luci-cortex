@@ -36,7 +36,8 @@ export const ICON_MAX_AGE = { def: 7, min: 0, max: 365 };
    over sysupgrade: cortex-latency.keep, checked by the tests) */
 export const RUN_DIR = '/tmp/cortex-latency';
 export const ICON_DIR = '/etc/cortex/latency-icons';
-export const HIST_KEEP = 1440;		/* one day at one-minute cycles */
+export const DAY = 86400;
+export const DAY_STEP = 300;		/* the day's points: one every five minutes */
 export const SPARK = 60;		/* status sparkline: the last hour */
 export const ICON_MAX = 102400;		/* bytes */
 export const PAGE_SCAN = 262144;	/* bytes of HTML read (the start of the page) */
@@ -272,6 +273,11 @@ export function icon_max_age_of(v) {
  * statistics
  * ------------------------------------------------------------------ */
 
+/* loss in percent, or null when nothing was sent */
+function loss_of(sent, lost) {
+	return sent ? round1(lost * 100.0 / sent) : null;
+}
+
 /*
  * One probe cycle: round trips in ms (null = lost) -> record
  * { t, avg, min, max, jit, sent, lost, m }. jit is the mean absolute
@@ -348,7 +354,7 @@ export function stats(recs) {
 		min: lo,
 		max: hi,
 		jitter: jn ? round1(jsum / jn) : null,
-		loss: sent ? round1(lost * 100.0 / sent) : null,
+		loss: loss_of(sent, lost),
 		samples: length(recs)
 	};
 }
@@ -372,38 +378,46 @@ export function fmt_line(r) {
 export function parse_line(l) {
 	const f = split(trim(l ?? ''), ' ');
 
-	if (length(f) != 8 || !match(f[0], /^[0-9]+$/))
-		return null;
-
 	const v = (x) => x == '-' ? null : +x;
+
+	if (length(f) != 8 || !(+f[0] >= 0))
+		return null;
 
 	return { t: +f[0], avg: v(f[1]), min: v(f[2]), max: v(f[3]), jit: v(f[4]), sent: +f[5], lost: +f[6], m: MNAME[f[7]] };
 }
 
-/* history file: first line "# <host>", then records; returns [] when the host differs */
+/* a history file ("# <host>", then one line per entry) -> its lines, oldest
+   first; [] when it is missing or belongs to another host */
+function hist_lines(path, host) {
+	const lines = split(rtrim(fs.readfile(path) ?? ''), '\n');
+
+	return (host != null ? lines[0] == `# ${host}` : ord(lines[0]) == 35) ? slice(lines, 1) : [];
+}
+
+/* the time a line of these files starts with */
+function time_of(l) {
+	return +substr(l, 0, index(l, ' '));
+}
+
+/* the records of the cycles since `since`, oldest first */
 export function hist_read(path, host, since) {
-	const text = fs.readfile(path);
+	const lines = hist_lines(path, host);
 	const out = [];
 
-	if (!text)
-		return out;
+	/* from the newest line back, so that an hour costs an hour's lines */
+	for (let i = length(lines) - 1; i >= 0; i--) {
+		const r = parse_line(lines[i]);
 
-	const lines = split(text, '\n');
-
-	if (host != null && lines[0] != `# ${host}`)
-		return out;
-
-	for (let l in lines) {
-		if (substr(l, 0, 1) == '#' || l == '')
+		if (!r)
 			continue;
 
-		const r = parse_line(l);
+		if (since != null && r.t < since)
+			break;
 
-		if (r && (since == null || r.t >= since))
-			push(out, r);
+		push(out, r);
 	}
 
-	return out;
+	return reverse(out);
 }
 
 export function hist_write(path, host, recs) {
@@ -433,7 +447,7 @@ export function hist_append(path, rec) {
  */
 export function series(recs, step) {
 	if (!step) {
-		return map(recs, (r) => [ r.t, r.avg, r.min, r.max, r.sent ? round1(r.lost * 100.0 / r.sent) : null ]);
+		return map(recs, (r) => [ r.t, r.avg, r.min, r.max, loss_of(r.sent, r.lost) ]);
 	}
 
 	const out = [];
@@ -462,6 +476,100 @@ export function series(recs, step) {
 	flush();
 
 	return out;
+}
+
+/* ---------------------------------------------------------------------
+ * the day: one text line per five minutes, "t avg min max loss" ("-" for
+ * none), written once when they are over. So a chart of the day never
+ * reads the day's cycles, and the daemon keeps only the last two hours of
+ * those (RAM).
+ * ------------------------------------------------------------------ */
+
+function fmt_point(p) {
+	return sprintf('%d %s %s %s %s\n', p[0], num(p[1]), num(p[2]), num(p[3]), num(p[4]));
+}
+
+/* point lines -> [[t, avg, min, max, loss%]...] */
+export function parse_points(text) {
+	return map(filter(split(text, '\n'), length), (l) => map(split(l, ' '), (v) => v == '-' ? null : +v));
+}
+
+/* the last point's time, or null */
+export function day_last(path, host) {
+	const lines = hist_lines(path, host);
+
+	return length(lines) ? time_of(lines[length(lines) - 1]) : null;
+}
+
+/* start a day file over with the points since `since` */
+export function day_trim(path, host, since) {
+	const keep = filter(hist_lines(path, host), (l) => time_of(l) >= since);
+	const tmp = `${path}.tmp`;
+
+	return fs.writefile(tmp, join('\n', [ `# ${host}`, ...keep, '' ])) && fs.rename(tmp, path) ? length(keep) : 0;
+}
+
+/*
+ * One more record. st: the day file's writer, { path, at, group }: at is
+ * the start of the five minutes that are open, group their records. When
+ * they are over, their point is added to the file. Returns the number of
+ * points written (0 or 1).
+ */
+export function day_add(st, rec) {
+	const b = rec.t - rec.t % DAY_STEP;
+	let n = 0;
+
+	if (b !== st.at) {
+		if (length(st.group)) {
+			const f = fs.open(st.path, 'a');
+
+			if (f) {
+				f.write(fmt_point(series(st.group, DAY_STEP)[0]));
+				f.close();
+				n = 1;
+			}
+		}
+
+		st.at = b;
+		st.group = [];
+	}
+
+	push(st.group, rec);
+
+	return n;
+}
+
+/*
+ * A target's chart as point lines, "t avg min max loss", oldest first.
+ * range 1h: every cycle; 24h: the day file, and what is not in it yet from
+ * the cycles. hist, day: the directories of the two files.
+ */
+export function points_text(hist, day, id, host, range, now) {
+	if (range == '1h') {
+		const lines = hist_lines(`${hist}/${id}`, host);
+		const out = [];
+
+		/* a record's line starts as its point's does: no numbers are read
+		   and written again but the loss */
+		for (let i = length(lines) - 1; i >= 0 && time_of(lines[i]) >= now - 3600; i--) {
+			const f = split(lines[i], ' ');
+
+			push(out, `${f[0]} ${f[1]} ${f[2]} ${f[3]} ${num(loss_of(+f[5], +f[6]))}\n`);
+		}
+
+		return join('', reverse(out));
+	}
+
+	const lines = hist_lines(`${day}/${id}`, host);
+	const n = length(lines);
+	let i = 0;
+
+	while (i < n && time_of(lines[i]) <= now - DAY - DAY_STEP)
+		i++;
+
+	const open = n ? time_of(lines[n - 1]) + DAY_STEP : now - DAY;
+
+	return join('\n', [ ...slice(lines, i), join('', map(series(hist_read(`${hist}/${id}`, host, open), DAY_STEP), fmt_point)) ]);
 }
 
 /* ---------------------------------------------------------------------
