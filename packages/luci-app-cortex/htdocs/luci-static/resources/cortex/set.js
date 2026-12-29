@@ -439,7 +439,14 @@ return baseclass.extend({
 	},
 	/* countries() -> select choices [ code, 'Name (CC)' ] */
 	countryChoices: (list) => (list || []).map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]),
-	setPassword: (user, pw) => callSetPassword(user, pw),
+	/* the header's mark of a router without a password goes with it: other
+	   pages may follow without a page load (menu-cortex.js) */
+	setPassword: (user, pw) => callSetPassword(user, pw).then((ok) => {
+		if (ok && pw && user == 'root')
+			document.querySelectorAll('#u-nopw, .u-setpw').forEach((e) => e.remove());
+
+		return ok;
+	}),
 	reboot: () => callReboot(),
 
 	/* data.loadOpt(): optional UCI configs, loaded together */

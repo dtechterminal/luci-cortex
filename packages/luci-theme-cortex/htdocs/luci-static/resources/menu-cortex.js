@@ -40,6 +40,9 @@ const RAIL_ALIAS = {
 /* Cortex views that need a page of their own: the setup wizard, and the
    web phone (a call must not outlive its page) */
 const PAGE_LOAD = { 'cortex/setup': 1, 'cortex/webphone': 1 };
+/* a tab open this long (ms) loads the next page: the packages may have been
+   updated, and old and new modules do not mix */
+const PAGE_AGE = 1800000;
 /* views whose modules have been asked for */
 const WARM = {};
 
@@ -168,8 +171,8 @@ return baseclass.extend({
 	 * the modules and the last answers stay (cortex/net.js), only the view
 	 * is replaced. The browser's navigation events cover links, addresses
 	 * set by a view, back and forward. Everything else (LuCI's own pages,
-	 * the wizard, the web phone, a reload, the page shown now, browsers
-	 * without navigation events) is a normal page load.
+	 * the wizard, the web phone, a reload, the page shown now, a tab older
+	 * than PAGE_AGE, browsers without navigation events) is a normal page load.
 	 */
 	follow(tree, net) {
 		const nav = window.navigation;
@@ -201,6 +204,7 @@ return baseclass.extend({
 			const back = ev.navigationType == 'traverse';
 
 			if (!ev.canIntercept || ev.hashChange || ev.downloadRequest != null || ev.formData || ev.navigationType == 'reload' ||
+			    performance.now() > PAGE_AGE ||
 			    /* a view's own pushState() */
 			    (ev.destination.sameDocument && !back) || url.pathname == location.pathname)
 				return;
