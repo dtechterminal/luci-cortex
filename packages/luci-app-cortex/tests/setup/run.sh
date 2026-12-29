@@ -3,7 +3,7 @@
 #   1. every Cortex LuCI module compiles as a Function body (gjs);
 #   2. the wizard's logic on stubbed LuCI objects (gjs, smoke.js);
 #   3. the rpcd plugin cortex.setup on a fixture tree (host ucode);
-#   4. uci-defaults 82_luci-cortex-setup on fixture routers (fake uci).
+#   4. uci-defaults 81, 82 and 85 on fixture routers (fake uci).
 # Uses the OpenWrt host ucode unless UCODE is set.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -53,5 +53,9 @@ sh "$here/defaults.sh" "$pkg/root/etc/uci-defaults/82_luci-cortex-setup" "$here/
 echo "== uci-defaults 85_luci-cortex-dhcp"
 sh -n "$pkg/root/etc/uci-defaults/85_luci-cortex-dhcp"
 sh "$here/dhcp-defaults.sh" "$pkg/root/etc/uci-defaults/85_luci-cortex-dhcp" "$here/fake-uci" "$tmp/dhcp"
+
+echo "== uci-defaults 81_luci-cortex-statistics"
+sh -n "$pkg/root/etc/uci-defaults/81_luci-cortex-statistics"
+sh "$here/statistics-defaults.sh" "$pkg/root/etc/uci-defaults/81_luci-cortex-statistics" "$here/fake-uci" "$tmp/statistics"
 
 echo "all ok"

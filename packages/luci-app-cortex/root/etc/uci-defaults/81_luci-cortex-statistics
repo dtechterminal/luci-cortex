@@ -7,7 +7,7 @@
 # Runs once: the marker option cortex_defaults survives upgrades, so later
 # images leave the owner's statistics settings alone. Only values still at
 # the OpenWrt defaults are changed.
-[ -f /etc/config/luci_statistics ] || exit 0
+[ -f "$CORTEX_SETUP_ROOT/etc/config/luci_statistics" ] || exit 0	# (the tests set the root)
 uci -q get luci_statistics.collectd >/dev/null || exit 0
 
 # uplinks that only exist at runtime: PPPoE (pppoe-wan), the fibre ONU
@@ -32,6 +32,24 @@ if [ "$(uci -q get luci_statistics.collectd_rrdtool.RRASingle)" = 1 ] &&
    [ "$(uci -q get luci_statistics.collectd_rrdtool.cortex_peak)" != 1 ]; then
 	uci set luci_statistics.collectd_rrdtool.RRASingle=0
 	uci set luci_statistics.collectd_rrdtool.cortex_peak=1
+	uci commit luci_statistics
+fi
+
+# No archive for the one-year view of the Statistics graphs. It takes a fifth
+# of the RAM (0.9 of 4.4 MB with 4 CPU threads and 9 recorded interfaces) and
+# starts again with every reboot. Once, and only where nobody changed the time
+# spans; a history that outlives a reboot (backup=1, or files outside of RAM)
+# keeps its year. To get it back, add "1year" to the stored timespans under
+# Statistics > Setup.
+if [ "$(uci -q get luci_statistics.collectd.cortex_ram)" != 1 ]; then
+	case "$(uci -q get luci_statistics.collectd_rrdtool.DataDir)" in
+	''|/tmp/*|/var/*)
+		[ "$(uci -q get luci_statistics.collectd_rrdtool.backup)" != 1 ] &&
+			[ "$(uci -q get luci_statistics.rrdtool.default_timespan)" != 1year ] &&
+			[ "$(uci -q get luci_statistics.collectd_rrdtool.RRATimespans)" = "2hour 1day 1week 1month 1year" ] &&
+			uci set luci_statistics.collectd_rrdtool.RRATimespans="2hour 1day 1week 1month" ;;
+	esac
+	uci set luci_statistics.collectd.cortex_ram=1
 	uci commit luci_statistics
 fi
 
