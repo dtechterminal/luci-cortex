@@ -1162,8 +1162,9 @@ return baseclass.extend({
 			return s ? netLabel(s.name) : null;
 		};
 		const idents = {};
-		/* empty when it could not be read: then nobody is called offline by it */
-		const fdbKnown = Object.keys(d.fdb || {}).length > 0;
+		/* nobody is called offline by a bridge table that could not be read
+		   (empty), nor before the WiFi and the client details have answered */
+		const fdbKnown = !d.late && Object.keys(d.fdb || {}).length > 0;
 
 		Object.keys(d.ident?.clients || {}).forEach((m) => idents[upper(m)] = d.ident.clients[m]);
 
