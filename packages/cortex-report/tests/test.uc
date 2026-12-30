@@ -118,6 +118,36 @@ let kt = kr.text("dropbear[1]: Pubkey auth succeeded for 'root' with ssh-ed25519
 ok(!has(kt, 'vM9SJik') && has(kt, 'SHA256:<ssh-key-1>') && !has(kt, '0a:1b:2c') && has(kt, '192.168.1.2:52576'), `SSH fingerprints hidden: ${kt}`);
 ok(has(kt, 'root_login: has_password=yes'), 'root password state kept');
 
+/* scheduled commands: the owner's own lines go, a system program's name stays */
+let cj = rep.redactor([]);
+let cl = cj.text('Sat Dec 26 19:28:00 2026 cron.err crond[3374]: USER root pid 10405 cmd if true; then curl -fsS "http://192.0.2.5:3001/api/push/Abc123?status=up"; fi\n' +
+	'Sat Dec 26 19:29:00 2026 cron.err crond[3374]: USER root pid 10406 cmd /usr/libexec/cortex-test --token Xyz789\n' +
+	'Sat Dec 26 19:29:01 2026 cron.err crond[3374]: USER root pid 10407 cmd TOKEN=Xyz789 /usr/bin/push\n' +
+	'Sat Dec 26 19:29:01 2026 cron.err crond[3374]: user root: process already running: curl -fsS "http://192.0.2.5:3001/api/push/Abc123"\n' +
+	'Sat Dec 26 19:29:02 2026 cron.info crond[3374]: crond (busybox 1.37.0) started, log level 8\n' +
+	'Sat Dec 26 19:29:03 2026 daemon.info other[1]: run cmd /usr/bin/true now');
+ok(!has(cl, 'push') && !has(cl, 'Abc123') && !has(cl, 'Xyz789') && !has(cl, 'curl'), `cron: commands hidden: ${cl}`);
+ok(has(cl, 'pid 10405 cmd <redacted>') && has(cl, 'cmd /usr/libexec/cortex-test <redacted>'), `cron: time, pid and a system program kept: ${cl}`);
+ok(has(cl, 'started, log level 8') && has(cl, 'run cmd /usr/bin/true now'), 'cron: other lines kept');
+
+/* the OLT's channel and VLAN setup, in a section of its own */
+const OL = 'Sat Dec 26 19:28:00 2026 daemon.debug omcid[4044]: ';
+let os = rep.omci_setup(join('\n', [
+	OL + 'rx tci 8001 Create AR class 171 inst 0x0001 02 00 01',
+	OL + 'tx tci 8001 Create AK class 171 inst 0x0001 00',
+	OL + 'rx tci 8002 Set AR class 262 inst 0x8000 80 00',
+	OL + 'rx tci 8003 Get AR class 262 inst 0x8000 80 00',
+	OL + 'rx tci 8004 SetTable AR class 171 inst 0x0001 04 00',
+	OL + 'rx tci 8005 Set AR class 1710 inst 0x0001 04 00',
+	OL + 'rx tci 8006 Set AR class 256 inst 0x0000 <content redacted>',
+	OL + 'OMCI channel open', '' ]));
+ok(join(' ', map(split(os, '\n'), (l) => match(l, /tci ([0-9]+)/)?.[1])) == '8001 8002 8004', `OMCI setup: received channel and VLAN messages only: ${os}`);
+ok(rep.omci_setup('') == '' && rep.omci_setup(null) == '', 'OMCI setup: nothing without debug lines');
+let om = [];
+for (let i = 0; i < rep.OMCI_SETUP_LINES + 5; i++) push(om, `${OL}rx tci ${10000 + i} Create AR class 268 inst 0x0001 00`);
+os = split(rep.omci_setup(join('\n', om)), '\n');
+ok(length(os) == rep.OMCI_SETUP_LINES + 1 && os[0] == '[5 older messages left out]' && has(os[1], 'tci 10005 ') && has(os[-1], `tci ${10004 + rep.OMCI_SETUP_LINES} `), 'OMCI setup: the newest are kept');
+
 /* versions that look like IPv4 */
 let vr = rep.redactor([]);
 let vt = vr.text('Standalone TAPI for DXS, version 81.2.69.4, (c) x\nfirmware v81.2.69.5 from 81.2.69.6');

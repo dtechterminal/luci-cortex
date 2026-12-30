@@ -316,6 +316,13 @@ export function redactor(secrets) {
 	};
 
 	let line_rules = function(l) {
+		/* the owner's scheduled commands (push links, tokens): only a system
+		 * program's path stays */
+		l = replace(l, /( crond(\[[0-9]+\])?: .*[ ](cmd|entry:|command:|process already running:)[ ]*)(.*)$/, function(m, pre, pid, word, cmd) {
+			let prog = match(cmd, /^\/(usr|etc|bin|sbin|lib|rom)\/[A-Za-z0-9_.\/-]+/);
+
+			return `${pre}${prog ? prog[0] + ' ' : ''}<redacted>`;
+		});
 		/* SIP digest credentials */
 		l = replace(l, /^((Proxy-)?Authorization:).*$/i, (m, h) => `${h} <redacted>`);
 		l = replace(l, /((username|response|cnonce|opaque)=")[^"]*"/g, (m, h) => `${h}<redacted>"`);
@@ -420,6 +427,29 @@ export function redactor(secrets) {
 	};
 
 	return { text, counts };
+}
+
+/*
+ * The OLT's channel and VLAN setup from omcid's debug lines
+ * (g2425g-omci.main.debug=1), for a section of its own: in a long
+ * report the start of the system log is what gets cut, and the setup
+ * happens right after the boot. omcid writes one line per message:
+ *   "rx tci 8001 Create AR class 171 inst 0x0001 <contents in hex>"
+ * Only these classes; none of them holds a serial, password or number:
+ *   45 bridge, 47 bridge port, 84 VLAN filter, 130 802.1p mapper,
+ *   171 VLAN tagging, 262 T-CONT, 266 GEM interworking, 268 GEM port,
+ *   281 multicast GEM, 309/310 multicast, 65305 vendor VLAN data
+ * The last OMCI_SETUP_LINES are kept (the newest registration).
+ */
+export const OMCI_SETUP_LINES = 600;
+const OMCI_SETUP = regexp('omcid(\\[[0-9]+\\])?: rx .* (Create|Set|SetTable|Delete) .*' +
+	'class (45|47|84|130|171|262|266|268|281|309|310|65305) ');
+
+export function omci_setup(log) {
+	const l = filter(split(log ?? '', '\n'), (x) => match(x, OMCI_SETUP));
+	const drop = length(l) - OMCI_SETUP_LINES;
+
+	return (drop > 0 ? `[${drop} older messages left out]\n` : '') + join('\n', drop > 0 ? slice(l, drop) : l);
 }
 
 /* the UCI dump with sensitive options masked: lines "config.section.option='value'" */
