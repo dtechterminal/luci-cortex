@@ -15,9 +15,10 @@ export const TARGET = { name: 'Cloudflare', host: '1.1.1.1', count: 5 };
 // a WAN with addresses of its own, so it can ping: not one with proto
 // none (Bridge mode, cortex/bridge.js and data.js BRIDGE_PROTO: a router
 // behind this one dials the Internet, and an hourly "down" would be an
-// outage that is not one)
+// outage that is not one) nor pppoept (passthrough, data.js
+// PASSTHROUGH_PROTO: the address is the router's behind this one)
 export function measurable(proto) {
-	return proto != 'none';
+	return proto != 'none' && proto != 'pppoept';
 };
 
 // a log line; ms null = down

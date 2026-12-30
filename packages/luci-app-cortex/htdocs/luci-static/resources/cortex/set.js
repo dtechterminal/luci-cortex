@@ -42,11 +42,11 @@ let nextHelpId = 0;
 const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
 const VPN_PROTO = /^(wireguard|amneziawg|openvpn|l2tp|pptp|vpnc|openconnect|strongswan)$/;
 const TUNNEL_PROTO = /^(6in4|6to4|6rd|dslite|map|gre|vxlan)$/;
-const isLocalProto = (p) => p == 'static' || !(WAN_PROTO.test(p || '') || VPN_PROTO.test(p || '') || TUNNEL_PROTO.test(p || ''));
+const isLocalProto = (p) => p == 'static' || !(p == data.PASSTHROUGH_PROTO || WAN_PROTO.test(p || '') || VPN_PROTO.test(p || '') || TUNNEL_PROTO.test(p || ''));
 
 /* the connection types the Internet editors manage, and their short names */
 const EDITABLE_PROTO = [ 'dhcp', 'static', 'pppoe' ];
-const PROTO_LABEL = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
+const PROTO_LABEL = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6', [data.PASSTHROUGH_PROTO]: _('PPPoE passthrough') };
 
 /* the option on a section a mode switch adds (the WiFi repeater's relay
  * interface, Bridge mode's bridge device) that lists the values it replaced,
@@ -675,9 +675,12 @@ return baseclass.extend({
 	isWanZone: isWanZone,
 
 	/* the local networks: not upstream, VPN or tunnel, not in the wan zone,
-	   not a repeater's relay bridge (data.RELAY_PROTO: it has no address) */
+	   not a repeater's relay bridge (data.RELAY_PROTO: it has no address),
+	   not a passthrough's LAN port (the router behind has the address) */
 	lans() {
-		return uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback' &&
+		const pt = data.passthroughWan(uci.sections('network'))?.own || [];
+
+		return uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback' && pt.indexOf(s['.name']) < 0 &&
 			isLocalProto(s.proto) && s.proto != data.RELAY_PROTO && !isWanZone(zonesOf(s['.name'])[0]));
 	},
 

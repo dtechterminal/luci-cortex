@@ -1,0 +1,8 @@
+# passthrough: Passthrough of Settings > Internet (cortex/passthroughui.js,
+# package g2425g-passthrough): this router dials, the router behind gets the
+# address. What counts as passthrough is the firmware's g2425g.voice
+# wan_passthrough(), copied in data.js passthroughOf() / passthroughWan() and
+# checked against it by tests/wan (G2425G_FW).
+pppoept	the protocol of a WAN in passthrough: cortex/data.js PASSTHROUGH_PROTO, passthroughOf() (firmware: g2425g.voice WAN_PASSTHROUGH_PROTO); ucode: cortex.health measurable(), the report's IPv6 line	cortex/data.js,cortex/health.uc,cortex-report.uc	all	if (s.proto == 'pppoept') return;
+cortex\.passthrough['\"]	the rpcd object of g2425g-passthrough: cortex/passthroughui.js status(), change(); the report	cortex/passthroughui.js,cortex-report.uc	all	rpc.declare({ object: 'cortex.passthrough', method: 'status' });
+['\"]ptlan['\"]	the interface on the LAN port is found by its device: cortex/data.js passthroughWan() own	-	all	if (n == 'ptlan') return;

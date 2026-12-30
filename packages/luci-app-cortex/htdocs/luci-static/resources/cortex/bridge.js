@@ -131,9 +131,18 @@ return baseclass.extend({
 	 *   'used'     something else uses that VLAN of the port
 	 */
 	check(c, lan, vid) {
+		const why = this.checkPort(lan, vid);
+
 		if (!c) return 'nofibre';
-		if (this.lanPorts().indexOf(lan) < 0) return 'noport';
+		if (why == 'noport') return why;
 		if (wan.wans().some((w) => w['.name'] != c.n && wan.mvSec(w.device) && wan.baseDev(w.device) == c.dev)) return 'shared';
+		return why;
+	},
+
+	/* 'noport', 'lanvlan' or 'used' of check(), or null: the LAN port alone
+	   (passthrough shares a port the same way, cortex/passthroughui.js) */
+	checkPort(lan, vid) {
+		if (this.lanPorts().indexOf(lan) < 0) return 'noport';
 		if (vid && wan.lanVlan(vid)) return 'lanvlan';
 		if (vid && wan.devUsed(`${lan}.${+vid}`)) return 'used';
 		return null;

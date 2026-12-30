@@ -80,6 +80,8 @@ function limits() {
 }
 
 return baseclass.extend({
+	warn, closeOnly,
+
 	/* why bridge.check() refused, in words */
 	reason(why) {
 		return {
@@ -90,6 +92,19 @@ return baseclass.extend({
 			used: _('Another connection already uses this VLAN on that port. Pick another port, or remove that connection first.'),
 			firmware: _('This firmware does not know Bridge mode yet: its fibre service and the provider\'s TR-069 and OMCI settings would stop or undo it. Update the firmware first.')
 		}[why] || null;
+	},
+
+	/* warnings: what on this router uses WAN n, which has no address in mode
+	   (its name in a sentence). st: cortex.voice status or null */
+	users(st, n, mode) {
+		const notes = [];
+		const cw = st?.cwmp;
+
+		if (cw?.installed && cw.mode && cw.mode != 'off' && cw.interface == n)
+			notes.push(warn(_('TR-069 uses %s, which has no address in %s, so it cannot reach the provider\'s server. Pick another interface (VoIP) under Settings › Phone if the provider answers there.').format(data.netLabel(n), mode)));
+		if (st?.voice?.enabled && (st.voice.wan_interface || 'wan') == n)
+			notes.push(warn(_('The phone registers through %s, which has no address in %s. Pick the VoIP interface as the SIP interface under Settings › Phone first.').format(data.netLabel(n), mode)));
+		return notes;
 	},
 
 	/*
@@ -135,19 +150,11 @@ return baseclass.extend({
 			f.check('voip', _('VoIP'), true, _('Keep the phone (VoIP) on this router'), {
 				help: _('Off: this router\'s VoIP connection is turned off, for a router behind that takes the provider\'s VoIP VLAN itself (with every VLAN passed).') });
 
-		const notes = [];
-		const cw = st.cwmp;
-
-		if (cw.installed && cw.mode && cw.mode != 'off' && cw.interface == n)
-			notes.push(warn(_('TR-069 uses %s, which has no address in Bridge mode, so it cannot reach the provider\'s server. Pick another interface (VoIP) under Settings › Phone if the provider answers there.').format(data.netLabel(n))));
-		if (st.voice?.enabled && (st.voice.wan_interface || 'wan') == n)
-			notes.push(warn(_('The phone registers through %s, which has no address in Bridge mode. Pick the VoIP interface as the SIP interface under Settings › Phone first.').format(data.netLabel(n))));
-
 		f.refresh();
 		dialog(title, [
 			E('p', {}, [ _('This router stays the fibre terminal (the fibre link, the provider\'s settings and the phone) and stops dialling the Internet itself. One LAN port is joined to the fibre, so the router plugged in there connects to the provider directly.') ]),
 			f.node,
-			...notes,
+			...this.users(st, n, _('Bridge mode')),
 			limits(),
 			E('p', {}, [ _('Applied with the automatic rollback: if this page cannot reach the router afterwards, it goes back to the previous settings by itself after %d seconds. To bridge a whole port, use this page from another LAN port or WiFi.').format(L.env.apply_rollback || 90) ])
 		], _('Turn On Bridge Mode'), async () => {

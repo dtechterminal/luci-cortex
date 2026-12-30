@@ -198,6 +198,45 @@ function bridgedWan(netcfg) {
 	return null;
 }
 
+/* Passthrough (cortex/passthroughui.js, package g2425g-passthrough): the WAN
+ * with proto PASSTHROUGH_PROTO on the fibre. This router dials PPPoE and
+ * hands the address and the IPv6 prefix to the router behind a LAN port, so
+ * it has none of its own. passthroughOf(w) is the firmware's rule (in
+ * g2425g.voice), copied for the pages and checked against it by tests/wan:
+ * { device, downstream, ports } or null. passthroughWan(netcfg) finds the
+ * interface (uci sections, an array or keyed by name): { iface, own, device,
+ * downstream, ports, port, tag, vid } or null. own: the interfaces that are
+ * part of it (the WAN, the DHCPv6 half netifd makes, the one on the LAN port);
+ * port and tag: the LAN port and its VLAN ID (null: the whole port); vid: the
+ * fibre's VLAN. */
+const PASSTHROUGH_PROTO = 'pppoept';
+
+function passthroughOf(w) {
+	if (w?.proto != PASSTHROUGH_PROTO || typeof w.device != 'string' || w.device == '')
+		return null;
+
+	const downstream = typeof w.downstream == 'string' && w.downstream != '' ? w.downstream : null;
+
+	return { device: w.device, downstream, ports: [ downstream, w.device ].filter((x) => x != null) };
+}
+
+function passthroughWan(netcfg) {
+	const all = Object.values(netcfg || {});
+	const ifs = all.filter((s) => s?.['.type'] == 'interface');
+	const devs = all.filter((s) => s?.['.type'] == 'device');
+	const w = ifs.find((s) => passthroughOf(s));
+
+	if (!w)
+		return null;
+
+	const p = passthroughOf(w);
+	const lan = p.downstream ? vlanDev(p.downstream, devs) : null;
+	const n = w['.name'];
+
+	return Object.assign(p, { iface: n, port: lan?.port ?? null, tag: lan?.vid ?? null, vid: vlanDev(p.device, devs).vid,
+		own: [ n, `${n}_6` ].concat(ifs.filter((s) => p.downstream && s.device == p.downstream).map((s) => s['.name'])) });
+}
+
 function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
@@ -629,6 +668,7 @@ return baseclass.extend({
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
+	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
 	SIGNAL_TIERS, signalLevel,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
@@ -956,9 +996,11 @@ return baseclass.extend({
 		const relay = relayed(d.netcfg);
 		/* a WAN in bridge mode has no address of its own: neither a WAN nor the uplink */
 		const brw = bridgedWan(d.netcfg);
+		/* nor has one in passthrough: its address is the router's behind */
+		const ptw = passthroughWan(d.netcfg);
 
 		d.ifaces.forEach((i) => {
-			if (i.interface == 'loopback' || i.interface == brw?.iface)
+			if (i.interface == 'loopback' || i.interface == brw?.iface || ptw?.own.includes(i.interface))
 				return;
 
 			const cfg = (d.netcfg || {})[i.interface] || {};
@@ -1262,6 +1304,8 @@ return baseclass.extend({
 			wans: wans,
 			/* bridgedWan() and whether netifd has it up */
 			bridge: brw ? Object.assign({ up: !!d.ifaces.find((i) => i.interface == brw.iface)?.up }, brw) : null,
+			/* passthroughWan() and whether its session is up */
+			passthrough: ptw ? Object.assign({ up: !!d.ifaces.find((i) => i.interface == ptw.iface)?.up }, ptw) : null,
 			lan: d.ifaces.filter((i) => i.interface == 'lan')[0] || null,
 			ports: ports,
 			clients: list,
@@ -1365,7 +1409,7 @@ return baseclass.extend({
 
 			if (s?.['.type'] != 'interface' || n == 'lan' || n == 'loopback' || s.disabled == '1')
 				return;
-			if (![ 'pppoe', 'dhcp', 'dhcpv6', 'static', 'pppoa', 'l2tp', 'pptp' ].includes(s.proto))
+			if (![ 'pppoe', 'dhcp', 'dhcpv6', 'static', 'pppoa', 'l2tp', 'pptp', PASSTHROUGH_PROTO ].includes(s.proto))
 				return;
 
 			let dev = String(s.device || (Array.isArray(s.ifname) ? s.ifname[0] : s.ifname) || '');
@@ -1402,6 +1446,14 @@ return baseclass.extend({
 		const lan = (b?.members || []).map((x) => x.vid ? _('%s (VLAN %s)').format(this.portLabel(x.port), x.vid) : this.portLabel(x.port)).join(', ') || '-';
 
 		return b?.vid ? _('%s ↔ Fibre (VLAN %s)').format(lan, b.vid) : _('%s ↔ Fibre (all VLANs)').format(lan);
+	},
+
+	/* passthrough p (passthroughWan(), snap.passthrough) in words:
+	 * "Fibre (VLAN 100) → LAN 1 (VLAN 100)" */
+	passthroughText(p) {
+		const lan = !p?.port ? '-' : p.tag ? _('%s (VLAN %s)').format(this.portLabel(p.port), p.tag) : this.portLabel(p.port);
+
+		return p?.vid ? _('Fibre (VLAN %s) → %s').format(p.vid, lan) : _('Fibre → %s').format(lan);
 	},
 
 	/* The device whose counters represent "internet" traffic. */
