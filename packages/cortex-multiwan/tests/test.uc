@@ -45,6 +45,7 @@ eq('default interval is offered', mw.DEFAULT_INTERVAL in mw.INTERVALS, true);
 eq('main table', map([ null, '', 'main', '254', 254, 'voip', '100', 100 ], mw.main_table), [ true, true, true, true, true, false, false, false ]);
 eq('candidate', [ mw.candidate('dhcp', null), mw.candidate('pppoe', 'main'), mw.candidate('static', '254'), mw.candidate('dhcp', 'voip'),
 	mw.candidate('dhcpv6', null), mw.candidate('wireguard', null), mw.candidate(null, null) ], [ true, true, true, false, false, false, false ]);
+eq('a passthrough WAN is no candidate', mw.candidate('pppoept', null), false);
 
 const pppoe = { up: true, l3_device: 'pppoe-wan', 'ipv4-address': [ { address: '100.64.1.2', mask: 32 } ],
 	route: [ { target: '0.0.0.0', mask: 0, nexthop: '0.0.0.0', source: '0.0.0.0/0' } ], 'dns-server': [ '203.0.113.53', '2001:db8::53' ] };

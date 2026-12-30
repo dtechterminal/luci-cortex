@@ -1,0 +1,3 @@
+	const pt = w.proto == 'pppoept';
+	const call = rpc.declare({ object: 'cortex.passthrough', method: 'revert' });
+	const l = nets.filter((n) => n != 'ptlan');

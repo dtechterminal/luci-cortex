@@ -28,6 +28,7 @@ eq(parse('3600 w-an 1'), null, 'parse: not an interface name');
 eq(parse(''), null, 'parse: empty');
 eq(measurable('pppoe') && measurable('dhcp') && measurable(null), true, 'measurable: a WAN with addresses');
 eq(measurable('none'), false, 'measurable: not a WAN in Bridge mode (proto none)');
+eq(measurable('pppoept'), false, 'measurable: not a WAN in passthrough (the router behind has its address)');
 eq(type(TARGET.name) == 'string' && match(TARGET.host, /^[0-9.]+$/) != null && TARGET.count > 0, true, 'target: name, address, count');
 
 const keep = split(readfile(PKG + '/root/lib/upgrade/keep.d/luci-app-cortex') ?? '', '\n');

@@ -3,7 +3,8 @@
 # NODE=/path/to/node to choose), and for the ucode modules of the WAN/ISP rpcd (needs the
 # OpenWrt host ucode, or UCODE; and python3 for the generator's names).
 # G2425G_FW=<g2425g-openwrt checkout> also checks data.js bridgeOf()
-# against the firmware's g2425g.voice rule for Bridge mode (with UCODE).
+# and passthroughOf() against the firmware's g2425g.voice rules for Bridge
+# mode and Passthrough (with UCODE), and passthroughui.js against its package.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$(dirname "$here")")

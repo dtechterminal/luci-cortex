@@ -921,16 +921,15 @@ const BR_CASES = [
 		{ '.type': 'device', type: 'bridge', name: 'br-wan', ports: [ 'lan1.100', 'pon0.100' ] } ] }
 ];
 
-t('bridge: bridgeOf() is the firmware\'s wan_bridge()', () => {
-	const { data } = bworld();
-	const ui = BR_CASES.map((c) => { const b = data.bridgeOf(c.w, c.devs); return b ? { device: b.device, ports: b.ports } : null; });
+/* cases through the firmware's g2425g.voice: expr on each case c, or null
+   (said) when there is no checkout to ask */
+function firmware(what, cases, expr) {
 	const fw = process.env.G2425G_FW;
 	const ucode = process.env.UCODE;
 
-	eq(ui.map((x) => !!x), [ true, true, false, false, false, false, false, false, true ], 'the UI copy');
 	if (!fw || !ucode || !fs.existsSync(path.join(fw, 'packages/g2425g-voice/files/voice.uc'))) {
-		console.log('skip bridge: firmware cross-check (set G2425G_FW and UCODE)');
-		return;
+		console.log(`skip ${what}: firmware cross-check (set G2425G_FW and UCODE)`);
+		return null;
 	}
 
 	const cp = require('child_process');
@@ -939,15 +938,94 @@ t('bridge: bridgeOf() is the firmware\'s wan_bridge()', () => {
 	try {
 		fs.mkdirSync(path.join(tmp, 'g2425g'));
 		fs.symlinkSync(path.join(fw, 'packages/g2425g-voice/files/voice.uc'), path.join(tmp, 'g2425g/voice.uc'));
-		fs.writeFileSync(path.join(tmp, 'cases.json'), JSON.stringify(BR_CASES));
+		fs.writeFileSync(path.join(tmp, 'cases.json'), JSON.stringify(cases));
 		fs.writeFileSync(path.join(tmp, 'x.uc'), "import * as voice from 'g2425g.voice';\nimport { readfile } from 'fs';\n" +
-			"print(sprintf('%J', map(json(readfile(ARGV[0])), (c) => voice.wan_bridge(c.w, c.devs))));\n");
+			`print(sprintf('%J', map(json(readfile(ARGV[0])), (c) => ${expr})));\n`);
 		const lib = path.join(process.env.UCODE_HOST || path.dirname(path.dirname(ucode)), 'lib/ucode');
-		const out = cp.execFileSync(ucode, [ '-L', lib, '-L', tmp, path.join(tmp, 'x.uc'), path.join(tmp, 'cases.json') ], { encoding: 'utf8' });
 
-		eq(ui, JSON.parse(out), 'the same answers as the firmware');
+		return JSON.parse(cp.execFileSync(ucode, [ '-L', lib, '-L', tmp, path.join(tmp, 'x.uc'), path.join(tmp, 'cases.json') ], { encoding: 'utf8' }));
 	}
 	finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+t('bridge: bridgeOf() is the firmware\'s wan_bridge()', () => {
+	const { data } = bworld();
+	const ui = BR_CASES.map((c) => { const b = data.bridgeOf(c.w, c.devs); return b ? { device: b.device, ports: b.ports } : null; });
+
+	eq(ui.map((x) => !!x), [ true, true, false, false, false, false, false, false, true ], 'the UI copy');
+	const out = firmware('bridge', BR_CASES, 'voice.wan_bridge(c.w, c.devs)');
+
+	if (out) eq(ui, out, 'the same answers as the firmware');
+});
+
+/* the settings as the router leaves them when it turns passthrough on
+   (g2425g-passthrough stage()) */
+function pworld(o) {
+	const w = bworld(o);
+	const wn = w.net('wan');
+
+	Object.assign(wn, { proto: 'pppoept', downstream: 'lan1.100' });
+	w.net('wan6').disabled = '1';
+	w.confs.network.push({ '.name': 'ptlan', '.type': 'interface', proto: 'none', device: 'lan1.100', trial: '1', cortex_saved: [ 'o:network/wan/proto="pppoe"' ] });
+	w.uci.set('firewall', 'wanzone', 'network', [ 'wan6', 'voip' ]);
+	w.confs.firewall.push({ '.name': 'pt_zone_wan', '.type': 'zone', name: 'ptwan', network: [ 'wan' ] }, { '.name': 'pt_zone_lan', '.type': 'zone', name: 'ptlan', network: [ 'ptlan' ] });
+	w.uci.remove('cortex-multiwan', 'wan');
+	return w;
+}
+
+t('passthrough: found in the settings, no WAN and no local network of this router', () => {
+	const w = pworld();
+	const p = w.data.passthroughWan(w.uci.sections('network'));
+
+	eq([ p.iface, p.device, p.downstream, p.port, p.tag, p.vid, p.own ], [ 'wan', 'pon0.100', 'lan1.100', 'lan1', '100', '100', [ 'wan', 'wan_6', 'ptlan' ] ], 'passthroughWan');
+	eq(w.data.passthroughText(p), 'Fibre (VLAN 100) → LAN 1 (VLAN 100)', 'in words');
+	eq(w.wan.wans().map((x) => x['.name']), [ 'voip' ], 'out of the WAN lists');
+	eq(w.set.lans().map((x) => x['.name']), [ 'lan' ], 'out of the local networks');
+	eq(w.br.find(), null, 'no Bridge mode either');
+	eq([ w.set.EDITABLE_PROTO.indexOf('pppoept'), w.set.PROTO_LABEL.pppoept ], [ -1, 'PPPoE passthrough' ], 'not editable, has a name');
+	eq(bworld().data.passthroughWan(bworld().uci.sections('network')), null, 'a normal PPPoE WAN');
+	/* still in the wan zone (set up by hand): no normal WAN either */
+	w.uci.set('firewall', 'wanzone', 'network', [ 'wan', 'voip' ]);
+	eq(w.wan.wans().map((x) => x['.name']), [ 'voip' ], 'in the wan zone');
+	eq(Array.from(w.data.wanPorts(w.confs.network)), [ 'pon0' ], 'the fibre is the WAN port, LAN 1 is not');
+});
+
+t('passthrough: the dashboard shows it, not a WAN and not the uplink', () => {
+	const w = pworld();
+	const build = (up) => w.data.build({ board: {}, info: {}, devices: {}, radios: [], wifaces: [], hints: {}, leases: {}, ports: [ { device: 'lan1', role: 'lan' } ], fdb: {}, nlbw: null, ident: null,
+		netcfg: Object.fromEntries(w.confs.network.map((s) => [ s['.name'], s ])),
+		ifaces: [ { interface: 'lan', up: true, device: 'br-lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '198.51.100.1', mask: 25 } ], route: [ { target: '0.0.0.0', mask: 0, nexthop: '198.51.100.2' } ] },
+			{ interface: 'wan', up, proto: 'pppoept', device: 'pon0.100', l3_device: 'pppoe-wan', 'ipv4-address': [ { address: '203.0.113.9', mask: 32 } ], route: [ { target: '0.0.0.0', mask: 0, nexthop: '203.0.113.1' } ] },
+			{ interface: 'wan_6', up, proto: 'dhcpv6', device: 'pppoe-wan', l3_device: 'pppoe-wan', route: [ { target: '::', mask: 0, nexthop: 'fe80::1' } ] },
+			{ interface: 'ptlan', up: true, proto: 'none', device: 'lan1.100', l3_device: 'lan1.100', route: [] } ] });
+	const s = build(true);
+
+	eq([ s.wans.length, s.uplink.iface.interface, s.uplink.kind, s.passthrough.iface, s.passthrough.up, s.bridge, s.ports[0].role ], [ 0, 'lan', 'lan', 'wan', true, null, 'lan' ], 'snapshot');
+	eq(build(false).passthrough.up, false, 'session down');
+});
+
+/* the firmware's rule (g2425g.voice wan_passthrough()) against data.js
+   passthroughOf(), as for Bridge mode above */
+const PT_CASES = [
+	{ proto: 'pppoept', device: 'pon0.100', downstream: 'lan1.100' },
+	{ proto: 'pppoept', device: 'pon0.100' },
+	{ proto: 'pppoept', device: 'pon0.100', downstream: '' },
+	{ proto: 'pppoept', device: 'pon0', downstream: [ 'lan1' ] },
+	{ proto: 'pppoept', device: '' },
+	{ proto: 'pppoept' },
+	{ proto: 'pppoe', device: 'pon0.100', downstream: 'lan1.100' },
+	{ proto: 'none', device: 'br-wan' },
+	null
+];
+
+t('passthrough: passthroughOf() is the firmware\'s wan_passthrough()', () => {
+	const { data } = bworld();
+	const ui = PT_CASES.map((c) => data.passthroughOf(c));
+
+	eq(ui.map((x) => x && x.ports), [ [ 'lan1.100', 'pon0.100' ], [ 'pon0.100' ], [ 'pon0.100' ], [ 'pon0' ], null, null, null, null, null ], 'the UI copy');
+	const out = firmware('wan_passthrough', PT_CASES, 'voice.wan_passthrough(c)');
+
+	if (out) eq(ui, out, 'the same answers as the firmware');
 });
 
 /* JioFiber (set.jioFiber()): everything from the replaced box's label MAC */
@@ -1107,6 +1185,7 @@ function dialogs(w, guarded) {
 		table: (cols, rows) => cols.map((c) => c[1](rows[0])), box: (title, icon, body) => body });
 	const data = Object.assign({}, w.data, { icon: () => '' });
 
+	o.Form = Form;
 	o.ui = new Function('baseclass', 'dom', 'uci', 'ui', 'data', 'set', 'vui', 'voice', 'bridge', 'L', 'E', '_', fs.readFileSync(path.join(RES, 'cortex/bridgeui.js'), 'utf8'))(
 		{ extend: (x) => x }, { content: () => {} }, Object.assign({}, w.uci, { save: () => Promise.resolve() }), ui, data, set,
 		{ wanGuard: (snap, p) => p == guarded ? 'cut off' : null }, { status: () => Promise.resolve({ cwmp: { wan_bridge: null } }) }, w.br, L, E, _);
@@ -1171,6 +1250,251 @@ ta('bridge dialog: without a VLAN on the fibre WAN the whole port is the default
 	w.uci.set('network', 'wan', 'device', 'pon0');
 	await d.ui.turnOn(ONE_PORT);
 	eq([ d.form.values().use, d.form.values().all ], [ 'port', true ], 'whole port, every VLAN');
+});
+
+/* cortex/passthroughui.js on w: the real module over the dialogs() form, with
+   a router that only answers here (nothing is sent anywhere). st: its status;
+   answers: method -> its answer; without one the call changes the state as
+   the router does */
+function passthrough(w, st, o) {
+	const d = dialogs(w, null);
+	const p = Object.assign({ calls: [], reloads: 0, st, pending: 0, answers: {}, waits: 0 }, o);
+	const act = {
+		status: () => p.st,
+		trial: () => { p.st = Object.assign({ configured: true, session: 'down' }, p.st, { configured: true, trial_left: 3600 }); return { ok: true }; },
+		enable: () => { p.st = { configured: true, session: 'down', trial_left: null }; return { ok: true }; },
+		confirm: () => { p.st.trial_left = null; return { ok: true }; },
+		revert: () => { p.st = { configured: false, up: false }; return { ok: true }; }
+	};
+	const rpc = { declare: (r) => (...a) => {
+		if (r.object != 'cortex.passthrough') throw new Error(`unexpected ${r.object}`);
+		if (r.method != 'status') p.calls.push([ r.method, Object.fromEntries((r.params || []).map((k, i) => [ k, a[i] ]).filter(([ , v ]) => v !== undefined)) ]);
+		const x = p.answers[r.method];
+
+		return x instanceof Error ? (act[r.method](), Promise.reject(x)) : Promise.resolve(x === undefined ? act[r.method]() : x);
+	} };
+	const E = (tag, attrs, kids) => ({ tag, attrs, kids: [].concat(kids ?? []), dataset: {}, isConnected: true, append(k) { this.kids.push(k); }, addEventListener(ev, fn) { this[ev] = fn; } });
+	const words = (n) => n == null ? '' : typeof n == 'object' ? (Array.isArray(n) ? n : [].concat(n.kids ?? [])).map(words).join('') : String(n);
+	const dom = { content: (n, kids) => { n.kids = [].concat(kids); } };
+	const ui = { showModal: (title, nodes) => { p.title = title; p.modal = nodes; const b = nodes[nodes.length - 1].kids; p.go = b[2]; }, hideModal: () => { p.modal = null; } };
+	const set = Object.assign({}, w.set, { Form: d.Form, pending: () => Promise.resolve(p.pending), info: (x) => E('div', {}, [ x ]), status: (up, x) => E('span', { up }, [ x ]),
+		links: (l) => { p.links = l.filter(Boolean); return ''; }, box: (title, icon, body) => E('box', {}, body) });
+	const data = Object.assign({}, w.data, { icon: () => '', poll: (fn, s) => { p.poll = fn; p.every = s; } });
+
+	p.words = words;
+	p.said = () => words(p.modal);
+	p.form = () => d.form;
+	p.link = (name) => p.links.find((l) => l[0] == name)?.[1];
+	p.ui = new Function('baseclass', 'dom', 'rpc', 'uci', 'ui', 'data', 'set', 'wan', 'voice', 'bridge', 'brui', 'L', 'E', '_', 'location', 'setTimeout', 'console',
+		fs.readFileSync(path.join(RES, 'cortex/passthroughui.js'), 'utf8'))({ extend: (x) => x }, dom, rpc, w.uci, ui, data, set, w.wan,
+		{ status: () => Promise.resolve(p.voice || null) }, w.br, Object.assign({}, d.ui, { warn: (x) => E('div', {}, x), closeOnly: (title, x) => { p.closed = x; } }), L, E, _,
+		{ reload: () => { p.reloads++; } }, (fn) => { p.waits++; fn(); }, { warn: () => {} });
+	return p;
+}
+
+const OFF = { configured: false, up: false };
+
+ta('passthrough: hidden without the router\'s part', async () => {
+	const gone = passthrough(bworld(), OFF, { answers: { status: new Error('Object not found') } });
+
+	eq([ await gone.ui.status(), gone.ui.candidate(null) ], [ null, null ], 'no rpcd object');
+	eq(await passthrough(bworld(), { error: 'failed' }).ui.status(), null, 'the program does not run');
+	eq(gone.ui.candidate(OFF), { n: 'wan', vid: '100', bridged: null }, 'with it: offered for PPPoE on the fibre');
+	eq([ gone.ui.candidate({ configured: true }), gone.ui.find() ], [ null, null ], 'on already');
+
+	const w = bworld();
+
+	w.uci.set('network', 'wan', 'device', 'lan4');
+	eq(passthrough(w, OFF).ui.candidate(OFF), null, 'the WAN on a LAN port');
+	w.uci.set('network', 'wan', 'device', 'pon0.100');
+	w.uci.set('network', 'wan', 'proto', 'dhcp');
+	eq(passthrough(w, OFF).ui.candidate(OFF), null, 'DHCP on the fibre');
+});
+
+ta('passthrough dialog: a trial of an hour is the normal way in, and the page stages nothing', async () => {
+	const w = bworld();
+	const before = w.snapshot();
+	const p = passthrough(w, OFF);
+
+	await p.ui.turnOn(ONE_PORT);
+	eq([ p.form().values(), p.form().shown() ], [ { lan: 'lan1', vid: '100', start: 'trial' }, [ 'lan', 'vid', 'start' ] ], 'the port with a cable, the WAN\'s VLAN, a trial');
+	await p.go.click();
+	eq([ p.calls, p.reloads, w.snapshot() == before ], [ [ [ 'trial', { minutes: 60, downstream: 'lan1', vlan: 100 } ] ], 1, true ], 'asked for, page loaded again, uci untouched');
+
+	const q = passthrough(bworld(), OFF);
+
+	await q.ui.turnOn(ONE_PORT);
+	q.form().set({ start: 'keep', lan: 'lan2', vid: '7' });
+	await q.go.click();
+	eq(q.calls, [ [ 'enable', { downstream: 'lan2', vlan: 7 } ] ], 'without a trial');
+});
+
+ta('passthrough dialog: refuses what cannot work before the router is asked', async () => {
+	const w = bworld({ nets: [ { '.name': 'iot', '.type': 'interface', proto: 'static', device: 'br-lan.30', ipaddr: '198.51.100.129', netmask: '255.255.255.128' },
+		{ '.name': 'other', '.type': 'interface', proto: 'dhcp', device: 'lan2.100' } ] });
+	const p = passthrough(w, OFF);
+
+	await p.ui.turnOn(ONE_PORT);
+	for (const v of [ { lan: 'lan1', vid: '30' }, { lan: 'lan2', vid: '100' }, { lan: 'lan1', vid: '' }, { lan: 'lan1', vid: '5000' }, { lan: 'lan9', vid: '100' } ]) {
+		p.form().set(v);
+		await p.go.click();
+	}
+	eq([ p.calls, p.reloads ], [ [], 0 ], 'a LAN VLAN, a used one, none, a wrong one, no such port');
+	p.form().set({ lan: 'lan1', vid: '100' });
+	p.pending = 2;
+	await p.go.click();
+	eq([ p.calls, /unsaved changes/.test(p.said()), p.go.disabled ], [ [], true, false ], 'unsaved changes');
+});
+
+ta('passthrough dialog: from Bridge mode it takes that mode\'s port', async () => {
+	const w = bworld();
+
+	w.br.stage(w.br.candidate(), { lan: 'lan1', vid: '100', tagged: true, voip: true });
+	const st = { configured: false, up: false, candidate: { device: 'pon0.100', downstream: 'lan1.100' } };
+	const p = passthrough(w, st, { voice: { voice: { enabled: true }, cwmp: { installed: true, mode: 'full', interface: 'wan' } } });
+
+	await p.ui.turnOn(ONE_PORT);
+	eq(p.form().values(), { start: 'trial' }, 'no port to choose');
+	eq([ /TR-069 uses/.test(p.said()), /phone registers/.test(p.said()), /without a VLAN ID/.test(p.said()) ], [ true, true, false ], 'warnings');
+	await p.go.click();
+	eq(p.calls, [ [ 'trial', { minutes: 60 } ] ], 'the router knows the ports');
+
+	const q = passthrough(w, Object.assign({}, st, { candidate: { device: 'pon0', downstream: 'lan4' } }));
+
+	await q.ui.turnOn(ONE_PORT);
+	eq(/without a VLAN ID/.test(q.said()), true, 'every VLAN bridged: warned');
+});
+
+ta('passthrough dialog: errors in plain words, a lost answer is looked up', async () => {
+	const p = passthrough(bworld(), OFF, { answers: { trial: { error: 'nologin' } } });
+
+	await p.ui.turnOn(ONE_PORT);
+	await p.go.click();
+	eq([ /has no PPPoE user name/.test(p.said()), /nologin/.test(p.said()), p.reloads, p.go.disabled ], [ true, false, 0, false ], 'known word');
+	p.answers.trial = { error: 'nostate' };
+	await p.go.click();
+	eq([ /did not accept the changes/.test(p.said()), /nostate/.test(p.said()) ], [ true, false ], 'another word');
+	/* the network reload cut the answer off, but it was done */
+	p.answers.trial = new Error('timeout');
+	await p.go.click();
+	eq(p.reloads, 1, 'done all the same');
+
+	const q = passthrough(bworld(), OFF, { answers: { trial: {} } });
+
+	await q.ui.turnOn(ONE_PORT);
+	await q.go.click();
+	eq([ /did not answer/.test(q.said()), q.reloads, q.waits > 10 ], [ true, 0, true ], 'never done: said so after a wait');
+});
+
+const RUN = { configured: true, up: true, device: 'pon0.100', downstream: 'lan1.100', ipv6: true, session: 'up', trial_left: 3000, error: null, address: '203.0.113.9', gateway: '203.0.113.1',
+	dns: [ '192.0.2.53' ], uptime: 7500, lease: { mac: '02:00:00:00:00:09', address: '203.0.113.9', expires: 90 }, prefix: '2001:db8:5:6::/64', prefix_valid: 3000,
+	prefix_client: { prefix: '2001:db8:5:6::/64', ll: 'fe80::9', duid: '00030001020000000009', iaid: '00000001', renewed: 10 }, offloaded: { v4: 12, v6: 3 } };
+
+ta('passthrough box: the state, then keep, try longer and stop', async () => {
+	const w = pworld();
+	const p = passthrough(w, JSON.parse(JSON.stringify(RUN)));
+	const box = p.ui.box(p.ui.find(), p.st, ONE_PORT);
+	const text = () => p.words(box);
+
+	for (const x of [ 'in 50m', 'Connected · 2h 5m', '203.0.113.9 · taken by the router behind (02:00:00:00:00:09)', '2001:db8:5:6::/64 · taken by the router behind', '12 IPv4, 3 IPv6',
+		'Fibre (VLAN 100) → LAN 1 (VLAN 100)', 'with VLAN ID 100' ])
+		eq([ x, text().indexOf(x) >= 0 ], [ x, true ], 'shown');
+	eq([ text().indexOf('00030001') < 0, p.links.map((l) => l[0]), p.every ], [ true, [ 'Keep Passthrough', 'Try 60 More Minutes', 'Stop Passthrough' ], 10 ], 'links, poll');
+
+	p.link('Try 60 More Minutes')();
+	await p.go.click();
+	eq([ p.calls.pop(), p.reloads ], [ [ 'trial', { minutes: 60 } ], 1 ], 'longer');
+	p.link('Keep Passthrough')();
+	await p.go.click();
+	eq([ p.calls.pop(), p.reloads ], [ [ 'confirm', {} ], 2 ], 'kept');
+	await p.poll();
+	eq([ p.links.map((l) => l[0]), text().indexOf('Trial') < 0 ], [ [ 'Stop Passthrough' ], true ], 'the poll shows it');
+	p.link('Stop Passthrough')();
+	await p.go.click();
+	eq([ p.calls.pop(), p.reloads ], [ [ 'revert', {} ], 3 ], 'stopped');
+	await p.poll();
+	eq(/has ended/.test(text()), true, 'ended');
+	p.answers.status = new Error('gone');
+	await p.poll();
+	eq(/did not answer/.test(text()), true, 'no answer');
+});
+
+ta('passthrough box: a session that is down, and a router behind that took nothing', async () => {
+	const p = passthrough(pworld(), null);
+	const show = (x) => p.words(p.ui.box(p.ui.find(), Object.assign({}, RUN, x), ONE_PORT));
+
+	eq(/Not connected · Login refused/.test(show({ session: 'down', up: false, error: 'AUTH_TOPEER_FAILED', address: undefined, prefix: undefined, lease: undefined })), true, 'login refused');
+	eq([ /203\.0\.113\.9 · not taken/.test(show({ lease: null })), /203\.0\.113\.9 · not taken/.test(show({ lease: Object.assign({}, RUN.lease, { expires: 0 }) })) ], [ true, true ], 'no lease, or an old one');
+	eq(/still has the previous/.test(show({ prefix: '2001:db8:7:8::/64' })), true, 'an old prefix');
+	eq(/not taken by the router behind yet/.test(show({ prefix_client: { prefix: null } })), true, 'no prefix client');
+	eq([ /IPv6 PrefixOff/.test(show({ ipv6: false, prefix: undefined })), /None from the provider/.test(show({ prefix: null })) ], [ true, true ], 'IPv6 off, none given');
+	eq(/did not answer/.test(p.words(p.ui.box(p.ui.find(), null, ONE_PORT))), true, 'no answer');
+});
+
+/* the WAN list of view/cortex/set/internet.js on w: which buttons it offers
+   and the rows of its WAN table. st: cortex.passthrough status or null; the
+   modules it does not need here answer nothing */
+function internetPage(w, st) {
+	const p = passthrough(w, st);
+	const none = new Proxy(function() {}, { get: (o, k) => k == Symbol.toPrimitive ? () => '' : k == Symbol.iterator ? function*() {} : k == 'then' ? undefined : none, apply: () => null });
+	const E = (tag, attrs, kids) => ({ tag, attrs, kids: [].concat(kids ?? []), dataset: {}, append() {} });
+	const out = {};
+	const set = Object.assign({}, w.set, { status: (up, x) => x, info: (x) => x, links: () => '',
+		table: (cols, rows, click) => { if (click) Object.assign(out, { rows: rows.map((r) => Object.fromEntries(cols.map((c) => [ c[0], c[1](r) ]))), click: (i) => click(rows[i]) }); else out.ports = rows.map((r) => [ r.device, cols[1][1](r) ]); return ''; },
+		box: (title, icon, body, links) => { if (!title && links) out.links = links.filter(Boolean).map((l) => l[0]); return ''; } });
+	const data = Object.assign({}, w.data, { icon: () => '', devStatus: () => Promise.resolve(null) });
+	const mods = { view: { extend: (x) => x }, dom: { content() {} }, uci: w.uci, data, set, wan: w.wan, wanform: { portLabel: (d) => data.portLabel(d) },
+		wifiwan: { uplink: () => null }, repeater: { find: () => null }, bridge: w.br, brui: { box: () => { out.bridgeBox = true; } },
+		ptui: Object.assign({}, p.ui, { box: () => { out.box = true; }, stop: () => { out.stop = true; } }) };
+	const src = fs.readFileSync(path.join(RES, 'view/cortex/set/internet.js'), 'utf8');
+	const names = Array.from(src.matchAll(/^'require (\S+?)(?: as (\w+))?';$/gm), (m) => m[2] || m[1]);
+	const page = new Function(...names, 'E', 'L', '_', 'location', 'history', 'document', 'requestAnimationFrame', src)(...names.map((n) => mods[n] || (n == 'wwui' ? { clashBoxes: () => [] } : none)),
+		E, Object.assign({ url: (x) => x }, L), _, { hash: '', pathname: '' }, { replaceState() {} }, {}, () => {});
+
+	Object.assign(page, { live: { wan: { interface: 'wan', up: true, uptime: 60, 'ipv4-address': [ { address: '169.254.40.51' } ] } }, snap: { ports: [ { device: 'lan1', up: true }, { device: 'lan2', up: false }, { device: 'pon0', up: true } ] },
+		pts: st, ports: [], fibre: () => '', ponIdentity: () => '', offload: () => '', wanAccess: () => '', upstream6: () => '', ispCell: () => 'isp', peakUtil: () => 'peak' });
+	page.list();
+	return out;
+}
+
+t('passthrough: the Internet page offers it only when the router has it', () => {
+	eq(internetPage(bworld(), null).links, [ 'Create New', 'Bridge Mode' ], 'older firmware: the page as it was');
+	eq(internetPage(bworld(), OFF).links, [ 'Create New', 'Bridge Mode', 'Passthrough' ], 'next to Bridge mode');
+});
+
+t('passthrough: the Internet page shows it as a row of its own, not a WAN to edit', () => {
+	const p = internetPage(pworld(), RUN);
+	const r = p.rows.find((x) => x.Name == 'WAN');
+
+	eq([ p.links, p.box, p.bridgeBox ], [ [ 'Create New' ], true, undefined ], 'the box, no other mode');
+	eq([ p.rows.length, r.ISP, r.Interface, r['IPv4 Address'], r['IPv6 Address'], r.Port, r['Peak Util.'], r.Latency ],
+		[ 2, null, 'PPPoE passthrough', '203.0.113.9', '2001:db8:5:6::/64', 'Fibre (VLAN 100) → LAN 1 (VLAN 100)', null, null ], 'the row');
+	eq(p.ports.map((x) => x[1]), [ 'Passthrough (WAN)', null, 'VoIP, Passthrough (WAN)' ], 'the ports');
+	p.click(p.rows.indexOf(r));
+	eq(p.stop, true, 'a click offers to stop it');
+	eq(internetPage(pworld(), null).rows.length, 2, 'without an answer of the router');
+});
+
+/* the router's package, when the checkout has it: its methods and the words
+   its errors use are known here */
+ta('passthrough: the router\'s methods and error words', async () => {
+	const dir = path.join(process.env.G2425G_FW || '/nonexistent', 'packages/g2425g-passthrough/files');
+
+	if (!fs.existsSync(dir))
+		return console.log('skip passthrough: package cross-check (G2425G_FW has no g2425g-passthrough)');
+
+	const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+	const acl = JSON.parse(read('cortex-passthrough.acl.json'))['cortex-passthrough'];
+	const used = Array.from(fs.readFileSync(path.join(RES, 'cortex/passthroughui.js'), 'utf8').matchAll(/object: OBJ, method: '(\w+)'/g), (m) => m[1]);
+
+	eq(used.sort(), acl.read.ubus['cortex.passthrough'].concat(acl.write.ubus['cortex.passthrough']).sort(), 'methods');
+
+	const src = read('passthrough.uc') + read('g2425g-passthrough.uc');
+	const said = new Set(Array.from(src.matchAll(/(?:return|error:|\?|null :) '([a-z]+)'(?=[;, }])/g), (m) => m[1]).filter((x) => /^(no|bad|lan|ex|al)/.test(x) && [ 'all', 'none', 'lan' ].indexOf(x) < 0));
+	const { ui } = passthrough(bworld(), OFF);
+
+	eq(Array.from(said).filter((x) => !ui.reason(x)).sort(), [ 'badminutes', 'nostate' ], 'words without a sentence of their own');
+	eq([ 'nowan', 'nologin', 'noport', 'lanport', 'exists' ].filter((x) => !said.has(x)), [], 'words the router uses');
 });
 
 Promise.all(later).then(() => {
