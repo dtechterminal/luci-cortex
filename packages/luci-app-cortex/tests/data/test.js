@@ -85,8 +85,8 @@ eq(mod.fmtKbit(50000), '50.0 Mbps', 'kbit'); eq(mod.fmtMbit(null), '-', 'mbit0')
 		'00:00:5E:00:53:0A': 'quiet computer with another name', '00:00:5E:00:53:0B': 'device the user gave the same name' };
 	const names = { '00:00:5E:00:53:07': 'Desk', '00:00:5E:00:53:08': 'DESK', '00:00:5E:00:53:0A': 'Office' };
 	const all = Object.keys(macs);
-	const state = (fdb) => {
-		const snap = mod.build({ board: {}, info: {}, devices: {}, radios: [ radio ], wifaces: [ ap ], ports: [], fdb, netcfg: { lan: { proto: 'static' } },
+	const state = (fdb, late) => {
+		const snap = mod.build({ late, board: {}, info: {}, devices: {}, radios: [ radio ], wifaces: [ ap ], ports: [], fdb, netcfg: { lan: { proto: 'static' } },
 			hints: Object.fromEntries(all.map((m, i) => [ m, { ipaddrs: [ `192.0.2.${i + 10}` ] } ])),
 			leases: { dhcp_leases: all.map((m, i) => ({ macaddr: m, ipaddr: `192.0.2.${i + 10}`, hostname: names[m], expires: 3600 })) },
 			nlbw: { '02:00:00:00:00:04': { rx: 1, tx: 1, down: 800, up: 0, conns: 1 }, '02:00:00:00:00:02': { rx: 1, tx: 1, down: 0, up: 0, conns: 0 } },
@@ -103,6 +103,7 @@ eq(mod.fmtKbit(50000), '50.0 Mbps', 'kbit'); eq(mod.fmtMbit(null), '-', 'mbit0')
 	eq(state({ '02:00:00:00:00:03': lan1, '00:00:5E:00:53:07': lan1 }), [ on, off, on, on, off, on, on, off, off, on, on ], 'devices that left are offline');
 	eq(state({ '02:00:00:00:00:03': lan1 }), [ on, off, on, on, off, on, on, on, on, on, on ], 'none of a computer\'s cards seen: not called offline');
 	eq(state({}), all.map(() => on), 'no bridge table: nobody is called offline');
+	eq(state({ '02:00:00:00:00:03': lan1, '00:00:5E:00:53:07': lan1 }, true), all.map(() => on), 'before every answer is there (cortex/net.js): nobody is called offline');
 }
 
 /* the ISP's gateway on the voice VLAN is no client; a LAN with its own routing table keeps its devices */
