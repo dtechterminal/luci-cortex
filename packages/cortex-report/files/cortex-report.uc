@@ -225,6 +225,8 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 	push(sum, `Fibre: ${ost ? ost[2] : 'no ONU status'}${rx ? `, rx ${rx[2]} nW` : ''}`);
 	section('fibre (service)', files('/var/run/g2425g-fibre', /^(phase|last)$/));
 	section('fibre (OMCI)', files('/var/run/g2425g-omci', /\.json$|^wan$/));
+	section('fibre (channel and VLAN setup from the OLT)', rep.omci_setup(run('logread -e omcid')) ||
+		'(none in the log: the fibre service writes these messages only with its debug setting on)');
 
 	phase('phone');
 	section('phone (cortex.voice)', call('cortex.voice', 'status'));
