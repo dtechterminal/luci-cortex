@@ -56,6 +56,8 @@ function reason(why) {
 		nologin: _('The Internet connection has no PPPoE user name and password. Add them first: this router dials in Passthrough.'),
 		badvlan: set.vVlan(''),
 		noport: _('Pick a LAN port that is in this router\'s LAN.'),
+		novlan: _('Bridge mode passes every VLAN of the fibre, so the router cannot know which one to dial on. Stop Bridge mode and set the WAN up as PPPoE with its VLAN ID first.'),
+		shared: _('Another Internet connection uses the same fibre VLAN. Remove that connection first.'),
 		lanport: _('This LAN port is in use as a whole. Pick another port, or use a VLAN ID on it.'),
 		lanvlan: _('A network of this router\'s LAN uses the same VLAN ID, so the port cannot carry both. Pick another VLAN ID, or change that network\'s.'),
 		used: _('Another connection already uses this VLAN on that port. Pick another port, or remove that connection first.'),

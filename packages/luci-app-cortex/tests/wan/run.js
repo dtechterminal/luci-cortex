@@ -1490,11 +1490,11 @@ ta('passthrough: the router\'s methods and error words', async () => {
 	eq(used.sort(), acl.read.ubus['cortex.passthrough'].concat(acl.write.ubus['cortex.passthrough']).sort(), 'methods');
 
 	const src = read('passthrough.uc') + read('g2425g-passthrough.uc');
-	const said = new Set(Array.from(src.matchAll(/(?:return|error:|\?|null :) '([a-z]+)'(?=[;, }])/g), (m) => m[1]).filter((x) => /^(no|bad|lan|ex|al)/.test(x) && [ 'all', 'none', 'lan' ].indexOf(x) < 0));
+	const said = new Set(Array.from(src.matchAll(/(?:return|error:|\?|null :) '([a-z]+)'(?=[;, }])/g), (m) => m[1]).filter((x) => /^(no|bad|lan|ex|al|shared$|used$)/.test(x) && [ 'all', 'none', 'lan' ].indexOf(x) < 0));
 	const { ui } = passthrough(bworld(), OFF);
 
 	eq(Array.from(said).filter((x) => !ui.reason(x)).sort(), [ 'badminutes', 'nostate' ], 'words without a sentence of their own');
-	eq([ 'nowan', 'nologin', 'noport', 'lanport', 'exists' ].filter((x) => !said.has(x)), [], 'words the router uses');
+	eq([ 'nowan', 'nologin', 'noport', 'novlan', 'shared', 'lanvlan', 'used', 'lanport', 'exists' ].filter((x) => !said.has(x)), [], 'words the router uses');
 });
 
 Promise.all(later).then(() => {
