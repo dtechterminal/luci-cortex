@@ -105,6 +105,9 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 	await wait(2);
 	t.net.leave();
 	ok((await Promise.all(slow)).includes(true) && t.sent.length == 1, 'one slow call at most after a view is left');
+	const frame = [ 'uci', 'cortex.setup', 'system' ].map((o, i) => t.call(o, [ 'changes', 'status', 'board' ][i]).then(() => 'answered', (e) => e.late));
+	t.net.leave();
+	ok((await Promise.all(frame)).join() == 'answered,answered,true', `the frame's own calls stay when a view goes: ${await Promise.all(frame)}`);
 
 	/* every call the modules declare is known: as a read (net.js KEEP, READ),
 	   or here because it changes something. A new one belongs in one of them */
