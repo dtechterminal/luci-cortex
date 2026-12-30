@@ -452,6 +452,15 @@ export function omci_setup(log) {
 	return (drop > 0 ? `[${drop} older messages left out]\n` : '') + join('\n', drop > 0 ? slice(l, drop) : l);
 }
 
+/* [ [ value, kind ] ] of cortex.passthrough status: the DHCPv6 id (DUID) of
+   the router behind holds its MAC as plain hex digits, which no pattern
+   knows. The address and prefix are caught as the addresses they are */
+export function passthrough_secrets(st) {
+	const duid = st?.prefix_client?.duid;
+
+	return type(duid) == 'string' ? [ [ duid, 'duid' ] ] : [];
+}
+
 /* the UCI dump with sensitive options masked: lines "config.section.option='value'" */
 export function uci_dump(c, configs) {
 	let out = [];

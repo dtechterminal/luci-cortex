@@ -125,6 +125,10 @@ function main() {
 				if (k == 'fqdn' && index(d[k], '.') > 0) push(secrets, [ split(d[k], '.')[0], 'name' ]);
 			}
 
+	/* null without the package or before it is installed */
+	let pass = conn?.call('cortex.passthrough', 'status', {});
+	push(secrets, ...rep.passthrough_secrets(pass));
+
 	let red = rep.redactor(secrets);
 
 	/* other packages' facts: from their modules when installed */
@@ -170,9 +174,15 @@ function main() {
 			return null;
 		let comp = c.get_all('network', `${n}6`);
 		let how = length(s.ip6addr) ? 'static on the interface' : comp?.['.type'] == 'interface' ? `companion ${n}6 (${comp.proto ?? '?'})` :
-			s.proto == 'pppoe' ? (s.ipv6 == '0' ? 'off' : `ppp ipv6=${s.ipv6 ?? 'auto'}`) : s.proto == 'static' && length(s.ip6prefix) ? 'routed prefix only' : 'none';
+			s.proto == 'pppoept' ? 'passed to the router behind' : s.proto == 'pppoe' ? (s.ipv6 == '0' ? 'off' : `ppp ipv6=${s.ipv6 ?? 'auto'}`) : s.proto == 'static' && length(s.ip6prefix) ? 'routed prefix only' : 'none';
 		return `${n} ${s.proto ?? '?'}: ${how}`;
 	}), length)));
+	if (pass) {
+		section('passthrough', sprintf('%.J', pass));
+		if (pass.configured)
+			push(sum, `Passthrough: on${pass.trial_left != null ? ' (trial)' : ''}, session ${pass.session ?? '?'}, router behind has ` +
+				`${pass.lease ? 'the address' : 'no address'}${pass.ipv6 ? `, ${pass.prefix_client?.prefix ? 'the prefix' : 'no prefix'}` : ''}`);
+	}
 	section('devices (netifd)', call('network.device', 'status'));
 	section('addresses', run('ip -4 addr; ip -6 addr'));
 	section('links', run('ip -s link'));

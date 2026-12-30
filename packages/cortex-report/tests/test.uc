@@ -205,6 +205,18 @@ ok(join(' ', rep.report_ports({ network: { lan: { ports: [ 'lan1', 'lan2' ] } } 
 ok(join(' ', rep.report_ports(null, [ 'lan2', 'lan1' ], 'pon0')) == 'lan1 lan2 wan eth0 pon0', 'ports: bridge members');
 ok(join(' ', rep.report_ports({ network: { lan: { ports: [ 'lan1', 'a;b', 'eth0' ] } } }, null, null)) == 'lan1 eth0 wan', 'ports: plain names only, once');
 
+/* passthrough: the address, prefix, login and the router behind */
+const PASS = { configured: true, session: 'up', address: '81.2.69.160', gateway: '81.2.69.1', lease: { mac: '02:11:22:33:44:66', address: '81.2.69.160', expires: 90 },
+	prefix: '2a02:898:1234:5678::/64', prefix_client: { prefix: '2a02:898:1234:5678::/64', ll: 'fe80::11:22ff:fe33:4466', duid: '00030001021122334466', renewed: 10 }, offloaded: { v4: 1, v6: 2 } };
+ok(rep.sensitive_option('network', 'username') && rep.sensitive_option('network', 'password'), 'passthrough: the login is a secret option');
+let pr = rep.redactor([ [ 'ptuser@isp.example', 'id' ], ...rep.passthrough_secrets(PASS) ]);
+let po = pr.text(sprintf('%.J', PASS) + '\nuser.notice g2425g-passthrough: client 00030001021122334466 has 2a02:898:1234:5678::/64\npppd: user "ptuser@isp.example" 81.2.69.160');
+for (let x in [ '81.2.69', '1234:5678', '021122334466', '02:11:22', 'fe33:4466', 'ptuser' ])
+	ok(!has(po, x), `passthrough: ${x} hidden`);
+ok(has(po, '"session": "up"') && has(po, '<duid-1>') && has(po, '2a02:898:<v6-') && has(po, '"v6": 2'), 'passthrough: the state stays readable');
+ok(length(rep.passthrough_secrets(null)) == 0 && length(rep.passthrough_secrets({ error: 'failed' })) == 0 && length(rep.passthrough_secrets({ prefix_client: { duid: null } })) == 0,
+	'passthrough: nothing without a client');
+
 /* the package's files name the module's paths */
 const PKG = replace(sourcepath(0, true), /\/tests$/, '');
 const acl = json(readfile(`${PKG}/files/acl-cortex-report.json`));
