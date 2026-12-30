@@ -90,6 +90,9 @@ jobs:
             echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
           done
 
+      - name: luci-theme-cortex (module loader)
+        run: sh packages/luci-app-cortex/tests/theme/run.sh
+
       # 17 of its cases failed already in g2425g-openwrt at the split
       # (769d730). Reported, not blocking, until they are fixed.
       - name: luci-app-cortex (setup wizard, known failures)
