@@ -59,6 +59,9 @@ const READ = /\.(get\w*|status|list|info|board|dump|histor(y|ies)|read|stat|chan
 /* not reads, but nothing a page shows changes with them */
 const ASIDE = new Set([ 'cortex.update.check', 'cortex.voice.call_log_seen' ]);
 const COUNTERS = 'network.device.status';	/* asked for each time */
+/* asked by the page's frame, not by a view: the "Unsaved Changes" mark (LuCI)
+   and whether the setup wizard opens (menu-cortex.js) */
+const FRAME = new Set([ 'uci.changes', 'cortex.setup.status' ]);
 
 /* sessionStorage: the last answers, and the clients seen earlier (data.js).
    The sign-in page removes both (theme, header.ut) */
@@ -446,6 +449,7 @@ return baseclass.extend({
 		uci.unload(Object.keys(Object.assign({}, uci.state.values, uci.loaded, uci.state.creates)));
 		uci.state.reorder = {};
 		/* what it had not asked yet is not asked any more */
-		queue.splice(0).forEach((c) => c.read ? c.fail(late()) : queue.push(c));
+		queue.splice(0).forEach((c) => c.read && !FRAME.has(c.name) ? c.fail(late()) : queue.push(c));
+		if (queue.length) soon();
 	}
 });
