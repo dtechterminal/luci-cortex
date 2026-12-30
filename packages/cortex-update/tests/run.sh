@@ -189,7 +189,7 @@ check '[ "$(j $tmp/o "d[\"error\"]")" = flavour ]' 'install (background): dev re
 
 # install: a tampered image is refused at install time
 cp "$S/firmware.bin" "$tmp/good.bin"
-printf 'X' | dd of="$S/firmware.bin" bs=1 seek=1000 conv=notrunc 2>/dev/null
+printf 'a changed image' | dd of="$S/firmware.bin" bs=1 seek=1000 conv=notrunc 2>/dev/null
 cli install --wait $REL > "$tmp/o" || true
 check '[ "$(j $tmp/o "d[\"error\"].startswith(\"SHA-256 mismatch\")")" = True ] && [ ! -e $tmp/sysupgrade.log ]' 'install: image changed since the download refused'
 
