@@ -229,6 +229,12 @@ function devWarning(st) {
 	]);
 }
 
+/* what sysupgrade carries over to the new firmware and what it does not */
+const keepNote = () => [
+	_('Kept: all settings (WiFi, Internet, firewall, DHCP, VPN, VoIP), passwords, SSH keys and scheduled jobs.'),
+	_('Not kept: packages you installed yourself, and files you added elsewhere unless /etc/sysupgrade.conf lists them. The traffic history of each device starts again at every restart.')
+].map((t) => E('p', { 'class': 'u-fhelp' }, [ t ]));
+
 /* ------------------------------------------------------------------
  * the update itself: confirm (dev) -> download -> verify -> install
  * ------------------------------------------------------------------ */
@@ -367,6 +373,7 @@ function showRelease(st, popup) {
 		isDev(st) ? devWarning(st) : '',
 		isUnsigned(st) ? unsignedWarning(st) : '',
 		changelog(st),
+		...(mayInstall(st) ? keepNote() : []),
 		E('div', { 'class': 'u-upd-links' }, [ notesLink(st) ]),
 		E('div', { 'class': 'button-row' }, [
 			E('button', { 'type': 'button', 'class': 'btn', 'click': later }, [ popup ? _('Later') : _('Close') ]), ' ',
@@ -528,6 +535,7 @@ return baseclass.extend({
 	isDev: isDev,
 	isUnsigned: isUnsigned,
 	mayInstall: mayInstall,
+	keepNote: keepNote,
 	/* stage the update settings in this session (the setup wizard) */
 	setSettings: (enabled, auto, time) => callSetSettings(!!enabled, !!auto, time)
 });

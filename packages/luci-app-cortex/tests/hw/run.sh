@@ -8,6 +8,9 @@ pkg=$(dirname "$(dirname "$here")")
 top=$(cd "$pkg/../.." && pwd)
 UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
 [ -x "$UCODE" ] || UCODE=$(command -v ucode || true)
+# the fibre error counters as the web UI shows them (needs node)
+res=$pkg/htdocs/luci-static/resources/cortex
+if command -v node >/dev/null 2>&1; then node "$here/gpontext.js" "$res/data.js" "$res/hw.js"; fi
 if [ -z "$UCODE" ]; then echo "skip cortex.hw (no ucode)"; exit 0; fi
 SO=${UCODE_HOST:-$top/openwrt/staging_dir/hostpkg}/lib/ucode
 tmp=$(mktemp -d)

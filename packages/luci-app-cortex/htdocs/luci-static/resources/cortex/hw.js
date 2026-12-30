@@ -71,6 +71,7 @@ return baseclass.extend({
 			 * provider sent the ONU back to start (Deactivate_ONU-ID) */
 			bias: n(onu?.bias_ua) == null ? dash : `${(n(onu.bias_ua) / 1000).toFixed(1)} mA${cal}`,
 			deact: n(onu?.deactivations) == null ? dash : String(n(onu.deactivations)),
+			errors: this.gponErrors(onu?.errors),
 			traffic: onu ? _('OMCI %d in / %d out · data %d in / %d out').format(onu.omci?.rx || 0, onu.omci?.tx || 0, onu.data?.rx || 0, onu.data?.tx || 0) : dash,
 			txdis: st?.tx_disable?.gpio21 == 'asserted' ? _('Asserted (laser held off)') : st?.tx_disable?.gpio21 == 'not-asserted' ? _('Not asserted') : dash,
 			rx: rx == null || rx === 0 ? dash : `${rx.toFixed(1)} dBm${cal}`,
@@ -84,6 +85,23 @@ return baseclass.extend({
 			upBad: sent > 0,
 			short: !st ? null : state == 'registered' ? _('Registered (O5)') :
 				`${SYNC[st.sync] || st.sync || dash} · ${onu?.laser ? _('laser on') : _('laser off')}`
+		};
+	},
+
+	/* the ONU driver's downstream error counters (cortex.gpon status
+	 * onu.errors) -> display strings; null from firmware without them. The
+	 * corrected codewords mean something only with error correction on. */
+	gponErrors(e) {
+		if (!e) return null;
+
+		const on = (v) => v == null ? dash : v ? _('On') : _('Off');
+		const n = (v) => v == null ? dash : String(v);
+
+		return {
+			fec: _('%s from the provider · %s to the provider').format(on(e.fec_down), on(e.fec_up)),
+			codewords: e.fec_down ? _('%s corrected · %s not correctable').format(n(e.fec_corrected), n(e.fec_uncorrectable)) : dash,
+			bip: n(e.bip),
+			lof: n(e.lof)
 		};
 	},
 

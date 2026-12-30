@@ -579,6 +579,12 @@ return view.extend({
 			f.text(_('Receive Power'), t.rx);
 			f.text(_('Signal'), t.los);
 			f.text(_('Downstream Sync'), t.sync);
+			if (t.errors) {
+				f.text(_('Error Correction (FEC)'), t.errors.fec, { help: _('Used only when the provider turns it on.') });
+				f.text(_('FEC Codewords'), t.errors.codewords, { help: _('Errors in the light from the provider since the fibre driver started. Corrected ones cost nothing; a count of not correctable ones that keeps growing means lost data.') });
+				f.text(_('Bit Errors (BIP)'), t.errors.bip, { help: _('Counted while registered, once the provider asks for error reports.') });
+				f.text(_('Lost Frames (LOF)'), t.errors.lof, { help: _('How often the frame sync with the provider was lost. Unplugging the fibre counts too.') });
+			}
 			f.text(_('ONU State'), t.onu);
 			f.text(_('Optics Temperature'), t.temp);
 			f.text(_('Optics Voltage'), t.volt);

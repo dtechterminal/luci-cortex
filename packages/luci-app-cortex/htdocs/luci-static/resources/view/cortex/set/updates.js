@@ -110,6 +110,7 @@ return view.extend({
 			]),
 			E('p', { 'class': 'u-fhelp' }, [ dev ? _('Development builds are never updated automatically.') :
 				_('Auto-Update installs only newer releases, a few minutes after the chosen hour. Settings are kept, and a new firmware that does not come up healthy falls back by itself.') ]),
+			...upd.keepNote(),
 			bar
 		]);
 	},
