@@ -701,7 +701,11 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	};
 	const FIX = {
 		pppoe: base([ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'lan4', username: 'u', password: 'p', service: 'isp',
-			ac: 'AC1', keepalive: '5,1', ipv6: 'auto', reqprefix: '56', macaddr: '02:11:22:33:44:55', unknown_opt: 'x' } ], [ 'wan' ]),
+			ac: 'AC1', keepalive: '5,1', ipv6: 'auto', reqprefix: '56', unknown_opt: 'x' },
+			{ '.name': 'd4', '.type': 'device', name: 'lan4', macaddr: '02:11:22:33:44:55' } ], [ 'wan' ]),
+		/* the cloned MAC on the interface, where older versions kept it */
+		oldmac: base([ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'lan4', username: 'u', password: 'p',
+			ipv6: 'auto', macaddr: '02:11:22:33:44:55' } ], [ 'wan' ]),
 		dhcp: base([ { '.name': 'wan', '.type': 'interface', proto: 'dhcp', device: 'lan4', sendopts: [ '77:abc' ], vendorid: 'MSFT 5.0' },
 			{ '.name': 'wan6', '.type': 'interface', proto: 'dhcpv6', device: 'lan4' } ], [ 'wan', 'wan6' ]),
 		static: base([ { '.name': 'wan', '.type': 'interface', proto: 'static', device: 'lan4', ipaddr: '203.0.113.2/24', gateway: '203.0.113.1', dns: [ '1.1.1.1' ] },
@@ -728,19 +732,24 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	};
 	const zone = (l) => `set firewall zw network ${JSON.stringify(l)}`;
 
-	for (const fix of Object.keys(FIX))
+	for (const fix of Object.keys(FIX).filter((f) => f != 'oldmac'))
 		expect(fix, {}, [], 'untouched save stages nothing');
 
 	expect('pppoe', { service: 'isp2' }, [ 'set network wan service isp2' ], 'service name');
 	expect('pppoe', { lcpfail: '3' }, [ 'set network wan keepalive 3 1' ], 'LCP failures');
 	expect('pppoe', { lcpadaptive: false }, [ 'set network wan keepalive_adaptive 0' ], 'adaptive LCP off');
 	expect('pppoe', { ac: '' }, [ 'unset network wan ac' ], 'access concentrator cleared');
-	expect('pppoe', { macaddr: '' }, [ 'unset network wan macaddr' ], 'MAC clone off');
+	expect('pppoe', { macaddr: '' }, [ 'unset network d4 macaddr' ], 'MAC clone off');
+	expect('oldmac', {}, [ 'unset network wan macaddr', 'add network device', 'set network new1 name lan4', 'set network new1 macaddr 02:11:22:33:44:55' ],
+		'a cloned MAC on the interface moves to its device');
+	expect('oldmac', { macaddr: '' }, [ 'unset network wan macaddr' ], 'MAC clone off, old place');
+	expect('oldmac', { macaddr: '', mtu1500: true, mtu: '1500' }, [ 'unset network wan macaddr', 'set network wan mtu 1500', 'add network device',
+		'set network new1 name lan4', 'set network new1 mtu 1508' ], '1500 MTU makes the device section');
 	expect('pppoe', { pdsize: '60' }, [ 'set network wan reqprefix 60' ], 'prefix size');
 	expect('pppoe', { pdauto: true, pdsize: '' }, [ 'set network wan reqprefix auto' ], 'prefix size auto');
 	expect('pppoe', { v6mode: 'slaac' }, [ 'set network wan reqprefix no' ], 'IPv6 SLAAC');
 	expect('pppoe', { v6mode: 'off' }, [ 'set network wan ipv6 0', 'unset network wan reqprefix' ], 'IPv6 off');
-	expect('pppoe', { mtu1500: true, mtu: '1500' }, [ 'set network wan mtu 1500', 'add network device', 'set network new1 name lan4', 'set network new1 mtu 1508' ], '1500 MTU');
+	expect('pppoe', { mtu1500: true, mtu: '1500' }, [ 'set network wan mtu 1500', 'set network d4 mtu 1508' ], '1500 MTU');
 	expect('pppoe', { extraips: [ '203.0.113.7/32' ] }, [ 'add network interface wan_ip', zone([ 'wan', 'wan_ip' ]), 'set network wan_ip proto static',
 		'set network wan_ip device @wan', 'set network wan_ip ipaddr ["203.0.113.7/32"]' ], 'additional address');
 	expect('pppoe', { dns6auto: false, dns6a: '2606:4700:4700::1111' }, [ 'set network wan peerdns 0', 'set network wan dns ["2606:4700:4700::1111"]' ], 'manual IPv6 DNS');
