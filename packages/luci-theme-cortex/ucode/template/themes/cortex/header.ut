@@ -268,9 +268,14 @@
 					KEEP.forEach(function(k) { if (st[S][k] == null && c.d[k] != null) st[S][k] = c.d[k]; });
 					sessionStorage.setItem(SK, JSON.stringify(st));
 				}
-				/* the sign-in page has just asked for the features, too */
-				var login = st0 && st0['00000000000000000000000000000000'];
-				if (S && login && whole(login.features) && st[S].features == null) {
+				/* the sign-in page has just asked for the features, too; one that
+				   was open since before an update knows the old version's */
+				var none = '00000000000000000000000000000000', login = st0 && st0[none];
+				if (!S && !(login && login.cxv == V)) {
+					st0 = {}; st0[none] = { cxv: V };
+					sessionStorage.setItem(SK, JSON.stringify(st0));
+				}
+				if (S && login && login.cxv == V && whole(login.features) && st[S].features == null) {
 					st[S].features = login.features;
 					st[S].rpcBaseURL = login.rpcBaseURL;
 					sessionStorage.setItem(SK, JSON.stringify(st));
@@ -448,7 +453,7 @@
 		{#- The sign-in page shows first and loads LuCI at its end (sysauth.ut).
 		    luci-base's header goes on right here with the luci.js tag and
 		    "L = new LuCI(...)": the tag becomes the text of an inert one
-		    (tests/brand checks that it still comes first), and the call
+		    (tests/theme checks that it still comes first), and the call
 		    only leaves its settings. -#}
 		{% cx_out.scripts = [ cbijs, mc.luci ]; %}
 		<script>window.LuCI = function(env) { window.cxEnv = env; };</script>
