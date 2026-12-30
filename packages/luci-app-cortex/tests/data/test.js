@@ -5,6 +5,8 @@
 /* LuCI's String.prototype.format, enough for %s and %d */
 String.prototype.format = function (...a) { let i = 0; return this.replace(/%[sd]/g, () => String(a[i++])); };
 const fs = require('fs');
+/* newer versions of node have a sessionStorage too: clients of one case would stay for the next */
+Object.defineProperty(globalThis, 'sessionStorage', { value: undefined, configurable: true });
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const L = { toArray: (v) => v == null ? [] : Array.isArray(v) ? v : String(v).split(/\s+/).filter(Boolean), env: {}, resource: (x) => x };
 const mod = new Function('L', 'baseclass', 'rpc', 'poll', 'uci', '_', 'E', 'document', src)(
