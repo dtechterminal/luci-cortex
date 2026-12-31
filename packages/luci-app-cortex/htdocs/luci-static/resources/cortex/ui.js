@@ -381,6 +381,17 @@ function parseLog(l) {
 	return m ? { t: new Date(+m[6], MON[m[1]] ?? 0, +m[2], +m[3], +m[4], +m[5]), fac: m[7], prio: m[8], tag: m[9], msg: m[10] } : null;
 }
 
+/*
+ * The log kept on the flash and logread's, which goes back an hour or so, as
+ * one text. Both end now: the kept one counts up to where logread's begins.
+ */
+function joinLog(kept, live) {
+	const first = live.split('\n', 2).join('\n');
+	const at = first ? kept.lastIndexOf(first) : -1;
+
+	return (at < 0 ? kept : kept.slice(0, at)) + live;
+}
+
 /* netifd's link events */
 const LINK = /^Network device '([^']+)' link is (up|down)/;
 
@@ -505,6 +516,7 @@ return baseclass.extend({
 	store: store,
 	svgEl: svgEl,
 	parseLog: parseLog,
+	joinLog: joinLog,
 	chip: (t, cls, attrs) => data.chip(t, cls, attrs),
 	/* data.js's, for modules that reach data.js through this one */
 	BAND: data.BAND,
@@ -633,6 +645,15 @@ return baseclass.extend({
 			E('button', { 'type': 'button', 'class': 'u-link', 'disabled': disabled ? '' : null, 'data-tip': tip || null, 'click': fn }, [ label ])));
 	},
 
+	download(filename, blob) {
+		const url = URL.createObjectURL(blob);
+		const link = E('a', { 'href': url, 'download': filename });
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+	},
+
 	downloadCSV(filename, rows) {
 		const cell = (value) => {
 			let text = String(value ?? '');
@@ -641,12 +662,7 @@ return baseclass.extend({
 			return `"${text.replace(/"/g, '""')}"`;
 		};
 		const csv = rows.map((row) => row.map(cell).join(',')).join('\r\n');
-		const url = URL.createObjectURL(new Blob([ csv ], { type: 'text/csv;charset=utf-8' }));
-		const link = E('a', { 'href': url, 'download': filename });
-		document.body.appendChild(link);
-		link.click();
-		link.remove();
-		window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+		this.download(filename, new Blob([ csv ], { type: 'text/csv;charset=utf-8' }));
 	},
 
 	empty(icon, title, text) {

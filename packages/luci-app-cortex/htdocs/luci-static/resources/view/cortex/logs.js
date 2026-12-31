@@ -10,10 +10,14 @@
  * Cortex events: the system log (logread) as a dense table with a
  * category, the reporting program, the message, a four-step severity bar
  * and the time. The plain System Log and Kernel Log tabs stay next to it.
+ * logread only goes back an hour or so; firmware that keeps the log on the
+ * flash (g2425g-logs) has the days before it, over restarts.
  * Licensed to the public under the Apache License 2.0.
  */
 
 const MAX = 500;
+const KEPT = '/usr/sbin/g2425g-logs';
+const KEPT_KIND = { messages: _('System log'), crash: _('Crash record'), console: _('Kernel log before a restart') };
 
 /* syslog priority -> 1 (info) .. 4 (error and worse) */
 const LEVEL = { emerg: 4, alert: 4, crit: 4, err: 4, warn: 3, warning: 3, notice: 2, info: 1, debug: 1 };
@@ -97,8 +101,10 @@ return view.extend({
 	},
 
 	render(text) {
+		this.text = text || '';
 		this.rows = parse(text);
 		this.ok = text != null;
+		this.kept = 0;	/* days asked for; null: this firmware keeps none */
 		this.query = '';
 		this.filters = {};
 		this.minLevel = 0;
@@ -128,6 +134,7 @@ return view.extend({
 		const drawRanges = () => dom.content(ranges, cui.cap(WINDOWS.map(([ id, label ]) => ({ id, label })), this.days, (days) => {
 			this.days = days;
 			this.draw();
+			this.older();
 		}, 'u-cap-sm'));
 		drawRanges();
 
@@ -174,6 +181,7 @@ return view.extend({
 					])
 				]) ],
 				[ _('Customize Columns'), () => this.table.customize() ],
+				[ _('Saved Logs'), () => this.saved() ],
 				[ _('System Log'), () => { location.href = L.url('admin/status/logs/syslog'); } ],
 				[ _('Kernel Log'), () => { location.href = L.url('admin/status/logs/dmesg'); } ]
 			])
@@ -181,6 +189,7 @@ return view.extend({
 
 		this.draw();
 		data.poll(() => this.refresh(), 15);
+		this.older();
 
 		return E('div', { 'class': 'u-list u-logs' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot,
 			E('p', { 'class': 'u-tbl-note' }, [ this.failure, ' ', this.note ]) ]) ]);
@@ -201,14 +210,63 @@ return view.extend({
 		cui.downloadCSV('cortex-events.csv', [ header, ...rows ]);
 	},
 
+	/* the days before what logread has, behind the first picture */
+	older() {
+		const days = this.days;
+
+		if (this.kept == null || days <= this.kept)
+			return;
+
+		L.resolveDefault(fs.exec_direct(KEPT, [ 'read', String(days) ]), null).then((text) => {
+			if (!text) {
+				this.kept = this.kept || null;
+				return;
+			}
+			if (days <= this.kept)
+				return;
+			this.kept = days;
+			this.rows = parse(this.text = cui.joinLog(text, this.text));
+			this.draw();
+		});
+	},
+
+	/* the files on the flash: packed logs, and what the kernel said before a crash */
+	saved() {
+		const body = E('div', {}, [ E('p', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
+
+		ui.showModal(_('Saved Logs'), [ body, E('div', { 'class': 'button-row' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ]) ]);
+
+		return L.resolveDefault(fs.exec_direct(KEPT, [ 'list' ]), '').then((text) => {
+			const files = String(text || '').trim().split('\n').map((l) => l.split('\t')).filter((f) => f.length == 4).sort((a, b) => b[3] - a[3]);
+
+			dom.content(body, files.length ? [
+				E('p', { 'class': 'u-muted' }, [ _('These stay on the router over a restart or a power cut. A factory reset deletes them.') ]),
+				E('div', { 'style': 'max-height:50vh;overflow:auto' }, cui.kv(files.map(([ kind, name, bytes, t ]) => [
+					`${KEPT_KIND[kind] || kind}, ${when(new Date(t * 1000))}`,
+					E('button', { 'type': 'button', 'class': 'u-link', 'click': (ev) => {
+						ev.target.disabled = true;
+						return fs.exec_direct(KEPT, [ 'show', name ], 'blob')
+							.then((blob) => cui.download(`${name.replace(/\.gz$/, '')}.txt`, blob))
+							.catch((e) => ui.addNotification(null, E('p', {}, [ e.message ])))
+							.finally(() => { ev.target.disabled = false; });
+					} }, [ `${_('Download')} (${'%1024.1mB'.format(+bytes)})` ])
+				])))
+			] : cui.note(_('This router has no saved logs.')));
+		});
+	},
+
 	refresh() {
 		if (this.pending)
 			return this.pending;
 
 		this.pending = L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
 			this.ok = text != null;
-			if (this.ok)
-				this.rows = parse(text);
+			if (this.ok) {
+				const all = this.kept ? cui.joinLog(this.text, text) : text;
+
+				if (all != this.text)
+					this.rows = parse(this.text = all);
+			}
 			this.draw();
 		}).finally(() => { this.pending = null; });
 
