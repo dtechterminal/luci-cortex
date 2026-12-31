@@ -1,16 +1,25 @@
 #!/usr/bin/ucode -S
-// cortex-live: live traffic counters for the Cortex dashboard, pushed to
-// the browser as server-sent events.
+// cortex-live: tells the open pages of the web interface that something
+// changed, and sends live traffic counters, as server-sent events.
 //
-// Publishes the ubus object cortex.live. While at least one client is
-// subscribed (uhttpd forwards a subscription per browser tab from
-// GET /ubus/subscribe/cortex.live, after checking the session's ACL), it
-// sends a "rates" notification every PERIOD ms:
-//   { t: <router monotonic ms>, period: PERIOD, d: { <netdev>: [ rx_bytes, tx_bytes ], ... } }
-// The browser computes the rates from consecutive samples using t, so the
-// spacing is the router's, not the network's. With no subscriber it does
-// nothing but wait. "sample" returns one sample on request (the polling
-// fallback and tests use it).
+// Publishes the ubus object cortex.live; uhttpd forwards what it notifies to
+// one stream per browser tab (GET /ubus/subscribe/cortex.live, after checking
+// the session's ACL). Events:
+//   changed { epoch, ver }: a topic changed. ver counts the changes of every
+//           topic; the page then asks its normal question with its normal
+//           right, so no data is on the stream. A page that missed events
+//           compares the numbers. epoch: another one = this daemon restarted
+//   rates   { t, period, d: { <netdev>: [ rx_bytes, tx_bytes ] } }, only the
+//           devices a page asked for with "watch", every PERIOD ms
+//   beat    {} for a new stream and after BEAT s of silence
+// Methods:
+//   watch   { rates: [ netdev, ... ] } -> { epoch, ver, lease, rates }: the
+//           numbers now; keeps the counters of these devices coming for lease s
+//   sample  one set of counters of all devices (the polling fallback)
+//
+// When a session ends (rpcd notifies "destroy") or rpcd was restarted, the
+// object goes and comes back: every stream ends, and uhttpd checks the right
+// of each tab that subscribes again.
 //
 // Licensed to the public under the Apache License 2.0.
 
@@ -18,75 +27,231 @@
 
 import * as ubus from 'ubus';
 import * as uloop from 'uloop';
-import { lsdir, readfile } from 'fs';
+import { lsdir, open, readfile } from 'fs';
 
-const PERIOD = 250;
+const PERIOD = 250;	// ms between two sets of counters
+const LEASE = 30;	// s that one "watch" keeps the counters coming
+const NAMES_MAX = 16;	// devices per "watch"
+const BEAT = 15;	// s of silence before a beat
+const GAP_MAX = 15;	// s between two news of a topic that keeps changing: 2, 4, 8, 15
+const KICK_GAP = 1000;	// ms: the streams are ended at most this often
+const BUS_CHECK = 30;	// s between two looks whether ubusd still knows us
+const NET = '/sys/class/net';
 const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspan[0-9]*|ip6gre[0-9]*|teql[0-9]*)$/;
 
-function now_ms() {
+// The topics, and the ubus objects whose notifications mean "changed". Other
+// daemons send the ubus event cortex.changed { what: <topic> }.
+const TOPICS = { net: [ 'network.interface', 'network.device' ], clients: [] };
+
+const ver = {}, wait = {}, want = {}, src = {};
+let conn, obj, epoch, tick_t, beat_t, kick_t, last = 0, next = 0, kicked = -KICK_GAP;
+let session, away = false, wifi = null;
+
+function now() {
 	const c = clock(true);
 
 	return c[0] * 1000 + int(c[1] / 1000000);
 }
 
-function sample() {
+function send(name, data) {
+	last = now();
+	obj.notify(name, data);
+}
+
+// a topic changed: told after 50 ms, then with growing gaps, the last change always
+function hit(name) {
+	if (!(name in ver))
+		return;
+
+	ver[name]++;
+
+	if (wait[name]) {
+		wait[name].more = true;
+	}
+	else if (obj.subscribed()) {
+		const w = wait[name] = { more: true, gap: 1 };
+
+		w.t = uloop.timer(50, () => {
+			if (!w.more) {
+				delete wait[name];
+				return;
+			}
+
+			w.more = false;
+			w.gap = min(w.gap * 2, GAP_MAX);
+			send('changed', { epoch, ver });
+			w.t.set(w.gap * 1000);
+		});
+	}
+}
+
+// WiFi clients that join or leave, from the kernel (hostapd would send a
+// message for every probe). Opened for the first page; a router without WiFi
+// or without the module has no such news
+function listen_wifi() {
+	if (wifi != null)
+		return;
+
+	wifi = false;
+
+	try {
+		const nl = require('nl80211');
+
+		wifi = nl.listener(() => hit('clients'),
+			[ nl.const.NL80211_CMD_NEW_STATION, nl.const.NL80211_CMD_DEL_STATION ]) ?? false;
+	}
+	catch (e) {}
+}
+
+function listen(name, objects) {
+	src[name] = conn.subscriber((m) => {
+		// not news: a longer life of the IPv6 prefix, with every router advertisement
+		if (join(' ', m.data?.updated ?? []) != 'prefixes')
+			hit(name);
+	}, null, objects);
+}
+
+function sample(names) {
 	const d = {};
 
-	for (let n in lsdir('/sys/class/net') ?? []) {
-		if (match(n, SKIP))
-			continue;
-
-		const rx = readfile(`/sys/class/net/${n}/statistics/rx_bytes`);
-		const tx = readfile(`/sys/class/net/${n}/statistics/tx_bytes`);
+	for (let n in names) {
+		const rx = readfile(`${NET}/${n}/statistics/rx_bytes`);
+		const tx = readfile(`${NET}/${n}/statistics/tx_bytes`);
 
 		if (rx != null && tx != null)
 			d[n] = [ +rx, +tx ];
 	}
 
-	return { t: now_ms(), period: PERIOD, d };
+	return { t: now(), period: PERIOD, d };
+}
+
+function tick() {
+	const t = now();
+
+	for (let n in keys(want))
+		if (want[n] <= t)
+			delete want[n];
+
+	if (!length(want) || !obj.subscribed())
+		return;
+
+	send('rates', sample(keys(want)));
+
+	// keep the period steady: aim at the next multiple, never closer than 50 ms
+	next = max(next + PERIOD, t + 50);
+	tick_t.set(next - now());
+}
+
+function watch(req) {
+	const until = now() + LEASE * 1000, have = lsdir(NET) ?? [];
+	const rates = filter(slice(req.args.rates ?? [], 0, NAMES_MAX), (n) => n in have);
+
+	for (let n in rates)
+		want[n] = until;
+
+	if (length(rates) && tick_t.remaining() < 0) {
+		next = now() + PERIOD;
+		tick_t.set(PERIOD);
+	}
+
+	return { epoch, ver, lease: LEASE, rates };
+}
+
+function publish() {
+	// uhttpd adds the session to every call from a browser, so it is declared
+	obj = conn.publish('cortex.live', {
+		watch: { args: { rates: [], ubus_rpc_session: '' }, call: watch },
+		sample: {
+			args: { ubus_rpc_session: '' },
+			call: () => sample(filter(lsdir(NET) ?? [], (n) => !match(n, SKIP)))
+		}
+	}, () => {
+		if (!obj?.subscribed())
+			return;
+
+		// the first words at once: Firefox shows a stream only then
+		beat_t.set(1);
+		listen_wifi();
+	});
+
+	if (!obj)
+		die(`cortex-live: publish failed: ${ubus.error()}`);
+}
+
+// ends every stream; who may still read is back in milliseconds
+function kick() {
+	kick_t.set(max(1, kicked + KICK_GAP - now()));
+}
+
+function follow() {
+	if (!session.subscribe('session')) {
+		away = true;
+		uloop.timer(500, follow);
+	}
+	else if (away) {
+		// rpcd is back, perhaps with other rights or without the sessions
+		away = false;
+		kick();
+	}
 }
 
 uloop.init();
-
-const conn = ubus.connect();
+conn = ubus.connect();
 
 if (!conn)
 	die('cortex-live: no ubus connection');
 
-let obj, timer = null, next = 0;
+const f = open('/dev/urandom', 'r');
 
-function tick() {
-	if (!obj.subscribed()) {
-		timer = null;
+epoch = hexenc(f.read(4));
+f.close();
+
+tick_t = uloop.timer(-1, tick);
+
+beat_t = uloop.timer(-1, () => {
+	const left = last + BEAT * 1000 - now();
+
+	if (!obj.subscribed())
 		return;
-	}
 
-	obj.notify('rates', sample());
+	if (left <= 0)
+		send('beat', {});
 
-	/* keep the period steady: aim at the next multiple, never closer than 50 ms */
-	next += PERIOD;
-	const n = now_ms();
-
-	if (next < n + 50)
-		next = n + PERIOD;
-
-	timer.set(next - n);
-}
-
-obj = conn.publish('cortex.live', {
-	sample: {
-		call: function(req) {
-			return sample();
-		}
-	}
-}, function() {
-	if (obj.subscribed() && !timer) {
-		next = now_ms();
-		timer = uloop.timer(0, tick);
-	}
+	beat_t.set(left > 0 ? left : BEAT * 1000);
 });
 
-if (!obj)
-	die(`cortex-live: publish failed: ${ubus.error()}`);
+kick_t = uloop.timer(-1, () => {
+	kicked = now();
+	obj.remove();
+	publish();
+});
+
+publish();
+
+for (let name, objects in TOPICS) {
+	ver[name] = 0;
+
+	if (length(objects))
+		listen(name, objects);
+}
+
+conn.listener('cortex.changed', (ev, m) => hit(m?.what));
+
+session = conn.subscriber((m) => {
+	if (m.type == 'destroy')
+		kick();
+}, () => {
+	away = true;
+	uloop.timer(500, follow);
+});
+follow();
+
+// a restart of ubusd leaves us running without a bus: end, procd starts us again
+uloop.interval(BUS_CHECK * 1000, () => {
+	if (!conn.list('cortex.live')) {
+		warn('cortex-live: ubusd was restarted\n');
+		exit(1);
+	}
+});
 
 uloop.run();

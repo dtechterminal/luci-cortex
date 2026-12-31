@@ -1,6 +1,7 @@
 #!/bin/sh /etc/rc.common
-# Live traffic counters for the Cortex dashboard (ubus cortex.live, pushed
-# to the browser over uhttpd's server-sent events). Idle without viewers.
+# News and live traffic counters for the open pages of the Cortex UI (ubus
+# cortex.live, pushed to the browser over uhttpd's server-sent events). Idle
+# without viewers. It ends when ubusd was restarted; procd starts it again.
 
 START=96
 USE_PROCD=1

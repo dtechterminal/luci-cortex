@@ -29,6 +29,7 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | A service's choices, defaults and limits | that service's ucode module, e.g. `cortex-multiwan/files/lib/cortex/multiwan.uc` or `cortex-latency/.../latency.uc`, sent to the UI in its rpcd `status` |
 | Helpers several ucode packages share: `router_seed`, `spread`, `parse_time`, crontab helpers, public resolvers, probe targets | `packages/cortex-common/files/lib/cortex/common.uc` (`import * as common from 'cortex.common'`, plus `+cortex-common` in `DEPENDS`) |
 | Facts the router owns: voice codecs, providers, regions, phone number rules, TR-069 modes and limits, fibre status | the firmware (`g2425g-voice` `voice.uc`, `cortex.gpon`), sent in `cortex.voice status` (`catalog`, `cwmp`) and `cortex.gpon status` |
+| News of the open pages: the ubus object `cortex.live`, its topics (`TOPICS`) and the event `cortex.changed` that daemons send | `packages/luci-app-cortex/root/usr/sbin/cortex-live`; `tests/ssot/rules.d/live.sh` checks the senders and `cortex/net.js` |
 | Theme colours | the tokens in `luci-theme-cortex/.../cascade.css`; JS and app CSS use `var(--u-...)` |
 | WireGuard IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell) and `cortex/wg.js`, checked against each other |
 
@@ -91,7 +92,7 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand vlan wan ssot data theme net voice vpn health hw relay; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in brand vlan wan ssot data theme net voice vpn health hw relay live; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
 ```
