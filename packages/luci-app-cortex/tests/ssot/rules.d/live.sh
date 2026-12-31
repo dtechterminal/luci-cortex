@@ -1,0 +1,33 @@
+#!/bin/sh
+# The topics of the news stand in cortex-live (TOPICS). Who sends news
+# (cortex.changed) and what the pages keep by topic (cortex/net.js COVER) name
+# only those. $1: the top of the luci-cortex checkout.
+top=${1:?usage: live.sh TOP}
+app=$top/packages/luci-app-cortex
+net=$app/htdocs/luci-static/resources/cortex/net.js
+topics=$(sed -n '/^const TOPICS = {/,/};/p' "$app/root/usr/sbin/cortex-live" | grep -oE '[a-z]+:' | tr -d :)
+fail=0
+
+[ -n "$topics" ] || { echo "cortex-live: TOPICS not found"; exit 1; }
+
+# known FILE TOPIC...
+known() {
+	local file=$1 t; shift
+
+	[ $# -gt 0 ] || { echo "$file: no topics found"; fail=1; }
+	for t; do
+		echo "$topics" | grep -qx "$t" || { echo "$file: cortex-live has no topic '$t'"; fail=1; }
+	done
+}
+
+for f in $(grep -rlE "event\('cortex\.changed'" "$top"/packages/*/files "$app/root"); do
+	# shellcheck disable=SC2046
+	known "${f#"$top"/}" $(sed -n "s/.*event('cortex\.changed', { what: '\([^']*\)'.*/\1/p" "$f")
+done
+
+if grep -q 'cortex\.live' "$net"; then
+	# shellcheck disable=SC2046
+	known cortex/net.js $(sed -n '/^const COVER = {/,/^};/p' "$net" | grep -oE "\[ *'[a-z ]+'" | tr -d "['")
+fi
+
+exit $fail

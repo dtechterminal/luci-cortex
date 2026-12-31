@@ -1,0 +1,2 @@
+const es = new EventSource('/ubus/subscribe/cortex.live');
+fetch(`${base}/subscribe/cortex.live`, { signal })

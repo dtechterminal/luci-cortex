@@ -1,0 +1,3 @@
+# The news of the open pages (cortex-live). live.sh checks that senders and pages use its topics.
+cortex\.changed	the news event and its topics: cortex-live TOPICS (senders: ubus event cortex.changed { what })	root/usr/sbin/cortex-live,cortex-clientid/files/cortex-clientid.uc	all	ubus.event('cortex.changed', { what: 'net' })
+subscribe/cortex\.live|new EventSource\(	the event stream of a tab: one, in cortex/net.js	cortex/net.js,view/cortex/dashboard.js	ui	fetch('/ubus/subscribe/cortex.live')
