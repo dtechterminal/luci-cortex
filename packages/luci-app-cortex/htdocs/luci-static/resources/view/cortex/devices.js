@@ -131,7 +131,7 @@ return view.extend({
 		if (/device=/.test(location.hash))
 			window.setTimeout(() => this.open(), 0);
 
-		data.poll(() => data.load(true, { bandwidth: false }).catch((e) => {
+		data.follow(() => data.load(true, { bandwidth: false, counters: true }).catch((e) => {
 			/* DV06: unreachable -> the row greys out until the next answer */
 			this.stale = true;
 			this.draw();
@@ -155,7 +155,7 @@ return view.extend({
 			   under the user (it would lose what they typed, and reload) */
 			if (this.panel.isOpen && this.panel.active != 'settings')
 				this.open(true);
-		}), 5);
+		}), 5, 5);
 
 		return root;
 	},

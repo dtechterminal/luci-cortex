@@ -177,14 +177,14 @@ return view.extend({
 		window.setTimeout(syncPanel, 0);
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
-		data.poll(() => data.load(true, { bandwidth: false }).then((s) => {
+		data.follow(() => data.load(true, { bandwidth: false, counters: true }).then((s) => {
 			this.take(s);
 			this.draw();
 			this.timeline.load();
 
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
 				this.open(this.table.selected, true);
-		}), 5);
+		}), 5, 5);
 
 		return root;
 	},

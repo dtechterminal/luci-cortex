@@ -189,7 +189,7 @@ return view.extend({
 		net.onLeave(() => window.removeEventListener('hashchange', syncPanel));
 		window.setTimeout(syncPanel, 0);
 
-		data.poll(() => data.load(true).then((s) => {
+		data.follow(() => data.load(true).then((s) => {
 			const late = this.snap.late;
 
 			this.snap = s;

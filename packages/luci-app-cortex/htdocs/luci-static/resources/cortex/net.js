@@ -30,6 +30,8 @@
  *   too), and not after a call that may have changed something.
  * - start() and leave(): the theme replaces a view without loading
  *   a page (menu-cortex.js).
+ * - The router's event stream says when an answer is out of date (below,
+ *   "The router's news"): what has not changed is not asked again.
  *
  * Licensed to the public under the Apache License 2.0.
  */
@@ -57,7 +59,7 @@ const KEEP_PATH = /^\/(sys\/class\/net|usr\/share\/nlbwmon)\//;
    answers are not used after it (tests/net knows them all) */
 const READ = /\.(get\w*|status|list|info|board|dump|histor(y|ies)|read|stat|changes|access|call_log|fxs|logo|wans|scan|temperature|txpowerlist|countrylist)$/;
 /* not reads, but nothing a page shows changes with them */
-const ASIDE = new Set([ 'cortex.update.check', 'cortex.voice.call_log_seen' ]);
+const ASIDE = new Set([ 'cortex.live.watch', 'cortex.live.sample', 'cortex.update.check', 'cortex.voice.call_log_seen' ]);
 const COUNTERS = 'network.device.status';	/* asked for each time */
 /* asked by the page's frame, not by a view: the "Unsaved Changes" mark (LuCI)
    and whether the setup wizard opens (menu-cortex.js) */
@@ -210,7 +212,7 @@ function soon() {
 
 /* key: null for a call that is not shared; wait: behind the first picture */
 function send(msg, opt, name, key, keep, wait) {
-	const w = writes;
+	const w = writes, v = seal(name);
 	const p = new Promise((resolve, reject) => {
 		const over = () => { if (fly.get(key) === p) fly.delete(key); };
 
@@ -219,7 +221,7 @@ function send(msg, opt, name, key, keep, wait) {
 				over();
 				if (key != null && w == writes && text.indexOf('"result":[0') >= 0) {
 					fresh.set(key, text);
-					if (keep) last.set(key, { t: Date.now(), text });
+					if (keep) last.set(key, { t: Date.now(), text, v });
 				}
 				resolve(reply(text));
 			},
@@ -251,6 +253,8 @@ function ask(msg, opt) {
 		if (name != COUNTERS && !ASIDE.has(name)) changed();
 		return send(msg, opt, name, null);
 	}
+	if (keep && holds(name, last.get(key)))
+		return Promise.resolve(reply(last.get(key).text));
 	/* one page's opening asks the same thing once */
 	if (page?.busy && fresh.has(key))
 		return Promise.resolve(reply(fresh.get(key)));
@@ -295,6 +299,7 @@ rpc.addInterceptor((msg, req) => { if (msg?.error?.code == -32002 && req?.object
 
 function forget() {
 	forgot = true;
+	hang();
 	last.clear();
 	fresh.clear();
 	drop(STORE);
@@ -393,11 +398,167 @@ view.prototype.__init__ = function() {
 	return init.apply(this, arguments);
 };
 
+/*
+ * The router's news. cortex-live counts the changes of a few topics and
+ * tells the numbers on one event stream per tab, only while the tab is on
+ * show. While it is up, an answer asked after the last change of its topics
+ * is still what the router would say, and is not asked again. Without the
+ * stream nothing counts and every page polls.
+ */
+/* a read -> the topics that tell when it is out of date, and the age (s)
+   at which it is asked again all the same */
+const COVER = {
+	'network.interface.dump': [ 'net', 60 ], 'luci-rpc.getNetworkDevices': [ 'net', 60 ], 'iwinfo.info': [ 'net', 25 ],
+	'luci-rpc.getWirelessDevices': [ 'net', 120 ], 'system.board': [ 'net', 600 ], 'luci.getBuiltinEthernetPorts': [ 'net', 600 ],
+	'luci-rpc.getHostHints': [ 'clients', 60 ], 'luci-rpc.getDHCPLeases': [ 'clients', 60 ],
+	'cortex.clientid.list': [ 'clients', 25 ], 'iwinfo.assoclist': [ 'clients', 25 ],
+	'file.list': [ 'net clients', 60 ], 'file.read': [ 'net clients', 60 ]	/* the bridge tables (KEEP_PATH) */
+};
+const WAIT_MAX = 300000, AWAKE = 1500000;	/* ms: the longest wait before a new try; a tab whose page polls asks this often, also hidden, so it stays signed in as before */
+
+let line = null;	/* the stream: { ctl, up, fast (counters come), born } */
+let said = null;	/* what the router told last: { epoch, ver } */
+let tries = 0, again = 0, renew = 0, back = 0, lease = 0, used = false;
+let hear = [];		/* [ topics, fn ] of the view on show */
+let rate = null;	/* { names, fn }: the counters it wants */
+
+const topics = (name) => COVER[name]?.[0].split(' ') ?? [];
+const run = (fn) => { try { Promise.resolve(fn()).catch(() => {}); } catch (e) { console.warn(e); } };
+
+function seal(name) {
+	const t = topics(name);
+
+	return said && t.length && t.every((n) => n in said.ver) ? `${said.epoch} ${t.map((n) => said.ver[n])}` : null;
+}
+
+const holds = (name, e) => line?.up && e?.v && e.v == seal(name) && Math.abs(Date.now() - e.t) < COVER[name][1] * 1000;
+
+/* a topic whose number is new has changed; numbers only grow */
+function learn({ epoch, ver }) {
+	const old = said, same = old?.epoch == epoch;
+
+	said = { epoch, ver: same ? Object.assign({}, old.ver) : {} };
+	for (const n in ver)
+		said.ver[n] = Math.max(ver[n], said.ver[n] ?? 0);
+
+	const hit = old ? Object.keys(said.ver).filter((n) => !same || said.ver[n] != old.ver[n]) : [];
+	const of = (list) => list.some((n) => hit.includes(n));
+
+	/* an answer on its way may be from before the change */
+	[ fly, fresh ].forEach((m) => m.forEach((p, k) => { if (of(topics(k.split(' ')[0]))) m.delete(k); }));
+	hear.forEach(([ t, fn ]) => { if (of(t)) run(fn); });
+}
+
+/* the counters end with their lease: asked for again at two thirds of it */
+function renewal() {
+	window.clearTimeout(renew);
+	if (rate?.names.length)
+		renew = window.setTimeout(() => { if (line?.up) watch().catch(renewal); }, lease * 667);
+}
+
+/* names the counters the view wants; the answer: the topics' numbers now, and which counters will come */
+function watch() {
+	return callWatch(rate?.names ?? []).then((w) => {
+		if (!w?.ver)
+			throw new Error('no news from this router');
+		lease = w.lease;
+		renewal();
+		if (line)
+			line.fast = !!w.rates?.length;
+		learn(w);
+	});
+}
+
+function hang() {
+	const l = line;
+
+	window.clearTimeout(again);
+	window.clearTimeout(renew);
+	line = null;
+	l?.ctl.abort();
+}
+
+async function listen() {
+	if (line || !used || forgot || document.hidden || !L.env.sessionid || !window.ReadableStream)
+		return;
+
+	const l = line = { ctl: new AbortController(), up: false, fast: false, born: Date.now() }, dec = new TextDecoder();
+	let buf = '', dog = 0, clean = false;
+	const arm = () => { window.clearTimeout(dog); dog = window.setTimeout(() => l.ctl.abort(), rate && l.fast ? 5000 : 35000); };
+
+	window.clearTimeout(again);
+	arm();
+	try {
+		const res = await fetch(`${rpc.getBaseURL().replace(/\/+$/, '')}/subscribe/cortex.live`, { headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: l.ctl.signal });
+		const ok = /event-stream/.test(res.headers.get('Content-Type') || '');
+		/* the router tells every change from now on; the numbers so far. Refused: LuCI says so if the session is over */
+		const first = watch().then(() => {
+			if (!ok || line !== l) throw new Error('no stream');
+			l.up = true;
+			arm();
+			catchUp();
+		});
+
+		if (!ok)
+			await first;
+		first.catch(() => l.ctl.abort());
+
+		/* a loop: a chain of promises would keep some 100 bytes for every event of a day */
+		for (const rd = res.body.getReader(); ; ) {
+			const { done, value } = await rd.read();
+
+			if (done || line !== l) { clean = done; break; }
+			arm();
+			buf += dec.decode(value, { stream: true });
+			for (let k; (k = buf.indexOf('\n\n')) >= 0; buf = buf.slice(k + 2)) {
+				const m = /(?:^|\n)event: (\w+)\ndata: (.*)$/.exec(buf.slice(0, k));
+
+				if (m?.[1] == 'rates') run(() => rate?.fn(JSON.parse(m[2])));
+				else if (m?.[1] == 'changed') learn(JSON.parse(m[2]));
+			}
+		}
+	}
+	catch (e) {}
+	window.clearTimeout(dog);
+	if (line !== l)
+		return;
+	const stood = l.up && Date.now() - l.born > 5000;
+
+	hang();
+	if (stood) tries = 0;
+	/* ended by the router: it wants to be asked again */
+	again = window.setTimeout(listen, clean && stood ? 0 : Math.min(WAIT_MAX, 1000 * 2 ** tries++) * (0.5 + Math.random() / 2));
+}
+
+/* back on show: every poll once; what still counts comes from memory */
+function catchUp() {
+	if (back && poll.active()) poll.tick = 0;
+	window.clearTimeout(back);
+	back = 0;
+}
+
+const step = poll.step;
+poll.step = () => document.hidden || step();
+document.addEventListener('visibilitychange', () => {
+	window.clearTimeout(back);
+	back = 0;
+	if (document.hidden)
+		return hang();
+	tries = 0;
+	back = window.setTimeout(catchUp, 1000);
+	listen();
+});
+window.addEventListener('online', () => { tries = 0; listen(); });
+window.setInterval(() => { if (!forgot && L.env.sessionid && poll.active()) callAccess('ubus', 'session', 'access').catch(() => {}); }, AWAKE);
+
+const callWatch = rpc.declare({ object: 'cortex.live', method: 'watch', params: [ 'rates' ], expect: { '': {} } });
+const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ] });
+
 [ 'click', 'input', 'change' ].forEach((t) => document.addEventListener(t, (ev) => { if (page && ev.target.closest?.('#view')) page.used = true; }, true));
 restore();
-window.addEventListener('pagehide', save);
+window.addEventListener('pagehide', () => { hang(); save(); });
 /* the back button after a sign-out: not this page from the browser's memory */
-window.addEventListener('pageshow', (ev) => { if (ev.persisted && forgot) location.reload(); });
+window.addEventListener('pageshow', (ev) => { if (ev.persisted && forgot) location.reload(); else if (ev.persisted) listen(); });
 
 return baseclass.extend({
 	SLOW, KEEP, SEEN, splitter, forget,
@@ -424,6 +585,25 @@ return baseclass.extend({
 	   document, panels, timers) when it goes */
 	onLeave: (fn) => { page?.leave.push(fn); },
 
+	/* the stream is up */
+	live: () => !!line?.up,
+	/* run fn when one of these topics changed, until the view goes or the function it returns is called */
+	onNews: (names, fn) => {
+		const h = [ names.split(' '), fn ];
+
+		hear.push(h);
+		used = true;
+		page?.idle ? page.idle.push(listen) : listen();
+		return () => { hear = hear.filter((x) => x !== h); };
+	},
+	/* fn(sample) for the counters of these devices while the view shows; again whenever they are others */
+	rates: (names, fn) => {
+		const same = String(rate?.names) == String(names);
+
+		rate = { names, fn };
+		if (!same && line?.up) watch().catch(() => {});
+	},
+
 	/* the page's own view has started: other views' modules may be loaded */
 	begun: () => begun,
 
@@ -443,6 +623,7 @@ return baseclass.extend({
 		/* what waited for this page to be done waits for the next one */
 		first = p?.idle || [];
 		mark(null);
+		hear = []; rate = null;
 		p?.leave.forEach((fn) => { try { fn(); } catch (e) { console.warn(e); } });
 		poll.queue.slice().forEach((e) => poll.remove(e.fn));
 		poll.tick = 0;
