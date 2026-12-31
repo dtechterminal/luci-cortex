@@ -152,7 +152,7 @@ let net = { dev: null, ifindex: 0, ip: null, net: 0, mask: 0, bits: 0, gw: null,
 let oui_stamp = null;      // the vendor tables' stamp, null without them
 let txid = 1 + (time() % 30000);
 let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0 };
-let out_dirty = false, out_timer = null, persist_dirty = false, persist_last = 0;
+let out_dirty = false, news = false, out_timer = null, persist_dirty = false, persist_last = 0;
 let last_mdns = -MDNS_MIN_GAP, last_browse = -MDNS_BROWSE, last_sweep = 0, last_refresh = -60;
 let ps = null, us = null, ds = null, ms = null, ubus = null;
 let sock_handles = [], sock_bound = null, net_checked = 0;
@@ -178,6 +178,7 @@ function mark_out(soon) {
 }
 
 function changed(r) {
+	r.was ??= r.id;           // what the output file says of it
 	r.id = null;              // cached identify() result
 	r.fp_q = r.fp_sig = null; // its device list query and signature
 	persist_dirty = true;
@@ -217,6 +218,7 @@ function evict() {
 			delete ip2mac[r.ip];
 
 		delete clients[macs[i]];
+		news = true;
 	}
 
 	persist_dirty = true;
@@ -262,6 +264,7 @@ function touch(mac, ip, seen) {
 
 		r.ip = ip;
 		ip2mac[ip] = mac;
+		news = true;
 		r.t.rdns = null;      // new address: look it up again soon
 		changed(r);
 
@@ -978,6 +981,11 @@ function public_view(r) {
 	if (r.id == null) {
 		r.id = identify({ ...r, gateway: (r.ip != null && r.ip == net.gw) });
 		r.fp_q = r.fp_sig = null;
+
+		if (!same(r.was, r.id))
+			news = true;
+
+		r.was = null;
 	}
 
 	return {
@@ -1001,6 +1009,14 @@ function write_out() {
 	fs.writefile(OUT + '.new', sprintf('%J', o));
 	fs.rename(OUT + '.new', OUT);
 	out_dirty = false;
+
+	// Pages that show the clients ask again (cortex-live): somebody came or
+	// went, or has another name or address. Only now, when the file says it;
+	// not for last_seen or traffic.
+	if (news)
+		ubus?.event('cortex.changed', { what: 'clients' });
+
+	news = false;
 }
 
 function persist(force) {
