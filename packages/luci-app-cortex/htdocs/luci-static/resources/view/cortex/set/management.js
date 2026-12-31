@@ -12,15 +12,16 @@
 'require cortex.brand as brand';
 'require cortex.voice as voice';
 'require cortex.report as report';
+'require cortex.ui as cui';
 
 /*
- * Settings > Management (11.1 layout): memory, one staged form (name, time
- * zone, country, language, NTP, SSH), backups, Advanced, TR-069 (the
+ * Settings > Management, in tabs: General (memory, one staged form: name, time
+ * zone, country, language, NTP, SSH), Backup and Restart, Advanced, TR-069 (the
  * provider's management server: what the router takes from it and the
- * record of what it pushed, cortex/voice.js) and Controls (slots, setup
- * wizard, a redacted issue report (cortex/report.js), restart). Firmware
+ * record of what it pushed, cortex/voice.js) and, next to the backups, slots, setup
+ * wizard, a redacted issue report (cortex/report.js), restart. Firmware
  * updates: Settings › Updates.
- * Old System links (#password, #backups, ...) land on their section.
+ * Old System links (#password, #backups, ...) land on their tab and section.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -31,6 +32,8 @@ const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', p
 /* firmware with room for apps of its own on the flash (g2425g-apps) mounts it over /usr */
 const callMounts = rpc.declare({ object: 'luci', method: 'getMountPoints', expect: { result: [] } });
 const appRoom = (mounts) => (Array.isArray(mounts) ? mounts : []).find((m) => m.device == 'g2425g-apps' && m.mount == '/usr');
+
+const TABS = [ { id: 'general', label: _('General') }, { id: 'controls', label: _('Backup and Restart') }, { id: 'cwmp', label: _('TR-069') }, { id: 'advanced', label: _('Advanced') } ];
 
 return view.extend({
 	/* cortex/net.js: the settings first, slots and TR-069 when they have answered */
@@ -73,10 +76,17 @@ return view.extend({
 		return this.root;
 	},
 
-	/* #section -> scroll there (and open the password form) */
+	/* #section -> its tab, and scroll there (and open the password form) */
 	jump() {
 		const id = { '#password': 'password', '#backups': 'backups', '#maintenance': 'controls', '#firmware': 'controls', '#branding': 'advanced',
 			'#cwmp': 'cwmp', '#tr069': 'cwmp' }[location.hash];
+		const tab = { password: 'advanced', backups: 'controls' }[id] || id || (TABS.some((t) => `#${t.id}` == location.hash) ? location.hash.slice(1) : null);
+
+		if (tab && tab != this.tab) {
+			this.tab = tab;
+			this.draw();
+		}
+
 		const node = id && this.root.querySelector(`[data-sec="${id}"]`);
 
 		if (id == 'password')
@@ -201,13 +211,14 @@ return view.extend({
 			}
 		});
 
+		const tab = this.tab ||= 'general';
+
 		dom.content(this.root, [
-			this.memory(),
-			general,
-			this.section('backups', null, this.backups()),
-			this.section('advanced', _('Advanced'), this.advanced()),
-			this.section('cwmp', _('TR-069'), this.cwmp()),
-			this.section('controls', _('Controls'), this.controls())
+			cui.cap(TABS, tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs'),
+			...(tab == 'advanced' ? [ this.section('advanced', null, this.advanced()) ] :
+				tab == 'cwmp' ? [ this.section('cwmp', null, this.cwmp()) ] :
+				tab == 'controls' ? [ this.section('backups', null, this.backups()), this.section('controls', null, this.controls()) ] :
+				[ this.memory(), general ])
 		]);
 	},
 

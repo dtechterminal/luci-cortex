@@ -28,8 +28,8 @@
 /*
  * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of
  * this router, optionally VLAN-tagged, in the "wan" firewall zone, and the
- * fibre (GPON) port: its status, the ONT identity from flash and the
- * bring-up progress (read-only), an owner-typed ONU identity override
+ * fibre (GPON) port: its status and the ONT identity from flash
+ * (read-only), an owner-typed ONU identity override
  * (/etc/config/g2425g-gpon, staged; never prefilled from the unit's own
  * identity), the fibre port as a WAN port choice, flow offloading (fw4 flow_offloading and
  * flow_offloading_hw) and the speed test schedule and history
@@ -54,6 +54,10 @@ const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: 
 /* lets Internet IPv6 through an OpenWrt router in front, to this one only */
 const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
 
+/* the page's tabs, and where a link to one box (#speedtest) leads */
+const TABS = [ { id: 'wan', label: _('Connections') }, { id: 'fibre', label: _('Fibre') }, { id: 'speed', label: _('Speed') }, { id: 'access', label: _('Access') } ];
+const HASH = { fibre: [ 'fibre' ], speed: [ 'speed' ], access: [ 'access' ], offload: [ 'speed', 'u-offload' ], speedtest: [ 'speed', 'u-speedtest' ], latency: [ 'speed', 'u-latency' ] };
+
 return view.extend({
 	/* cortex/net.js: the forms start from the router's own answers */
 	redraw: true,
@@ -72,10 +76,10 @@ return view.extend({
 		this.pts = pts;
 		this.isp = isp;
 		this.mwan = mwan;
-		const fibre = location.hash == '#fibre';
-		const speed = location.hash == '#speedtest';
-		const accel = location.hash == '#offload';
-		const latHash = location.hash == '#latency';
+		/* a link to a box opens the tab that has it */
+		const [ tab, box ] = HASH[location.hash.slice(1)] || [ 'wan' ];
+
+		this.tab = tab;
 
 		this.off = off;
 		this.lat = lat;
@@ -94,8 +98,8 @@ return view.extend({
 		else if (location.hash == '#wifi') { this.list(); repeater.find() ? this.editWifi(repeater.find(), true) : this.editWifi(wifiwan.uplink()); }
 		else this.list();
 
-		if (fibre || speed || accel || latHash)
-			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : speed ? 'u-speedtest' : latHash ? 'u-latency' : 'u-offload')?.scrollIntoView());
+		if (box)
+			requestAnimationFrame(() => document.getElementById(box)?.scrollIntoView());
 
 		return this.root;
 	},
@@ -233,11 +237,40 @@ return view.extend({
 	 * IT01/IT02, the 10.6 page: the WAN table (its header and Create New
 	 * stay when nothing is configured; the LAN-gateway disclosure sits
 	 * below it), the port table with each port's WAN assignment, then Flow
-	 * Control and Automatic Speed Test. Offloading, fibre bring-up, speed
-	 * test history and latency targets are under Advanced.
+	 * Control and Automatic Speed Test. The fibre, the speed boxes and the
+	 * access from outside have tabs of their own.
 	 */
 	list() {
-		history.replaceState(null, '', location.pathname);
+		const tab = this.tab;
+
+		history.replaceState(null, '', location.pathname + (tab == 'wan' ? '' : `#${tab}`));
+		dom.content(this.root, [
+			cui.cap(TABS, tab, (t) => { this.tab = t; this.list(); }, 'u-stabs'),
+			...(tab == 'fibre' ? [ this.fibre(), this.ponIdentity() ] : tab == 'speed' ? this.speedTab() : tab == 'access' ? this.accessTab() : this.wanTab())
+		]);
+	},
+
+	speedTab() {
+		return [
+			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
+			/* speed test (package cortex-speedtest): only when it is installed */
+			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
+				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
+			/* internet latency targets (package cortex-latency): applied at once, no Save & Apply */
+			this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
+				latency.settings(set, this.lat), [ [ _('Dashboard'), L.url('admin/dashboard') ] ], 'internet-latency')) : ''
+		];
+	},
+
+	accessTab() {
+		return [
+			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
+			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
+			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
+		];
+	},
+
+	wanTab() {
 		const br = bridge.find();
 		const isBr = (s) => !!br && s['.name'] == br.iface;
 		/* Passthrough: the WAN's address belongs to the router behind */
@@ -300,26 +333,6 @@ return view.extend({
 			.concat(br && (br.lan || []).indexOf(dev) >= 0 ? [ _('Bridge mode (%s)').format(data.netLabel(br.iface)) ] : [])
 			.concat(pt && (dev == pt.port || dev == pt.device.split('.')[0]) ? [ _('Passthrough (%s)').format(data.netLabel(pt.iface)) ] : []);
 		const portRows = (this.snap?.ports || []);
-		const advanced = this.advanced ??= !!location.hash;
-		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
-			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
-			this.fibre(),
-			this.ponIdentity(),
-			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
-			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
-			/* speed test (package cortex-speedtest): only when it is installed */
-			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
-				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
-			/* internet latency targets (package cortex-latency): applied at once, no Save & Apply */
-			this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
-				latency.settings(set, this.lat), [ [ _('Dashboard'), L.url('admin/dashboard') ] ], 'internet-latency')) : '',
-			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
-		]);
-		const fold = E('button', { 'type': 'button', 'class': 'u-fold', 'aria-expanded': String(advanced), 'click': (ev) => {
-			this.advanced = adv.hidden;
-			adv.hidden = !adv.hidden;
-			ev.currentTarget.setAttribute('aria-expanded', String(!adv.hidden));
-		} }, [ _('Advanced'), data.icon('chevron-down') ]);
 		const fc = E('span', { 'class': 'u-it-fc' }, [ '…' ]);
 
 		/* Flow Control: Ethernet pause-frame negotiation, read from the WAN-capable ports */
@@ -334,7 +347,7 @@ return view.extend({
 
 		const rp = repeater.find();
 
-		dom.content(this.root, [
+		return [
 			/* the WiFi repeater: not a WAN, so above the WAN list */
 			rp ? rpui.box(rp, Object.values(this.live), () => this.editWifi(rp, true)) : rpui.pending(wifiwan.uplink(), Object.values(this.live)),
 			/* Bridge mode: the fibre WAN passed to a LAN port, above the WAN list */
@@ -360,15 +373,13 @@ return view.extend({
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Flow Control') ]), fc ]),
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Automatic Speed Test') ]), E('span', { 'class': 'u-it-fc' }, [
 					E('input', { 'type': 'checkbox', 'disabled': '', 'checked': this.sched?.enabled ? '' : null, 'aria-label': _('Automatic Speed Test') }), ' ',
-					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.')) :
+					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it on the Speed tab.') : _('Off. Turn it on on the Speed tab.')) :
 						_('The speed test is not installed.') ]) ]) ])
 			]),
 			wans.length || rp || br || pt ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.netLabel(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
-			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
-			fold,
-			adv
-		]);
+			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.'))
+		];
 	},
 
 	/*
@@ -576,7 +587,7 @@ return view.extend({
 		];
 	},
 
-	/* Fibre (GPON): link state, identity and progress, read-only */
+	/* Fibre (GPON): link state and identity, read-only */
 	fibre() {
 		const g = this.gpon;
 		const ri = g?.ri || {};
@@ -649,25 +660,23 @@ return view.extend({
 			st && t.registered ? E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [
 				bridge.find() ? _('Registered with your provider (O5). Bridge mode passes the fibre to the router behind %s.').format(data.bridgeText(bridge.find())) :
 				ptui.find() ? _('Registered with your provider (O5). Passthrough gives the public address to the router behind: %s.').format(data.passthroughText(ptui.find())) :
-				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (above) or pick Fibre in the setup wizard.') ]) ]) :
+				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (Connections tab) or pick Fibre in the setup wizard.') ]) ]) :
 			st && t.tx && /calibrated/.test(st.service?.last ?? '') ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 				_('The laser stays off: the optics hold no transmitter calibration, and the router could not load it from this unit\'s factory data (see the system log for "TX calibration"). Booting the stock firmware once loads it; then come back to OpenWrt.') ]) ]) :
 			st && t.tx ? set.info(data.fibreNote(st)
 				? _('The ONU driver is loaded but not registered with the provider (%s). Fibre service: %s').format(t.onu, data.fibreNote(st))
 				: _('The ONU driver is loaded but not registered with the provider (%s).').format(t.onu)) :
 			st?.service ? set.info(_('The fibre service is starting (%s).').format(st.service.last || st.service.phase)) :
-			st ? set.info(_('The fibre service is off. It starts when the WAN is on the fibre port: pick Fibre in the setup wizard, or put the WAN on the fibre port above.')) : '',
+			st ? set.info(_('The fibre service is off. It starts when the WAN is on the fibre port: pick Fibre in the setup wizard, or put the WAN on the fibre port on the Connections tab.')) : '',
 			st?.halted ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('The fibre monitor stopped itself: %s').format(st.halt_reason || _('no reason given')) ]) ]) : '',
 			st ? '' : E('div', { 'class': `u-sinfo${up ? '' : ' warn'}` }, [
 				data.icon(up ? 'info' : 'triangle-alert'),
 				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is experimental: it is tested on one provider.')
-					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
+					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (Connections tab), or through the LAN gateway.') ])
 			]),
 			E('details', { 'class': 'u-hw-details' }, [
 				E('summary', {}, [ _('Fibre hardware details') ]),
-				f.node,
-				E('div', { 'class': 'u-fhead' }, [ _('Progress') ]),
-				hw.steps(hw.gponSteps(st))
+				f.node
 			])
 		], [ [ _('GPON notes on GitHub'), `${hw.NOTES}gpon.md` ] ], 'net-fibre'));
 	},

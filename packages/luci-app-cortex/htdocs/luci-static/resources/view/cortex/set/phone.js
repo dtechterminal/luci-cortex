@@ -5,11 +5,12 @@
 'require cortex.set as set';
 'require cortex.hw as hw';
 'require cortex.voice as voice';
+'require cortex.ui as cui';
 
 /*
- * Settings > Phone: the phone service (state, Enable), SIP accounts, the
- * line, the web phone, the call log and TR-069 provisioning (cortex.voice, see
- * cortex/voice.js), then
+ * Settings > Phone, in tabs: Line (the phone service, SIP accounts, the
+ * line), Calls (web phone, call log), TR-069 (cortex.voice, see
+ * cortex/voice.js) and Hardware:
  * the analog phone port (FXS): what the g2425g-fxs package reports
  * (bring-up stage, device-tree nodes, firmware files, loaded modules),
  * read-only. Licensed to the public under the Apache License 2.0.
@@ -40,6 +41,7 @@ return view.extend({
 		this.asking = !!vs?.late;
 		this.vs = this.asking ? null : vs;
 		this.staged = {};
+		this.tab = location.hash.slice(1);
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
 
@@ -52,14 +54,33 @@ return view.extend({
 		const notes = [ [ _('Phone port notes on GitHub'), `${hw.NOTES}fxs.md#8-packages-and-bring-up-procedure-2026-12-01` ] ];
 		const vnotes = [ [ _('Phone and TR-069 notes on GitHub'), `${hw.NOTES}voice-tr069.md` ] ];
 
-		dom.content(this.root, [
-			vs ? voice.bar() : '',
-			set.box(_('Phone Hardware Status'), 'phone', f?.installed ? this.status(f) : [
+		const hwBox = () => set.box(_('Phone Hardware Status'), 'phone', f?.installed ? this.status(f) : [
 				E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [
 					f ? _('This firmware does not include the phone port software (g2425g-fxs), so the port is not used.')
 						: _('The phone port status is not available.')
 				]) ])
-			], notes, 'phone-status'),
+			], notes, 'phone-status');
+		const tabs = vs ? [ { id: 'line', label: _('Line') },
+			vs.webphone || vs.call_log ? { id: 'calls', label: _('Calls') } : null,
+			vs.cwmp?.installed ? { id: 'cwmp', label: _('TR-069') } : null,
+			{ id: 'hardware', label: _('Hardware') } ].filter(Boolean) : [];
+		const tab = tabs.some((t) => t.id == this.tab) ? this.tab : 'line';
+
+		if (vs && tab != 'line')
+			return dom.content(this.root, [
+				this.tabBar(tabs, tab),
+				voice.bar(),
+				...(tab == 'hardware' ? [ hwBox() ] : tab == 'cwmp' ? [ set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') ] : [
+					vs.webphone ? set.box(_('Web Phone'), 'phone-call', voice.webphone(vs), null, 'phone-web') : '',
+					vs.call_log ? set.box(_('Call Log'), 'history', voice.callLog(vs), null, 'phone-calls') : ''
+				])
+			]);
+
+		dom.content(this.root, [
+			vs ? this.tabBar(tabs, tab) : '',
+			vs ? voice.bar() : '',
+			/* first here while the port does not work yet */
+			vs && f?.devices?.length ? '' : hwBox(),
 			/* without this the SIP, line and web phone boxes just vanish
 			 * when cortex.voice fails, and the page looks half built */
 			vs ? '' : set.box(_('Phone Service'), 'power', [
@@ -70,11 +91,12 @@ return view.extend({
 			], null, 'phone-service'),
 			vs?.service?.installed ? set.box(_('Phone Service'), 'power', voice.service(vs), null, 'phone-service') : '',
 			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
-			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : '',
-			vs?.webphone ? set.box(_('Web Phone'), 'phone-call', voice.webphone(vs), null, 'phone-web') : '',
-			vs?.call_log ? set.box(_('Call Log'), 'history', voice.callLog(vs), null, 'phone-calls') : '',
-			vs?.cwmp?.installed ? set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') : ''
+			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : ''
 		]);
+	},
+
+	tabBar(tabs, tab) {
+		return cui.cap(tabs, tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.list(); }, 'u-stabs');
 	},
 
 	status(f) {

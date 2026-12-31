@@ -934,7 +934,6 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-it-ports { max-width: 560px; margin: 19px 0 8px 256px; }
 .u-it-ports > .u-frow { grid-template-columns: 256px minmax(0, 1fr); margin-left: -256px; }
 .u-it-fc { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; }
-.u-it-adv[hidden] { display: none; }
 @media (max-width: 768px) {
 	.u-it-ports { margin-left: 0; }
 	.u-it-ports > .u-frow { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
