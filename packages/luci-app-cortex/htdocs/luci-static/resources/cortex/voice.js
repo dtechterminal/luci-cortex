@@ -6,6 +6,7 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.ui as cui';
+'require cortex.net as net';
 
 /*
  * Phone settings cards for Settings > Phone, on the rpcd object
@@ -517,7 +518,12 @@ return baseclass.extend({
 			}
 			return false;
 		};
-		const poll = () => callStatus().then((s) => {
+		/* until the page goes, or is drawn again with a loop of its own */
+		const here = net.here();
+		let seen = false;
+		const poll = () => (seen ||= btn.isConnected) != btn.isConnected || !here() ? null : callStatus().then((s) => {
+			if (!here())
+				return;
 			if (show(s.addon || {}))
 				return window.setTimeout(poll, 2000);
 			if (!s.addon?.needed)

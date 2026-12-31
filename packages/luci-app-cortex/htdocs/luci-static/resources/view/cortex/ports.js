@@ -53,6 +53,7 @@ return view.extend({
 		this.selection = new Set();
 		this.selectionStatus = E('span', { 'class': 'u-tbl-note', 'role': 'status' });
 		this.take(snap);
+		this.prev = {};	/* the first counters can be old (cortex/net.js): no rate from them */
 
 		/* A04: a column list saved before Name and PoE Mode existed gets them once */
 		const saved = cui.store('cortex.cols.ports');

@@ -5,6 +5,7 @@
 'require ui';
 'require rpc';
 'require cortex.data as data';
+'require cortex.net as net';
 
 /*
  * Building blocks for the Cortex settings pages (WiFi, Networks, Internet,
@@ -616,7 +617,7 @@ return baseclass.extend({
 
 			const values = o.form.values();
 			return stage(async () => {
-				await o.save(values);
+				await net.hold(o.save(values));
 				await uci.save();
 				const leave = o.saved || (creating ? o.back : null);
 				creating = false;
@@ -644,7 +645,7 @@ return baseclass.extend({
 					E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
 						ui.hideModal();
 						return stage(async () => {
-							await o.remove();
+							await net.hold(o.remove());
 							await uci.save();
 							await refreshChanges(true);
 							o.back();

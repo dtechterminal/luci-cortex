@@ -10,6 +10,7 @@
 'require cortex.voice as voice';
 'require cortex.bridge as bridge';
 'require cortex.bridgeui as brui';
+'require cortex.net as net';
 
 /*
  * Settings › Internet: Passthrough (package g2425g-passthrough). This
@@ -98,6 +99,8 @@ function dialog(title, body, label, act, negative) {
 	const msg = E('p', { 'class': 'u-muted', 'role': 'status' });
 
 	go.addEventListener('click', async () => {
+		const here = net.here();
+
 		go.disabled = true;
 		msg.className = 'u-muted';
 		dom.content(msg, [ _('The router is changing its settings. This can take half a minute.') ]);
@@ -106,6 +109,9 @@ function dialog(title, body, label, act, negative) {
 		   browser would be applied on top of what it wrote */
 		const why = await set.pending() ? _('There are unsaved changes. Apply or discard them first.') : await act();
 
+		/* the user went to another page meanwhile: that one stays */
+		if (!here())
+			return;
 		if (why === null) {
 			ui.hideModal();
 			return location.reload();

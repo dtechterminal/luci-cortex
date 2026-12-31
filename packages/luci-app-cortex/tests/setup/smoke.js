@@ -140,7 +140,8 @@ function chipsOf(n, out = []) {
 const ui = { menu: { load: () => Promise.resolve({}) }, changes: { init: () => Promise.resolve(), apply() {} } };
 /* the real data.js (the shared facts and helpers), minus what needs the
    DOM or the router; port names stay short ("LAN1") for the checks below */
-const dataReal = load('cortex/data.js', { baseclass: Base, rpc, poll: { add: () => null }, uci: uciProxy, net: { old: () => null, again() {} } });
+const net = { old: () => null, again() {}, here: () => () => true, hold: (p) => p };
+const dataReal = load('cortex/data.js', { baseclass: Base, rpc, poll: { add: () => null }, uci: uciProxy, net });
 const data = Object.assign(Object.create(dataReal), { icon: () => null, portLabel: (d) => /^pon\d*$/.test(d) ? 'Fibre' : String(d || '').toUpperCase(),
 	useStyles: () => Promise.resolve(), load: () => Promise.resolve(null) });
 const view = { extend: (p) => Base.extend(p) };
@@ -158,7 +159,7 @@ const vlan = { model: () => null, write() {}, lanBridge: (io) => vlanReal.lanBri
 const vui = { io: { sections: (c, t) => uci.sections(c, t) }, lanBridge: () => vlanReal.lanBridge(vui.io), label: (n) => n, wanGuard: (snap, p) => p == 'lan1' ? 'This browser uses LAN1.' : null };
 const hw = { offload: () => null, gponStatus: () => null };
 
-const set = load('cortex/set.js', { baseclass: Base, dom, uci: uciProxy, ui, rpc, data });
+const set = load('cortex/set.js', { net, baseclass: Base, dom, uci: uciProxy, ui, rpc, data });
 const cui = { cap: () => null };
 const chanaiReal = load('cortex/chanai.js', { baseclass: Base, rpc, ui, cui });
 const chanai = Object.assign(Object.create(Object.getPrototypeOf(chanaiReal)), chanaiReal, {

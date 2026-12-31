@@ -4,6 +4,7 @@
 'require ui';
 'require rpc';
 'require cortex.data as data';
+'require cortex.net as net';
 
 /*
  * Firmware updates, UniFi style: an "Update Available" popup with the
@@ -301,7 +302,7 @@ async function awaitDown(st, pm) {
 }
 
 async function run(st, force) {
-	const pm = progressModal(st);
+	const pm = progressModal(st), here = net.here();
 
 	try {
 		let r = await callDownload();
@@ -312,6 +313,9 @@ async function run(st, force) {
 		   (the CLI wrote "downloading" before it answered) */
 		for (let i = 0; ; i++) {
 			const p = (await callStatus())?.progress;
+
+			/* the user went to another page: nothing is installed behind it */
+			if (!here()) return;
 
 			if (p?.tag == st.latest.tag && p.phase == 'ready') break;
 			if (p?.phase == 'failed') throw new Error(p.error);
@@ -330,7 +334,7 @@ async function run(st, force) {
 		return awaitDown(st, pm);
 	}
 	catch (e) {
-		pm.fail(e?.message || String(e));
+		if (here()) pm.fail(e?.message || String(e));
 	}
 }
 

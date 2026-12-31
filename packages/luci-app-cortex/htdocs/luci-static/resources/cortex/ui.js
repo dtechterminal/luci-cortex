@@ -303,11 +303,16 @@ const Panel = baseclass.extend({
 		net.onLeave(() => {
 			document.removeEventListener('keydown', key);
 			if (this.isOpen) document.body.classList.remove('u-pnl-open');
+			this.isOpen = false;
+			this.gone = true;
 			this.node.remove();
 		});
 	},
 
 	open(title, tabs, active) {
+		/* a refresh that ended after the page went */
+		if (this.gone)
+			return;
 		this.tabs = tabs;
 		this.active = (tabs.filter((t) => t.id == active)[0] || tabs[0]).id;
 		dom.content(this.title, [ title ]);

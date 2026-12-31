@@ -220,7 +220,8 @@ function send(msg, opt, name, key, keep, wait) {
 			done: (text) => {
 				over();
 				if (key != null && w == writes && text.indexOf('"result":[0') >= 0) {
-					fresh.set(key, text);
+					/* a change that came meanwhile: only as a last answer */
+					if (v == seal(name)) fresh.set(key, text);
 					if (keep) last.set(key, { t: Date.now(), text, v });
 				}
 				resolve(reply(text));
@@ -234,6 +235,13 @@ function send(msg, opt, name, key, keep, wait) {
 
 	return p;
 }
+
+/* settings on their way to the router: a page move now would take them along (menu-cortex.js waits) */
+let held = 0;
+const hold = (p) => { held++; return Promise.resolve(p).finally(() => { held--; }); };
+const uciSave = uci.save;
+
+uci.save = function() { return hold(uciSave.apply(this, arguments)); };
 
 /* something may have changed: nothing asked before counts any more */
 function changed() {
@@ -316,9 +324,10 @@ function mark(p, stays) {
 
 	document.body.classList.toggle('cx-old', !!p && !stays);
 	document.querySelector('[data-indicator="cx-old"]')?.remove();
-	if (p && ((p.missing && !stays) || (as && old > MARK)))
+	if (p && (p.missing || (as && old > MARK)))
 		document.getElementById('indicators')?.prepend(E('span', { 'data-indicator': 'cx-old', 'role': 'status',
-			'title': as }, [ stays ? as : _('Updating…') ]));
+			'title': as, 'click': stays ? () => location.reload() : null },
+			[ !stays ? _('Updating…') : p.missing ? _('Parts are missing. Load again') : as ]));
 }
 
 /* a settings page once more, from the new answers */
@@ -328,7 +337,8 @@ function redraw(p) {
 	return Promise.allSettled(p.behind).then(() => page === p ? is.load.call(v) : null).then((r) => {
 		if (page !== p)
 			return;
-		p.kept = p.used || !root?.isConnected || /u-pnl-open|modal-overlay-active/.test(document.body.className);
+		/* a click counts while nothing is missing, or when it opened an editor */
+		p.kept = p.typed || (p.used && !p.missing) || !!root?.querySelector('.u-back') || !root?.isConnected || /u-pnl-open|modal-overlay-active/.test(document.body.className);
 
 		return p.kept ? null : Promise.resolve(is.render.call(v, r)).then((node) => root.replaceWith(node));
 	});
@@ -554,7 +564,10 @@ window.setInterval(() => { if (!forgot && L.env.sessionid && poll.active()) call
 const callWatch = rpc.declare({ object: 'cortex.live', method: 'watch', params: [ 'rates' ], expect: { '': {} } });
 const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ] });
 
-[ 'click', 'input', 'change' ].forEach((t) => document.addEventListener(t, (ev) => { if (page && ev.target.closest?.('#view')) page.used = true; }, true));
+[ 'click', 'input', 'change' ].forEach((t) => document.addEventListener(t, (ev) => {
+	if (page && ev.target.closest?.('#view'))
+		page[t == 'click' ? 'used' : 'typed'] = true;
+}, true));
 restore();
 window.addEventListener('pagehide', () => { hang(); save(); });
 /* the back button after a sign-out: not this page from the browser's memory */
@@ -601,8 +614,15 @@ return baseclass.extend({
 		const same = String(rate?.names) == String(names);
 
 		rate = { names, fn };
-		if (!same && line?.up) watch().catch(() => {});
+		if (!same && line) watch().catch(renewal);
 	},
+
+	/* a function that tells whether the view showing now still does: for work
+	   that ends later */
+	here: () => { const p = page; return () => page === p; },
+	hold, held: () => held > 0,
+	/* the session has ended */
+	over: () => forgot,
 
 	/* the page's own view has started: other views' modules may be loaded */
 	begun: () => begun,

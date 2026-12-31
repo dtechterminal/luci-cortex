@@ -308,9 +308,12 @@ return view.extend({
 	 * runs while the tab is hidden; a poll never has two reads in flight.
 	 */
 	startLive() {
+		this.here = net.here();
 		this.runPoll = () => {
 			window.clearTimeout(this.liveTimer);
-			if (net.live() || Date.now() - this.pushed < QUIET) {
+			if (!this.here() || net.over())
+				return;
+			if (Date.now() - this.pushed < QUIET) {
 				this.liveTimer = window.setTimeout(this.runPoll, QUIET);
 				return;
 			}
@@ -351,6 +354,9 @@ return view.extend({
 
 	/* the devices whose counters the stream sends */
 	counters() {
+		/* a refresh can end after the user went to another page */
+		if (!this.here?.())
+			return;
 		net.rates([ ...new Set([ this.dev?.name, this.chartDev()?.name ].filter(Boolean)) ], (m) => { if (this.feed(m)) this.pushed = Date.now(); });
 	},
 

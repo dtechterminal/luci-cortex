@@ -1285,9 +1285,9 @@ function passthrough(w, st, o) {
 	p.said = () => words(p.modal);
 	p.form = () => d.form;
 	p.link = (name) => p.links.find((l) => l[0] == name)?.[1];
-	p.ui = new Function('baseclass', 'dom', 'rpc', 'uci', 'ui', 'data', 'set', 'wan', 'voice', 'bridge', 'brui', 'L', 'E', '_', 'location', 'setTimeout', 'console',
+	p.ui = new Function('baseclass', 'dom', 'rpc', 'uci', 'ui', 'data', 'set', 'wan', 'voice', 'bridge', 'brui', 'net', 'L', 'E', '_', 'location', 'setTimeout', 'console',
 		fs.readFileSync(path.join(RES, 'cortex/passthroughui.js'), 'utf8'))({ extend: (x) => x }, dom, rpc, w.uci, ui, data, set, w.wan,
-		{ status: () => Promise.resolve(p.voice || null) }, w.br, Object.assign({}, d.ui, { warn: (x) => E('div', {}, x), closeOnly: (title, x) => { p.closed = x; } }), L, E, _,
+		{ status: () => Promise.resolve(p.voice || null) }, w.br, Object.assign({}, d.ui, { warn: (x) => E('div', {}, x), closeOnly: (title, x) => { p.closed = x; } }), { here: () => () => !p.left }, L, E, _,
 		{ reload: () => { p.reloads++; } }, (fn) => { p.waits++; fn(); }, { warn: () => {} });
 	return p;
 }

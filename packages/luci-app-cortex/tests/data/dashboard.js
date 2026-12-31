@@ -5,8 +5,8 @@ const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const timers = new Map();
 const win = { setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); }, clearInterval() {} };
 const on = {}, doc = { hidden: false, addEventListener(t, fn) { on[t] = fn; }, removeEventListener() {} };
-let up = false, want = null, now = 1e12, reads = 0;
-const net = { live: () => up, rates(names, fn) { want = { names, fn }; }, onLeave() {} };
+let gone = false, over = false, want = null, now = 1e12, reads = 0;
+const net = { here: () => () => !gone, over: () => over, rates(names, fn) { want = { names, fn }; }, onLeave() {} };
 const clock = Object.assign(function() {}, Date, { now: () => now });
 const d = new Function('view', 'rpc', 'window', 'document', 'L', 'data', 'dom', 'net', 'Date', src)(
 	{ extend: o => o }, { declare() {} }, win, doc, { env: { sessionid: 'test' } },
@@ -43,7 +43,6 @@ Object.assign(d, { root: { isConnected: true }, dev: { name: 'wan' }, snap: {}, 
 	assert.equal(rates.length, 1);
 
 	/* then it comes: other clock, so the first sample is no rate, the second one is; no more reads */
-	up = true;
 	want.fn({ t: 5000, period: 250, d: { wan: [ 1000, 1000 ] } });
 	assert.equal(rates.length, 1);
 	want.fn({ t: 5250, period: 250, d: { wan: [ 2000, 2000 ] } });
@@ -60,7 +59,7 @@ Object.assign(d, { root: { isConnected: true }, dev: { name: 'wan' }, snap: {}, 
 	assert.equal(d.tOff, now - 350);
 
 	/* and back to its own reads when the stream goes */
-	up = false; now += 3100;
+	now += 3100;
 	d.runPoll(); await flush();
 	now += 500;
 	d.runPoll(); await flush();
@@ -71,5 +70,15 @@ Object.assign(d, { root: { isConnected: true }, dev: { name: 'wan' }, snap: {}, 
 	doc.hidden = true; on.visibilitychange(); now += 10000;
 	d.runPoll(); await flush();
 	assert.equal(reads, 4);
+	assert.equal([ ...timers.keys() ].length, 0);
+
+	/* the session is over: no more questions; a page left does not take the counters back */
+	doc.hidden = false; over = true;
+	d.runPoll(); await flush();
+	assert.equal(reads, 4);
+	over = false; gone = true; want = null;
+	d.runPoll(); d.counters(); await flush();
+	assert.equal(reads, 4);
+	assert.equal(want, null);
 	assert.equal([ ...timers.keys() ].length, 0);
 })().catch((e) => { console.error(e); process.exit(1); });
