@@ -6,7 +6,7 @@
 /*
  * Fibre (GPON), phone (FXS) and flow offloading status for the Cortex
  * pages, from the read-only rpcd object cortex.hw
- * (root/usr/share/rpcd/ucode/cortex-hw.uc), plus the fibre bring-up checklist.
+ * (root/usr/share/rpcd/ucode/cortex-hw.uc).
  * Nothing here changes the router. Licensed to the public under the Apache
  * License 2.0.
  */
@@ -23,13 +23,6 @@ const dash = '—';
 
 /* the research notes in the project's repository */
 const NOTES = data.repoUrl('/blob/main/notes/research/');
-
-/* state -> [ icon, chip text ] */
-const STATE = {
-	done: [ 'circle-check', _('Done') ],
-	next: [ 'circle-dashed', _('Next') ],
-	fibre: [ 'clock', _('Needs a fibre line') ]
-};
 
 function quiet(p) {
 	return Promise.resolve(p).then((r) => r && Object.keys(r).length ? r : null).catch(() => null);
@@ -103,50 +96,5 @@ return baseclass.extend({
 			bip: n(e.bip),
 			lof: n(e.lof)
 		};
-	},
-
-	/* items: [{ state, title, text, href }] */
-	steps(items) {
-		return E('ol', { 'class': 'u-steps' }, items.map((s) => E('li', { 'class': s.state }, [
-			data.icon(STATE[s.state][0]),
-			E('div', {}, [
-				E('strong', {}, [
-					s.href ? E('a', { 'href': s.href, 'target': '_blank', 'rel': 'noopener' }, [ s.title ]) : s.title,
-					data.chip(STATE[s.state][1], s.state == 'done' ? '' : 'off')
-				]),
-				s.text ? E('span', {}, [ s.text ]) : ''
-			])
-		])));
-	},
-
-	/* st: cortex.gpon status, when the monitor package is installed */
-	gponSteps(st) {
-		const g = (a) => `${NOTES}gpon.md${a ? `#${a}` : ''}`;
-		const plan = g('93-order-of-work-maps-onto-port_plan-m9');
-
-		return [
-			{ state: 'done', title: _('Hardware surveyed'), href: g('3-register-map'),
-				text: _('The fibre MAC, PHY and optics of this board are mapped from the stock firmware.') },
-			{ state: 'done', title: _('Driver base chosen'), href: g('91-recommended-path-adopt-the-gpl-sirherobrine-stack-path-a'),
-				text: _('An open-source (GPL-2.0) xPON stack for this chip family.') },
-			{ state: 'done', title: _('Identity and calibration data understood'), href: g('41-where-they-are-stored-ri-partition'),
-				text: _('The ONT identity and the optics calibration are read from this unit\'s own flash.') },
-			{ state: 'done', title: _('Optics calibration tool'), href: g('75-offline-register-image-generator-gpontoolsux3320_emupy'),
-				text: _('Builds the laser driver settings from the calibration data, offline (prototype).') },
-			{ state: st ? 'done' : 'next', title: _('Driver package for this firmware'), href: plan,
-				text: _('Build the optics and I2C drivers for the OpenWrt kernel.') },
-			{ state: 'done', title: _('Read-only optics check on a test firmware'), href: plan,
-				text: _('First access to the optics chip.') },
-			{ state: 'done', title: _('Laser-off check'), href: plan,
-				text: _('The laser stays off until the provider\'s equipment grants a burst.') },
-			{ state: 'done', title: _('Receive-only test on the fibre'), href: plan,
-				text: _('Downstream sync with the provider, laser still off.') },
-			{ state: 'done', title: _('Registration and Internet over fibre'), href: plan,
-				text: _('Laser on, registration with the provider\'s equipment (PLOAM, OMCI), then PPPoE traffic.') },
-			{ state: 'done', title: _('Fibre at boot'), href: plan,
-				text: _('The fibre link comes up automatically at boot, without a time limit on the laser.') },
-			{ state: 'next', title: _('Transmitter calibration without the stock firmware'), href: plan,
-				text: _('Today the optics lose their transmitter calibration on a power cut, and only a boot of the stock firmware loads it again.') }
-		];
 	}
 });
