@@ -25,6 +25,8 @@ import * as ubusmod from 'ubus';
 import * as rep from 'cortex.report';
 
 const MAX = 900 * 1024;
+/* firmware that keeps the log on the flash */
+const KEPT_LOGS = '/usr/sbin/g2425g-logs';
 
 let out_dir = rep.OUT_DIR;
 let sip_trace = false;
@@ -325,6 +327,11 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 	phase('logs');
 	section('kernel log (this boot)', run('dmesg'));
 	section('kernel log (previous boot, pstore)', files('/sys/fs/pstore', null));
+	if (fs.access(KEPT_LOGS, 'x')) {
+		section('saved logs on the flash', run(`${KEPT_LOGS} list`));
+		section('newest saved crash record (end)', run(`f=$(${KEPT_LOGS} list | awk '$1 == "crash" { n = $2 } END { print n }'); [ -n "$f" ] && ${KEPT_LOGS} show "$f" | tail -n 150`));
+		section('system log before the last start', run(`${KEPT_LOGS} before`));
+	}
 	section('system log', run('logread'));
 
 	conn?.disconnect();
