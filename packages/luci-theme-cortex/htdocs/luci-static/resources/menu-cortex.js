@@ -214,6 +214,13 @@ return baseclass.extend({
 			if (!to)
 				return;
 
+			/* settings are being saved or applied: LuCI loads the page again
+			   afterwards, and would throw away what is typed on the next one */
+			if (this.applying || net.held()) {
+				if (ev.cancelable) ev.preventDefault();
+				return;
+			}
+
 			scrolls.set(nav.currentEntry.key, [ window.scrollY, main.scrollTop ]);
 			ev.intercept({ scroll: 'manual', handler: () => new Promise((ok) => ok(this.open(tree, net, to))).then(() => {
 				const [ y, m ] = (back && scrolls.get(nav.currentEntry.key)) || [ 0, 0 ];
@@ -335,6 +342,7 @@ return baseclass.extend({
 	 * connectivity change, unreachable, failures) is still LuCI's dialog.
 	 */
 	quietApply() {
+		const menu = this;
 		const ch = ui.changes;
 		const orig = ch.displayStatus;
 		const pre = (s) => s.split('%')[0].replace(/[\s…]+$/, '');
@@ -380,6 +388,8 @@ return baseclass.extend({
 			const t = String(type || '');
 			const text = (Array.isArray(content) ? '' : content?.textContent || '').trim();
 			const hit = /^notice\b/.test(t) && (!content ? [ '', 'busy', _('Applying changes…') ] : MAP.find((m) => m[0] && text.indexOf(m[0]) == 0));
+
+			menu.applying = !!hit && hit[1] != 'info';
 
 			if (hit) {
 				/* LuCI pauses polling while its dialog is up; keep that */

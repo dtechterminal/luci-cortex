@@ -40,20 +40,21 @@ function tab(store, sid, answer, live) {
 	const poll = { queue: [], remove() {}, active: () => true, step() { poll.steps++; }, steps: 0, tick: 7 };
 	function View() { return this.__init__(); }
 	View.prototype.__init__ = function() { this.done = this.load().then((r) => this.render(r)); };
-	const uci = { state: { values: {}, creates: {}, reorder: {} }, loaded: {}, unload() {} };
+	const uci = { state: { values: {}, creates: {}, reorder: {} }, loaded: {}, unload() {}, save: () => wait(20) };
 	const net = new Function('baseclass', 'request', 'rpc', 'poll', 'uci', 'view', 'L', 'window', 'document', 'sessionStorage', 'location', 'E', '_', 'fetch', src)(
 		{ extend: (o) => o }, request, { getBaseURL: () => '/ubus', addInterceptor: (fn) => icpt.push(fn), declare: ({ object, method, params }) => (...a) => call(object, method, Object.fromEntries((params || []).map((p, i) => [ p, a[i] ]))) }, poll, uci, View,
 		{ env: { sessionid: sid, resource_version: '1', scriptname: '/cgi-bin/luci' }, probeRPCBaseURL: () => '/ubus/' }, window, document,
 		{ getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } }, { hash: '' }, el, (s) => Object.assign(new String(s), { format: () => s }), fetch);
 	let id = 0;
 	const call = (o, m, a) => request.request('/ubus/', { method: 'POST', content: { id: ++id, method: 'call', params: [ sid, o, m, a || {} ] } }).then((r) => r.json().result[1]);
-	const open = (late, load) => {
+	/* moved: a view that comes without a page load */
+	const open = (late, load, moved) => {
 		class V extends View {}
 		Object.assign(V.prototype, { late, load, render: (r) => r });
-		return new V();
+		return moved ? net.start({ constructor: V }) : new V();
 	};
 
-	return { net, call, open, sent, icpt, poll, lines, show: (y) => { document.hidden = !y; seen.forEach((fn) => fn()); }, stop: () => timers.forEach(clearTimeout), hide: () => on.pagehide(), raw: (url, opt) => request.request(url, opt) };
+	return { net, uci, call, open, sent, icpt, poll, lines, show: (y) => { document.hidden = !y; seen.forEach((fn) => fn()); }, stop: () => timers.forEach(clearTimeout), hide: () => on.pagehide(), raw: (url, opt) => request.request(url, opt) };
 }
 
 /* LuCI's Save & Apply is a POST to its own address */
@@ -246,13 +247,56 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 		await t.call(...dump);
 		ok(told == 1 && asked(t, 'network.interface.dump') == 1, 'a new epoch: nothing old counts');
 
+		/* a change while a page opens: its next question is not served from before it */
+		{
+			const v = t.open(null, () => t.call(...hosts), true);
+
+			await wait(2);
+			t.lines[1].say('changed', { epoch: 'e2', ver: { net: 1, clients: 2 } });
+			await v.done;
+			t.sent.length = 0;
+			await t.call(...hosts);
+			ok(asked(t, 'luci-rpc.getHostHints') == 1, 'an opening page asks again after a change');
+			await wait(20);
+		}
+
+		/* work that ends later knows whether its view is still there */
+		const here = t.net.here();
+		ok(here(), 'the view shows');
+		t.net.leave();
+		ok(!here(), 'the view has gone');
+
 		/* sign-out */
 		t.net.forget();
+		ok(t.net.over(), 'the session is over');
 		await wait(10);
 		ok(!t.lines[1].open && !t.net.live(), 'a sign-out ends the stream');
 		t.show(false); t.show(true); await wait(20);
 		ok(t.lines.length == 2, 'and none comes after it');
 		t.stop();
+
+		/* counters named while the first watch is on its way are asked for as well */
+		{
+			t = tab({}, 's1', say, {});
+			t.net.onNews('net', () => {});
+			await wait(1);
+			t.net.rates([ 'lan1' ], () => {});
+			await wait(40);
+			ok(asked(t, 'cortex.live.watch') == 2 && t.net.live(), `the late counters are asked for: ${asked(t, 'cortex.live.watch')}`);
+			t.stop();
+		}
+
+		/* settings on their way hold page moves */
+		{
+			t = tab({}, 's1', say);
+			const p = t.uci.save();
+
+			ok(t.net.held(), 'held while uci saves');
+			await p; await wait();
+			ok(!t.net.held(), 'and free after it');
+			await t.net.hold(Promise.reject(new Error('x'))).catch(() => {});
+			ok(!t.net.held(), 'also after a failure');
+		}
 
 		/* refused, or a router without watch: every page polls as before */
 		for (const [ what, l, a ] of [ [ 'refused', { refuse: true }, say ], [ 'older firmware', {}, () => ({}) ] ]) {
