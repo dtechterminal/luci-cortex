@@ -28,6 +28,10 @@
  * cortex/set.js; system info and cortex.isp status: cortex/data.js */
 const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
 
+/* firmware with room for apps of its own on the flash (g2425g-apps) mounts it over /usr */
+const callMounts = rpc.declare({ object: 'luci', method: 'getMountPoints', expect: { result: [] } });
+const appRoom = (mounts) => (Array.isArray(mounts) ? mounts : []).find((m) => m.device == 'g2425g-apps' && m.mount == '/usr');
+
 return view.extend({
 	/* cortex/net.js: the settings first, slots and TR-069 when they have answered */
 	redraw: true,
@@ -36,10 +40,10 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
 			null, set.countries(), null, data.info(), data.board(), voice.status(),
-			data.isp({}), report.available() ]);
+			data.isp({}), report.available(), L.resolveDefault(callMounts(), []) ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport ]) {
+	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts ]) {
 		/* System › Firmware moved to Updates; a trial boot keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
 			location.replace(L.url('admin/settings/updates'));
@@ -52,6 +56,7 @@ return view.extend({
 		this.ispOn = isp?.enabled !== false;
 		this.slot = st;
 		this.info = info || {};
+		this.apps = appRoom(mounts);
 		this.board = board || {};
 		this.voice = vs;
 		this.countries = cl || [];
@@ -86,7 +91,8 @@ return view.extend({
 	 * free is MemAvailable, which includes the file cache the kernel gives
 	 * back on demand (shown in grey on the bar and named in the key).
 	 * Storage: the writable flash (/overlay: settings and added packages),
-	 * from statvfs in KiB; free is what is available to new files.
+	 * from statvfs in KiB; free is what is available to new files. Apps have
+	 * their own place on some firmware; the overlay is the settings' then.
 	 */
 	memory() {
 		const m = this.info.memory, r = this.info.root;
@@ -110,13 +116,18 @@ return view.extend({
 				[ '', _('Total %s').format(data.fmtBytes(m.total)) ] ])
 		];
 
-		if (r?.total) {
-			const total = r.total * 1024, free = (r.avail ?? r.free) * 1024, rused = Math.max(0, total - free);
+		const store = (title, total, free) => {
+			const taken = Math.max(0, total - free);
 
-			out.push(head(_('Storage')),
-				bar(total, [ [ 'u-mem-used', rused ] ]),
-				key([ [ 'u-mem-used', _('Used %s').format(data.fmtBytes(rused)) ], [ 'u-mem-free', _('Free %s').format(data.fmtBytes(free)) ], [ '', _('Total %s').format(data.fmtBytes(total)) ] ]));
-		}
+			out.push(head(title),
+				bar(total, [ [ 'u-mem-used', taken ] ]),
+				key([ [ 'u-mem-used', _('Used %s').format(data.fmtBytes(taken)) ], [ 'u-mem-free', _('Free %s').format(data.fmtBytes(free)) ], [ '', _('Total %s').format(data.fmtBytes(total)) ] ]));
+		};
+
+		if (r?.total)
+			store(this.apps ? _('Storage for Settings') : _('Storage'), r.total * 1024, (r.avail ?? r.free) * 1024);
+		if (this.apps)
+			store(_('Storage for Apps'), this.apps.size, this.apps.avail ?? this.apps.free);
 
 		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, out, null, 'mgmt-mem');
 	},
