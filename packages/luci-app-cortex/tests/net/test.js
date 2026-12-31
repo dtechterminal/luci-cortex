@@ -7,8 +7,9 @@ const ok = (c, w) => { if (!c) { bad++; console.log('FAIL', w); } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms || 5));
 
 /* one browser tab: store is its sessionStorage, sid the LuCI session */
-function tab(store, sid, answer) {
-	const sent = [], on = {}, icpt = [];
+/* live: the router's event stream, { hang() } to refuse it */
+function tab(store, sid, answer, live) {
+	const sent = [], on = {}, icpt = [], seen = [], lines = [];
 	const xhr = { addEventListener: (t, fn) => { xhr.fn = fn; }, readyState: 3, status: 200 };
 	const request = { request(target, opt) {
 		const calls = JSON.parse(opt.content(xhr));
@@ -19,15 +20,31 @@ function tab(store, sid, answer) {
 		return wait().then(() => ({ status: 200, text: () => text }));
 	} };
 	const el = () => ({ classList: { toggle() {} }, prepend() {}, remove() {}, querySelector: () => null });
-	const document = Object.assign(el(), { body: el(), getElementById: () => null, addEventListener() {} });
-	const window = { setTimeout, addEventListener: (t, fn) => { on[t] = fn; } };
+	const document = Object.assign(el(), { body: el(), getElementById: () => null, hidden: false, addEventListener: (t, fn) => { if (t == 'visibilitychange') seen.push(fn); } });
+	const timers = new Set();
+	const window = { setTimeout: (fn, ms, ...a) => { const t = setTimeout(fn, ms, ...a); timers.add(t); return t; }, clearTimeout, setInterval() {}, addEventListener: (t, fn) => { on[t] = fn; }, ReadableStream: live && ReadableStream };
+	const fetch = (url, { headers, signal }) => {
+		const l = { url, headers, open: true };
+
+		lines.push(l);
+		if (live.refuse)
+			return Promise.resolve({ headers: { get: () => 'application/json' } });
+		const body = new ReadableStream({ start(c) {
+			l.say = (ev, d) => c.enqueue(new TextEncoder().encode(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`));
+			l.raw = (t) => c.enqueue(new TextEncoder().encode(t));
+			l.end = () => { l.open = false; c.close(); };
+			signal.addEventListener('abort', () => { if (l.open) { l.open = false; c.error(new Error('abort')); } });
+		} });
+		return Promise.resolve({ headers: { get: () => 'text/event-stream' }, body });
+	};
+	const poll = { queue: [], remove() {}, active: () => true, step() { poll.steps++; }, steps: 0, tick: 7 };
 	function View() { return this.__init__(); }
 	View.prototype.__init__ = function() { this.done = this.load().then((r) => this.render(r)); };
 	const uci = { state: { values: {}, creates: {}, reorder: {} }, loaded: {}, unload() {} };
-	const net = new Function('baseclass', 'request', 'rpc', 'poll', 'uci', 'view', 'L', 'window', 'document', 'sessionStorage', 'location', 'E', '_', src)(
-		{ extend: (o) => o }, request, { getBaseURL: () => '/ubus', addInterceptor: (fn) => icpt.push(fn) }, { queue: [], remove() {} }, uci, View,
+	const net = new Function('baseclass', 'request', 'rpc', 'poll', 'uci', 'view', 'L', 'window', 'document', 'sessionStorage', 'location', 'E', '_', 'fetch', src)(
+		{ extend: (o) => o }, request, { getBaseURL: () => '/ubus', addInterceptor: (fn) => icpt.push(fn), declare: ({ object, method, params }) => (...a) => call(object, method, Object.fromEntries((params || []).map((p, i) => [ p, a[i] ]))) }, poll, uci, View,
 		{ env: { sessionid: sid, resource_version: '1', scriptname: '/cgi-bin/luci' }, probeRPCBaseURL: () => '/ubus/' }, window, document,
-		{ getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } }, { hash: '' }, el, (s) => Object.assign(new String(s), { format: () => s }));
+		{ getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } }, { hash: '' }, el, (s) => Object.assign(new String(s), { format: () => s }), fetch);
 	let id = 0;
 	const call = (o, m, a) => request.request('/ubus/', { method: 'POST', content: { id: ++id, method: 'call', params: [ sid, o, m, a || {} ] } }).then((r) => r.json().result[1]);
 	const open = (late, load) => {
@@ -36,7 +53,7 @@ function tab(store, sid, answer) {
 		return new V();
 	};
 
-	return { net, call, open, sent, icpt, hide: () => on.pagehide(), raw: (url, opt) => request.request(url, opt) };
+	return { net, call, open, sent, icpt, poll, lines, show: (y) => { document.hidden = !y; seen.forEach((fn) => fn()); }, stop: () => timers.forEach(clearTimeout), hide: () => on.pagehide(), raw: (url, opt) => request.request(url, opt) };
 }
 
 /* LuCI's Save & Apply is a POST to its own address */
@@ -141,6 +158,112 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			ok(n.reads(c) != CHANGES.has(c), `${c}: ${CHANGES.has(c) ? 'both a read and a change' : 'neither known as a read (net.js) nor as a change (this test)'}`);
 		for (const c of late)
 			ok(calls.has(c) && n.reads(c), `a view does not wait for ${c}, which is no declared read`);
+	}
+
+	/* the router's news */
+	{
+		const news = { epoch: 'e1', ver: { net: 1, clients: 1 }, lease: 30, rates: [] };
+		const say = (o, m) => o == 'cortex.live' && m == 'watch' ? { ...news, ver: { ...news.ver } } : { m };
+		const live = {}, asked = (t, n) => t.sent.flat().filter((c) => c == n).length;
+		const dump = [ 'network.interface', 'dump' ], hosts = [ 'luci-rpc', 'getHostHints' ];
+		let t = tab({}, 's1', say, live), told = 0;
+
+		await t.call(...dump);
+		await t.call(...dump);
+		ok(asked(t, 'network.interface.dump') == 2 && !t.lines.length, 'no stream: nothing counts, and none is opened unasked');
+
+		const off = t.net.onNews('net', () => { told++; });
+		await wait(30);
+		ok(t.lines.length == 1 && t.net.live(), 'one stream, up after the first watch');
+		ok(t.lines[0]?.headers.Authorization == 'Bearer s1' && !/s1/.test(t.lines[0].url), 'the session goes in the header, not in the address');
+		t.net.onNews('clients', () => {});
+		await wait(20);
+		ok(t.lines.length == 1, 'a second listener uses the same stream');
+
+		/* known from before the stream: asked once more, then it counts */
+		t.sent.length = 0;
+		for (let i = 0; i < 3; i++) { await t.call(...dump); await t.call(...hosts); }
+		ok(asked(t, 'network.interface.dump') == 1 && asked(t, 'luci-rpc.getHostHints') == 1, `asked once while nothing changes: ${JSON.stringify(t.sent)}`);
+		await t.call('uci', 'get'); await t.call('uci', 'get');
+		ok(asked(t, 'uci.get') == 2, 'a read no topic covers is asked each time');
+
+		/* a change of one topic, in pieces, and told twice */
+		const msg = `event: changed\ndata: ${JSON.stringify({ epoch: 'e1', ver: { net: 2, clients: 1 } })}\n\n`;
+		t.lines[0].raw(msg.slice(0, 20)); await wait(); t.lines[0].raw(msg.slice(20) + msg);
+		await wait(10);
+		ok(told == 1, `the listener of the topic is told once: ${told}`);
+		t.sent.length = 0;
+		await t.call(...dump); await t.call(...hosts);
+		ok(asked(t, 'network.interface.dump') == 1 && !asked(t, 'luci-rpc.getHostHints'), 'only the answers of that topic are out of date');
+
+		/* an answer asked before the change does not count after it */
+		const p = t.call(...hosts.slice(0, 1), 'getDHCPLeases');
+		t.lines[0].say('changed', { epoch: 'e1', ver: { net: 2, clients: 2 } });
+		await p; await wait(10); t.sent.length = 0;
+		await t.call('luci-rpc', 'getDHCPLeases');
+		ok(asked(t, 'luci-rpc.getDHCPLeases') == 1, 'an answer that crossed the change is asked again');
+
+		/* a write empties the memory */
+		await t.call('uci', 'set'); t.sent.length = 0;
+		await t.call(...dump);
+		ok(asked(t, 'network.interface.dump') == 1, 'nothing from before a write counts');
+
+		/* counters: named to the router, given to the view; a fault in it ends nothing */
+		let got = 0;
+		news.rates = [ 'pon0' ];
+		t.net.rates([ 'pon0' ], () => { got++; throw new Error('view'); });
+		await wait(20);
+		t.lines[0].say('rates', { t: 1, period: 250, d: {} }); t.lines[0].say('rates', { t: 2, period: 250, d: {} });
+		await wait(10);
+		ok(got == 2 && t.net.live(), `counters arrive, a fault in the view ends nothing: ${got}`);
+
+		/* the stream stays over a page move, the old view hears nothing more */
+		told = 0;
+		t.net.leave();
+		t.lines[0].say('changed', { epoch: 'e1', ver: { net: 3, clients: 2 } });
+		await wait(10);
+		ok(told == 0 && t.lines[0].open && t.lines.length == 1, 'a page move keeps the stream and drops the listeners');
+		off();
+
+		/* hidden: no stream, no polls; shown: a new one, and what changed meanwhile is known */
+		t.net.onNews('net', () => { told++; });
+		await t.call(...dump);
+		t.show(false);
+		await wait(10);
+		const steps = t.poll.steps;
+		t.poll.step();
+		ok(!t.lines[0].open && !t.net.live() && t.poll.steps == steps, 'a hidden tab has no stream and does not poll');
+		news.ver = { net: 9, clients: 2 };
+		t.show(true);
+		await wait(30);
+		t.poll.step();
+		ok(t.lines.length == 2 && t.net.live() && told == 1 && t.poll.steps == steps + 1 && t.poll.tick == 0, `back on show: a new stream, the change of the meantime, the polls: ${told}`);
+
+		/* the router started again: other epoch, small numbers */
+		await t.call(...dump); told = 0;
+		t.lines[1].say('changed', { epoch: 'e2', ver: { net: 1, clients: 1 } });
+		await wait(10); t.sent.length = 0;
+		await t.call(...dump);
+		ok(told == 1 && asked(t, 'network.interface.dump') == 1, 'a new epoch: nothing old counts');
+
+		/* sign-out */
+		t.net.forget();
+		await wait(10);
+		ok(!t.lines[1].open && !t.net.live(), 'a sign-out ends the stream');
+		t.show(false); t.show(true); await wait(20);
+		ok(t.lines.length == 2, 'and none comes after it');
+		t.stop();
+
+		/* refused, or a router without watch: every page polls as before */
+		for (const [ what, l, a ] of [ [ 'refused', { refuse: true }, say ], [ 'older firmware', {}, () => ({}) ] ]) {
+			t = tab({}, 's1', a, l);
+			t.net.onNews('net', () => {});
+			await wait(30);
+			t.sent.length = 0;
+			await t.call(...dump); await t.call(...dump);
+			ok(!t.net.live() && asked(t, 'network.interface.dump') == 2 && t.lines.length == 1, `${what}: polls as before, no new try at once (${t.lines.length})`);
+			t.stop();
+		}
 	}
 
 	console.log(bad ? `${bad} failed` : 'net.js: ok');

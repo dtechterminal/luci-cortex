@@ -92,7 +92,7 @@ return view.extend({
 		});
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
-		data.poll(() => data.load(true, { bandwidth: false }).then((s) => {
+		data.follow(() => data.load(true, { bandwidth: false }).then((s) => {
 			const late = this.snap.late;
 
 			if (!this.svg.isConnected)

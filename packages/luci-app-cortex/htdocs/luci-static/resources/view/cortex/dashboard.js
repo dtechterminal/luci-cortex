@@ -29,9 +29,9 @@
  * live, a latency strip under it and the health bar) and the widget cards
  * (cortex/dashw.js). Styles: cortex/dash.css.
  *
- * Live throughput: the cortex.live server-sent event stream (its period
- * comes with each sample),
- * or a network.device status read every 500 ms if it is unavailable; only
+ * Live throughput: the counters on the router's event stream
+ * (cortex/net.js rates(); its period comes with each sample), or a
+ * network.device status read every 500 ms while there are none; only
  * while the tab is visible. The
  * source is the uplink's own device: the WAN device, or on a router that
  * reaches the Internet through its LAN, the one LAN port that is up.
@@ -45,7 +45,9 @@ const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expe
 /* SSL certificates of the Dynamic DNS names (Settings › Internet) */
 const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
 /* STREAM: cortex-live's period until its first sample names it (older routers do not) */
-const LIVE = 500, STREAM = 250, SPAN = 20000, STREAM_RETRY = 30000;
+const LIVE = 500, STREAM = 250, SPAN = 20000;
+/* ms without a pushed sample before the page asks itself */
+const QUIET = 3000;
 /* the last throughput samples and applications, for the next visit without a page load */
 let kept = null;
 /* Internet uptime at least this share of latency probes answered (percent) is healthy */
@@ -260,8 +262,9 @@ return view.extend({
 		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw));
 
 		slotDraw(st);
+		/* only a trial boot changes by itself; a board without slots is not asked again */
 		if (st || net.old() != null)
-			data.poll(() => slot.status().then(slotDraw), 60);
+			data.poll(() => st && !slot.isTrial(st) ? Promise.resolve() : slot.status().then((s) => slotDraw(st = s)), 60);
 		net.again(() => this.ssl().then((c) => { this.certs = c; this.draw(); }));
 
 		this.draw();
@@ -271,20 +274,22 @@ return view.extend({
 		this.loadCalls();
 		this.startLive();
 
-		data.poll(() => Promise.all([ data.load(true), this.chanai && dashw.layout().includes('channels') ? chanai.status().then((r) => r ?? this.chanai) : this.chanai ]).then(([ s, c ]) => {
+		data.follow(() => data.load(true).then((s) => {
 			this.snap = s;
 			this.snapAt = Date.now();
-			this.chanai = c;
 			const dev = uplinkDev(s);
 			if (dev?.name != this.dev?.name) { this.dev = dev; this.samples = []; }
 			if (this.updateSources())
 				this.history();
+			this.counters();
 			this.draw();
 		}), 30);
 		/* data.poll: these were all fetched just now (load(), above) */
-		data.poll(() => this.history(), 60);
+		data.poll(() => this.history(), 120);
 		data.poll(() => this.loadApps().then(() => dashw.draw(this)), 120);
 		data.poll(() => this.loadCalls(), 60);
+		if (this.chanai)
+			data.poll(() => dashw.layout().includes('channels') ? chanai.status().then((r) => { this.chanai = r ?? this.chanai; dashw.draw(this); }) : Promise.resolve(), 60);
 		data.poll(() => Promise.all([ L.resolveDefault(upd.rawStatus(), this.upd), latency.status(), data.isp(this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
 			this.isp = isp;
@@ -298,23 +303,25 @@ return view.extend({
 	},
 
 	/*
-	 * Live counters: the cortex.live event stream (uhttpd server-sent events,
-	 * pushed by the router every STREAM ms with its own timestamps), or a LIVE
-	 * ms poll of network.device status when the stream is unavailable (then
-	 * the stream is tried again every 30 s). Neither runs while the tab is
-	 * hidden; a poll never has two reads in flight.
+	 * Live counters: pushed by the router every STREAM ms with its own
+	 * timestamps, or read every LIVE ms while its stream is down. Neither
+	 * runs while the tab is hidden; a poll never has two reads in flight.
 	 */
 	startLive() {
 		this.runPoll = () => {
 			window.clearTimeout(this.liveTimer);
-			if (this.stream || this.busy || document.hidden || (this.root.isConnected === false && this.shown))
+			if (net.live() || Date.now() - this.pushed < QUIET) {
+				this.liveTimer = window.setTimeout(this.runPoll, QUIET);
+				return;
+			}
+			if (this.busy || document.hidden || (this.root.isConnected === false && this.shown))
 				return;
 			this.shown ||= this.root.isConnected;
 			this.busy = true;
 			const t0 = Date.now();
 			this.tick().catch(() => {}).finally(() => {
 				this.busy = false;
-				if (!document.hidden && !this.stream)
+				if (!document.hidden)
 					this.liveTimer = window.setTimeout(this.runPoll, Math.max(200, LIVE - (Date.now() - t0)));
 			});
 		};
@@ -322,11 +329,10 @@ return view.extend({
 		const seen = () => {
 			window.clearTimeout(this.liveTimer);
 			/* the gap is not one sample: start the rates again */
-			this.last = {};
-			if (document.hidden)
-				this.stopStream();
-			else {
-				this.openStream();
+			this.from = null;
+			if (!document.hidden) {
+				this.pushed = Date.now();
+				this.runPoll();
 				this.glide();
 			}
 		};
@@ -335,95 +341,27 @@ return view.extend({
 			document.removeEventListener('visibilitychange', seen);
 			window.clearTimeout(this.liveTimer);
 			window.clearInterval(this.testTimer);
-			this.stopStream();
 			kept = { dev: this.dev?.name, samples: this.samples, live: this.live, apps: this.apps };
 		});
-		this.openStream();
+		this.pushed = Date.now();	/* the stream has QUIET ms to begin */
+		this.runPoll();
+		this.counters();
 		this.glide();
 	},
 
-	stopStream() {
-		const s = this.stream;
-
-		window.clearTimeout(this.streamTimer);
-		window.clearTimeout(this.streamTimeout);
-		this.stream = null;
-		s?.abort();
+	/* the devices whose counters the stream sends */
+	counters() {
+		net.rates([ ...new Set([ this.dev?.name, this.chartDev()?.name ].filter(Boolean)) ], (m) => { if (this.feed(m)) this.pushed = Date.now(); });
 	},
 
-	openStream() {
-		this.stopStream();
-		if (document.hidden || (this.shown && !this.root.isConnected))
+	/* the pushed samples carry the router's clock, the page's own the
+	   browser's: two samples of different clocks give no rate */
+	clock(from) {
+		if (this.from == from)
 			return;
+		this.from = from;
 		this.last = {};
 		this.tOff = null;
-		this.streamPeriod = null;
-
-		if (!window.ReadableStream || !window.AbortController || !L.env.sessionid)
-			return this.runPoll();
-
-		const remaining = (this.streamRetry || 0) - Date.now();
-		if (remaining > 0) {
-			this.streamTimer = window.setTimeout(() => this.openStream(), remaining);
-			return this.runPoll();
-		}
-
-		const ctl = this.stream = new AbortController();
-		const fallback = () => {
-			if (this.stream !== ctl)
-				return;
-
-			this.stopStream();
-			this.streamRetry = Date.now() + STREAM_RETRY;
-			this.last = {};
-			this.runPoll();
-			this.streamTimer = window.setTimeout(() => this.openStream(), STREAM_RETRY);
-		};
-		/* A proxy may keep the connection open without delivering samples. */
-		const arm = () => {
-			window.clearTimeout(this.streamTimeout);
-			this.streamTimeout = window.setTimeout(fallback, 5000);
-		};
-		arm();
-
-		fetch(`${(L.env.ubuspath || '/ubus').replace(/\/+$/, '')}/subscribe/cortex.live`, {
-			headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: ctl.signal
-		}).then((res) => {
-			if (!res.ok || !/event-stream/.test(res.headers.get('Content-Type') || ''))
-				throw new Error('no event stream');
-
-			const reader = res.body.getReader(), dec = new TextDecoder();
-			let buf = '';
-			const pump = () => reader.read().then(({ done, value }) => {
-				if (done)
-					throw new Error('event stream ended');
-
-				if (this.stream !== ctl)
-					return;
-				if (this.shown && !this.root.isConnected)
-					return this.stopStream();
-				this.shown ||= this.root.isConnected;
-				buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, '\n');
-
-				for (let k; (k = buf.indexOf('\n\n')) >= 0; ) {
-					const ev = buf.slice(0, k);
-					const data = ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5)).join('\n');
-
-					buf = buf.slice(k + 2);
-					if (data && this.stream === ctl) {
-						try {
-							if (this.feed(JSON.parse(data)))
-								arm();
-						}
-						catch (e) {}
-					}
-				}
-
-				return pump();
-			});
-
-			return pump();
-		}).catch(fallback);
 	},
 
 	/* one pushed sample: { t: router ms, period: ms, d: { netdev: [ rx_bytes, tx_bytes ] } } */
@@ -432,6 +370,12 @@ return view.extend({
 
 		if (!Number.isFinite(msg?.t) || msg.t < 0 || !msg.d)
 			return false;
+
+		/* a clock that goes back: the router has restarted */
+		if (msg.t < this.pushT)
+			this.from = null;
+		this.pushT = msg.t;
+		this.clock('router');
 
 		if (Number.isFinite(msg.period) && msg.period > 0)
 			this.streamPeriod = +msg.period;
@@ -473,6 +417,7 @@ return view.extend({
 		if (!names.length)
 			return Promise.resolve();
 
+		this.clock('browser');
 		const baseline = this.last;
 		return Promise.all(names.map((n) => data.devStatus(n))).then((res) => {
 			if (baseline !== this.last)
@@ -551,7 +496,7 @@ return view.extend({
 	/* how far the sparkline trails real time: one sample and a margin, so
 	   the newest point is already there when it scrolls into view */
 	delay() {
-		return (this.stream ? (this.streamPeriod || STREAM) : LIVE) + 150;
+		return (Date.now() - this.pushed < QUIET ? (this.streamPeriod || STREAM) : LIVE) + 150;
 	},
 
 	/* every frame while visible: slide the sparkline */
@@ -718,6 +663,8 @@ return view.extend({
 
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
 	history() {
+		/* another source was chosen: its counters */
+		if (this.pushed) this.counters();
 		const host = this.snap.board?.hostname;
 		const range = this.range, R = chart.RANGES[range] ?? {};
 		const source = this.chartDev();

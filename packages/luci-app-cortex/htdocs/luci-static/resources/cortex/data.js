@@ -29,6 +29,7 @@ const callBoard = rpc.declare({ object: 'system', method: 'board' });
 const callInfo = rpc.declare({ object: 'system', method: 'info' });
 const callIfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
 const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
+const callSample = rpc.declare({ object: 'cortex.live', method: 'sample', expect: { '': {} } });
 const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
 /*
  * The radios, as LuCI's own views get them: luci-rpc getWirelessDevices
@@ -745,6 +746,23 @@ return baseclass.extend({
 		return poll.add(() => Date.now() - t0 < 2000 ? Promise.resolve() : fn(), interval);
 	},
 
+	/* a page's snapshot: when the router says that something changed and
+	   every `rest` seconds, or every `interval` seconds without its stream */
+	follow(fn, interval, rest = 30) {
+		let t = 0, busy = false, more = false;
+		const go = () => {
+			/* LuCI stopped the polls (Save & Apply, the pause button): the news waits with them */
+			if (!poll.active()) { t = 0; return Promise.resolve(); }
+			if (busy) { more = true; return Promise.resolve(); }
+			busy = true;
+			t = Date.now();
+			return Promise.resolve(fn()).finally(() => { busy = false; if (more) { more = false; go(); } });
+		};
+
+		this.poll(() => net.live() && Date.now() - t < rest * 1000 - 500 ? Promise.resolve() : go(), interval);
+		net.onNews('net clients', go);
+	},
+
 	board() { return quiet(callBoard(), {}); },
 
 	/* netifd's interface dump, the built-in ports (in name order) and
@@ -964,7 +982,7 @@ return baseclass.extend({
 	 * One snapshot of everything the views draw. Each call degrades to an
 	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
 	 */
-	load(polling = false, { bandwidth = true } = {}) {
+	load(polling = false, { bandwidth = true, counters = false } = {}) {
 		// Devices reads interface counters and does not display per-client rates.
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
@@ -976,7 +994,11 @@ return baseclass.extend({
 			snapshotField('board', callBoard, polling, {}),
 			this.info(),
 			quiet(shared('ifaces', callIfaces), []),
-			quiet(callDevices(), {}),
+			/* counters: the newest ones, the rest of it may be known already */
+			Promise.all([ quiet(callDevices(), {}), counters && net.live() ? quiet(callSample(), {}) : null ]).then(([ d, s ]) => {
+				for (const n in s?.d) if (d[n]?.stats) Object.assign(d[n].stats, { rx_bytes: s.d[n][0], tx_bytes: s.d[n][1] });
+				return d;
+			}),
 			this.wireless(),
 			quiet(callHints(), {}),
 			quiet(callLeases(), {}),
