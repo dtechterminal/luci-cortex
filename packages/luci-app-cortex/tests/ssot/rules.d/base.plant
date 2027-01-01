@@ -1,0 +1,9 @@
+const DEFAULT_CODECS = [ 'evs', 'amrwb' ];
+help: _('Jio: EVS, AMR-WB, AMR-NB, then G.711')
+const R = { cz: 'Czechia' };
+const REGIONS = { in: 'India' };
+const lbl = (n) => n.length <= 4 ? n.toUpperCase() : n;
+const m = /^(lan|wan)(\d+)$/.exec(d);
+const IFNAMES = { voip: 'VoIP' };
+label: w.interface.toUpperCase()
+iface: (s.interface || '').toUpperCase(),
