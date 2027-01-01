@@ -260,7 +260,7 @@ return view.extend({
 		]);
 
 		this.slotBox = E('div', {});
-		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw));
+		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw, upd.guide(this.upd)));
 
 		slotDraw(st);
 		slot.follow(st, slotDraw);

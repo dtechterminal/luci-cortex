@@ -31,7 +31,7 @@
 const callStatus = rpc.declare({ object: 'cortex.update', method: 'status' });
 const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params: [ 'force' ] });
 const callDownload = rpc.declare({ object: 'cortex.update', method: 'download' });
-const callInstall = rpc.declare({ object: 'cortex.update', method: 'install', params: [ 'force_flavour' ] });
+const callInstall = rpc.declare({ object: 'cortex.update', method: 'install', params: [ 'force_flavour', 'replace_stock' ] });
 const callDismiss = rpc.declare({ object: 'cortex.update', method: 'dismiss', params: [ 'tag' ] });
 const callSetSettings = rpc.declare({ object: 'cortex.update', method: 'set_settings', params: [ 'enabled', 'auto_install', 'time', 'cortex_auto' ] });
 const callCortexInstall = rpc.declare({ object: 'cortex.update', method: 'cortex_install' });
@@ -250,7 +250,8 @@ const keepNote = () => [
  * the update itself: confirm (dev) -> download -> verify -> install
  * ------------------------------------------------------------------ */
 
-function progressModal(st) {
+/* stock: one line on what happens to the stock firmware, or null */
+function progressModal(st, stock) {
 	const bar = E('div', { 'class': 'u-upd-bar' }, [ E('div', { 'class': 'u-upd-fill', 'style': 'width:0%' }) ]);
 	const line = E('p', { 'class': 'spinning' }, [ _('Starting…') ]);
 	const note = E('p', { 'class': 'u-muted' }, [ st.latest.signed ?
@@ -258,7 +259,7 @@ function progressModal(st) {
 		_('The router checks the image against the release\'s SHA-256 sums and with sysupgrade before anything is written. Your settings are kept.')
 	]);
 
-	ui.showModal(_('Updating to %s').format(st.latest.tag), [ line, bar, note ]);
+	ui.showModal(_('Updating to %s').format(st.latest.tag), [ line, bar, stock ? E('p', {}, [ stock ]) : '', note ]);
 
 	return {
 		set(text, pct) {
@@ -298,11 +299,13 @@ function olderCortex(st) {
 	]) ]) : '';
 }
 
-function rebooting(st, slots) {
+/* back: what the router goes back to, for an update into the slot that does
+   not run; null: the stock firmware, as ever */
+function rebooting(st, slots, back) {
 	ui.showModal(_('Installing %s').format(st.latest.tag), [
 		E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
 		/* only a router with a second firmware slot checks and goes back */
-		slots ? E('p', {}, [ _('After the restart the router checks the new firmware by itself, which takes about two minutes. There is nothing to confirm. If the check fails, it goes back to the stock firmware, from where OpenWrt can be installed again.') ]) : '',
+		slots ? E('p', {}, [ _('After the restart the router checks the new firmware by itself, which takes about two minutes. There is nothing to confirm. If the check fails, it goes back to %s.').format(back || _('the stock firmware, from where OpenWrt can be installed again')) ]) : '',
 		olderCortex(st),
 		E('p', { 'class': 'u-muted' }, [ _('This page reloads when the router answers again.') ])
 	]);
@@ -312,7 +315,7 @@ function rebooting(st, slots) {
    it down), then wait for it to come back. ui.awaitReconnect reloads the
    page as soon as the web server answers, so it starts only once the
    router is down. */
-async function awaitDown(st, pm, slots) {
+async function awaitDown(st, pm, slots, back) {
 	const t0 = Date.now();
 	let shown = false;
 
@@ -329,17 +332,23 @@ async function awaitDown(st, pm, slots) {
 
 		if (p?.phase == 'failed') return pm.fail(p.error);
 		if (p?.phase == 'verifying') pm.set(_('Checking the image again…'), null);
-		if (p?.phase == 'installing' && !shown) { rebooting(st, slots); shown = true; }
+		if (p?.phase == 'installing' && !shown) { rebooting(st, slots, back); shown = true; }
 	}
 
-	rebooting(st, slots);
+	rebooting(st, slots, back);
 	ui.awaitReconnect(window.location.host);
 }
 
-async function run(st, force) {
-	const pm = progressModal(st), here = net.here();
+/* replace: the person has agreed that this update erases the stock firmware */
+async function run(st, force, replace) {
+	const here = net.here();
 	/* asked now: later the router is busy or gone */
 	const slots = await slot.status();
+
+	if (!here()) return;
+
+	const pm = progressModal(st, replace === slot.willReplace(slots) ? slot.updateLine(slots) : null);
+	const back = replace || slots?.slots && slots.slots.kind != 'stock' ? _('the version that runs now (%s), with its settings').format(installedLabel(st)) : null;
 
 	try {
 		let r = await callDownload();
@@ -364,11 +373,11 @@ async function run(st, force) {
 		}
 
 		pm.set(_('Verified. Starting the installation…'), null);
-		r = await callInstall(!!force);
+		r = await callInstall(!!force, !!replace);
 
 		if (!r?.ok) throw new Error(r?.message || r?.error);
 
-		return awaitDown(st, pm, slots);
+		return awaitDown(st, pm, slots, back);
 	}
 	catch (e) {
 		if (here()) pm.fail(e?.message || String(e));
@@ -381,7 +390,7 @@ function confirmDev(st) {
 	const go = E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'disabled': '' }, [ _('Install the release image') ]);
 
 	box.addEventListener('change', () => { go.disabled = !box.checked; });
-	go.addEventListener('click', () => { if (box.checked) run(st, true); });
+	go.addEventListener('click', () => { if (box.checked) go_on(st, true); });
 
 	ui.showModal(_('Install a release image on a development build?'), [
 		devWarning(st),
@@ -391,10 +400,43 @@ function confirmDev(st) {
 	]);
 }
 
+/* the install guide of this router's releases */
+const guide = (st) => st?.repo ? `https://github.com/${st.repo}/blob/main/notes/install-guide.md#your-own-copy-of-the-stock-firmware` : null;
+
+/* the first update that can go into the stock firmware's place, and nobody has chosen */
+function confirmReplace(st, force, s) {
+	const { box, nodes } = slot.eraseWarning(s, guide(st)), name = slot.stock(s);
+	const go = E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'disabled': '' }, [ _('Erase it and update') ]);
+	const keep = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive' }, [ _('Keep it and update') ]);
+
+	box.addEventListener('change', () => { go.disabled = !box.checked; });
+	/* either answer is saved as the setting first: the firmware erases nothing without it */
+	const answer = (on) => slot.keepStock(on).then(() => run(st, force, !on))
+		.catch((e) => ui.addNotification(null, E('p', {}, [ e.message ])));
+
+	go.addEventListener('click', () => { if (box.checked) answer(false); });
+	keep.addEventListener('click', () => answer(true));
+
+	ui.showModal(_('This update can erase %s').format(name), [
+		E('p', {}, [ _('The router has room for two firmware versions. It can now write %s over %s and keep %s, which runs now, as the way back. Later updates take turns in the same way.').format(st.latest.tag, name, installedLabel(st)) ]),
+		nodes[0],
+		E('p', {}, [ _('Do not unplug the router during the update.') ]),
+		E('p', {}, [ _('Or keep %s: then this update replaces the version that runs, as before, and if it fails the router goes back to %s. You can change this later under Settings › Management › Backup and Restart.').format(name, name) ]),
+		nodes[1],
+		E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ', keep, ' ', go ])
+	]);
+}
+
+async function go_on(st, force) {
+	const s = await slot.status();
+
+	return slot.mayReplace(s) ? confirmReplace(st, force, s) : run(st, force, slot.willReplace(s));
+}
+
 function start(st) {
 	if (!st?.latest) return;
 
-	return isDev(st) ? confirmDev(st) : run(st, false);
+	return isDev(st) ? confirmDev(st) : go_on(st, false);
 }
 
 /* ------------------------------------------------------------------
@@ -511,6 +553,17 @@ function showRelease(st, popup) {
 		if (popup) L.resolveDefault(callDismiss(st.latest.tag), null);
 	};
 
+	/* what happens to the stock firmware, as soon as the router has told */
+	const stock = E('p', { 'class': 'u-upd-stock', 'hidden': '' });
+
+	if (mayInstall(st))
+		slot.status().then((s) => {
+			const line = slot.updateLine(s);
+
+			if (line) dom.content(stock, [ slot.willReplace(s) ? E('strong', {}, [ line ]) : line ]);
+			stock.hidden = !line;
+		});
+
 	ui.showModal(_('Update Available'), [
 		E('div', { 'class': 'u-upd-head' }, [
 			E('div', { 'class': 'u-upd-ver' }, [ st.latest.tag ]),
@@ -521,6 +574,7 @@ function showRelease(st, popup) {
 		isDev(st) ? devWarning(st) : '',
 		isUnsigned(st) ? unsignedWarning(st) : '',
 		changelog(st.latest),
+		stock,
 		...(mayInstall(st) ? keepNote() : []),
 		E('div', { 'class': 'u-upd-links' }, [ notesLink(st.latest) ]),
 		E('div', { 'class': 'button-row' }, [
@@ -684,6 +738,7 @@ return baseclass.extend({
 	},
 
 	start: start,
+	guide: guide,
 	show: (st) => showRelease(st, false),
 	showCortex: (st) => showCortex(st, false),
 	cortexBusy: cortexBusy,

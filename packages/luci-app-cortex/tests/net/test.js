@@ -141,7 +141,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			cortex.voice.clear_call_log cortex.voice.copy_firmware_from_stock cortex.voice.del_account cortex.voice.inform cortex.voice.install_addon cortex.voice.set_account
 			cortex.voice.set_acs cortex.voice.set_acs_preset cortex.voice.set_line cortex.voice.set_mode cortex.voice.set_service cortex.voice.set_voice cortex.voice.set_webphone
 			cortex.voice.webphone_login cortex.wan.acme_eab cortex.wan.cert_export cortex.wan.cert_import cortex.wan.mtu_probe cortex.wan.upstream6
-			file.exec g2425g.slot.keep g2425g.slot.keepalive g2425g.slot.revert g2425g.reset.run luci.setPassword
+			file.exec g2425g.slot.keep g2425g.slot.keep_stock g2425g.slot.keepalive g2425g.slot.previous g2425g.slot.revert g2425g.reset.run luci.setPassword
 			luci.wireguard.generateKeyPair luci.wireguard.generatePsk system.reboot uci.revert`.split(/\s+/));
 		const fs = require('fs'), path = require('path'), n = tab({}, 's1', () => ({})).net, late = [];
 		const js = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? js(path.join(d, e.name)) : /\.js$/.test(e.name) ? [ path.join(d, e.name) ] : []);

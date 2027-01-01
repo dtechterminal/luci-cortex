@@ -13,8 +13,10 @@
 //   check     { force }     -> status (starts a check in the background when
 //                                the cache is older than an hour, or force)
 //   download                -> { ok, started|ready } | { ok: false, error }
-//   install { force_flavour }
+//   install { force_flavour, replace_stock }
 //                           -> { ok, started } | { ok: false, error, message }
+//                              replace_stock: the person has agreed that this
+//                              update erases the stock firmware (two slots)
 //   dismiss   { tag }       -> { ok }       "Later": no popup for this tag
 //   get_settings            -> { enabled, auto_install, time, minute, hour, flavour }
 //   set_settings { enabled, auto_install, time }
@@ -210,11 +212,13 @@ const methods = {
 	},
 
 	install: {
-		args: { force_flavour: false },
+		args: { force_flavour: false, replace_stock: false },
 		call: function(req) {
 			const f = req.args?.force_flavour === true || req.args?.force_flavour == 1;
+			/* nothing but a plain yes */
+			const r = req.args?.replace_stock === true;
 
-			return cli(`install${f ? ' --force-flavour' : ''}`);
+			return cli(`install${f ? ' --force-flavour' : ''}${r ? ' --replace-stock' : ''}`);
 		}
 	},
 

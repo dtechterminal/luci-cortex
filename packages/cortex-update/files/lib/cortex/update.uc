@@ -80,6 +80,10 @@ export const DEFAULT_TIME = '03:00';
    progress, the release stamp and the uci config with its section */
 export const CLI = '/usr/sbin/cortex-update';
 export const RUN_DIR = '/var/run/cortex-update';
+/* a router with two firmware slots: its tool, and the note for one update
+   that it reads (the firmware's g2425g-slots ORDER) */
+export const SLOTS = '/usr/sbin/g2425g-slots';
+export const SLOT_ORDER = '/tmp/g2425g-update';
 export const STATE_FILE = 'state.json';
 export const PROGRESS_FILE = 'progress.json';
 export const RELEASE_FILE = '/etc/g2425g-release';
