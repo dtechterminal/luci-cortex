@@ -33,7 +33,7 @@ static int passed, failed;
 static void test_init(void)
 {
 	/* a record more costs memory on every router */
-	CHECK(sizeof(struct flow_entry) == 56, "init: a record is 56 bytes");
+	CHECK(sizeof(struct flow_entry) == 60, "init: a record is 60 bytes");
 
 	ring_cap = TEST_RING_CAP;
 	ring_mask = ring_cap - 1;
@@ -1337,10 +1337,7 @@ static void test_filter(void)
 	memset(&ff, 0, sizeof(ff));
 	ff.result = -1;
 	ff.before_mono = UINT32_MAX;
-	ff.has_country = true;
-	ff.n_countries = 1;
-	ff.country_set[0] = geoip_idx_from_code("QQ");
-	ff.impossible = (ff.country_set[0] == 0 && !ff.country_unknown);
+	ff.impossible = !parse_countries("QQ", &ff.country);
 	CHECK(!flow_matches(&f, &ff), "filter: unknown country QQ returns false");
 
 	/* "other" proto matches non-TCP/UDP/ICMP/ICMPv6 */
@@ -1349,8 +1346,7 @@ static void test_filter(void)
 	memset(&ff, 0, sizeof(ff));
 	ff.result = -1;
 	ff.before_mono = UINT32_MAX;
-	ff.has_proto = true;
-	ff.proto_other = true;
+	ff.protos = 1u << proto_idx(47);
 	CHECK(flow_matches(&f2, &ff), "filter: proto=other matches GRE(47)");
 	CHECK(!flow_matches(&f, &ff), "filter: proto=other does not match TCP");
 
@@ -1363,8 +1359,7 @@ static void test_filter(void)
 	memset(&ff, 0, sizeof(ff));
 	ff.result = -1;
 	ff.before_mono = UINT32_MAX;
-	ff.has_proto = true;
-	ff.proto_filter = 58;
+	ff.protos = 1u << proto_idx(58);
 	CHECK(flow_matches(&f3, &ff), "filter: proto=icmpv6 matches 58");
 	CHECK(!flow_matches(&f, &ff), "filter: proto=icmpv6 does not match TCP");
 
@@ -1397,6 +1392,8 @@ static void test_filter(void)
 
 /* capture stdout from a handler call into a buffer, return the buffer */
 static char test_out[2000000];
+typedef int (*handler_t)(struct ubus_context *, struct ubus_object *, struct ubus_request_data *, const char *, struct blob_attr *);
+static handler_t test_handler = handle_query;
 static const char *hq_call(const char *name, const char *val)
 {
 	fflush(stdout);
@@ -1405,7 +1402,7 @@ static const char *hq_call(const char *name, const char *val)
 	dup2(fileno(t), 1);
 	want_name = name;
 	want_val = val ? val : "";
-	handle_query(NULL, NULL, NULL, NULL, NULL);
+	test_handler(NULL, NULL, NULL, NULL, NULL);
 	fflush(stdout);
 	dup2(ofd, 1);
 	close(ofd);
@@ -1702,6 +1699,125 @@ static void test_tls_flow(void)
 	CHECK((ring_cap / 4) * sizeof(struct sni_entry) < ring_cap * 16, "tls_flow: no more memory than the byte counts took");
 }
 
+/* -- the filters of the two sides, the apps, "not", pages by number -- */
+
+#define ASK(...) hq_args(handle_query, (const char *const []){ __VA_ARGS__, NULL })
+#define COUNT(...) hq_args(handle_counts, (const char *const []){ __VA_ARGS__, NULL })
+
+static const char *hq_args(handler_t h, const char *const *args)
+{
+	want_args = args;
+	test_handler = h;
+	hq_call(NULL, NULL);
+	test_handler = handle_query;
+	want_args = NULL;
+	return test_out;
+}
+
+static void side_flow(const char *src, const char *dst, uint16_t sport, uint8_t dir, uint8_t in, uint8_t out,
+		      uint16_t smac, uint16_t dmac, const char *host, const char *cc)
+{
+	struct flow_entry f = { .family = AF_INET, .proto = 6, .sport = sport, .dport = 443, .dir = dir, .in_idx = in,
+		.out_idx = out, .src_mac = smac, .dst_mac = dmac, .start = mono_now(), .dst_country = geoip_idx_from_code(cc) };
+
+	inet_pton(AF_INET, src, f.src);
+	inet_pton(AF_INET, dst, f.dst);
+	if (host) {
+		f.hostname_idx = dns_host_intern(host, strlen(host));
+		f.hostname_gen = dns_host_gen[f.hostname_idx];
+	}
+	ring_write(&f);
+}
+
+static void test_sides(void)
+{
+	static const uint8_t m1[6] = { 2, 0, 0, 0, 0, 0xa1 }, m2[6] = { 2, 0, 0, 0, 0, 0xa2 }, none[6];
+	char path[] = "/tmp/apps.XXXXXX";
+	int fd = mkstemp(path);
+	FILE *fp = fdopen(fd, "w");
+
+	fputs("[\n{\"s\":\".video.example.net\",\"a\":\"Videos, more\",\"c\":\"Streaming\"},\n"
+	      "{\"s\":\".example.net\",\"a\":\"Example\",\"c\":\"Web\"}\n]\n", fp);
+	fclose(fp);
+	apps_load(path);
+	unlink(path);
+	CHECK(app_rule_n == 2 && app_n == 2, "apps: the list is read");
+	CHECK(!strcmp(app_names[app_of("a.video.example.net")], "Videos, more"), "apps: the first ending that fits");
+	CHECK(!app_of("example.org") && !app_of("notexample.net"), "apps: other names have none");
+
+	uint16_t a = mac_intern(m1), b2 = mac_intern(m2);
+	CHECK(a && b2 && a != b2 && mac_intern(m1) == a && !mac_intern(none), "mac: each one once");
+
+	/* two countries */
+	static uint8_t some;
+	struct geoip_db db = geoip_v4;
+	geoip_v4 = (struct geoip_db){ .data = &some, .c = 2, .codes = { { 'D', 'E' }, { 'U', 'S' } } };
+
+	dns_cleanup();
+	dns_init(1024, 2048);
+	ring_reset();
+	uint8_t lan = name_intern("br-lan", 6), wan = name_intern("wan", 3), iot = name_intern("br-iot", 6);
+
+	side_flow("192.0.2.10", "198.51.100.1", 1001, DIR_OUTGOING, lan, wan, a, 0, "a.video.example.net", "US");
+	side_flow("192.0.2.11", "198.51.100.2", 1002, DIR_OUTGOING, lan, wan, a, 0, "www.example.net", "DE");
+	side_flow("192.0.2.12", "198.51.100.3", 1003, DIR_OUTGOING, iot, wan, b2, 0, NULL, "DE");
+	side_flow("198.51.100.9", "192.0.2.10", 1004, DIR_INCOMING, wan, lan, 0, a, "scan.example.net", "US");
+	side_flow("192.0.2.12", "192.0.2.10", 1005, DIR_INTERNAL, iot, lan, b2, a, NULL, NULL);
+	side_flow("192.0.2.1", "198.51.100.4", 1006, DIR_OUTGOING, 0, wan, 0, 0, NULL, "US");
+
+	CHECK(hq_total(ASK("src_device", "02:00:00:00:00:a1")) == 2, "sides: a device by its MAC, at both addresses");
+	CHECK(hq_total(ASK("src_device", "192.0.2.1")) == 1, "sides: a device without a MAC by its address");
+	CHECK(hq_total(ASK("src_device", "198.51.100.9")) == 0, "sides: a stranger is no device");
+	CHECK(hq_total(ASK("dst_device", "02:00:00:00:00:A1")) == 2, "sides: the device as the destination");
+	CHECK(hq_total(ASK("client", "02:00:00:00:00:a1")) == 4, "sides: the device on either side");
+	CHECK(hq_total(ASK("src_mac", "02:00:00:00:00:a2")) == 2, "sides: source MAC");
+	CHECK(hq_total(ASK("src_ports", "1001,1005,70000")) == 2, "sides: source ports");
+	CHECK(hq_total(ASK("dst_country", "US")) == 2, "sides: country of the destination");
+	CHECK(hq_total(ASK("src_country", "US")) == 1, "sides: country of the source");
+	CHECK(hq_total(ASK("in", "br-iot")) == 2, "sides: interface in");
+	CHECK(hq_total(ASK("in", "br-iot\n-")) == 3, "sides: the router itself is -");
+	CHECK(hq_total(ASK("out", "wan")) == 4, "sides: interface out");
+	CHECK(hq_total(ASK("out", "lan1.4051", "via", "192.0.2.12/32 lan1.4051")) == 1, "sides: another way out");
+	CHECK(hq_total(ASK("out", "wan", "via", "192.0.2.12/32 lan1.4051")) == 3, "sides: not by the usual one then");
+	CHECK(hq_total(ASK("app", "Videos, more")) == 1, "sides: an app, with a comma in its name");
+	CHECK(hq_total(ASK("app", "Nobody has it")) == 0, "sides: an app without flows");
+	CHECK(hq_total(ASK("app", "' OR 1=1 --")) == 0, "sides: a hostile app name is only a name");
+
+	CHECK(hq_total(ASK("src_device", "02:00:00:00:00:a1", "not", "src_device")) == 4, "not: all but one device");
+	CHECK(hq_total(ASK("app", "Example", "not", "app,nonsense")) == 5, "not: all but one app");
+	CHECK(hq_total(ASK("dst_country", "DE", "src_device", "02:00:00:00:00:a1", "not", "dst_country")) == 1,
+	      "not: turns only its own filter");
+	CHECK(hq_total(ASK("proto", "tcp,udp")) == 6 && hq_total(ASK("proto", "tcp,udp", "not", "proto")) == 0, "not: protocols");
+
+	const char *o = COUNT("cols", "app,src_device,in");
+	CHECK(strstr(o, "Example=1 ") && strstr(o, "Videos, more=1 "), "counts: apps");
+	CHECK(strstr(o, "02:00:00:00:00:a1=2 ") && strstr(o, "192.0.2.1=1 ") && !strstr(o, "198.51.100.9="), "counts: devices");
+	CHECK(strstr(o, "br-lan=2 ") && strstr(o, "-=1 "), "counts: interfaces");
+	CHECK(!strstr(o, "443=") && !strstr(o, "US="), "counts: only the columns asked for");
+	o = COUNT("cols", "client");
+	CHECK(strstr(o, "02:00:00:00:00:a1=3 ") && strstr(o, "02:00:00:00:00:a2=2 "), "counts: clients, each flow once");
+	o = COUNT("cols", "src_device,site", "src_device", "02:00:00:00:00:a1");
+	CHECK(strstr(o, "02:00:00:00:00:a2=2 ") && !strstr(o, "198.51.100.3="), "counts: a filter still lists its other values");
+
+	o = ASK("from", "4", "limit", "2");
+	CHECK(strstr(o, "sport=1004 ") && strstr(o, "sport=1003 ") && !strstr(o, "sport=1002 ") && !strstr(o, "sport=1005 ") &&
+	      hq_total(o) == 6, "pages: the rows before a number, the total of all");
+	o = ASK("from", "4", "offset", "2", "limit", "2");
+	CHECK(strstr(o, "sport=1002 ") && strstr(o, "sport=1001 ") && !strstr(o, "sport=1003 "), "pages: and further on");
+
+	/* many values: nothing is lost while the table grows */
+	ring_reset();
+	for (int i = 0; i < 4000; i++) {
+		char n[32];
+		snprintf(n, sizeof(n), "198.51.%d.%d", i >> 8, i & 255);
+		side_flow("192.0.2.10", n, (uint16_t)i, DIR_OUTGOING, lan, wan, a, 0, NULL, NULL);
+	}
+	o = COUNT("cols", "src_port,src_mac");
+	CHECK(strstr(o, "_rest=3990 ") && strstr(o, "02:00:00:00:00:a1=4000 "), "counts: 4000 ports");
+	geoip_v4 = db;
+	ring_reset();
+}
+
 int main(void)
 {
 	test_init();
@@ -1730,6 +1846,10 @@ int main(void)
 	test_filter();
 	test_handle_query_filters();
 	test_handle_query_4000();
+	test_sides();
+	free(app_rules);
+	free(app_names);
+	free(neighs);
 
 	free(ring);
 	ring = NULL;
