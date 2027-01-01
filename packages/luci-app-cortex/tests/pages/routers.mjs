@@ -1,0 +1,193 @@
+/*
+ * The routers the pages are tried with: what each one answers, by ubus object
+ * and method. Made up: documentation addresses, no real line or account.
+ * The names of ports and devices are the real ones of each model.
+ */
+const PC = '02:00:5E:00:00:10', TV = '02:00:5E:00:00:11', NAS = '02:00:5E:00:00:12', PHONE = '02:00:5E:00:00:13', TAB = '02:00:5E:00:00:14';
+const GIB = 2 ** 30, MIB = 2 ** 20;
+const NOW = () => Math.floor(Date.now() / 1000);
+
+/* uplink: how this one reaches the Internet */
+export const ROUTERS = {
+	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, uncounted: 'some', optics: 'ux3320' },
+	mt41p: { board: 'gxgroup,mt41p', model: 'GX Group MT41P', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'port', wg: true, uncounted: 'all' },
+	h660: { board: 'dasan,h660gm-a-airtel', model: 'DASAN H660GM-A', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'dhcp', uncounted: 'some' },
+	rh821: { board: 'richerlink,rh821gwv-dg', model: 'Richerlink RH821GWV-DG', ports: [ 'lan1', 'lan2' ], pon: true, uplink: 'passthrough', uncounted: 'some', optics: 'en7571' }
+};
+
+const sec = (type, name, o) => ({ '.type': type, '.name': name, '.anonymous': false, ...o });
+const conf = (...list) => ({ values: Object.fromEntries(list.map((s, i) => [ s['.name'], { '.index': i, ...s } ])) });
+
+export function router(id) {
+	const R = ROUTERS[id], voip = R.uplink == 'fibre';
+	const wanDev = { fibre: 'pon0.4052', port: 'lan4', dhcp: 'lan4', passthrough: 'pon0.4052' }[R.uplink];
+	const l3 = { fibre: 'pppoe-wan', port: 'pppoe-wan', dhcp: 'lan4', passthrough: 'pppoept-wan' }[R.uplink];
+	const lanPorts = R.ports.filter((p) => p != wanDev);
+	const gate = [ { target: '0.0.0.0', mask: 0, nexthop: '203.0.113.1', source: '203.0.113.20/32' } ];
+
+	const wg = R.wg ? [ sec('interface', 'wg0', { proto: 'wireguard', private_key: 'x', listen_port: '51820', addresses: [ '198.51.100.1/24' ] }),
+		sec('wireguard_wg0', 'peer1', { description: 'Phone', public_key: 'AAAA', allowed_ips: [ '198.51.100.2/32' ] }) ] : [];
+	const network = conf(
+		sec('interface', 'loopback', { device: 'lo', proto: 'static', ipaddr: '127.0.0.1' }),
+		sec('globals', 'globals', { ula_prefix: 'fd00:db8::/48' }),
+		sec('device', 'brlan', { name: 'br-lan', type: 'bridge', ports: lanPorts }),
+		sec('interface', 'lan', { device: 'br-lan', proto: 'static', ipaddr: '192.0.2.1', netmask: '255.255.255.0', ip6assign: '64' }),
+		sec('interface', 'guest', { device: 'br-guest', proto: 'static', ipaddr: '198.51.100.129', netmask: '255.255.255.128' }),
+		sec('device', 'brguest', { name: 'br-guest', type: 'bridge' }),
+		sec('interface', 'wan', R.uplink == 'dhcp' ? { device: wanDev, proto: 'dhcp' } : R.uplink == 'passthrough' ? { device: wanDev, proto: 'pppoept', downstream: 'lan1.4051', username: 'user', password: 'x' } :
+			{ device: wanDev, proto: 'pppoe', username: 'user', password: 'x', ipv6: 'auto' }),
+		...R.uplink == 'passthrough' ? [ sec('interface', 'ptlan', { device: 'lan1.4051', proto: 'none' }), sec('interface', 'wanb', { device: 'lan2', proto: 'dhcp', metric: '20' }) ] : [],
+		...voip ? [ sec('interface', 'voip', { device: 'pon0.830', proto: 'dhcp', ip4table: '100', defaultroute: '1' }) ] : [],
+		...R.usb ? [ sec('interface', 'usb', { device: 'usbwan', proto: 'dhcp', metric: '30' }) ] : [],
+		...wg,
+		sec('route', 'route1', { interface: 'lan', target: '198.51.100.0/25', gateway: '192.0.2.10' }));
+
+	const ports = {}, dev = (name, devtype, o) => ports[name] = { name, devtype, up: true, mac: '02:00:5E:00:01:00', mtu: 1500, stats: { rx_bytes: 4e9, tx_bytes: 9e9, rx_packets: 4e6, tx_packets: 7e6, rx_errors: 0, tx_errors: 0, rx_dropped: 0, tx_dropped: 0 },
+		link: { carrier: true, speed: 1000, duplex: 'full' }, flags: { up: true }, ipaddrs: [], ip6addrs: [], ...o };
+
+	dev('br-lan', 'bridge', { bridge: true, ports: lanPorts.concat('phy0-ap0', 'phy1-ap0'), link: { carrier: true } });
+	dev('br-guest', 'bridge', { bridge: true, ports: [ 'phy0-ap1' ], link: { carrier: true } });
+	dev('eth0', 'ethernet', { link: { carrier: true, speed: 1000, duplex: 'full' } });
+	R.ports.forEach((p, i) => dev(p, 'dsa', { master: 'br-lan', link: { carrier: i != 2, speed: i == 2 ? -1 : 1000, duplex: 'full' } }));
+	if (R.pon) { dev('pon0', 'ethernet'); dev('pon0.4052', 'vlan'); }
+	if (voip) dev('pon0.830', 'vlan');
+	if (R.uplink == 'passthrough') dev('lan1.4051', 'vlan');
+	if (R.usb) dev('usbwan', 'ethernet', { link: { carrier: true } });
+	if (l3 != wanDev) dev(l3, 'ppp', { link: {} });
+	if (R.wg) dev('wg0', 'wireguard', { link: {} });
+	[ 'phy0-ap0', 'phy0-ap1', 'phy1-ap0' ].forEach((n) => dev(n, 'wlan', { wireless: true }));
+
+	const v4 = (address, mask) => [ { address, mask } ];
+	const dump = [
+		{ interface: 'loopback', up: true, device: 'lo', l3_device: 'lo', proto: 'static', 'ipv4-address': v4('127.0.0.1', 8), route: [] },
+		{ interface: 'lan', up: true, uptime: 90000, device: 'br-lan', l3_device: 'br-lan', proto: 'static', 'ipv4-address': v4('192.0.2.1', 24), route: [], 'ipv6-prefix-assignment': [ { address: '2001:db8:1::', mask: 64, 'local-address': { address: '2001:db8:1::1', mask: 64 } } ] },
+		{ interface: 'guest', up: true, uptime: 90000, device: 'br-guest', l3_device: 'br-guest', proto: 'static', 'ipv4-address': v4('198.51.100.129', 25), route: [] },
+		R.uplink == 'passthrough' ? { interface: 'wan', up: true, uptime: 80000, device: wanDev, l3_device: l3, proto: 'pppoept', route: [], data: {} } :
+			{ interface: 'wan', up: true, uptime: 80000, device: wanDev, l3_device: l3, proto: R.uplink == 'dhcp' ? 'dhcp' : 'pppoe', 'ipv4-address': v4('203.0.113.20', R.uplink == 'dhcp' ? 24 : 32), route: gate, 'dns-server': [ '203.0.113.53' ], 'ipv6-prefix': [ { address: '2001:db8:1::', mask: 56 } ] },
+		...R.uplink == 'passthrough' ? [ { interface: 'ptlan', up: true, device: 'lan1.4051', l3_device: 'lan1.4051', proto: 'none', route: [] },
+			{ interface: 'wanb', up: true, uptime: 5000, device: 'lan2', l3_device: 'lan2', proto: 'dhcp', 'ipv4-address': v4('203.0.113.40', 24), route: gate } ] : [],
+		...voip ? [ { interface: 'voip', up: true, uptime: 70000, device: 'pon0.830', l3_device: 'pon0.830', proto: 'dhcp', 'ipv4-address': v4('198.51.100.200', 24), route: gate } ] : [],
+		...R.usb ? [ { interface: 'usb', up: true, uptime: 600, device: 'usbwan', l3_device: 'usbwan', proto: 'dhcp', metric: 30, 'ipv4-address': v4('203.0.113.90', 24), route: [ { ...gate[0], metric: 30 } ] } ] : [],
+		...R.wg ? [ { interface: 'wg0', up: true, uptime: 70000, device: 'wg0', l3_device: 'wg0', proto: 'wireguard', 'ipv4-address': v4('198.51.100.1', 24), route: [] } ] : []
+	];
+
+	const wifi = (n, band, channel, ssids) => ({ up: true, disabled: false, config: { band, channel, htmode: band == '5g' ? 'HE80' : 'HE20', country: 'IN' },
+		iwinfo: { txpower: 20, hwmodes_text: band == '5g' ? 'ac/ax/n' : 'ax/b/g/n', htmodes: [ 'HT20', 'HE20', 'HE40', 'HE80' ], channel, frequency: band == '5g' ? 5180 : 2437, phy: `phy${n}` },
+		interfaces: ssids.map((ssid, i) => ({ section: `ap${n}${i}`, ifname: `phy${n}-ap${i}`, config: { ssid, mode: 'ap', network: [ i ? 'guest' : 'lan' ], encryption: 'psk2' } })) });
+	const radios = { radio0: wifi(0, '2g', 6, [ 'Home', 'Guests' ]), radio1: wifi(1, '5g', 36, [ 'Home' ]) };
+	const sta = (mac, signal, rx, tx) => ({ mac, signal, noise: -92, inactive: 10, connected_time: 4000, rx: { rate: 520000, bytes: rx, mhz: 80, he: true }, tx: { rate: 720000, bytes: tx, mhz: 80, he: true } });
+	const assoc = { 'phy1-ap0': [ sta(PHONE, -52, 2e8, 3e9) ], 'phy0-ap0': [ sta(TAB, -71, 5e7, 4e8) ], 'phy0-ap1': [] };
+
+	const who = { [PC]: [ 'Desk PC', 'lan1' ], [TV]: [ 'Living Room TV', 'lan2' ], [NAS]: [ 'NAS', 'lan2' ], [PHONE]: [ 'Phone' ], [TAB]: [ 'Tablet' ] };
+	const ip = (i) => `192.0.2.${10 + i}`;
+	const rates = Object.fromEntries(Object.keys(who).map((m, i) => [ m, { conns: 10 + i, rx: (i + 1) * 3e9, tx: (i + 1) * 2e8, down: i * 1e5, up: i * 1e4 } ]));
+	/* the bridge table of the kernel (struct __fdb_entry) */
+	const fdb = Buffer.concat(Object.keys(who).filter((m) => who[m][1]).map((m) => {
+		const b = Buffer.alloc(16);
+		Buffer.from(m.replace(/:/g, ''), 'hex').copy(b);
+		b[6] = R.ports.indexOf(who[m][1]) + 1;
+		return b;
+	})).toString('base64');
+	const files = { '/sys/class/net/br-lan/brforward': fdb };
+	lanPorts.forEach((p) => files[`/sys/class/net/br-lan/brif/${p}/port_no`] = `0x${(R.ports.indexOf(p) + 1).toString(16)}\n`);
+	files['/usr/share/nlbwmon/protocols'] = '6 443 HTTPS\n6 80 HTTP\n17 443 QUIC\n17 53 DNS\n1 0 ICMP\n0 0 Other\n';
+
+	const nlbw = { columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'rx_pkts', 'tx_bytes', 'tx_pkts' ],
+		data: [ [ PC, 'TCP', 443, 120, 6e9, 5e6, 4e8, 1e6 ], [ PC, 'UDP', 53, 300, 2e6, 1e4, 1e6, 1e4 ], [ TV, 'UDP', 443, 30, 9e9, 7e6, 1e8, 1e6 ], [ PHONE, 'TCP', 443, 80, 2e9, 2e6, 2e8, 1e6 ], [ PHONE, 'IP', 0, 3, 5e6, 1e4, 1e6, 1e4 ] ] };
+	const log = [
+		'daemon.notice netifd: Network device \'lan2\' link is up', 'daemon.notice netifd: Network device \'lan3\' link is down', `daemon.notice netifd: Interface 'wan' is now up`,
+		`daemon.info pppd[2100]: Connect: ${l3} <--> ${wanDev}`, `daemon.info pppd[2100]: Using interface ${l3}`, 'kern.info kernel: [  120.1] br-lan: port 1(lan1) entered forwarding state',
+		`daemon.notice hostapd: phy1-ap0: AP-STA-CONNECTED ${PHONE.toLowerCase()}`, `daemon.notice hostapd: phy0-ap0: AP-STA-DISCONNECTED ${TAB.toLowerCase()}`,
+		`daemon.info dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.10 ${PC.toLowerCase()} Desk-PC`, 'kern.info kernel: [  130.1] mt7530 mdio-bus:1f lan1: Link is Up - 1Gbps/Full - flow control rx/tx',
+		R.pon ? 'kern.info kernel: [  140.1] gpon-onu pon0: link becomes ready' : 'kern.info kernel: [  140.1] eth0: link becomes ready',
+		'daemon.notice netifd: wan (2100): udhcpc: started on lan4', 'user.notice cortex-multiwan: switched from pppoe-wan to usbwan', 'daemon.err sqm: cake on pppoe-wan'
+	].map((t, i) => `Fri Jan  1 1${i % 10}:0${i % 10}:0${i % 10} 2027 ${t}`).join('\n') + '\n';
+
+	const wans = dump.filter((i) => /^(wan|usb)/.test(i.interface) && i.proto != 'pppoept');
+	const points = (n, step, v) => Array.from({ length: n }, (x, i) => `${NOW() - (n - i) * step} ${v} ${v - 1} ${v + 3} 0`).join('\n');
+	const firewall = conf(sec('defaults', 'defaults', { input: 'REJECT', output: 'ACCEPT', forward: 'REJECT', flow_offloading: '1', flow_offloading_hw: '1' }),
+		sec('zone', 'zlan', { name: 'lan', network: [ 'lan' ], input: 'ACCEPT', output: 'ACCEPT', forward: 'ACCEPT' }),
+		sec('zone', 'zguest', { name: 'guest', network: [ 'guest' ], input: 'REJECT', output: 'ACCEPT', forward: 'REJECT' }),
+		sec('zone', 'zwan', { name: 'wan', network: wans.map((w) => w.interface).concat('wan'), input: 'REJECT', output: 'ACCEPT', forward: 'DROP', masq: '1' }),
+		...R.wg ? [ sec('zone', 'zvpn', { name: 'vpn', network: [ 'wg0' ], input: 'ACCEPT', output: 'ACCEPT', forward: 'ACCEPT' }), sec('forwarding', 'f2', { src: 'vpn', dest: 'lan' }) ] : [],
+		sec('forwarding', 'f1', { src: 'lan', dest: 'wan' }),
+		sec('redirect', 'r1', { name: 'NAS web', src: 'wan', dest: 'lan', proto: 'tcp', src_dport: '8443', dest_ip: ip(2), dest_port: '443', target: 'DNAT' }),
+		sec('rule', 'rule1', { name: 'Block TV', src: 'lan', dest: 'wan', src_mac: TV, proto: 'all', target: 'REJECT' }),
+		sec('rule', 'rule2', { name: 'Mark voice', src: 'lan', device: 'br-lan', direction: 'in', proto: 'udp', target: 'MARK', set_mark: '1' }),
+		sec('nat', 'nat1', { name: 'Static out', src: 'wan', device: l3, target: 'SNAT', snat_ip: '203.0.113.20' }));
+	const wireless = conf(...[ 0, 1 ].map((n) => sec('wifi-device', `radio${n}`, { type: 'mac80211', band: n ? '5g' : '2g', channel: n ? '36' : '6', htmode: n ? 'HE80' : 'HE20', country: 'IN' })),
+		sec('wifi-iface', 'ap00', { device: 'radio0', mode: 'ap', network: 'lan', ssid: 'Home', encryption: 'psk2', key: 'x' }),
+		sec('wifi-iface', 'ap01', { device: 'radio0', mode: 'ap', network: 'guest', ssid: 'Guests', encryption: 'psk2', key: 'x' }),
+		sec('wifi-iface', 'ap10', { device: 'radio1', mode: 'ap', network: 'lan', ssid: 'Home', encryption: 'psk2', key: 'x' }));
+
+	const gpon = { build: 'onu-tx', laser: 'on', tx_disable: { gpio21: 'not-asserted' }, loaded: { i2c: true, optics: true, phy: true, mac: true }, drivers: {}, rx_power_dbm: -18.4, rx_power_uw: 14.5, tx_power_dbm: 2.1,
+		temperature_c: 48, voltage_v: 3.3, los: false, phy: { powered: true, ready: true, los: false }, sync: 'locked', sync_seconds: 80000, onu_state: 'O5', halted: false, netdev: 'pon0',
+		onu: { state: 'O5', onu_id: 3, armed: true, laser: 'on', omci: { rx: 100, tx: 100 }, data: { rx: 1e6, tx: 1e6, tx_drop: 0 }, errors: { fec_down: true, fec_up: false, fec_codewords: 1e6, fec_corrected: 3, fec_uncorrectable: 0, lof: 0, bip: 0 } },
+		provider_wan: { provisioned: true, vid: 4052, proto: 'pppoe' }, modules: {}, fibre_service: true, service: { phase: 'up', last: 'registered' } };
+
+	const answers = {
+		'system.board': { hostname: 'Router', model: R.model, board_name: R.board, kernel: '6.18.1', system: 'MIPS', release: { distribution: 'OpenWrt', version: 'SNAPSHOT', revision: 'r1', target: 'econet/en7528', description: 'OpenWrt SNAPSHOT' } },
+		'system.info': { uptime: 90000, localtime: NOW(), load: [ 20000, 18000, 15000 ], memory: { total: 243269632, free: 9e7, available: 12e7, buffered: 1e6, cached: 3e7, shared: 1e6 }, root: { total: 30000, free: 20000, used: 10000, avail: 20000 }, tmp: { total: 120000, free: 100000, used: 20000, avail: 100000 } },
+		'network.interface.dump': { interface: dump },
+		'network.device.status': (a) => a?.name ? { ...ports[a.name], carrier: ports[a.name]?.link?.carrier, speed: '1000F', 'link-supported': [ '10baseT-F', '100baseT-F', '1000baseT-F' ], statistics: ports[a.name]?.stats } : ports,
+		'network.wireless.status': radios,
+		'luci-rpc.getNetworkDevices': ports, 'luci-rpc.getWirelessDevices': radios,
+		'luci-rpc.getHostHints': Object.fromEntries(Object.entries(who).map(([ m, [ name ] ], i) => [ m, { name, ipaddrs: [ ip(i) ], ip6addrs: [ `2001:db8:1::${10 + i}` ] } ])),
+		'luci-rpc.getDHCPLeases': { dhcp_leases: Object.entries(who).map(([ m, [ name ] ], i) => ({ expires: 40000, macaddr: m, ipaddr: ip(i), hostname: name.replace(/ /g, '-') })), dhcp6_leases: [] },
+		'luci.getBuiltinEthernetPorts': { result: R.ports.map((device) => ({ device, role: 'lan' })) },
+		'luci.getFeatures': { firewall: true, firewall4: true, ipv6: true }, 'luci.getMountPoints': { result: [ { device: '/dev/sda1', mount: '/mnt/sda1', size: 64 * GIB, free: 30 * GIB, avail: 30 * GIB } ] },
+		'luci.getTimezones': { UTC: { tzstring: 'UTC' }, 'Asia/Kolkata': { tzstring: 'IST-5:30' } }, 'luci.getInitList': {}, 'luci.adblock-fast.getInitStatus': { 'adblock-fast': { enabled: true, running: true, version: '1', status: 'statusSuccess', entries: 90000 } },
+		'luci.wireguard.getWgInstances': R.wg ? { wg0: { name: 'wg0', public_key: 'BBBB', listen_port: 51820, peers: [ { name: 'Phone', public_key: 'AAAA', endpoint: '203.0.113.77:40000', allowed_ips: [ '198.51.100.2/32' ], latest_handshake: NOW() - 60, transfer_rx: 3e6, transfer_tx: 5e7, persistent_keepalive: 25 } ] } } : {},
+		'iwinfo.info': (a) => { const n = +a.device?.[3], r = radios[`radio${n}`]; return { phy: `phy${n}`, ssid: n ? 'Home' : a.device.endsWith('1') ? 'Guests' : 'Home', mode: 'Master', channel: r?.config.channel, frequency: r?.iwinfo.frequency, txpower: 20, quality: 60, quality_max: 70, signal: -52, noise: -92, bitrate: 720000, country: 'IN', hwmodes_text: r?.iwinfo.hwmodes_text }; },
+		'iwinfo.assoclist': (a) => ({ results: assoc[a.device] ?? [] }), 'iwinfo.freqlist': (a) => ({ results: (/0/.test(a.device?.[3] ?? '0') && !/radio1/.test(a.device) ? [ 1, 6, 11 ] : [ 36, 40, 44, 48, 149 ]).map((channel) => ({ channel, mhz: channel < 15 ? 2407 + channel * 5 : 5000 + channel * 5, restricted: false, active: false })) }),
+		'iwinfo.txpowerlist': { results: [ { dbm: 10, mw: 10 }, { dbm: 20, mw: 100 } ] }, 'iwinfo.countrylist': { results: [ { code: 'IN', country: 'India', iso3166: 'IN' } ] }, 'iwinfo.scan': { results: [] },
+		'cortex.live.sample': () => ({ t: Date.now(), period: 250, d: Object.fromEntries(Object.entries(ports).map(([ n, p ]) => [ n, [ p.stats.rx_bytes, p.stats.tx_bytes ] ])) }),
+		'cortex.clientid.list': { clients: Object.fromEntries(Object.entries(who).map(([ m, [ name ] ], i) => [ m, { name, class: [ 'desktop', 'tv', 'nas', 'phone', 'tablet' ][i], vendor: 'Example', os: null, model: null } ])), updated: NOW(), running: true, rates, uncounted: R.uncounted },
+		'cortex.clientid.get_settings': { device_icons: false }, 'cortex.clientid.history': { range: '1h', step: 60, start: NOW() - 3600, span: 60, rx: Array(60).fill(4e6), tx: Array(60).fill(3e5) },
+		'cortex.setup.status': { done: true, how: 'completed', flavour: 'release', password_set: true, features: { chanai: true, update: true, speedtest: true, adblock: true, upnp: true, dropbear: true }, ppe: { driver: true, active: true, next: 'on', recovered: false } },
+		'cortex.brand.logo': { file: null },
+		'cortex.isp.status': { enabled: true, asn: 64496, name: 'Example Net', country: 'IN', time: NOW(), error: null, pending: false },
+		'cortex.isp.wans': (a) => ({ enabled: true, wans: Object.fromEntries((a.interfaces || []).map((n) => [ n, { asn: 64497, name: 'Example Mobile', error: null, pending: false } ])) }),
+		'cortex.health.status': { now: NOW(), target: 'Cloudflare', wans: Object.fromEntries(wans.map((w) => [ w.interface, Array.from({ length: 24 }, (x, i) => [ Math.floor(NOW() / 3600) - 23 + i, i == 5 ? null : 12 ]) ])) },
+		'cortex.latency.status': { running: true, interval: 30, updated: NOW(), max: 12, defaults: [], intervals: [ 10, 30, 60 ], tcp_port: 443, targets: [ { id: 't1', name: 'Cloudflare', host: 'example.net', enabled: true, method: 'auto', address: '192.0.2.200', probe: 'icmp', current: 11, avg: 12, min: 9, max: 30, jitter: 2, loss: 0, spark: [ [ NOW() - 60, 11, 0 ], [ NOW(), 12, 0 ] ], icon: { state: 'none' } } ] },
+		'cortex.latency.icons': { icons: {} }, 'cortex.latency.history': { target: 't1', range: '1h', step: 60, points: [] }, 'cortex.latency.histories': () => ({ '1h': { t1: points(60, 60, 12) }, '24h': { t1: points(96, 900, 12) } }),
+		'cortex.multiwan.status': { running: true, mode: 'failover', targets: [ '192.0.2.200' ], interval: 5, down: 3, up: 3, steering: true, active: wans[0]?.interface, updated: NOW(), wans: wans.map((w, i) => ({ name: w.interface, priority: i + 1, weight: 1, enabled: true, up: true, device: w.l3_device, healthy: true, rtt: 12, share: i ? 0 : 100 })), candidates: [], limits: { intervals: [ 5, 10 ], max_targets: 4, default_targets: [ '192.0.2.200' ], weight_default: 1, weight_min: 1, weight_max: 10 } },
+		'cortex.speedtest.status': { job: null, state: 'idle' }, 'cortex.speedtest.get_schedule': { enabled: false, interval: 'daily', hours: 6, time: '03:00', weekday: 0, choices: { intervals: [ 'daily', 'weekly', 'hours' ], hours: [ 3, 6, 12 ], defaults: { interval: 'daily', hours: 6, time: '03:00', weekday: 0 } } },
+		'cortex.speedtest.history': { results: [ l3, 'usbwan', wanDev, 'wwan0', 'eth1', 'ppp0' ].map((iface, i) => ({ job: `j${i}`, time: NOW() - i * 86400, finished: NOW() - i * 86400, state: 'done', down: 480 + i, up: 410 + i, latency: 6, jitter: 1, iface, gateway: '203.0.113.1', server: { name: 'Example', city: 'Mumbai', country: 'IN', host: 'example.net' }, live: { down: [ 400, 480 ], up: [ 390, 410 ] } })) },
+		'cortex.update.status': { installed: { release: 'v2026.12.1', flavour: 'release' }, latest: { tag: 'v2026.12.2', name: 'v2026.12.2', published: '2026-12-20T00:00:00Z', body: '- better WiFi', html_url: 'https://example.net', size: 20 * MIB, signed: true }, compare: 'upgrade', available: true, dismissed: null, last_check: NOW(), checking: false, progress: null, settings: { enabled: true, auto_install: false, require_signature: true, time: '04:00' }, repo: 'dtechterminal/g2425g-openwrt', auto_allowed: true },
+		'cortex.chanai.status': { running: true, enabled: true, radios: { radio0: { name: 'radio0', ifname: 'phy0-ap0', band: '2g', channel: 6, state: 'idle', supported: true }, radio1: { name: 'radio1', ifname: 'phy1-ap0', band: '5g', channel: 36, state: 'idle', supported: true } } },
+		'cortex.chanai.get_settings': { enabled: true, nightly: true, nightly_apply: false, window_start: '03:00', window_end: '05:00', radios: { radio0: true, radio1: true }, limits: {} },
+		'cortex.chanai.history': { events: [ { t: NOW() - 4000, radio: 'radio1', type: 'applied', from: 36, to: 44, gain: 0.3 }, { t: NOW() - 9000, radio: 'radio0', type: 'scan' } ] },
+		'cortex.nas.status': { enabled: true, access: 'password', username: 'share', password: 'x', readonly: false, running: true, hostname: 'router', address: '192.0.2.1', disks: [ { device: '/dev/sda1', label: 'USB', type: 'ext4', mount: '/mnt/sda1', ro: false, size: 64 * GIB, used: 30 * GIB, avail: 34 * GIB, share: 'usb' } ] },
+		'cortex.report.status': { state: 'idle', phase: null, ready: false, busy: false, repo: 'dtechterminal/g2425g-openwrt', file: '/tmp/cortex-report/report.txt', sip_trace_seconds: 60 },
+		'cortex.tailscale.status': { installed: true, version: '1.90', latest: '1.90', running: true, enabled: true, job: null, api_key: false, backend: { BackendState: 'Running', Self: { HostName: 'router', DNSName: 'router.example.net.', TailscaleIPs: [ '198.51.100.9' ], Online: true }, Peer: {} }, prefs: {}, formats: {} },
+		'cortex.awg.status': { installed: true, version: '1', name_re: '^[a-z0-9]{1,15}$', tunnels: {} },
+		'cortex.wan.certs': { certs: [], dir: '/etc/ssl/acme' },
+		'cortex.hw.gpon': { ri: { partition: 'ri', readable: true, checksum: true, vendor_id: 'XXXX', model: R.model }, pon: { supported: !!R.pon } },
+		'cortex.hw.offload': { software: true, hardware: true, hardware_driver: true, flows: { total: 300, software: 20, hardware: 180 } },
+		'cortex.hw.fxs': R.phone ? { installed: true, enabled: true, boot: true, mode: 'fxs', dt: {}, firmware: [], firmware_missing: [], modules: {}, devices: [], bound: {}, last: null, asterisk: true } : { installed: false, enabled: false },
+		'cortex.gpon.status': R.pon ? gpon : null,
+		'g2425g.slot.status': { slot: 'A', active: 'A', other: 'B', trial: false, healthy: true },
+		'service.list': (a) => a?.name ? { [a.name]: { instances: { i: { running: true } } } } : {},
+		'session.access': { access: true }, 'uci.changes': { changes: {} },
+		'file.read': (a) => a.path in files ? { data: files[a.path] } : null,
+		'file.list': (a) => a.path == '/sys/class/net/br-lan/brif' ? { entries: lanPorts.map((name) => ({ name, type: 'directory' })) } : a.path == '/sys/class/net' ? { entries: Object.keys(ports).map((name) => ({ name, type: 'symlink' })) } : { entries: [] },
+		'file.exec': (a) => {
+			const c = [ a.command, ...a.params ?? [] ].join(' ');
+
+			if (/nlbwmon-action periods|nlbw.*-c list/.test(c)) return { code: 0, stdout: JSON.stringify({ periods: [ '2026-12-01' ] }) };
+			if (/nlbwmon-action download|nlbw /.test(c)) return { code: 0, stdout: JSON.stringify(nlbw) };
+			if (/logread/.test(c)) return { code: 0, stdout: log };
+			if (/ip.*-6.*route/.test(c)) return { code: 0, stdout: `default via fe80::1 dev ${l3} proto static metric 512 \n2001:db8:1::/64 dev br-lan proto static metric 1024 \nunreachable 2001:db8:1::/56 dev lo proto static\n` };
+			if (/ip.*route/.test(c)) return { code: 0, stdout: `default via 203.0.113.1 dev ${l3} proto static \n192.0.2.0/24 dev br-lan proto kernel scope link src 192.0.2.1 \n198.51.100.0/24 dev eth0.7 proto kernel scope link src 198.51.100.9 \n203.0.113.1 dev ${l3} proto kernel scope link src 203.0.113.20 \n` };
+			if (/rrdtool fetch/.test(c)) return { code: 0, stdout: '                             rx                  tx\n\n' + Array.from({ length: 60 }, (x, i) => `${NOW() - (60 - i) * 60}: 4.0e+06 3.0e+05`).join('\n') + '\n' };
+			return { code: 0, stdout: '' };
+		},
+		'uci.get': (a) => ({ network, firewall, wireless, system: conf(sec('system', 'system', { hostname: 'Router', zonename: 'UTC', timezone: 'UTC' })),
+			dhcp: conf(sec('dnsmasq', 'dnsmasq', { domain: 'lan' }), sec('dhcp', 'lan', { interface: 'lan', start: '100', limit: '150', leasetime: '12h' }), sec('dhcp', 'guest', { interface: 'guest', start: '140', limit: '50' }), sec('host', 'h1', { name: 'NAS', mac: NAS, ip: ip(2) })),
+			sqm: conf(sec('queue', 'q1', { enabled: '1', interface: l3, download: '400000', upload: '380000', qdisc: 'cake' })), cortex: conf(sec('setup', 'setup', { done: '1' })), ddns: conf(), upnpd: conf(sec('upnpd', 'config', { enabled: '1' })),
+			dropbear: conf(sec('dropbear', 'main', { Port: '22', Interface: 'lan' })), 'adblock-fast': conf(sec('adblock-fast', 'config', { enabled: '1' })), 'g2425g-voice': conf(), acme: conf(), 'cortex-latency': conf() })[a.config] ?? null
+	};
+
+	return { id, ...R, answers, nlbw, macs: { PC, TV, NAS, PHONE, TAB }, l3, wanDev };
+}

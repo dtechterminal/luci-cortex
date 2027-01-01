@@ -17,7 +17,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-clientid
 PKG_VERSION:=1.0
-PKG_RELEASE:=8
+PKG_RELEASE:=9
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -27,7 +27,7 @@ define Package/cortex-clientid
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Client identification (names, vendors, device types) for Cortex
-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uloop +ucode-mod-ubus \
+  DEPENDS:=+cortex-common +ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uloop +ucode-mod-ubus \
 	+ucode-mod-uci +ucode-mod-rtnl +ucode-mod-digest +rpcd +rpcd-mod-ucode +uclient-fetch
   PKGARCH:=all
 endef

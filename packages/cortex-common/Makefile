@@ -12,7 +12,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-common
 PKG_VERSION:=1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -29,7 +29,7 @@ endef
 define Package/cortex-common/description
  The ucode module cortex.common: router seed and schedule spread,
  HH:MM parsing, the shared crontab lock and writer, and the public
- resolver list, used by cortex-update, cortex-speedtest and others.
+ resolver list, and cortex.hwnat: what hardware NAT counts. Used by cortex-update, cortex-speedtest and others.
 endef
 
 define Build/Compile
@@ -38,6 +38,7 @@ endef
 define Package/cortex-common/install
 	$(INSTALL_DIR) $(1)/usr/share/ucode/cortex
 	$(INSTALL_DATA) ./files/lib/cortex/common.uc $(1)/usr/share/ucode/cortex/common.uc
+	$(INSTALL_DATA) ./files/lib/cortex/hwnat.uc $(1)/usr/share/ucode/cortex/hwnat.uc
 endef
 
 $(eval $(call BuildPackage,cortex-common))

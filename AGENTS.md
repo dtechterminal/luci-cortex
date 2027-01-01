@@ -30,6 +30,8 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | Helpers several ucode packages share: `router_seed`, `spread`, `parse_time`, crontab helpers, public resolvers, probe targets | `packages/cortex-common/files/lib/cortex/common.uc` (`import * as common from 'cortex.common'`, plus `+cortex-common` in `DEPENDS`) |
 | Facts the router owns: voice codecs, providers, regions, phone number rules, TR-069 modes and limits, fibre status | the firmware (`g2425g-voice` `voice.uc`, `cortex.gpon`), sent in `cortex.voice status` (`catalog`, `cwmp`) and `cortex.gpon status` |
 | News of the open pages: the ubus object `cortex.live`, its topics (`TOPICS`) and the event `cortex.changed` that daemons send | `packages/luci-app-cortex/root/usr/sbin/cortex-live`; `tests/ssot/rules.d/live.sh` checks the senders and `cortex/net.js` |
+| What changes all the time (live rates, totals), sent only to the pages that show it: the feeds | `cortex-live` (`FEEDS`), which opens an object per page (`cortex.live.page.<id>`); a page asks with `net.feed(name, fn)` |
+| Live traffic per device: which counter counts what, and how sure it is | `packages/luci-app-cortex/root/usr/share/ucode/cortex/activity.uc`; what hardware NAT counts per router: `cortex-common` `cortex.hwnat` |
 | Theme colours | the tokens in `luci-theme-cortex/.../cascade.css`; JS and app CSS use `var(--u-...)` |
 | The router's country, its default (saved, else the browser's time zone), the one field for it and the tone region's | `cortex/country.js`, `cortex/tones.js` (the firmware: `voice.uc` `COUNTRY_UCI`, `94-g2425g-country`) |
 | WireGuard IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell) and `cortex/wg.js`, checked against each other |
@@ -93,11 +95,15 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand checking country reset vlan wan ssot data theme net voice vpn health hw relay live; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in brand checking country reset vlan wan ssot data theme net voice vpn health hw relay live pages; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
 ```
 
+- `pages` opens the pages in Chromium with made-up routers
+  (`tests/pages/routers.mjs`); it needs `LUCI_WWW` (luci-base's `htdocs`) and
+  is skipped without a browser. One page by hand:
+  `node tests/pages/look.mjs mt41p admin/clients out.png`.
 - `cortex-update` also needs `FWTOOL`. The setup and some data tests need
   `node`.
 - Syntax-check every changed view or module. LuCI JS files are not plain

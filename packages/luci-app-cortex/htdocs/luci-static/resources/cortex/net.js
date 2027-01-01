@@ -59,7 +59,7 @@ const KEEP_PATH = /^\/(sys\/class\/net|usr\/share\/nlbwmon)\//;
    answers are not used after it (tests/net knows them all) */
 const READ = /\.(get\w*|status|list|info|board|dump|histor(y|ies)|read|stat|changes|access|call_log|fxs|logo|wans|scan|temperature|txpowerlist|countrylist)$/;
 /* not reads, but nothing a page shows changes with them */
-const ASIDE = new Set([ 'cortex.live.watch', 'cortex.live.sample', 'cortex.update.check', 'cortex.voice.call_log_seen' ]);
+const ASIDE = new Set([ 'cortex.live.watch', 'cortex.live.page', 'cortex.live.sample', 'cortex.update.check', 'cortex.voice.call_log_seen' ]);
 const COUNTERS = 'network.device.status';	/* asked for each time */
 /* asked by the page's frame, not by a view: the "Unsaved Changes" mark (LuCI)
    and whether the setup wizard opens (menu-cortex.js) */
@@ -414,6 +414,11 @@ view.prototype.__init__ = function() {
  * show. While it is up, an answer asked after the last change of its topics
  * is still what the router would say, and is not asked again. Without the
  * stream nothing counts and every page polls.
+ *
+ * What changes all the time comes as a feed (cortex-live FEEDS), only while
+ * the view that wants it shows. A tab with feeds has its one stream on an
+ * object of its own (cortex.live page), which brings the news and the
+ * counters as well.
  */
 /* a read -> the topics that tell when it is out of date, and the age (s)
    at which it is asked again all the same */
@@ -426,11 +431,13 @@ const COVER = {
 };
 const WAIT_MAX = 300000, AWAKE = 1500000;	/* ms: the longest wait before a new try; a tab whose page polls asks this often, also hidden, so it stays signed in as before */
 
-let line = null;	/* the stream: { ctl, up, fast (counters come), born } */
+let line = null;	/* the stream: { ctl, up, fast (counters come), born, page (its own object, null: asked and refused), fed (the feeds that came) } */
 let said = null;	/* what the router told last: { epoch, ver } */
 let tries = 0, again = 0, renew = 0, back = 0, lease = 0, used = false;
 let hear = [];		/* [ topics, fn ] of the view on show */
 let rate = null;	/* { names, fn }: the counters it wants */
+const feeds = new Map();	/* name -> fn(data): the feeds it wants */
+let nudged = 0;
 
 const topics = (name) => COVER[name]?.[0].split(' ') ?? [];
 const run = (fn) => { try { Promise.resolve(fn()).catch(() => {}); } catch (e) { console.warn(e); } };
@@ -468,7 +475,7 @@ function renewal() {
 
 /* names the counters the view wants; the answer: the topics' numbers now, and which counters will come */
 function watch() {
-	return callWatch(rate?.names ?? []).then((w) => {
+	return callWatch(rate?.names ?? [], ...(line?.page ? [ line.page, Array.from(feeds.keys()) ] : [])).then((w) => {
 		if (!w?.ver)
 			throw new Error('no news from this router');
 		lease = w.lease;
@@ -477,6 +484,19 @@ function watch() {
 			line.fast = !!w.rates?.length;
 		learn(w);
 	});
+}
+
+/* the feeds the view wants are others: said once, or with a stream that can bring them */
+function nudge() {
+	nudged ||= window.setTimeout(() => {
+		nudged = 0;
+		if (line && line.page === undefined && !line.asks && feeds.size)
+			hang();
+		if (!line)
+			listen();
+		else if (line.page)
+			watch().catch(renewal);
+	}, 0);
 }
 
 function hang() {
@@ -492,14 +512,25 @@ async function listen() {
 	if (line || !used || forgot || document.hidden || !L.env.sessionid || !window.ReadableStream)
 		return;
 
-	const l = line = { ctl: new AbortController(), up: false, fast: false, born: Date.now() }, dec = new TextDecoder();
+	const l = line = { ctl: new AbortController(), up: false, fast: false, born: Date.now(), asks: feeds.size > 0, fed: new Set() }, dec = new TextDecoder();
 	let buf = '', dog = 0, clean = false;
 	const arm = () => { window.clearTimeout(dog); dog = window.setTimeout(() => l.ctl.abort(), rate && l.fast ? 5000 : 35000); };
 
 	window.clearTimeout(again);
 	arm();
 	try {
-		const res = await fetch(`${rpc.getBaseURL().replace(/\/+$/, '')}/subscribe/cortex.live`, { headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: l.ctl.signal });
+		let on = 'cortex.live';
+
+		if (l.asks) {
+			const p = await callPage().catch(() => null);
+
+			if (line !== l) throw new Error('left');
+			l.page = p?.id ?? null;
+			on = p?.stream ?? on;
+			l.asks = false;
+		}
+
+		const res = await fetch(`${rpc.getBaseURL().replace(/\/+$/, '')}/subscribe/${on}`, { headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: l.ctl.signal });
 		const ok = /event-stream/.test(res.headers.get('Content-Type') || '');
 		/* the router tells every change from now on; the numbers so far. Refused: LuCI says so if the session is over */
 		const first = watch().then(() => {
@@ -525,6 +556,10 @@ async function listen() {
 
 				if (m?.[1] == 'rates') run(() => rate?.fn(JSON.parse(m[2])));
 				else if (m?.[1] == 'changed') learn(JSON.parse(m[2]));
+				else if (feeds.has(m?.[1])) {
+					l.fed.add(m[1]);
+					run(() => feeds.get(m[1])(JSON.parse(m[2])));
+				}
 			}
 		}
 	}
@@ -561,7 +596,8 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => { tries = 0; listen(); });
 window.setInterval(() => { if (!forgot && L.env.sessionid && poll.active()) callAccess('ubus', 'session', 'access').catch(() => {}); }, AWAKE);
 
-const callWatch = rpc.declare({ object: 'cortex.live', method: 'watch', params: [ 'rates' ], expect: { '': {} } });
+const callWatch = rpc.declare({ object: 'cortex.live', method: 'watch', params: [ 'rates', 'page', 'feeds' ], expect: { '': {} } });
+const callPage = rpc.declare({ object: 'cortex.live', method: 'page', expect: { '': {} } });
 const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ] });
 
 [ 'click', 'input', 'change' ].forEach((t) => document.addEventListener(t, (ev) => {
@@ -617,6 +653,20 @@ return baseclass.extend({
 		if (!same && line) watch().catch(renewal);
 	},
 
+	/* fn(data) for a feed while the view shows, null to end it. After every
+	   new stream the first data has all: true */
+	feed: (name, fn) => {
+		const had = feeds.has(name);
+
+		if (fn) feeds.set(name, fn);
+		else { feeds.delete(name); line?.fed.delete(name); }
+		used = true;
+		if (had != !!fn)
+			page?.idle ? page.idle.push(nudge) : nudge();
+	},
+	/* this feed is coming: what it says is newer than any answer */
+	fed: (name) => !!line?.up && line.fed.has(name),
+
 	/* a function that tells whether the view showing now still does: for work
 	   that ends later */
 	here: () => { const p = page; return () => page === p; },
@@ -644,6 +694,10 @@ return baseclass.extend({
 		first = p?.idle || [];
 		mark(null);
 		hear = []; rate = null;
+		/* the next view may want the same ones: told when it shows */
+		if (feeds.size) first.push(nudge);
+		feeds.clear();
+		line?.fed.clear();
 		p?.leave.forEach((fn) => { try { fn(); } catch (e) { console.warn(e); } });
 		poll.queue.slice().forEach((e) => poll.remove(e.fn));
 		poll.tick = 0;

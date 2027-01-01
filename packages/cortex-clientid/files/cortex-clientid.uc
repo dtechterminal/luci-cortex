@@ -45,6 +45,7 @@ import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
 import * as presence from 'cortex.clientid.presence';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
+import { hwnat } from 'cortex.hwnat';
 import { RUNDIR, CLIENTS as OUT, RATES, PERSIST_DIR, PERSIST, icons_on } from 'cortex.clientid.state';
 
 // The init script's reload sends SIGHUP, also to an instance procd has
@@ -1222,8 +1223,9 @@ function sample_traffic() {
 	hist.sample(traffic, now, rows);
 
 	// live rates for the UI (rpcd "list" serves them as "rates"), so the
-	// browser does not run nlbw itself
-	const o = { updated: now, rates: hist.rates(rate_state, now, rows) };
+	// browser does not run nlbw itself. uncounted: hardware NAT forwards
+	// traffic that no counter of a connection sees
+	const nat = hwnat(), o = { updated: now, uncounted: nat.on && nat.flows != null ? (nat.flows ? 'some' : 'all') : null, rates: hist.rates(rate_state, now, rows) };
 
 	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
 		fs.rename(RATES + '.new', RATES);

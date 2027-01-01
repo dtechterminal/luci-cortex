@@ -12,10 +12,13 @@
 //   rates   { t, period, d: { <netdev>: [ rx_bytes, tx_bytes ] } }, only the
 //           devices a page asked for with "watch", every PERIOD ms
 //   beat    {} for a new stream and after BEAT s of silence
+//   a feed (FEEDS), only to the page that asked for it: see "Feeds" below
 // Methods:
-//   watch   { rates: [ netdev, ... ] } -> { epoch, ver, lease, rates }: the
-//           numbers now; keeps the counters of these devices coming for lease s
+//   watch   { rates: [ netdev, ... ], page, feeds: [ name, ... ] } -> { epoch,
+//           ver, lease, rates, feeds }: the numbers now; keeps the counters of
+//           these devices coming for lease s, and these feeds to this page
 //   sample  one set of counters of all devices (the polling fallback)
+//   page    -> { id, stream }: a stream of its own for a page that wants feeds
 //
 // When a session ends (rpcd notifies "destroy") or rpcd was restarted, the
 // object goes and comes back: every stream ends, and uhttpd checks the right
@@ -36,6 +39,9 @@ const BEAT = 15;	// s of silence before a beat
 const GAP_MAX = 15;	// s between two news of a topic that keeps changing: 2, 4, 8, 15
 const KICK_GAP = 1000;	// ms: the streams are ended at most this often
 const BUS_CHECK = 30;	// s between two looks whether ubusd still knows us
+const PAGES = 5;	// streams with feeds at a time; uhttpd has as many streams at most
+const PAGE_WAIT = 10000;	// ms that a page may take to open its stream
+const SHARE = 20;	// a feed rests so many times as long as it worked: 5 % of one processor at most
 const NET = '/sys/class/net';
 const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspan[0-9]*|ip6gre[0-9]*|teql[0-9]*)$/;
 
@@ -43,9 +49,48 @@ const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspa
 // daemons send the ubus event cortex.changed { what: <topic> }.
 const TOPICS = { net: [ 'network.interface', 'network.device' ], clients: [] };
 
+/*
+ * Feeds: what changes all the time, sent only while a page shows it. What is
+ * on cortex.live reaches everybody who may subscribe to it, so a page with
+ * feeds has its one stream on an object of its own, cortex.live.page.<id>,
+ * which brings the topics and counters as well. A feed needs the session's
+ * right to the question that gives the same (right: scope, object, function).
+ * every: ms between two rounds. ask(now, last): all there is to say, and what
+ * of it is new since last (null: nothing). A page is told all of it once (all:
+ * true), then what is new.
+ *   activity  { all, c: { MAC: [ down, up, how ] }, gone: [ MAC ] }, bit/s and
+ *             how it is known (cortex.activity OWN, NET, LEAST, NONE)
+ *   usage     { all, zeros, c: { "MAC protocol port": [ down, up, booked down,
+ *             booked up ] } }, bytes (cortex.activity usage())
+ */
+let lan;
+const FEEDS = {
+	activity: { every: 2000, right: [ 'ubus', 'cortex.clientid', 'list' ], ask: (now, last) => {
+		const c = lan().rates(now), d = { c: {}, gone: filter(keys(last?.c ?? {}), (k) => !(k in c)) };
+
+		for (let k, v in c)
+			if (join(' ', last?.c[k] ?? []) != join(' ', v))
+				d.c[k] = v;
+
+		return [ { c }, length(d.c) || length(d.gone) ? d : null ];
+	} },
+	usage: { every: 2000, right: [ 'file', '/usr/libexec/nlbwmon-action download *', 'exec' ], ask: (now, last) => {
+		const u = lan().usage(now, !last);
+
+		if (!u)
+			return null;
+
+		return [ { zeros: u.zeros, c: { ...(last?.c ?? {}), ...u.sums } },
+			length(u.sums) || u.zeros != last?.zeros ? { zeros: u.zeros, c: u.sums } : null ];
+	} }
+};
+
+let feed_start;
 const ver = {}, wait = {}, want = {}, src = {};
 let conn, obj, epoch, tick_t, beat_t, kick_t, last = 0, next = 0, kicked = -KICK_GAP;
-let session, away = false, wifi = null;
+let session, away = false, wifi = null, nl = null, activity = null;
+const pages = {};	// id -> { obj, here, feeds: { name: what it knows }, t }
+const feeds = {};	// name -> { t, next }: the feeds that run
 
 function now() {
 	const c = clock(true);
@@ -53,9 +98,18 @@ function now() {
 	return c[0] * 1000 + int(c[1] / 1000000);
 }
 
+// somebody has a page open
+function anyone() {
+	return obj.subscribed() || length(filter(values(pages), (p) => p.here)) > 0;
+}
+
 function send(name, data) {
 	last = now();
-	obj.notify(name, data);
+	if (obj.subscribed())
+		obj.notify(name, data);
+	for (let id, p in pages)
+		if (p.here)
+			p.obj.notify(name, data);
 }
 
 // a topic changed: told after 50 ms, then with growing gaps, the last change always
@@ -64,11 +118,12 @@ function hit(name) {
 		return;
 
 	ver[name]++;
+	activity?.look();
 
 	if (wait[name]) {
 		wait[name].more = true;
 	}
-	else if (obj.subscribed()) {
+	else if (anyone()) {
 		const w = wait[name] = { more: true, gap: 1 };
 
 		w.t = uloop.timer(50, () => {
@@ -95,7 +150,7 @@ function listen_wifi() {
 	wifi = false;
 
 	try {
-		const nl = require('nl80211');
+		nl ??= require('nl80211');
 
 		wifi = nl.listener(() => hit('clients'),
 			[ nl.const.NL80211_CMD_NEW_STATION, nl.const.NL80211_CMD_DEL_STATION ]) ?? false;
@@ -132,7 +187,7 @@ function tick() {
 		if (want[n] <= t)
 			delete want[n];
 
-	if (!length(want) || !obj.subscribed())
+	if (!length(want) || !anyone())
 		return;
 
 	send('rates', sample(keys(want)));
@@ -154,24 +209,175 @@ function watch(req) {
 		tick_t.set(PERIOD);
 	}
 
-	return { epoch, ver, lease: LEASE, rates };
+	const r = { epoch, ver, lease: LEASE, rates }, p = pages[req.args.page];
+
+	if (!p)
+		return r;
+
+	p.want = filter(req.args.feeds ?? [], (n) => n in FEEDS);
+	for (let n in keys(p.feeds))
+		if (!(n in p.want))
+			delete p.feeds[n];
+
+	const fresh = filter(p.want, (n) => !(n in p.feeds));
+	let left = length(fresh);
+
+	if (!left)
+		return { ...r, feeds: keys(p.feeds) };
+
+	// the session's rights, asked without waiting: rpcd may be busy
+	const done = (name, may) => {
+		if (may && pages[p.id] && (name in p.want)) {
+			p.feeds[name] = null;
+			feed_start(name, p);
+		}
+		if (--left == 0) {
+			p.asks = null;
+			req.reply({ ...r, feeds: keys(p.feeds) });
+		}
+	};
+
+	req.defer();
+	p.asks = [];
+	for (let n in fresh) {
+		const name = n, right = FEEDS[n].right;
+		const ask = conn.defer('session', 'access', { ubus_rpc_session: req.args.ubus_rpc_session, scope: right[0], object: right[1], 'function': right[2] },
+			(rc, a) => done(name, rc == 0 && a?.access));
+
+		if (ask)
+			push(p.asks ?? [], ask);
+		else
+			done(name, false);
+	}
+}
+
+// loaded with the first feed that needs it: most pages never do
+lan = () => {
+	if (!activity) {
+		let ct = null;
+
+		try { nl ??= require('nl80211'); }
+		catch (e) {}
+		try { ct = require('cortex.conntrack'); }
+		catch (e) {}
+		activity = loadstring('import { create } from "cortex.activity"; return create;')()(nl, ct);
+	}
+
+	return activity;
+};
+
+function feed_tell(name, p, d) {
+	// nothing known yet: all of it
+	if (!p.feeds[name])
+		d = { all: true, ...feeds[name].last };
+	p.feeds[name] = true;
+	if (d) {
+		last = now();
+		p.obj.notify(name, d);
+	}
+}
+
+function feed_round(name) {
+	const f = feeds[name], who = filter(values(pages), (p) => p.here && (name in p.feeds)), t0 = now();
+
+	if (!length(filter(values(pages), (p) => name in p.feeds))) {
+		f.t.cancel();
+		delete feeds[name];
+		if (!length(feeds)) {
+			activity?.end();
+			activity = null;
+		}
+		return;
+	}
+
+	// nobody listens yet: the stream is on its way
+	const r = length(who) ? FEEDS[name].ask(t0, f.last) : null;
+
+	if (r) {
+		f.last = r[0];
+		f.n++;
+		for (let p in who)
+			feed_tell(name, p, r[1]);
+	}
+
+	const took = now() - t0;
+
+	// the first two readings come quickly: one alone gives no rate
+	f.t.set(max(f.n < 2 ? 1000 : FEEDS[name].every, took * SHARE) - took);
+}
+
+feed_start = (name, p) => {
+	if (!feeds[name]) {
+		const f = feeds[name] = { n: 0 };
+
+		f.t = uloop.timer(50, () => feed_round(name));
+	}
+	// another page has it already: what is known, now
+	else if (feeds[name].last) {
+		uloop.timer(1, () => {
+			if (p.here && (name in p.feeds) && !p.feeds[name])
+				feed_tell(name, p);
+		});
+	}
+};
+
+function page_close(id) {
+	const p = pages[id];
+
+	if (!p)
+		return;
+
+	delete pages[id];
+	p.t.cancel();
+	p.obj.remove();
+}
+
+// a page is there: the first words at once, Firefox shows a stream only then
+function joined() {
+	beat_t.set(1);
+	listen_wifi();
+}
+
+function page_open() {
+	if (length(pages) >= PAGES)
+		return {};
+
+	const f = open('/dev/urandom', 'r'), id = hexenc(f.read(8)), p = { id, here: false, feeds: {}, want: [] };
+
+	f.close();
+	p.obj = conn.publish(`cortex.live.page.${id}`, {}, () => {
+		if (p.obj?.subscribed()) {
+			p.here = true;
+			p.t.cancel();
+			joined();
+		}
+		else if (p.here) {
+			p.here = false;
+			uloop.timer(1, () => page_close(id));
+		}
+	});
+
+	if (!p.obj)
+		return {};
+
+	p.t = uloop.timer(PAGE_WAIT, () => page_close(id));
+	pages[id] = p;
+
+	return { id, stream: `cortex.live.page.${id}` };
 }
 
 function publish() {
 	// uhttpd adds the session to every call from a browser, so it is declared
 	obj = conn.publish('cortex.live', {
-		watch: { args: { rates: [], ubus_rpc_session: '' }, call: watch },
+		watch: { args: { rates: [], page: '', feeds: [], ubus_rpc_session: '' }, call: watch },
+		page: { args: { ubus_rpc_session: '' }, call: page_open },
 		sample: {
 			args: { ubus_rpc_session: '' },
 			call: () => sample(filter(lsdir(NET) ?? [], (n) => !match(n, SKIP)))
 		}
 	}, () => {
-		if (!obj?.subscribed())
-			return;
-
-		// the first words at once: Firefox shows a stream only then
-		beat_t.set(1);
-		listen_wifi();
+		if (obj?.subscribed())
+			joined();
 	});
 
 	if (!obj)
@@ -211,7 +417,7 @@ tick_t = uloop.timer(-1, tick);
 beat_t = uloop.timer(-1, () => {
 	const left = last + BEAT * 1000 - now();
 
-	if (!obj.subscribed())
+	if (!anyone())
 		return;
 
 	if (left <= 0)
@@ -222,6 +428,8 @@ beat_t = uloop.timer(-1, () => {
 
 kick_t = uloop.timer(-1, () => {
 	kicked = now();
+	for (let id in keys(pages))
+		page_close(id);
 	obj.remove();
 	publish();
 });
