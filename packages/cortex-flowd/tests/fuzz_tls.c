@@ -70,7 +70,7 @@ int main(int argc, char **argv)
 			/* an exact piece of memory, so that a byte too far is seen */
 			uint8_t *p = malloc(len ? len : 1);
 			memcpy(p, b, len);
-			if (tls_client_hello_name(p, len, out)) {
+			if (tls_client_hello_name(p, len, out) == SNI_NAME) {
 				char again[DNS_HOST_LEN];
 				if (!sni_valid_name((uint8_t *)out, strlen(out), again) || strcmp(out, again)) abort();
 				names++;

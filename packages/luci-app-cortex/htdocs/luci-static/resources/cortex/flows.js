@@ -13,18 +13,24 @@
  * recorder's: what the lists offer is what the whole table holds, not what
  * is loaded. Which side of a flow is ours, and the country and name of the
  * other side, come with each flow; nothing here guesses them.
+ *
+ * One question brings the picture (the list, the counts, the recorder's
+ * state), then the router tells what changes, filtered by the recorder as the
+ * list was, on the page's event stream (cortex/net.js, stream()). Each
+ * message goes from one number to the next; after a gap the page asks once
+ * more. Without the stream Live asks again at the chosen interval.
  * Licensed to the public under the Apache License 2.0.
  */
 
-/* what query, live and counts take alike */
+/* what query and live take alike */
 const FILTERS = [ 'status', 'search', 'addrs', 'since', 'direction', 'proto', 'ports', 'country', 'src', 'dst', 'policy', 'hosts' ];
 const declare = (method, params) => rpc.declare({ object: 'cortex.flows', method, params, expect: { '': {} }, reject: true });
 const CALL = {
-	history: declare('query', FILTERS.concat('offset', 'limit')),
-	live: declare('live', FILTERS.concat('offset', 'limit')),
-	counts: declare('counts', FILTERS.concat('limit', 'live')),
-	status: declare('status'),
-	setMode: declare('set_mode', [ 'mode' ])
+	history: declare('query', FILTERS.concat('offset', 'limit', 'counts', 'watch')),
+	live: declare('live', FILTERS.concat('offset', 'limit', 'counts', 'watch')),
+	setMode: declare('set_mode', [ 'mode' ]),
+	/* a stream of this page's own: { id, stream } */
+	open: rpc.declare({ object: 'cortex.live', method: 'flows', expect: { '': {} }, reject: true })
 };
 const ask = (method, f, ...more) => CALL[method](...FILTERS.map((k) => f[k]), ...more);
 
@@ -33,6 +39,14 @@ const PAGE = { history: 100, live: 500 };
 const EXPORT = 200, EXPORT_MAX = 100000;
 const VALUES = 250;		/* values per list in counts */
 const INTERVALS = [ 10, 30, 45, 60 ];
+/* ms between two full questions, at least: after a gap; when the router had
+   more news than a message holds; when its counts may be a little off (a full
+   filter list, a forgotten name, a time filter); in any case */
+const AGAIN = { gap: 2000, flood: 10000, drift: 60000, always: 300000 };
+const GRACE = 4000;		/* ms that the stream may be away before the page asks by itself */
+const CALM = 5000;		/* ms between two new orders of the filter lists, and two looks at the clock in Live */
+const DEEP = 5;			/* answers of EXPORT rows asked again for a list that is scrolled */
+const TRIM = 600;		/* rows of History kept while its top is on show */
 const PHONE = '(max-width: 768px)';
 
 const SERVICES = {
@@ -83,37 +97,44 @@ const now = () => Math.floor(Date.now() / 1000);
 
 /* the table: cui's, with its Customize Columns, drawn as rows of 24 px with a filter in each title */
 const FlowTable = cui.Table.extend({
+	/* Rows that did not change stay as they are, and what is on show stays in
+	   its place when others come above it. */
 	update(rows, filtered = this.filtered) {
 		const cols = this.cols.filter((c) => this.visible(c));
+		const head = JSON.stringify(cols.map((c) => [ c.key, c.title, this.opts.active(c.menu) > 0 ]));
 		const focus = document.activeElement?.closest?.('.u-fl-t tr')?.dataset.key;
 
 		this.rows = rows;
 		this.filtered = !!filtered;
-		/* the width of what follows Service: it goes behind an open panel */
-		const at = cols.findIndex((c) => c.key == 'service');
-		const sum = (list) => list.reduce((n, c) => n + c.w, 0);
-		this.node.style.setProperty('--fl-rest', `${sum(cols.slice(at + 1))}px`);
-		this.node.style.setProperty('--fl-min', `${sum(cols)}px`);
+		const back = this.place();
+		if (head != this.head) {
+			this.head = head;
+			this.build(cols);
+		}
 
-		dom.content(this.content, E('table', { 'class': 'u-tbl u-fl-t' }, [
-			E('thead', {}, [ E('tr', {}, cols.map((c) => E('th', { 'scope': 'col', 'class': `u-fl-c-${c.key}${c.phone ? ' u-ph' : ''}` }, [
-				E('span', { 'class': 'u-fl-h' }, [ E('span', {}, [ c.title ]), c.menu ? E('button', {
-					'type': 'button', 'class': `u-fl-f${this.opts.active(c.menu) ? ' active' : ''}`, 'data-filter': c.menu,
-					'aria-label': _('Filter by %s').format(c.title), 'aria-haspopup': 'true', 'aria-pressed': String(!!this.opts.active(c.menu)),
-					'click': (ev) => this.opts.menu(c, ev.currentTarget)
-				}, [ data.icon('list-filter') ]) : '' ]) ]))) ]),
-			E('tbody', {}, rows.map((r) => E('tr', { 'class': `u-click${r.id == this.selected ? ' sel' : ''}`, 'data-key': r.id, 'tabindex': '0',
-				'click': () => this.opts.onclick(r),
-				'keydown': (ev) => { if (ev.key == 'Enter') this.opts.onclick(r); }
-			}, cols.map((c) => {
-				const v = c.render ? c.render(r) : r[c.key];
+		const ids = new Set(rows.map((r) => r.id));
+		this.lines.forEach((l, id) => { if (!ids.has(id)) { l.tr.remove(); this.lines.delete(id); } });
 
-				return E('td', { 'class': `u-fl-c-${c.key}${c.phone ? ' u-ph' : ''}` }, [ v == null || v === '' ? '-' : v ]);
-			}))))
-		]));
-		cols.forEach((c, i) => { if (c.key != 'dst_name') this.content.querySelectorAll('th')[i].style.width = `${c.w}px`; });
-		if (focus)
-			this.content.querySelector(`tr[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+		let at = this.body.firstChild;
+		rows.forEach((r) => {
+			const old = this.lines.get(r.id);
+			let tr = old?.tr;
+
+			if (old?.r !== r) {
+				tr = this.line(r, cols);
+				if (old) {
+					if (at === old.tr) at = tr;
+					old.tr.replaceWith(tr);
+				}
+				this.lines.set(r.id, { r, tr });
+			}
+			if (tr === at) at = tr.nextSibling;
+			else this.body.insertBefore(tr, at);
+		});
+		this.tick();
+		if (focus && document.activeElement?.closest?.('.u-fl-t tr')?.dataset.key != focus)
+			this.lines.get(focus)?.tr.focus({ preventScroll: true });
+		back?.();
 
 		if (!rows.length)
 			this.showEmpty();
@@ -121,6 +142,70 @@ const FlowTable = cui.Table.extend({
 			delete this.status.dataset.emptyKind;
 			dom.content(this.status, '');
 		}
+	},
+
+	/* how long each connection has been open by now */
+	tick() {
+		const cols = this.cols.filter((c) => this.visible(c)), dur = this.opts.running() ? cols.findIndex((c) => c.key == 'dur') : -1;
+
+		if (dur >= 0)
+			this.lines?.forEach(({ r, tr }) => {
+				const td = tr.cells[dur], v = cols[dur].render(r) ?? '-';
+				if (td.textContent != v) td.textContent = v;
+			});
+	},
+
+	build(cols) {
+		/* the width of what follows Service: it goes behind an open panel */
+		const at = cols.findIndex((c) => c.key == 'service');
+		const sum = (list) => list.reduce((n, c) => n + c.w, 0);
+		this.node.style.setProperty('--fl-rest', `${sum(cols.slice(at + 1))}px`);
+		this.node.style.setProperty('--fl-min', `${sum(cols)}px`);
+
+		this.lines = new Map();		/* id -> { r, tr } */
+		this.body = E('tbody');
+		dom.content(this.content, E('table', { 'class': 'u-tbl u-fl-t' }, [
+			E('thead', {}, [ E('tr', {}, cols.map((c) => E('th', { 'scope': 'col', 'class': `u-fl-c-${c.key}${c.phone ? ' u-ph' : ''}` }, [
+				E('span', { 'class': 'u-fl-h' }, [ E('span', {}, [ c.title ]), c.menu ? E('button', {
+					'type': 'button', 'class': `u-fl-f${this.opts.active(c.menu) ? ' active' : ''}`, 'data-filter': c.menu,
+					'aria-label': _('Filter by %s').format(c.title), 'aria-haspopup': 'true', 'aria-pressed': String(!!this.opts.active(c.menu)),
+					'click': (ev) => this.opts.menu(c, ev.currentTarget)
+				}, [ data.icon('list-filter') ]) : '' ]) ]))) ]),
+			this.body
+		]));
+		cols.forEach((c, i) => { if (c.key != 'dst_name') this.content.querySelectorAll('th')[i].style.width = `${c.w}px`; });
+	},
+
+	line(r, cols) {
+		return E('tr', { 'class': `u-click${r.id == this.selected ? ' sel' : ''}`, 'data-key': r.id, 'tabindex': '0',
+			'click': () => this.opts.onclick(r),
+			'keydown': (ev) => { if (ev.key == 'Enter') this.opts.onclick(r); }
+		}, cols.map((c) => {
+			const v = c.render ? c.render(r) : r[c.key];
+
+			return E('td', { 'class': `u-fl-c-${c.key}${c.phone ? ' u-ph' : ''}` }, [ v == null || v === '' ? '-' : v ]);
+		}));
+	},
+
+	/* null while the first row is on show. Else a function that, after a
+	   change, scrolls so that the rows on show are where they were */
+	place() {
+		const first = this.body?.rows[0];
+		if (!first || !first.offsetHeight) return null;
+
+		const edge = this.content.querySelector('thead th').getBoundingClientRect().bottom, top = first.getBoundingClientRect().top, h = first.offsetHeight;
+		if (top > edge - 1) return null;
+
+		/* the first one that is still there then */
+		const from = Math.floor((edge - top) / h), ids = Array.from(this.body.rows).slice(from).map((tr) => tr.dataset.key);
+
+		return () => {
+			const i = ids.findIndex((id) => this.lines.has(id));
+			const by = i < 0 ? 0 : this.lines.get(ids[i]).tr.getBoundingClientRect().top - (top + (from + i) * h);
+
+			/* when those above it went, it moves up into their place */
+			if (by) window.scrollBy({ top: i ? by + i * h : by, behavior: 'instant' });
+		};
 	}
 });
 
@@ -141,6 +226,11 @@ const Flows = baseclass.extend({
 		this.rows = [];
 		this.pages = 1;
 		this.req = 0;
+		this.watch = null;	/* the stream's id; null: there is none */
+		this.ver = null;	/* the number of the news that the page has; null: an answer is on its way */
+		this.waits = [];	/* news that came meanwhile */
+		this.missed = 0;	/* changes that were too many to be told */
+		this.alone = false;	/* without a stream */
 		this.setClients(snap);
 
 		/* collapsed until somebody opens them */
@@ -151,13 +241,15 @@ const Flows = baseclass.extend({
 		this.panel = new cui.Panel({ onclose: () => { this.open = null; this.table.select(null); } });
 		this.table = new FlowTable(this.columns(), {
 			id: 'flows', onclick: (r) => this.show(r),
-			active: (id) => this.values(id).length, menu: (c, button) => this.openMenu(c, button),
+			active: (id) => this.values(id).length, running: () => this.mode == 'live', menu: (c, button) => this.openMenu(c, button),
 			noData: [], unavailable: () => this.failed ? [ _('Flows unavailable'), _('The router did not answer. Reload this page to try again.') ] : null
 		});
 		this.more = E('div', { 'class': 'u-fl-more', 'role': 'status' });
 		this.end = E('div', { 'class': 'u-fl-end' }, [ this.more ]);
 		this.bar = E('div', { 'class': 'u-fl-bar' });
-		this.node = E('div', { 'class': 'u-fl' }, [ this.bar, this.table.node, this.end ]);
+		this.flood = E('div', { 'class': 'u-fl-flood', 'role': 'status', 'hidden': '' }, [ _('Too many changes to show each one. The newest are here, and the list is complete again every %d seconds.').format(AGAIN.flood / 1000) ]);
+		this.node = E('div', { 'class': 'u-fl' }, [ this.bar, this.flood, this.table.node, this.end ]);
+		this.news = { event: 'flows', open: () => this.opened(), take: (ev) => this.take(ev), lost: () => this.lost() };
 		this.search = cui.search(_('Search'), (q) => {
 			window.clearTimeout(this.typing);
 			this.typing = window.setTimeout(() => { this.query = q; this.changed(); }, 250);
@@ -194,17 +286,59 @@ const Flows = baseclass.extend({
 		this.node.hidden = false;
 		document.body.classList.add('u-flows');
 		dom.content(this.side, this.parts);
-		if (!this.flying) this.refresh();
+		/* there was none before: it is asked for again, but nobody waits for that */
+		if (!net.stream(this.news) || this.alone) this.goAlone();
 	},
 
 	hide() {
 		this.on = false;
 		this.node.hidden = true;
-		window.clearTimeout(this.timer);
+		net.stream(null);
+		[ this.timer, this.soon ].forEach((t) => window.clearTimeout(t));
+		this.keep();
 		this.closeMenu();
 		this.sheet(false);
 		this.panel.close();
 		document.body.classList.remove('u-flows');
+	},
+
+	/* the stream opens: what it will tell goes on from the answer asked for now */
+	opened() {
+		return CALL.open().then((r) => {
+			if (!r.stream || !this.on) return null;
+			this.keep();
+			this.watch = r.id;
+			if (this.alone) {
+				this.alone = false;
+				this.buildTop();
+			}
+			this.refresh(!!this.seen && !this.moved);
+			return r.stream;
+		});
+	},
+
+	/* it ended, or there is none. It comes back by itself (net.js) */
+	lost() {
+		this.watch = this.ver = null;
+		window.clearTimeout(this.soon);
+		/* from the first loss on, however often it is tried again meanwhile */
+		if (this.on && !this.alone)
+			this.grace ??= window.setTimeout(() => {
+				this.grace = null;
+				if (!this.watch && !document.hidden) this.goAlone();
+			}, this.seen ? GRACE : 0);
+	},
+
+	/* no need to go on without the stream */
+	keep() {
+		window.clearTimeout(this.grace);
+		this.grace = null;
+	},
+
+	goAlone() {
+		this.alone = true;
+		this.buildTop();
+		this.refresh(!!this.seen && !this.moved);
 	},
 
 	/* the filters over the page, on a phone */
@@ -213,13 +347,20 @@ const Flows = baseclass.extend({
 		this.bar.querySelector('.u-fl-filters')?.setAttribute('aria-expanded', String(open));
 	},
 
-	/* the next refresh, counted from the last one; only while Live is on show */
+	/* Live goes on by itself: with the stream only the durations do; without
+	   it the next refresh comes, counted from the last one */
 	arm() {
 		window.clearTimeout(this.timer);
-		if (this.on && this.mode == 'live')
+		if (!this.on || this.mode != 'live') return;
+		if (!this.alone)
+			this.timer = window.setTimeout(() => {
+				if (!document.hidden) this.table.tick();
+				this.arm();
+			}, CALM);
+		else
 			this.timer = window.setTimeout(() => {
 				/* the answer on its way, or the tab when it shows again, goes on */
-				if (!this.flying && document.visibilityState != 'hidden') this.refresh();
+				if (!this.flying && document.visibilityState != 'hidden') this.refresh(true);
 			}, Math.max(0, this.asked + this.interval * 1000 - Date.now()));
 	},
 
@@ -259,32 +400,54 @@ const Flows = baseclass.extend({
 	/*
 	 * Every question has a number, and an answer that is not the newest's is
 	 * dropped: a slow reply to an old filter cannot replace a newer one.
+	 * quiet: the same view once more; the list stays where it is.
 	 */
-	refresh() {
-		const req = ++this.req, mode = this.mode, f = this.args(), size = PAGE[mode], live = mode == 'live';
-		const mine = () => req == this.req;
-		const rows = (i) => ask(mode, f, i * size, size);
+	refresh(quiet) {
+		const req = ++this.req, mode = this.mode, f = this.args(), live = mode == 'live', watch = this.watch || '';
+		/* as many rows as are on the page already; of History only those that
+		   somebody has scrolled to */
+		const want = quiet && !live && this.table.place() ? Math.ceil((this.rows.length + this.missed) / EXPORT) : 0, deep = Math.min(DEEP, want);
+		const size = deep ? EXPORT : PAGE[mode], n = live ? this.pages : deep || 1;
 
 		this.asked = Date.now();
-		/* as many rows as are on the page already */
-		const list = Promise.all(Array.from({ length: live ? this.pages : 1 }, (x, i) => rows(i)));
+		this.due = Infinity;
+		window.clearTimeout(this.soon);
+		this.ver = null;
+		this.waits = [];
 		if (!live) this.pages = 1;
 
-		const p = this.flying = Promise.allSettled([ list, CALL.status(), ask('counts', f, VALUES, live) ]).then(([ r, status, counts ]) => {
-			if (!mine()) return;
+		/* the router answers in this order: the first one names the stream */
+		const p = this.flying = Promise.allSettled([ Promise.all(Array.from({ length: n }, (x, i) => ask(mode, f, i * size, size, i ? 0 : VALUES, watch))) ]).then(([ r ]) => {
+			if (req != this.req) return;
 			this.flying = null;
-			[ r, status, counts ].forEach((x) => { if (x.reason) console.warn('cortex.flows:', x.reason); });
-			this.status = status.value || false;
-			this.counts = counts.value || null;
+			if (r.reason) console.warn('cortex.flows:', r.reason);
+
+			const pages = r.value || [], old = this.rows, first = pages[0] || {};
+			this.status = first.status || false;
+			this.counts = first.counts || null;
 			this.failed = !r.value;
 			this.rows = [];
 			this.total = 0;
-			(r.value || []).forEach((page) => this.take(page));
+			pages.forEach((page) => this.add(page, old));
+			this.missed = 0;
+			/* the rest of a long list follows on, unless something between was missed */
+			if (deep && deep == want && this.hasMore) {
+				const low = this.rows[this.rows.length - 1].e.i;
+				this.rows.push(...old.filter((o) => o.e.i < low));
+			}
 			this.seen = now();
 			this.drawFilters();
-			this.draw();
 			this.follow();
 			this.moved = false;
+
+			/* the news that came after this answer */
+			if (watch && watch == this.watch) {
+				this.ver = first.ver ?? null;
+				if (this.ver == null) this.again(AGAIN.flood);
+				else this.again(f.since ? AGAIN.drift : AGAIN.always);
+				this.waits.splice(0).forEach((ev) => this.take(ev, true));
+			}
+			this.draw();
 			this.arm();
 		});
 		this.draw();
@@ -292,14 +455,99 @@ const Flows = baseclass.extend({
 		return p;
 	},
 
+	/* the full question once more, so long after the last one */
+	again(ms) {
+		const at = Math.max(Date.now(), this.asked + ms);
+
+		if (at >= this.due) return;
+		this.due = at;
+		window.clearTimeout(this.soon);
+		this.soon = window.setTimeout(() => {
+			if (!this.on || !this.watch || document.hidden) return;
+			this.refresh(true);
+		}, at - Date.now());
+	},
+
+	/*
+	 * News: { from, ver, flows: new and changed ones, gone: [ i ], ends:
+	 * [ i, duration, ... ], total and counts: by how much they changed, first:
+	 * the oldest record there is, more: so many that are not in the message,
+	 * again, stale }. i is a connection's number.
+	 */
+	take(ev, quiet) {
+		if (!this.on || !this.watch) return;
+		if (this.ver == null) {
+			/* from before the answer on its way, or after it: seen then */
+			if (this.flying && this.waits.length < 50) this.waits.push(ev);
+			return;
+		}
+		if (ev.ver <= this.ver) return;
+		if (ev.from != this.ver) {
+			this.ver = null;
+			return this.again(AGAIN.gap);
+		}
+		this.ver = ev.ver;
+
+		const live = this.mode == 'live', gone = new Set(ev.gone || []), by = new Map(this.rows.map((r) => [ r.e.i, r ]));
+		/* older ones come when the list is scrolled to them */
+		const low = this.hasMore && this.rows.length ? Math.min(...this.rows.map((r) => r.e.i)) : -Infinity;
+
+		for (let i = 0; i < (ev.ends || []).length; i += 2) {
+			const r = by.get(ev.ends[i]);
+			if (r) by.set(r.e.i, this.row(Object.assign({}, r.e, { dur: ev.ends[i + 1], end: r.e.start + ev.ends[i + 1] })));
+		}
+		ev.flows.forEach((e) => { if (live || e.i >= low) by.set(e.i, this.row(e)); });
+		this.rows = Array.from(by.values()).filter((r) => !gone.has(r.e.i) && (live || r.e.i >= ev.first));
+		this.order();
+		this.total += ev.total || 0;
+		this.count(ev);
+
+		if (!live && this.rows.length > TRIM && !this.table.place()) {
+			this.rows.length = PAGE.history;
+			this.hasMore = true;
+		}
+		if (ev.more) {
+			this.flooded = Date.now();
+			this.missed += ev.more;
+			window.clearTimeout(this.calm);
+			this.calm = window.setTimeout(() => this.draw(), 3100);
+		}
+		if (ev.more || ev.again) this.again(AGAIN.flood);
+		else if (ev.stale) this.again(AGAIN.drift);
+
+		this.seen = now();
+		this.follow(gone);
+		if (quiet) return;
+		this.recount();
+		this.draw();
+	},
+
+	/* the counts of the filter lists, and with them the map */
+	count({ counts, devices }) {
+		if (!this.counts || !counts) return;
+		Object.assign(this.counts.devices ??= {}, devices);
+		for (const col in counts) {
+			const c = this.counts[col] ??= {};
+
+			for (const k in counts[col]) {
+				/* a value that did not fit into the list is in its rest */
+				const at = k in c || !('_rest' in c) ? k : '_rest';
+
+				if (at == '_rest') this.again(AGAIN.drift);
+				c[at] = (c[at] || 0) + counts[col][k];
+				if (c[at] <= 0) delete c[at];
+			}
+		}
+	},
+
 	next() {
 		if (!this.on || this.flying || !this.hasMore) return;
 
-		const req = this.req, size = PAGE[this.mode];
-		const p = this.flying = ask(this.mode, this.args(), this.pages * size, size).then((page) => {
+		const req = this.req, size = PAGE[this.mode], live = this.mode == 'live';
+		const p = this.flying = ask(this.mode, this.args(), live ? this.pages * size : this.rows.length, size, 0, this.watch || '').then((page) => {
 			if (req != this.req) return;
 			this.pages++;
-			this.take(page);
+			this.add(page);
 		}, (e) => {
 			console.warn('cortex.flows:', e);
 			if (req == this.req) this.hasMore = false;
@@ -312,16 +560,24 @@ const Flows = baseclass.extend({
 	},
 
 	/* a page of answers behind the rows that are there; a row that new ones
-	   have pushed onto the next page comes twice */
-	take(page) {
-		const have = new Set(this.rows.map((r) => r.id));
+	   have pushed onto the next page comes twice. old: rows to go on with
+	   where nothing changed */
+	add(page, old = []) {
+		const have = new Set(this.rows.map((r) => r.id)), was = new Map(old.map((r) => [ r.id, r ]));
 
-		this.rows = this.rows.concat((page.flows || []).map((e) => this.row(e)).filter((r) => !have.has(r.id)));
-		/* the kernel's list has no order: the newest first, then by what does not change */
-		if (this.mode == 'live')
-			this.rows.sort((a, b) => (b.start || 0) - (a.start || 0) || (a.id < b.id ? -1 : 1));
+		(page.flows || []).map((e) => this.row(e)).forEach((r) => {
+			const o = was.get(r.id);
+			if (!have.has(r.id)) this.rows.push(o && JSON.stringify(o.e) == JSON.stringify(r.e) ? o : r);
+		});
+		this.order();
 		this.total = page.total || 0;
 		this.hasMore = !!page.has_more;
+	},
+
+	/* the newest first. The kernel's list has no order: by what does not change then */
+	order() {
+		this.rows.sort(this.mode == 'live' ? (a, b) => (b.start || 0) - (a.start || 0) || (a.id < b.id ? -1 : 1) :
+			(a, b) => b.e.i - a.e.i);
 	},
 
 	/* -- what a flow says ------------------------------------------------- */
@@ -358,16 +614,16 @@ const Flows = baseclass.extend({
 			return Object.assign(d, { addr: e[k], port: e[k == 'src' ? 'sport' : 'dport'], zone: e[`${k}_zone`], net: e[`${k}_net`],
 				country: far ? e.country : null, host: far ? e.hostname : null });
 		};
-		const src = side('src'), dst = side('dst'), live = this.mode == 'live';
+		const src = side('src'), dst = side('dst'), live = this.mode == 'live', start = e.start;
 		const label = (s) => s.name || (s.host ? `${s.host} (${s.addr})` : s.addr);
 
 		return {
-			/* a connection keeps its two ends; a recorded one is told from an earlier one by its start */
-			id: [ e.proto, e.src, e.sport, e.dst, e.dport ].concat(live ? [] : [ e.start, e.result ]).join(' '),
+			/* a connection keeps its two ends, and its number */
+			id: [ e.proto, e.src, e.sport, e.dst, e.dport, e.i ].join(' '),
 			e, src, dst, src_name: label(src), dst_name: label(dst),
 			status: live ? _('Active') : e.result == 'blocked' ? _('Blocked') : _('Allowed'), blocked: e.result == 'blocked',
 			service: service(e.dport, e.proto), rule: e.rule, direction: DIRECTION[e.dir], dir: e.dir,
-			start: e.start, dur: e.dur ?? (live && e.start ? Math.max(0, now() - e.start) : null),
+			start, get dur() { return e.dur ?? (live && start ? Math.max(0, now() - start) : null); },
 			country: e.country, host: e.hostname, proto: String(e.proto || '').toUpperCase(), family: e.family == 'ipv6' ? 'IPv6' : 'IPv4'
 		};
 	},
@@ -458,9 +714,30 @@ const Flows = baseclass.extend({
 		const all = this.options(id), on = this.values(id);
 		const l = all.filter((o, i) => i < max || on.includes(o.value));
 
-		return l.map((o) => cui.check(id == 'country' ? country(o.value) : E('span', { 'title': o.label }, [ o.label ]), o.n, on.includes(o.value), (v) => this.pick(id, o.value, v, one)))
+		return l.map((o) => {
+			const c = cui.check(id == 'country' ? country(o.value) : E('span', { 'title': o.label }, [ o.label ]), o.n, on.includes(o.value), (v) => this.pick(id, o.value, v, one));
+			c.dataset.of = JSON.stringify([ id, o.label ]);
+			return c;
+		})
 			.concat(all.length > l.length ? E('div', { 'class': 'u-fl-note' }, [ _('%d more: use the search').format(all.length - l.length) ]) :
 				!l.length ? E('div', { 'class': 'u-fl-note' }, [ _('None in this view') ]) : []);
+	},
+
+	/* After news: the numbers at once. New entries and another order only now
+	   and then, and never under a pointer or the keyboard's focus: what is
+	   about to be clicked must not move away */
+	recount() {
+		const side = this.parts[0], lists = {};
+
+		this.drawMap();
+		if (!this.menu && !side.matches(':hover') && !side.contains(document.activeElement) && Date.now() - this.drawn > CALM)
+			return this.drawFilters();
+		[ side, this.menu?.node ].forEach((node) => node?.querySelectorAll('[data-of]').forEach((c) => {
+			const [ id, label ] = JSON.parse(c.dataset.of), n = `(${(lists[id] ??= this.options(id)).find((o) => o.label == label)?.n || 0})`;
+			const cnt = c.querySelector('.u-cnt');
+
+			if (cnt && cnt.textContent != n) cnt.textContent = n;
+		}));
 	},
 
 	openMenu(c, button) {
@@ -504,7 +781,7 @@ const Flows = baseclass.extend({
 		this.parts = [
 			E('div', { 'class': 'u-fl-scroll' }, [
 				E('div', { 'class': 'u-fl-search' }, [ this.search, E('button', { 'type': 'button', 'class': 'u-fl-refresh', 'aria-label': _('Refresh'), 'data-tip': _('Refresh'),
-					'click': () => this.refresh() }, [ data.icon('refresh-cw') ]) ]),
+					'click': () => this.refresh(true) }, [ data.icon('refresh-cw') ]) ]),
 				this.top,
 				cui.toggle(_('Flows on Map'), this.map, (on) => { this.map = on; cui.store('cortex.ins.map', on); this.drawMap(); }),
 				this.mapBox, this.note, this.groups
@@ -520,8 +797,8 @@ const Flows = baseclass.extend({
 
 		dom.content(this.top, [
 			cui.cap([ { id: 'history', label: _('History') }, { id: 'live', label: E('span', {}, [ live ? cui.dot('ok') : '', _('Live') ]) } ], this.mode, (id) => this.setMode(id), 'u-fl-seg'),
-			live ? E('div', { 'class': 'u-fl-cap', 'id': 'u-fl-int' }, [ _('Refresh Interval') ]) : '',
-			live ? cui.cap(INTERVALS.map((s) => ({ id: s, label: `${s}s` })), this.interval, (s) => {
+			live && this.alone ? E('div', { 'class': 'u-fl-cap', 'id': 'u-fl-int' }, [ _('Refresh Interval') ]) : '',
+			live && this.alone ? cui.cap(INTERVALS.map((s) => ({ id: s, label: `${s}s` })), this.interval, (s) => {
 				this.interval = s;
 				cui.store('cortex.ins.livei', s);
 				this.arm();
@@ -533,6 +810,7 @@ const Flows = baseclass.extend({
 	drawFilters() {
 		const n = Object.values(this.filters).reduce((s, v) => s + v.length, 0) + (this.query ? 1 : 0);
 		const live = this.mode == 'live', st = this.status;
+		this.drawn = Date.now();
 		const at = this.groups.contains(document.activeElement) ? [ ...this.groups.querySelectorAll('input, button') ].indexOf(document.activeElement) : -1;
 		const group = (id, title) => {
 			const k = this.values(id).length;
@@ -585,7 +863,10 @@ const Flows = baseclass.extend({
 				CALL.setMode(m).catch((e) => {
 					console.warn('cortex.flows:', e);
 					ui.addNotification(null, E('p', {}, [ _('The recording mode could not be changed.') ]), 'danger');
-				}).then(() => this.refresh());
+				}).then(() => this.refresh()).then(() => {
+					/* the recorder starts: so can the stream */
+					if (this.alone) window.setTimeout(() => { if (this.on && this.alone) { net.stream(null); net.stream(this.news); } }, 2000);
+				});
 			} }), E('span', {}, [ MODE[m] ]) ])).concat(E('div', { 'class': 'u-fl-note' }, [
 				_('Kept in the router\'s memory only, until it restarts or the space is used up. Name lookups (DNS), address requests (DHCP) and traffic between devices on the same network are not recorded.') ]));
 	},
@@ -593,39 +874,53 @@ const Flows = baseclass.extend({
 	/* -- map -------------------------------------------------------------- */
 
 	drawMap() {
-		const credit = E('a', { 'class': 'u-fl-credit', 'href': 'https://db-ip.com', 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('IP Geolocation by DB-IP') ]);
-
 		if (!this.map || !this.world) {
-			dom.content(this.mapBox, [ this.map && this.world === false ? E('div', { 'class': 'u-fl-note' }, [ _('The map could not be loaded.') ]) : '', credit ]);
+			this.shapes = null;
+			dom.content(this.mapBox, [ this.map && this.world === false ? E('div', { 'class': 'u-fl-note' }, [ _('The map could not be loaded.') ]) : '', this.credit() ]);
 			return;
 		}
+		if (!this.shapes) this.buildMap();
 
 		const counts = this.counts?.country || {}, on = this.values('country');
 		const max = Math.max(1, ...Object.keys(counts).filter((k) => k != 'unknown' && k != '_rest').map((k) => counts[k]));
-		const shape = (cc, tag, attrs) => {
-			const n = counts[cc] || 0, sel = on.includes(cc);
-			const el = data.svgEl(tag, Object.assign(attrs, { 'data-cc': cc, 'class': (n ? 'has' : '') + (sel ? ' sel' : ''),
-				'style': n && !sel ? `fill-opacity:${(0.12 + 0.88 * Math.pow(n / max, 0.7)).toFixed(2)}` : '' }));
-			const tip = data.svgEl('title');
 
-			tip.textContent = `${countryName(cc)}: ${n}`;
-			el.appendChild(tip);
-			return el;
-		};
+		this.shapes.forEach((s) => {
+			const n = counts[s.cc] || 0, sel = on.includes(s.cc), shade = n && !sel ? (0.12 + 0.88 * Math.pow(n / max, 0.7)).toFixed(2) : '';
+			const look = `${n} ${sel} ${shade}`;
+
+			if (s.look == look) return;
+			s.look = look;
+			s.el.setAttribute('class', (n ? 'has' : '') + (sel ? ' sel' : ''));
+			s.el.style.fillOpacity = shade;
+			/* too small for the map: a dot where flows go there */
+			s.el.style.display = s.dot && !n && !sel ? 'none' : '';
+			s.tip.textContent = `${countryName(s.cc)}: ${n}`;
+		});
+	},
+
+	credit() {
+		return E('a', { 'class': 'u-fl-credit', 'href': 'https://db-ip.com', 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('IP Geolocation by DB-IP') ]);
+	},
+
+	buildMap() {
 		const [ w, h ] = this.world.size;
 		const svg = data.svgEl('svg', { 'viewBox': `0 0 ${w} ${h}`, 'role': 'img', 'aria-label': _('Flows on Map') });
+		const shape = (cc, tag, attrs, dot) => {
+			const el = data.svgEl(tag, Object.assign(attrs, { 'data-cc': cc })), tip = data.svgEl('title');
 
-		Object.keys(this.world.land).forEach((cc) => svg.appendChild(shape(cc, 'path', { 'd': this.world.land[cc] })));
-		/* too small for the map: a dot where flows go there */
-		Object.keys(this.world.dot).forEach((cc) => {
-			const [ cx, cy ] = this.world.dot[cc];
-			if (counts[cc] || on.includes(cc)) svg.appendChild(shape(cc, 'circle', { cx, cy, 'r': 5 }));
-		});
+			el.appendChild(tip);
+			svg.appendChild(el);
+			this.shapes.push({ cc, el, tip, dot });
+		};
+
+		this.shapes = [];
+		Object.keys(this.world.land).forEach((cc) => shape(cc, 'path', { 'd': this.world.land[cc] }));
+		Object.keys(this.world.dot).forEach((cc) => shape(cc, 'circle', { 'cx': this.world.dot[cc][0], 'cy': this.world.dot[cc][1], 'r': 5 }, true));
 		svg.addEventListener('click', (ev) => {
 			const cc = ev.target.closest('[data-cc]')?.dataset.cc;
 			if (cc) this.pick('country', cc, !this.values('country').includes(cc));
 		});
-		dom.content(this.mapBox, [ svg, credit ]);
+		dom.content(this.mapBox, [ svg, this.credit() ]);
 	},
 
 	/* -- table ------------------------------------------------------------ */
@@ -641,6 +936,10 @@ const Flows = baseclass.extend({
 		}
 		else this.node.classList.remove('busy');
 
+		/* the note comes and goes above the rows: a scrolled list stays in its place */
+		const scrolled = this.table.place(), high = this.flood.offsetHeight;
+		this.flood.hidden = !(Date.now() - this.flooded < 3000);
+		if (scrolled && this.flood.offsetHeight != high) window.scrollBy({ top: this.flood.offsetHeight - high, behavior: 'instant' });
 		this.table.cols = this.columns();
 		this.table.opts.noData = !this.seen ? [ _('Loading…') ] :
 			st && st.mode == 'off' ? [ _('Recording Off'), _('Turn it on under Recording, the last entry of the filter column.') ] :
@@ -648,7 +947,7 @@ const Flows = baseclass.extend({
 			live ? [ _('No Active Flows'), _('No connections are open right now.') ] :
 			[ _('No Flows'), st && st.mode == 'blocked' ? _('Nothing has been blocked yet. Only blocked connections are recorded.') : _('No connections have been recorded yet.') ];
 		this.table.update(this.rows, this.seen && this.filtered() && !(st && (st.mode == 'off' || !st.running)));
-		this.more.textContent = !this.rows.length ? '' : this.hasMore ? _('%d of %d').format(this.rows.length, this.total) :
+		this.more.textContent = !this.rows.length ? '' : this.total > this.rows.length ? _('%d of %d').format(this.rows.length, this.total) :
 			live ? _('%d connections').format(this.rows.length) : _('%d flows').format(this.rows.length);
 		/* a short first page: the end is on show still */
 		if (this.hasMore && this.end.getBoundingClientRect().top < innerHeight + 600)
@@ -658,24 +957,28 @@ const Flows = baseclass.extend({
 	/* -- one flow --------------------------------------------------------- */
 
 	show(r) {
-		this.open = { id: r.id, r, seen: this.seen };
+		this.open = { id: r.id, r, seen: this.seen, gone: false, drawn: Date.now() };
 		this.table.select(r.id);
 		this.panel.open(this.title(), [ { id: 'flow', render: () => this.detail() } ]);
 	},
 
 	title() { return this.open.r.start ? stamp(this.open.r.start) : _('Seen %s').format(clock(this.open.seen)); },
 
-	/* after a refresh: the panel stays with its connection, wherever its row
-	   is now, and says so when it is over */
-	follow() {
+	/* after an answer or news: the panel stays with its connection, wherever
+	   its row is now, and says so when it is over */
+	follow(ended) {
 		const o = this.open;
 		if (!o) return;
 
-		const r = this.rows.find((x) => x.id == o.id), body = this.panel.body, at = body.scrollTop;
+		const r = this.rows.find((x) => x.id == o.id), body = this.panel.body, at = body.scrollTop, was = o.gone;
 
+		if (!r && this.moved) return this.panel.close();
+		/* its duration goes on; not while somebody reads or marks text in it */
+		if (ended && r === o.r && !was && (Date.now() - o.drawn < 10000 || this.mode != 'live' || this.panel.body.matches(':hover'))) return;
 		if (r) Object.assign(o, { r, seen: this.seen, gone: false });
-		else if (this.moved) return this.panel.close();
-		else if (this.mode == 'live' && !this.failed && !this.hasMore) o.gone = true;
+		else if (this.mode == 'live' && (ended ? ended.has(o.r.e.i) : !this.failed && !this.hasMore)) o.gone = true;
+		if (ended && !r && o.gone == was) return;
+		o.drawn = Date.now();
 		this.panel.title.textContent = this.title();
 		this.panel.draw();
 		body.scrollTop = at;

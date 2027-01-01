@@ -921,6 +921,9 @@ body.u-flows .u-ins-side { display: flex; flex: 1; flex-direction: column; min-h
 .u-fl .u-tbl-wrap.u-cc-on { margin: 12px 0 0; }
 .u-fl .u-colpick { top: calc(var(--fl-top) + 12px); max-height: calc(100dvh - var(--fl-top) - 24px); }
 .u-fl.busy .u-fl-t tbody { opacity: .5; }
+/* the rows are kept in their place by the page (flows.js place()) */
+.u-fl { overflow-anchor: none; }
+.u-fl-flood { padding: 8px; color: var(--u-orange); font-size: 12px; line-height: 16px; }
 .u-fl-more { min-height: 32px; padding: 8px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
 .u-fl-bar { display: none; }
 /* an open panel lies over the table: Status to Service fit beside it, the rest goes behind it */

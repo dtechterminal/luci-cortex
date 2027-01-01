@@ -90,7 +90,8 @@ function kind(m) {
 	const rrd = name == 'file.exec' && args?.command == '/usr/bin/rrdtool' && args.params?.[0] == 'fetch';
 	const keep = rrd || KEEP.has(name) || (obj == 'file' && KEEP_PATH.test(args?.path));
 
-	return [ name, keep || (READ.test(name) && name != COUNTERS), keep ];
+	/* a question that the news go on from (args.watch) has an answer of its own each time */
+	return [ name, keep || (READ.test(name) && name != COUNTERS && !args?.watch), keep ];
 }
 
 /* whose answers they are: a hash of the LuCI session */
@@ -217,7 +218,7 @@ function send(msg, opt, name, key, keep, wait) {
 	const p = new Promise((resolve, reject) => {
 		const over = () => { if (fly.get(key) === p) fly.delete(key); };
 
-		queue.push({ msg, opt, name, wait, read: key != null || name == COUNTERS,
+		queue.push({ msg, opt, name, wait, read: key != null || READ.test(name),
 			done: (text) => {
 				over();
 				if (key != null && w == writes && text.indexOf('"result":[0') >= 0) {
@@ -263,7 +264,7 @@ function ask(msg, opt) {
 	const key = shared ? `${name} ${JSON.stringify(msg.params[3])}` : null;
 
 	if (key == null) {
-		if (name != COUNTERS && !ASIDE.has(name)) changed();
+		if (!READ.test(name) && !ASIDE.has(name)) changed();
 		return send(msg, opt, name, null);
 	}
 	if (brought.has(key) && line?.up && line.fed.has(brought.get(key).feed))
@@ -436,15 +437,16 @@ const COVER = {
 	'cortex.clientid.list': [ 'clients', 25 ], 'iwinfo.assoclist': [ 'clients', 25 ],
 	'file.list': [ 'net clients', 60 ], 'file.read': [ 'net clients', 60 ]	/* the bridge tables (KEEP_PATH) */
 };
+const OWN_AGAIN = 30000;	/* ms: so often a feed that did not come is asked for again */
 const WAIT_MAX = 300000, AWAKE = 1500000;	/* ms: the longest wait before a new try; a tab whose page polls asks this often, also hidden, so it stays signed in as before */
 
-let line = null;	/* the stream: { ctl, up, fast (counters come), born, page (its own object, null: asked and refused), fed (the feeds that came) } */
+let line = null;	/* the stream: { ctl, up, fast (counters come), born, page (its own object, null: asked and refused), fed (the feeds that came), given (those the router said yes to) } */
 let said = null;	/* what the router told last: { epoch, ver } */
 let tries = 0, again = 0, renew = 0, back = 0, lease = 0, used = false;
 let hear = [];		/* [ topics, fn ] of the view on show */
 let rate = null;	/* { names, fn }: the counters it wants */
-const feeds = new Map();	/* name -> fn(data): the feeds it wants */
-let nudged = 0;
+const feeds = new Map();	/* name -> { take, open, lost }: the feeds it wants, see feed() */
+let nudged = 0, later = 0;
 
 const topics = (name) => COVER[name]?.[0].split(' ') ?? [];
 const run = (fn) => { try { Promise.resolve(fn()).catch(() => {}); } catch (e) { console.warn(e); } };
@@ -483,9 +485,25 @@ function renewal() {
 		renew = window.setTimeout(() => { if (line?.up) watch().catch(renewal); }, lease * 667);
 }
 
-/* names the counters the view wants; the answer: the topics' numbers now, and which counters will come */
+/* these feeds do not come (now). Who wants to know is told, and they are asked for again */
+function missing(list) {
+	list = list.filter((f) => f.lost);
+	if (!list.length)
+		return;
+	list.forEach((f) => run(f.lost));
+	later ||= window.setTimeout(() => {
+		later = 0;
+		if (!line?.up || !feeds.size) return;
+		if (line.page) watch().catch(renewal);
+		else { hang(true); listen(); }
+	}, OWN_AGAIN);
+}
+
+/* names the counters and feeds the view wants; the answer: the topics' numbers now, and what of them will come */
 function watch() {
-	return callWatch(rate?.names ?? [], ...(line?.page ? [ line.page, Array.from(feeds.keys()) ] : [])).then((w) => {
+	const l = line, asked = l?.page ? Array.from(feeds) : [];
+
+	return callWatch(rate?.names ?? [], ...(l?.page ? [ l.page, asked.map(([ name ]) => name) ] : [])).then((w) => {
 		if (!w?.ver)
 			throw new Error('no news from this router');
 		lease = w.lease;
@@ -493,6 +511,16 @@ function watch() {
 		if (line)
 			line.fast = !!w.rates?.length;
 		learn(w);
+		if (line !== l)
+			return;
+		/* the view may want others by now */
+		const now = asked.filter(([ name, f ]) => feeds.get(name) === f), yes = ([ name ]) => w.feeds?.includes(name);
+
+		now.filter(yes).forEach(([ name, f ]) => {
+			if (!l.given.has(name) && f.open) run(() => f.open(l.page));
+			l.given.add(name);
+		});
+		missing(now.filter((e) => !yes(e)).map(([ , f ]) => f));
 	});
 }
 
@@ -501,28 +529,32 @@ function nudge() {
 	nudged ||= window.setTimeout(() => {
 		nudged = 0;
 		if (line && line.page === undefined && !line.asks && feeds.size)
-			hang();
+			hang(true);
 		if (!line)
 			listen();
 		else if (line.page)
-			watch().catch(renewal);
+			watch().catch(() => { renewal(); missing(Array.from(feeds.values())); });
+		else if (line.page === null)
+			missing(Array.from(feeds.values()));
 	}, 0);
 }
 
-function hang() {
+/* quiet: another stream follows at once */
+function hang(quiet) {
 	const l = line;
 
 	window.clearTimeout(again);
 	window.clearTimeout(renew);
 	line = null;
 	l?.ctl.abort();
+	if (l && !quiet) feeds.forEach((f) => f.lost && run(f.lost));
 }
 
 async function listen() {
 	if (line || !used || forgot || document.hidden || !L.env.sessionid || !window.ReadableStream)
 		return;
 
-	const l = line = { ctl: new AbortController(), up: false, fast: false, born: Date.now(), asks: feeds.size > 0, fed: new Set() }, dec = new TextDecoder();
+	const l = line = { ctl: new AbortController(), up: false, fast: false, born: Date.now(), asks: feeds.size > 0, fed: new Set(), given: new Set() }, dec = new TextDecoder();
 	let buf = '', dog = 0, clean = false;
 	const arm = () => { window.clearTimeout(dog); dog = window.setTimeout(() => l.ctl.abort(), rate && l.fast ? 5000 : 35000); };
 
@@ -538,6 +570,7 @@ async function listen() {
 			l.page = p?.id ?? null;
 			on = p?.stream ?? on;
 			l.asks = false;
+			if (!l.page) missing(Array.from(feeds.values()));
 		}
 
 		const res = await fetch(`${rpc.getBaseURL().replace(/\/+$/, '')}/subscribe/${on}`, { headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: l.ctl.signal });
@@ -575,7 +608,7 @@ async function listen() {
 						fly.delete(key); fresh.delete(key); last.delete(key);
 						d.r ? brought.set(key, { feed: m[1], text: JSON.stringify({ jsonrpc: '2.0', id: 0, result: [ 0, d.r ] }) }) : brought.delete(key);
 					}
-					run(() => feeds.get(m[1])(d));
+					run(() => feeds.get(m[1]).take(d));
 					hear.forEach(([ t, fn ]) => { if (t.includes(m[1])) run(fn); });
 				}
 			}
@@ -672,15 +705,20 @@ return baseclass.extend({
 	},
 
 	/* fn(data) for a feed while the view shows, null to end it. After every
-	   new stream the first data has all: true */
+	   new stream the first data has all: true. Instead of fn: { take (the
+	   fn), open(id): the router will send it, on the page's own stream with
+	   this id, lost(): it ended or does not come now; net asks again by
+	   itself }. false: no streams here */
 	feed: (name, fn) => {
 		const had = feeds.has(name);
 
-		if (fn) feeds.set(name, fn);
-		else { feeds.delete(name); line?.fed.delete(name); }
+		if (fn) feeds.set(name, fn.take ? fn : { take: fn });
+		else { feeds.delete(name); line?.fed.delete(name); line?.given.delete(name); }
 		used = true;
+		/* who goes on from an answer waits for the stream; the others wait for the page */
 		if (had != !!fn)
-			page?.idle ? page.idle.push(nudge) : nudge();
+			page?.idle && !fn?.open ? page.idle.push(nudge) : nudge();
+		return !!window.ReadableStream && !!L.env.sessionid && !forgot;
 	},
 	/* resolves when one of these topics or feeds has news, or after ms
 	   without a stream; rest: after this long all the same. For a page that
@@ -732,6 +770,7 @@ return baseclass.extend({
 		feeds.clear();
 		brought.clear();
 		line?.fed.clear();
+		line?.given.clear();
 		p?.leave.forEach((fn) => { try { fn(); } catch (e) { console.warn(e); } });
 		poll.queue.slice().forEach((e) => poll.remove(e.fn));
 		poll.tick = 0;

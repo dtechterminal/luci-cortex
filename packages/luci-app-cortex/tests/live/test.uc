@@ -1,6 +1,6 @@
 'use strict';
 
-import { world, pass, event, tell, viewers } from 'world';
+import { world, pass, event, tell, viewers, stream } from 'world';
 
 const W = world();
 let failed = 0, passed = 0;
@@ -181,6 +181,98 @@ eq(map(took('changed'), (x) => x.data.ver.clients), [ 1 ], 'are told');
 viewers(0);
 viewers(1);
 eq(W.nl_asked, 2, 'one listener for all pages');
+
+/* the Flows page: a feed that the recorder fills */
+viewers(0);
+pass(20000);
+took();
+const subs0 = length(W.subs);
+// what the page does: an object of its own, its stream, then the feeds it wants
+const wants = (id, ...feeds) => {
+	let r;
+	const now = live().methods.watch.call({ args: { rates: [], page: id, feeds, ubus_rpc_session: 's' }, defer: () => true, reply: (x) => { r = x; } });
+	pass(50);
+	return (r ?? now)?.feeds;
+};
+const own = () => filter(keys(W.objs), (n) => index(n, 'cortex.live.') == 0);
+const open_flows = () => {
+	const p = live().methods.page.call({ args: {} });
+	if (p.stream) stream(p.stream, 1);
+	return { ...p, feeds: p.id ? wants(p.id, 'flows') : null };
+};
+
+let fl = open_flows();
+eq([ fl.feeds, length(W.subs) ], [ [], subs0 ], 'flows: not given without the recorder, and nothing left of it');
+W.recorder = true;
+W.denied['cortex.flows'] = true;
+eq([ wants(fl.id, 'flows'), W.watched ], [ [], [] ], 'flows: nor without the right to read cortex.flows');
+eq(W.asked[-1], [ 'session', 'access', { ubus_rpc_session: 's', scope: 'ubus', object: 'cortex.flows', 'function': 'query' } ], 'flows: that right is asked for');
+delete W.denied['cortex.flows'];
+eq([ wants(fl.id, 'flows'), W.watched ], [ [ 'flows' ], [ { id: fl.id, on: true } ] ], 'flows: given, the recorder is told of it');
+eq([ wants(fl.id, 'flows'), length(W.watched) ], [ [ 'flows' ], 1 ], 'flows: and told once');
+
+const flow = () => ({ src: '192.0.2.10', dst: '198.51.100.1', dir: 'outgoing', sport: 1, dport: 443 });
+const tells = (id, more) => tell('cortex-flowd', 'flows', { watch: id, from: 1, ver: 2, flows: [ flow() ], ...(more ?? {}) });
+
+W.files['/tmp/dhcp.leases'] = '1 02:00:00:00:00:0a 192.0.2.10 laptop *\n';
+took();
+tells(fl.id);
+n = took();
+eq(map(n, (x) => [ x.to, x.type, x.data ]), [ [ fl.stream, 'flows', { from: 1, ver: 2, flows: [ { ...flow(), src_name: 'laptop', src_net: 'lan', dst_net: 'wan' } ] } ] ],
+	'flows: told to this page, with the names of devices and networks');
+
+viewers(1);
+const other = live().methods.page.call({ args: {} });
+stream(other.stream, 1);
+pass(10);
+took();
+tells(fl.id, { counts: { source: { '192.0.2.10': 1, '192.0.2.11': 1 }, site: { '192.0.2.1': -1 } } });
+n = took();
+eq([ length(n), n[0].to, n[0].data.devices ], [ 1, fl.stream, { '192.0.2.10': { name: 'laptop' } } ], 'flows: never to another page, nor on the stream that every page may read');
+tells('0000000000000000');
+tells(other.id);
+eq(took(), [], 'flows: nor to a page that did not ask for it');
+stream(other.stream, 0);
+event('cortex.changed', { what: 'clients' });
+pass(100);
+eq(sort(map(took('changed'), (x) => x.to)), [ 'cortex.live', fl.stream ], 'flows: its page hears the other news as well');
+
+const d0 = W.dumps;
+for (let i = 0; i < 20; i++) { tells(fl.id); pass(1000); }
+eq(W.dumps - d0, 1, 'flows: the networks are not read for every message');
+viewers(0);
+took();
+pass(20000);
+eq(map(took(), (x) => x.type), [ 'beat', 'beat', 'beat', 'beat' ], 'a page with a stream of its own hears something every 5 s');
+
+/* its end */
+W.watched = [];
+eq([ wants(fl.id), W.watched, length(W.subs) ], [ [], [ { id: fl.id, on: false } ], subs0 ], 'flows: not wanted any more: its watch goes, and the recorder is not heard');
+ok(fl.stream in W.objs, 'flows: the stream stays');
+wants(fl.id, 'flows');
+W.watched = [];
+stream(fl.stream, 0);
+pass(10);
+eq([ W.watched, fl.stream in W.objs ], [ [ { id: fl.id, on: false } ], false ], 'flows: the page goes, its watch goes at once');
+took();
+tells(fl.id);
+eq(took('flows'), [], 'flows: and nothing is heard any more');
+
+for (let i = 0; i < 5; i++) open_flows();
+eq(live().methods.page.call({ args: {} }), {}, 'flows: five pages at most');
+W.watched = [];
+tell('session', 'destroy', {});
+pass(1100);
+eq([ length(W.watched), length(own()), !!live() ], [ 5, 0, true ], 'flows: a session ended: these streams end, too');
+
+fl = open_flows();
+for (let s in W.subs) if ('cortex-flowd' in s.objs) s.gone();
+pass(10);
+eq([ fl.stream in W.objs, length(W.subs) ], [ false, subs0 ], 'flows: the recorder is gone, so is the stream');
+W.recorder = false;
+W.asked = [];
+pass(20000);
+took();
 
 /* ---- cortex-clientid ---- */
 W.lists = [];

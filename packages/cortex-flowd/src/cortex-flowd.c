@@ -91,9 +91,13 @@ struct flow_entry {
 };
 
 enum flow_dir { DIR_ANY = 0, DIR_INCOMING, DIR_OUTGOING, DIR_INTERNAL };
+static const char *const DIR_NAMES[] = { NULL, "incoming", "outgoing", "internal" };
 
 enum { FLOW_ALLOWED = 0, FLOW_BLOCKED = 1 };
 #define FLOW_OFFLOAD_BIT 0x80
+/* changed since the open pages were told last: it ended, it got its name */
+#define FLOW_ENDED_BIT 0x40
+#define FLOW_NAMED_BIT 0x20
 
 /* ------------------------------------------------------------------ */
 /*  Dedup: suppress zone-verdict records when a "flows " record        */
@@ -223,6 +227,7 @@ static uint64_t *dns_host_age;
 static uint64_t dns_age_counter;
 static uint16_t dns_host_next = 1;
 static uint16_t dns_host_evict = 1;
+static uint32_t dns_names_lost;	/* a flow that had one of them shows its address now */
 
 static char to_lower(char c)
 {
@@ -305,6 +310,7 @@ static uint16_t dns_host_intern(const char *name, size_t len)
 		}
 
 		dns_host_gen[idx]++;
+		dns_names_lost++;
 	}
 
 	int slot = -1;
@@ -1069,13 +1075,23 @@ struct sni_entry {
 
 static struct sni_entry *sni_tbl;
 static uint32_t sni_cap;
-static uint64_t sni_packets;	/* what the kernel's filter let through */
-static uint64_t sni_names;
+/* What the kernel's filter let through, and what came of it: the numbers
+ * add up. The router sees a packet once per interface; the others are
+ * "duplicate". split: the name, if any, is in the connection's next packet. */
+static uint64_t sni_packets;
+enum sni_result { SNI_NAME, SNI_SPLIT, SNI_NONE, SNI_INVALID, SNI_DUPLICATE, SNI_RESULTS };
+static uint64_t sni_count[SNI_RESULTS];
 
 static void sni_init(uint32_t cap)
 {
 	sni_tbl = calloc(cap, sizeof(*sni_tbl));
 	sni_cap = sni_tbl ? cap : 0;
+}
+
+static uint32_t sni_key(const uint8_t *src, const uint8_t *dst, uint16_t sport, uint8_t family)
+{
+	uint32_t h = (dns_addr_hash(src, family) * 31 + dns_addr_hash(dst, family)) * 31 + sport;
+	return h ^ h >> 15;
 }
 
 /* the connection's entry; else, with make, a free one or the oldest */
@@ -1084,8 +1100,7 @@ static struct sni_entry *sni_find(const uint8_t *src, const uint8_t *dst,
 {
 	if (!sni_cap) return NULL;
 
-	uint32_t h = (dns_addr_hash(src, family) * 31 + dns_addr_hash(dst, family)) * 31 + sport;
-	h ^= h >> 15;
+	uint32_t h = sni_key(src, dst, sport, family);
 	struct sni_entry *set = &sni_tbl[h & (sni_cap - 1) & ~(uint32_t)(SNI_WAYS - 1)], *old = set;
 
 	for (int i = 0; i < SNI_WAYS; i++) {
@@ -1137,24 +1152,29 @@ static size_t be16(const uint8_t *p)
 /* The server name in a ClientHello, p..p+len being the TCP payload. When the
  * message goes on in the next packet, only what is in this one counts:
  * nothing is put together. */
-static bool tls_client_hello_name(const uint8_t *p, size_t len, char out[DNS_HOST_LEN])
+static enum sni_result tls_client_hello_name(const uint8_t *p, size_t len, char out[DNS_HOST_LEN])
 {
 	/* record: type 22, version 3.x, length; handshake: type 1, length */
-	if (len < 9 || p[0] != 22 || p[1] != 3 || p[5] != 1) return false;
+	if (len < 9 || p[0] != 22 || p[1] != 3 || p[5] != 1) return SNI_INVALID;
 
 	size_t rec = 5 + be16(p + 3), msg = 9 + ((size_t)p[6] << 16 | be16(p + 7));
 	size_t end = len < rec ? len : rec;
 	if (msg < end) end = msg;
+	/* what is missing at the end: in the next packet, or nowhere */
+	const enum sni_result cut = end < msg ? SNI_SPLIT : SNI_INVALID;
 
 	size_t pos = 9 + 2 + 32;			/* version, random */
-	if (pos + 1 > end || p[pos] > 32) return false;
+	if (pos + 1 > end) return cut;
+	if (p[pos] > 32) return SNI_INVALID;
 	pos += 1 + p[pos];				/* session */
-	if (pos + 2 > end) return false;
+	if (pos + 2 > end) return cut;
 	pos += 2 + be16(p + pos);			/* ciphers */
-	if (pos + 1 > end) return false;
+	if (pos + 1 > end) return cut;
 	pos += 1 + p[pos];				/* compression */
-	if (pos + 2 > end) return false;
+	if (pos == msg) return SNI_NONE;		/* no extensions at all */
+	if (pos + 2 > end) return cut;
 	size_t ext = pos + 2 + be16(p + pos);		/* extensions */
+	if (ext > msg) return SNI_INVALID;
 	pos += 2;
 	if (ext < end) end = ext;
 
@@ -1162,38 +1182,53 @@ static bool tls_client_hello_name(const uint8_t *p, size_t len, char out[DNS_HOS
 		size_t type = be16(p + pos), n = be16(p + pos + 2);
 
 		pos += 4;
-		if (n > end - pos) return false;
-		if (type == 0) {			/* server_name: one host_name */
-			if (n < 5 || be16(p + pos) != n - 2 || p[pos + 2] != 0 || be16(p + pos + 3) != n - 5)
-				return false;
-			return sni_valid_name(p + pos + 5, n - 5, out);
-		}
+		if (n > ext - pos) return SNI_INVALID;
+		if (n > end - pos) return cut;
+		if (type == 0)				/* server_name: one host_name */
+			return n >= 5 && be16(p + pos) == n - 2 && !p[pos + 2] && be16(p + pos + 3) == n - 5 &&
+			       sni_valid_name(p + pos + 5, n - 5, out) ? SNI_NAME : SNI_INVALID;
 		pos += n;
 	}
-	return false;
+	return pos == ext ? SNI_NONE : end < ext ? cut : SNI_INVALID;
 }
 
 static void sni_learned(const struct sni_entry *e);
 
+/* the last connections that gave no name: each counts once */
+static bool sni_again(const uint8_t *src, const uint8_t *dst, uint16_t sport, uint8_t family)
+{
+	static struct { uint32_t key, ts; } seen[16];
+	static unsigned at;
+	uint32_t key = sni_key(src, dst, sport, family), now = mono_now();
+
+	for (size_t i = 0; i < ARRAY_SIZE(seen); i++)
+		if (seen[i].key == key && seen[i].ts && now - seen[i].ts <= SNI_FRESH)
+			return true;
+	seen[at].key = key;
+	seen[at++].ts = now ? now : 1;
+	at %= ARRAY_SIZE(seen);
+	return false;
+}
+
 /* an IP packet that the kernel's filter let through */
-static void tls_deliver(const uint8_t *pkt, size_t ip, size_t len, uint16_t ethertype)
+static enum sni_result tls_deliver(const uint8_t *pkt, size_t ip, size_t len, uint16_t ethertype)
 {
 	uint8_t src[16] = { 0 }, dst[16] = { 0 }, family;
 	char name[DNS_HOST_LEN];
 	size_t tcp, total;
 
 	if (ethertype == 0x0800) {
-		if (ip + 20 > len) return;
+		if (ip + 20 > len) return SNI_INVALID;
 		size_t ihl = (pkt[ip] & 0x0F) * 4;
-		if (pkt[ip] >> 4 != 4 || ihl < 20 || pkt[ip + 9] != 6 || be16(pkt + ip + 6) & 0x1FFF) return;
+		if (pkt[ip] >> 4 != 4 || ihl < 20 || pkt[ip + 9] != 6 || be16(pkt + ip + 6) & 0x1FFF) return SNI_INVALID;
 		total = be16(pkt + ip + 2);
 		tcp = ip + ihl;
 		family = AF_INET;
 		memcpy(src, pkt + ip + 12, 4);
 		memcpy(dst, pkt + ip + 16, 4);
 	} else if (ethertype == 0x86dd) {
-		if (ip + 40 > len) return;
-		if (pkt[ip] >> 4 != 6 || pkt[ip + 6] != 6) return;
+		if (ip + 40 > len) return SNI_INVALID;
+		if (pkt[ip] >> 4 != 6 || pkt[ip + 6] != 6) return SNI_INVALID;
 		total = be16(pkt + ip + 4);
 		if (total) total += 40;
 		tcp = ip + 40;
@@ -1201,32 +1236,34 @@ static void tls_deliver(const uint8_t *pkt, size_t ip, size_t len, uint16_t ethe
 		memcpy(src, pkt + ip + 8, 16);
 		memcpy(dst, pkt + ip + 24, 16);
 	} else {
-		return;
+		return SNI_INVALID;
 	}
 	/* not what pads a short frame (0: put together by the kernel, longer
 	 * than the field can say) */
 	if (total && ip + total < len) len = ip + total;
 
-	if (tcp + 20 > len || be16(pkt + tcp + 2) != 443) return;
+	if (tcp + 20 > len || be16(pkt + tcp + 2) != 443) return SNI_INVALID;
 	size_t data = tcp + (pkt[tcp + 12] >> 4) * 4;
-	if (data < tcp + 20 || data >= len) return;
+	if (data < tcp + 20 || data >= len) return SNI_INVALID;
 
-	if (!tls_client_hello_name(pkt + data, len - data, name)) return;
+	uint16_t sport = (uint16_t)be16(pkt + tcp);
+	enum sni_result r = tls_client_hello_name(pkt + data, len - data, name);
+	if (r != SNI_NAME) return sni_again(src, dst, sport, family) ? SNI_DUPLICATE : r;
 
 	/* the same packet comes by on several interfaces */
-	uint16_t idx = dns_host_intern(name, strlen(name)), sport = (uint16_t)be16(pkt + tcp);
+	uint16_t idx = dns_host_intern(name, strlen(name));
 	struct sni_entry *e = idx ? sni_find(src, dst, sport, family, true) : NULL;
-	if (!e) return;
+	if (!e) return SNI_INVALID;
 	uint32_t now = mono_now();
 	bool known = e->family == family && e->sport == sport && !memcmp(e->src, src, 16) && !memcmp(e->dst, dst, 16) &&
 		     e->host_idx == idx && e->host_gen == dns_host_gen[idx] && now - e->ts <= SNI_FRESH;
 
-	if (known) return;
+	if (known) return SNI_DUPLICATE;
 	*e = (struct sni_entry){ .ts = now, .sport = sport, .host_idx = idx, .host_gen = dns_host_gen[idx], .family = family };
 	memcpy(e->src, src, 16);
 	memcpy(e->dst, dst, 16);
-	sni_names++;
 	sni_learned(e);
+	return SNI_NAME;
 }
 
 static void tls_handle_packet(const uint8_t *pkt, size_t len)
@@ -1234,14 +1271,14 @@ static void tls_handle_packet(const uint8_t *pkt, size_t len)
 	uint16_t ethertype;
 	size_t ip;
 
-	if (frame_ip(pkt, len, &ip, &ethertype))
-		tls_deliver(pkt, ip, len, ethertype);
+	sni_packets++;
+	sni_count[frame_ip(pkt, len, &ip, &ethertype) ? tls_deliver(pkt, ip, len, ethertype) : SNI_INVALID]++;
 }
 
 static void tls_handle_raw_ip(const uint8_t *pkt, size_t len)
 {
-	if (len && (pkt[0] >> 4 == 4 || pkt[0] >> 4 == 6))
-		tls_deliver(pkt, 0, len, pkt[0] >> 4 == 4 ? 0x0800 : 0x86dd);
+	sni_packets++;
+	sni_count[len ? tls_deliver(pkt, 0, len, pkt[0] >> 4 == 6 ? 0x86dd : 0x0800) : SNI_INVALID]++;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1365,7 +1402,6 @@ static void sni_read_cb(struct uloop_fd *u, unsigned int events)
 	ssize_t n;
 
 	while ((n = recvfrom(sni_sock, buf, sizeof(buf), MSG_DONTWAIT, (struct sockaddr *)&sll, &sl)) > 0) {
-		sni_packets++;
 		if (sll.sll_hatype == ARPHRD_ETHER)
 			tls_handle_packet(buf, (size_t)n);
 		else
@@ -1416,9 +1452,16 @@ static uint32_t ring_head;
 static uint32_t ring_count;
 static uint32_t ring_start_time;
 
+static void history_changed(const struct flow_entry *f, int n);
+
 static uint32_t ring_write(const struct flow_entry *f)
 {
 	uint32_t idx = ring_head & ring_mask;
+
+	/* the oldest record makes room */
+	if (ring_count == ring_cap)
+		history_changed(&ring[idx], -1);
+	history_changed(f, 1);
 	ring[idx] = *f;
 	ring_head++;
 	if (ring_count < ring_cap)
@@ -1487,6 +1530,7 @@ struct track_entry {
 static struct track_entry *track_tbl;
 static uint32_t track_cap;
 static uint32_t track_mask;
+static uint32_t track_n;
 static uint64_t track_full;
 
 static void track_put(uint32_t ct_id, uint32_t ring_idx, uint32_t ts)
@@ -1498,6 +1542,10 @@ static void track_put(uint32_t ct_id, uint32_t ring_idx, uint32_t ts)
 		uint32_t pos = (idx + i) & track_mask;
 
 		if (!track_tbl[pos].ct_id || track_tbl[pos].ct_id == ct_id) {
+			/* never quite full: a search ends at a free place */
+			if (!track_tbl[pos].ct_id && track_n >= track_cap - track_cap / 8)
+				break;
+			track_n += !track_tbl[pos].ct_id;
 			track_tbl[pos].ct_id = ct_id;
 			track_tbl[pos].ring_idx = ring_idx;
 			track_tbl[pos].ts = ts;
@@ -1541,6 +1589,7 @@ static bool track_pop(uint32_t ct_id, uint32_t *ring_idx, uint32_t *ts)
 				hole = scan;
 			}
 			track_tbl[hole].ct_id = 0;
+			track_n--;
 			return true;
 		}
 
@@ -1564,6 +1613,89 @@ static bool track_get(uint32_t ct_id, uint32_t *start_ts)
 		if (!track_tbl[pos].ct_id) break;
 	}
 	return false;
+}
+
+/* ------------------------------------------------------------------ */
+/*  The open connections, by conntrack ID: only while a page shows     */
+/*  them live. What was told about one is kept, so that it is taken    */
+/*  away again as it was added.                                        */
+/* ------------------------------------------------------------------ */
+
+struct conn_entry {
+	uint32_t ct_id;		/* 0: free */
+	uint32_t start;		/* 0: older than the recorder's knowledge */
+	uint32_t round;		/* the last picture that had it, or the one before it opened */
+	uint16_t host_idx;
+	uint16_t host_gen;
+	uint8_t  country;
+	uint8_t  dir;
+};
+
+#define CONN_MIN 1024
+#define CONN_MAX 16384
+
+static struct conn_entry *conn_tbl;
+static uint32_t conn_cap, conn_n, conn_round;
+
+static struct conn_entry *conn_slot(struct conn_entry *t, uint32_t cap, uint32_t ct_id)
+{
+	uint32_t i = ct_id & (cap - 1);
+
+	while (t[i].ct_id && t[i].ct_id != ct_id)
+		i = (i + 1) & (cap - 1);
+	return &t[i];
+}
+
+static struct conn_entry *conn_get(uint32_t ct_id)
+{
+	struct conn_entry *e = conn_tbl && ct_id ? conn_slot(conn_tbl, conn_cap, ct_id) : NULL;
+
+	return e && e->ct_id ? e : NULL;
+}
+
+/* a new one; never more than three quarters full. NULL: no room */
+static struct conn_entry *conn_add(uint32_t ct_id)
+{
+	if (!conn_tbl || !ct_id) return NULL;
+	if (conn_n >= conn_cap / 4 * 3) {
+		struct conn_entry *t = conn_cap < CONN_MAX ? calloc(conn_cap * 2, sizeof(*t)) : NULL;
+
+		if (!t) return NULL;
+		for (uint32_t i = 0; i < conn_cap; i++)
+			if (conn_tbl[i].ct_id)
+				*conn_slot(t, conn_cap * 2, conn_tbl[i].ct_id) = conn_tbl[i];
+		free(conn_tbl);
+		conn_tbl = t;
+		conn_cap *= 2;
+	}
+
+	struct conn_entry *e = conn_slot(conn_tbl, conn_cap, ct_id);
+	e->ct_id = ct_id;
+	conn_n++;
+	return e;
+}
+
+static void conn_del(struct conn_entry *e)
+{
+	uint32_t mask = conn_cap - 1, hole = (uint32_t)(e - conn_tbl);
+
+	/* what had to go past it moves up */
+	for (uint32_t i = (hole + 1) & mask; conn_tbl[i].ct_id; i = (i + 1) & mask)
+		if (((i - conn_tbl[i].ct_id) & mask) >= ((i - hole) & mask)) {
+			conn_tbl[hole] = conn_tbl[i];
+			hole = i;
+		}
+	memset(&conn_tbl[hole], 0, sizeof(*conn_tbl));
+	conn_n--;
+}
+
+/* when a connection started, if the recorder saw it */
+static uint32_t conn_start(uint32_t ct_id)
+{
+	const struct conn_entry *e = conn_get(ct_id);
+	uint32_t start = 0;
+
+	return e && e->start ? e->start : track_get(ct_id, &start) ? start : 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1858,6 +1990,9 @@ static bool remote_is_src(const struct flow_entry *f)
 	       (f->dir == DIR_ANY && addr_private(f->dst, f->family) && !addr_private(f->src, f->family));
 }
 
+static void history_named(const struct flow_entry *old, struct flow_entry *f);
+static void conn_named(const struct sni_entry *e);
+
 /* a name that came after its connection was recorded, as it mostly does */
 #define SNI_LOOK_BACK 512
 static void sni_learned(const struct sni_entry *e)
@@ -1870,11 +2005,14 @@ static void sni_learned(const struct sni_entry *e)
 		    f->end || f->result & FLOW_BLOCKED || memcmp(f->src, e->src, 16) || memcmp(f->dst, e->dst, 16))
 			continue;
 		if (f->dir != DIR_INTERNAL && !remote_is_src(f)) {
+			struct flow_entry old = *f;
 			f->hostname_idx = e->host_idx;
 			f->hostname_gen = e->host_gen;
+			history_named(&old, f);
 		}
 		break;
 	}
+	conn_named(e);
 }
 
 /* a connection starts or has ended: an older one's name is not its name */
@@ -2000,52 +2138,60 @@ static struct uloop_fd ct_ufd;
 
 static bool ct_dumping;
 
-static int ct_data_cb(const struct nlmsghdr *nlh, void *data)
+/* a message's connection. false: nothing anybody wants to see */
+static bool ct_flow(const struct nlmsghdr *nlh, struct ct_parsed *ct, struct flow_entry *f)
 {
-	(void)data;
-
-	if (record_mode != MODE_ALL)
-		return MNL_CB_OK;
-
 	struct nfgenmsg *nfg = mnl_nlmsg_get_payload(nlh);
-	int type = NFNL_MSG_TYPE(nlh->nlmsg_type);
-	struct ct_parsed ct;
 	const struct nlattr *attr;
-	uint32_t now = mono_now();
 
-	memset(&ct, 0, sizeof(ct));
-	ct.family = nfg->nfgen_family;
+	memset(ct, 0, sizeof(*ct));
+	ct->family = nfg->nfgen_family;
 
 	mnl_attr_for_each(attr, nlh, sizeof(*nfg)) {
 		switch (mnl_attr_get_type(attr)) {
 		case CTA_TUPLE_ORIG:
-			parse_tuple(attr, &ct);
+			parse_tuple(attr, ct);
 			break;
 		case CTA_STATUS:
-			ct.status = ntohl(mnl_attr_get_u32(attr));
+			ct->status = ntohl(mnl_attr_get_u32(attr));
 			break;
 		case CTA_TIMEOUT:
-			ct.timeout = ntohl(mnl_attr_get_u32(attr));
+			ct->timeout = ntohl(mnl_attr_get_u32(attr));
 			break;
 		case CTA_ID:
-			ct.ct_id = ntohl(mnl_attr_get_u32(attr));
+			ct->ct_id = ntohl(mnl_attr_get_u32(attr));
 			break;
 		}
 	}
 
-	struct flow_entry f;
-	memset(&f, 0, sizeof(f));
-	f.family = ct.family;
-	f.proto = ct.proto;
-	memcpy(f.src, ct.src, 16);
-	memcpy(f.dst, ct.dst, 16);
-	f.sport = ct.sport;
-	f.dport = ct.dport;
-	f.result = FLOW_ALLOWED;
-	if (ct.status & (IPS_OFFLOAD | IPS_HW_OFFLOAD))
-		f.result |= FLOW_OFFLOAD_BIT;
+	memset(f, 0, sizeof(*f));
+	f->family = ct->family;
+	f->proto = ct->proto;
+	memcpy(f->src, ct->src, 16);
+	memcpy(f->dst, ct->dst, 16);
+	f->sport = ct->sport;
+	f->dport = ct->dport;
+	f->result = FLOW_ALLOWED;
+	if (ct->status & (IPS_OFFLOAD | IPS_HW_OFFLOAD))
+		f->result |= FLOW_OFFLOAD_BIT;
 
-	if (should_skip(&f))
+	return !should_skip(f);
+}
+
+static void conn_opened(uint32_t ct_id, const struct flow_entry *f);
+static void conn_closed(uint32_t ct_id, const struct flow_entry *f);
+static void history_ended(struct flow_entry *f);
+
+static int ct_data_cb(const struct nlmsghdr *nlh, void *data)
+{
+	(void)data;
+
+	int type = NFNL_MSG_TYPE(nlh->nlmsg_type);
+	struct ct_parsed ct;
+	struct flow_entry f;
+	uint32_t now = mono_now();
+
+	if ((record_mode != MODE_ALL && !conn_tbl) || !ct_flow(nlh, &ct, &f))
 		return MNL_CB_OK;
 
 	if (type == IPCTNL_MSG_CT_NEW && !ct_dumping)
@@ -2054,12 +2200,17 @@ static int ct_data_cb(const struct nlmsghdr *nlh, void *data)
 	if (type == IPCTNL_MSG_CT_DELETE)
 		sni_forget(&f, 0);
 
+	f.start = now;
 	if (type == IPCTNL_MSG_CT_NEW) {
-		f.start = now;
-		uint32_t idx = ring_write(&f);
-		track_put(ct.ct_id, idx, now);
+		conn_opened(ct.ct_id, &f);
+		if (record_mode == MODE_ALL)
+			track_put(ct.ct_id, ring_write(&f), now);
 	} else if (type == IPCTNL_MSG_CT_DELETE) {
 		uint32_t ridx, start_ts;
+
+		conn_closed(ct.ct_id, &f);
+		if (record_mode != MODE_ALL)
+			return MNL_CB_OK;
 
 		if (track_pop(ct.ct_id, &ridx, &start_ts)) {
 			struct flow_entry *rf = &ring[ridx & ring_mask];
@@ -2071,17 +2222,19 @@ static int ct_data_cb(const struct nlmsghdr *nlh, void *data)
 				rf->end = now;
 				if (ct.status & (IPS_OFFLOAD | IPS_HW_OFFLOAD))
 					rf->result |= FLOW_OFFLOAD_BIT;
+				history_ended(rf);
 				return MNL_CB_OK;
 			}
 		}
 
-		f.start = now;
 		f.end = now;
 		ring_write(&f);
 	}
 
 	return MNL_CB_OK;
 }
+
+static void news_lost(void);
 
 static void ct_read_cb(struct uloop_fd *u, unsigned int events)
 {
@@ -2093,8 +2246,10 @@ static void ct_read_cb(struct uloop_fd *u, unsigned int events)
 	while ((ret = mnl_socket_recvfrom(ct_nl, buf, sizeof(buf))) > 0)
 		mnl_cb_run(buf, ret, 0, 0, ct_data_cb, NULL);
 
-	if (ret < 0 && errno == ENOBUFS)
+	if (ret < 0 && errno == ENOBUFS) {
 		events_lost++;
+		news_lost();
+	}
 }
 
 static void ct_close(void)
@@ -2143,52 +2298,50 @@ static int ct_open(void)
 /*  Initial conntrack table dump (separate socket, dedup with track)  */
 /* ------------------------------------------------------------------ */
 
+/* every connection the kernel knows now -> cb. false: it could not be asked */
+static bool ct_scan(mnl_cb_t cb, void *data)
+{
+	char buf[MNL_SOCKET_BUFFER_SIZE];
+	struct mnl_socket *nl = mnl_socket_open(NETLINK_NETFILTER);
+	struct timeval tv = { .tv_sec = 5 };
+	bool ok = false;
+
+	if (!nl) return false;
+	if (mnl_socket_bind(nl, 0, MNL_SOCKET_AUTOPID) >= 0) {
+		setsockopt(mnl_socket_get_fd(nl), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+		struct nlmsghdr *nlh = mnl_nlmsg_put_header(buf);
+		nlh->nlmsg_type = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_GET;
+		nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+		nlh->nlmsg_seq = 1;
+		struct nfgenmsg *nfh = mnl_nlmsg_put_extra_header(nlh, sizeof(*nfh));
+		nfh->nfgen_family = AF_UNSPEC;
+		nfh->version = NFNETLINK_V0;
+		nfh->res_id = 0;
+
+		if (mnl_socket_sendto(nl, nlh, nlh->nlmsg_len) >= 0) {
+			unsigned int portid = mnl_socket_get_portid(nl);
+			ssize_t n;
+			int r = MNL_CB_OK;
+
+			while (r > MNL_CB_STOP && (n = mnl_socket_recvfrom(nl, buf, sizeof(buf))) > 0)
+				r = mnl_cb_run(buf, n, 1, portid, cb, data);
+			ok = r == MNL_CB_STOP;
+		}
+	}
+	mnl_socket_close(nl);
+	return ok;
+}
+
 static void ct_dump(void)
 {
-	struct mnl_socket *dump_nl = mnl_socket_open(NETLINK_NETFILTER);
-	if (!dump_nl) return;
-
-	if (mnl_socket_bind(dump_nl, 0, MNL_SOCKET_AUTOPID) < 0) {
-		mnl_socket_close(dump_nl);
-		return;
-	}
-
-	int fd = mnl_socket_get_fd(dump_nl);
-	struct timeval tv = { .tv_sec = 5 };
-	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
-	char sendbuf[MNL_SOCKET_BUFFER_SIZE];
-	struct nlmsghdr *nlh = mnl_nlmsg_put_header(sendbuf);
-	nlh->nlmsg_type = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_GET;
-	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
-	uint32_t seq = (uint32_t)time(NULL);
-	nlh->nlmsg_seq = seq;
-	struct nfgenmsg *nfh = mnl_nlmsg_put_extra_header(nlh, sizeof(*nfh));
-	nfh->nfgen_family = AF_UNSPEC;
-	nfh->version = NFNETLINK_V0;
-	nfh->res_id = 0;
-
-	if (mnl_socket_sendto(dump_nl, nlh, nlh->nlmsg_len) < 0) {
-		mnl_socket_close(dump_nl);
-		return;
-	}
-
 	int saved_mode = record_mode;
+
 	record_mode = MODE_ALL;
 	ct_dumping = true;
-
-	char rcvbuf[MNL_SOCKET_BUFFER_SIZE];
-	ssize_t ret;
-	unsigned int portid = mnl_socket_get_portid(dump_nl);
-	while ((ret = mnl_socket_recvfrom(dump_nl, rcvbuf, sizeof(rcvbuf))) > 0) {
-		int r = mnl_cb_run(rcvbuf, ret, seq, portid, ct_data_cb, NULL);
-		if (r <= MNL_CB_STOP)
-			break;
-	}
-
+	ct_scan(ct_data_cb, NULL);
 	record_mode = saved_mode;
 	ct_dumping = false;
-	mnl_socket_close(dump_nl);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2420,7 +2573,6 @@ static const char *proto_name(uint8_t p)
 static void *flow_to_blob(const struct flow_entry *f, int64_t offset,
 			  bool is_live, enum flow_dir dir)
 {
-	static const char *const DIR[] = { NULL, "incoming", "outgoing", "internal" };
 	char src[INET6_ADDRSTRLEN], dst[INET6_ADDRSTRLEN];
 	void *tbl = blobmsg_open_table(&b, NULL);
 
@@ -2453,7 +2605,7 @@ static void *flow_to_blob(const struct flow_entry *f, int64_t offset,
 			blobmsg_add_string(&b, "country", cc);
 	}
 	if (dir)
-		blobmsg_add_string(&b, "dir", DIR[dir]);
+		blobmsg_add_string(&b, "dir", DIR_NAMES[dir]);
 	if (remote_is_src(f))
 		blobmsg_add_string(&b, "remote", "src");
 	if (f->in_idx && f->in_idx <= name_count)
@@ -2472,7 +2624,7 @@ enum {
 	Q_FILTER, Q_SINCE, Q_BEFORE, Q_SEARCH, Q_OFFSET, Q_LIMIT,
 	Q_DIRECTION, Q_LOCALS,
 	Q_COUNTRY, Q_PROTO, Q_DPORT, Q_SRC, Q_DST, Q_POLICY, Q_LIVE,
-	Q_PORTS, Q_HOSTS, Q_ADDRS,
+	Q_PORTS, Q_HOSTS, Q_ADDRS, Q_COUNTS, Q_WATCH,
 	__Q_MAX,
 };
 
@@ -2498,6 +2650,10 @@ static const struct blobmsg_policy query_policy[__Q_MAX] = {
 	[Q_PORTS]     = { .name = "ports",     .type = BLOBMSG_TYPE_STRING },
 	[Q_HOSTS]     = { .name = "hosts",     .type = BLOBMSG_TYPE_STRING },
 	[Q_ADDRS]     = { .name = "addrs",     .type = BLOBMSG_TYPE_STRING },
+	/* query and live: the counts with the list, so many values each; the
+	   page that hears of every change to this answer */
+	[Q_COUNTS]    = { .name = "counts",    .type = BLOBMSG_TYPE_INT32 },
+	[Q_WATCH]     = { .name = "watch",     .type = BLOBMSG_TYPE_STRING },
 };
 
 #define COUNTRY_SET_MAX 16
@@ -2536,8 +2692,7 @@ struct flow_filter {
 	int n_ports;
 	struct addr_list srcs, dsts;
 	struct name_list dst_names, hosts;
-	uint8_t policy_idx;
-	bool has_policy;
+	char policy[64];	/* by its name: it may block for the first time later */
 	bool impossible;
 };
 
@@ -2694,13 +2849,8 @@ static void parse_filters(struct blob_attr **tb, int64_t woff, struct flow_filte
 		parse_list(blobmsg_get_string(tb[Q_ADDRS]), &ff->search_addrs, NULL);
 
 	if (tb[Q_POLICY]) {
-		ff->has_policy = true;
-		const char *pn = blobmsg_get_string(tb[Q_POLICY]);
-		ff->policy_idx = 0;
-		for (uint8_t i = 1; i <= name_count; i++) {
-			if (!strcmp(name_table[i], pn)) { ff->policy_idx = i; break; }
-		}
-		if (!ff->policy_idx) ff->impossible = true;
+		snprintf(ff->policy, sizeof(ff->policy), "%s", blobmsg_get_string(tb[Q_POLICY]));
+		if (!*ff->policy) ff->impossible = true;
 	}
 }
 
@@ -2804,7 +2954,7 @@ static unsigned flow_misses(const struct flow_entry *f, const struct flow_filter
 		if (!ok) miss |= 1u << COL_DST;
 	}
 
-	if (ff->has_policy && f->name_idx != ff->policy_idx)
+	if (*ff->policy && (!f->name_idx || f->name_idx > name_count || strcmp(name_table[f->name_idx], ff->policy)))
 		miss |= 1u << COL_POLICY;
 
 	return miss;
@@ -2815,50 +2965,7 @@ static bool flow_matches(const struct flow_entry *f, const struct flow_filter *f
 	return !flow_misses(f, ff);
 }
 
-static int handle_query(struct ubus_context *ctx, struct ubus_object *obj,
-			struct ubus_request_data *req, const char *method,
-			struct blob_attr *msg)
-{
-	(void)obj; (void)method;
-
-	struct blob_attr *tb[__Q_MAX];
-	blobmsg_parse(query_policy, __Q_MAX, tb,
-		      blob_data(msg), blob_len(msg));
-
-	int64_t woff = wall_offset();
-	struct flow_filter ff;
-	parse_filters(tb, woff, &ff);
-
-	uint32_t offset = tb[Q_OFFSET] ? blobmsg_get_u32(tb[Q_OFFSET]) : 0;
-	uint32_t limit = tb[Q_LIMIT] ? blobmsg_get_u32(tb[Q_LIMIT]) : REPLY_CAP;
-	if (limit > REPLY_CAP) limit = REPLY_CAP;
-
-	blob_buf_init(&b, 0);
-	void *arr = blobmsg_open_array(&b, "flows");
-
-	uint32_t matched = 0, emitted = 0;
-
-	for (uint32_t i = 0; i < ring_count; i++) {
-		uint32_t idx = (ring_head - 1 - i) & ring_mask;
-		const struct flow_entry *f = &ring[idx];
-
-		if (!flow_matches(f, &ff)) continue;
-
-		if (matched >= offset && emitted < limit) {
-			void *tbl = flow_to_blob(f, woff, false, flow_direction(f, ff.locals, ff.n_locals));
-			blobmsg_close_table(&b, tbl);
-			emitted++;
-		}
-		matched++;
-	}
-
-	blobmsg_close_array(&b, arr);
-	blobmsg_add_u32(&b, "total", matched);
-	blobmsg_add_u8(&b, "has_more", matched > offset + emitted);
-	ubus_send_reply(ctx, req, b.head);
-
-	return 0;
-}
+static unsigned watch_count(bool live);
 
 static int handle_status(struct ubus_context *ctx, struct ubus_object *obj,
 			 struct ubus_request_data *req, const char *method,
@@ -2892,7 +2999,13 @@ static int handle_status(struct ubus_context *ctx, struct ubus_object *obj,
 	blobmsg_add_u64(&b, "dns_packets", dns_packets);
 	blobmsg_add_u8(&b, "tls_ok", sni_ok);
 	blobmsg_add_u64(&b, "tls_packets", sni_packets);
-	blobmsg_add_u64(&b, "tls_names", sni_names);
+	blobmsg_add_u64(&b, "tls_names", sni_count[SNI_NAME]);
+	blobmsg_add_u64(&b, "tls_split", sni_count[SNI_SPLIT]);
+	blobmsg_add_u64(&b, "tls_noname", sni_count[SNI_NONE]);
+	blobmsg_add_u64(&b, "tls_invalid", sni_count[SNI_INVALID]);
+	blobmsg_add_u64(&b, "tls_duplicate", sni_count[SNI_DUPLICATE]);
+	blobmsg_add_u32(&b, "watches", watch_count(false));
+	blobmsg_add_u8(&b, "following", conn_tbl != NULL);
 	blobmsg_add_u64(&b, "events_lost", events_lost);
 	blobmsg_add_u64(&b, "track_full", track_full);
 	{
@@ -2936,19 +3049,23 @@ static int handle_set_mode(struct ubus_context *ctx, struct ubus_object *obj,
 			track_cap = ring_cap;
 			track_mask = track_cap - 1;
 			track_tbl = calloc(track_cap, sizeof(*track_tbl));
+			track_n = 0;
 		}
-		if (ct_open() == 0)
+		if (ct_nl || ct_open() == 0)
 			ct_dump();
 		else
 			fprintf(stderr, "cortex-flowd: conntrack open failed: %s\n",
 				strerror(errno));
 	} else if (old == MODE_ALL && m != MODE_ALL) {
-		ct_close();
+		if (!conn_tbl)
+			ct_close();
 		free(track_tbl);
 		track_tbl = NULL;
 		track_cap = 0;
 		track_mask = 0;
 	}
+	if (old != m)
+		news_lost();
 
 	if (old == MODE_OFF && m != MODE_OFF) {
 		if (dns_open() < 0)
@@ -2971,55 +3088,40 @@ static int handle_set_mode(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
-/* counts: scan ring or live with filters, return totals + top-N per column */
+/* ------------------------------------------------------------------ */
+/*  Counts: how often each value of a column occurs                    */
+/* ------------------------------------------------------------------ */
 
 #define TOPN_DEFAULT 10
 #define TOPN_MAX     250
-#define CMAP_KEY_LEN DNS_HOST_LEN
-#define CMAP_CAP     2048
+
+/* an address (fam), or a number in a[] */
+struct ckey {
+	uint8_t a[16];
+	uint8_t fam;
+	uint8_t col;	/* the column + 1. 0: free */
+};
 
 struct cmap_entry {
-	char key[CMAP_KEY_LEN];
-	uint32_t count;
+	struct ckey k;
+	int32_t n;
 };
 
 struct cmap {
 	struct cmap_entry *e;
 	uint32_t cap;
-	uint32_t mask;
 	uint32_t n;
 	uint32_t rest;
 };
 
+static const char *const COL_NAMES[NUM_COLS] = {
+	"source", "destination", "country", "protocol",
+	"port", "result", "policy", "direction", "hostname", "site"
+};
+
 static void cmap_init(struct cmap *m, uint32_t cap)
 {
-	m->e = calloc(cap, sizeof(struct cmap_entry));
-	if (!m->e) { memset(m, 0, sizeof(*m)); return; }
-	m->cap = cap;
-	m->mask = cap - 1;
-	m->n = 0;
-	m->rest = 0;
-}
-
-static void cmap_add(struct cmap *m, const char *key)
-{
-	if (!m->e) { m->rest++; return; }
-	uint32_t h = dns_name_hash(key, strlen(key));
-	uint32_t idx = h & m->mask;
-	for (uint32_t i = 0; i < m->cap; i++) {
-		uint32_t pos = (idx + i) & m->mask;
-		if (!m->e[pos].count) {
-			snprintf(m->e[pos].key, CMAP_KEY_LEN, "%s", key);
-			m->e[pos].count = 1;
-			m->n++;
-			return;
-		}
-		if (!strcmp(m->e[pos].key, key)) {
-			m->e[pos].count++;
-			return;
-		}
-	}
-	m->rest++;
+	*m = (struct cmap){ .e = calloc(cap, sizeof(struct cmap_entry)), .cap = cap };
 }
 
 static void cmap_free(struct cmap *m)
@@ -3028,90 +3130,133 @@ static void cmap_free(struct cmap *m)
 	memset(m, 0, sizeof(*m));
 }
 
+/* false: no room, it went to the rest */
+static bool cmap_add(struct cmap *m, const struct ckey *k, int32_t n)
+{
+	uint32_t i = dns_name_hash((const char *)k, sizeof(*k));
+
+	if (m->e)
+		for (i &= m->cap - 1; ; i = (i + 1) & (m->cap - 1)) {
+			struct cmap_entry *e = &m->e[i];
+
+			if (e->k.col && memcmp(&e->k, k, sizeof(*k))) continue;
+			if (!e->k.col) {
+				if (m->n >= m->cap / 4 * 3) break;
+				e->k = *k;
+				m->n++;
+			}
+			e->n += n;
+			return true;
+		}
+	m->rest += n;
+	return false;
+}
+
+/* the value of a flow in a column. false: it has none there */
+static bool flow_key(const struct flow_entry *f, const struct flow_filter *ff, int col, struct ckey *k)
+{
+	const bool named = flow_hostname(f) != NULL;
+	uint32_t v = 0;
+
+	memset(k, 0, sizeof(*k));
+	k->col = (uint8_t)(col + 1);
+	/* the destination by its name where it has one: a site has many addresses */
+	if (col == COL_SITE)
+		col = named && !remote_is_src(f) ? COL_HOST : COL_DST;
+
+	switch (col) {
+	case COL_SRC:
+	case COL_DST:
+		memcpy(k->a, col == COL_SRC ? f->src : f->dst, 16);
+		k->fam = f->family;
+		return true;
+	case COL_HOST:
+		v = (uint32_t)f->hostname_gen << 16 | f->hostname_idx;
+		if (!named) return false;
+		break;
+	case COL_COUNTRY: v = geoip_code(f->dst_country) ? f->dst_country : 0; break;
+	case COL_PROTO:   v = strcmp(proto_name(f->proto), "other") ? f->proto : 0; break;
+	case COL_PORT:    v = f->dport; break;
+	case COL_RESULT:  v = f->result & FLOW_BLOCKED; break;
+	case COL_POLICY:
+		v = f->name_idx;
+		if (!v || v > name_count) return false;
+		break;
+	case COL_DIR:
+		v = flow_direction(f, ff->locals, ff->n_locals);
+		if (!v) return false;
+		break;
+	}
+	memcpy(k->a, &v, sizeof(v));
+	return true;
+}
+
+/* -> as text; NULL: a name that is forgotten by now */
+static const char *key_text(const struct ckey *k, char buf[INET6_ADDRSTRLEN])
+{
+	uint32_t v;
+
+	if (k->fam)
+		return inet_ntop(k->fam == AF_INET6 ? AF_INET6 : AF_INET, k->a, buf, INET6_ADDRSTRLEN);
+	memcpy(&v, k->a, sizeof(v));
+	switch (k->col - 1) {
+	case COL_COUNTRY: return v ? geoip_code((uint8_t)v) : "unknown";
+	case COL_PROTO:   return proto_name((uint8_t)v);
+	case COL_RESULT:  return v ? "blocked" : "allowed";
+	case COL_POLICY:  return name_table[v];
+	case COL_DIR:     return DIR_NAMES[v];
+	case COL_PORT:
+		snprintf(buf, INET6_ADDRSTRLEN, "%u", (unsigned)v);
+		return buf;
+	}
+	return dns_host_gen[v & 0xffff] == v >> 16 ? dns_hosts[v & 0xffff] : NULL;
+}
+
 static int cmap_cmp(const void *a, const void *b)
 {
-	uint32_t ca = ((const struct cmap_entry *)a)->count;
-	uint32_t cb = ((const struct cmap_entry *)b)->count;
+	int32_t ca = ((const struct cmap_entry *)a)->n;
+	int32_t cb = ((const struct cmap_entry *)b)->n;
 	return (ca > cb) ? -1 : (ca < cb) ? 1 : 0;
 }
 
 static void cmap_emit(struct cmap *m, const char *name, uint32_t topn)
 {
-	if (!m->n) {
-		void *tbl = blobmsg_open_table(&b, name);
-		if (m->rest) blobmsg_add_u32(&b, "_rest", m->rest);
-		blobmsg_close_table(&b, tbl);
-		return;
-	}
-	struct cmap_entry *sorted = malloc(m->n * sizeof(*sorted));
-	if (!sorted) {
-		void *tbl = blobmsg_open_table(&b, name);
-		blobmsg_close_table(&b, tbl);
-		return;
-	}
-	uint32_t j = 0;
-	for (uint32_t i = 0; i < m->cap && j < m->n; i++)
-		if (m->e[i].count) sorted[j++] = m->e[i];
-	qsort(sorted, j, sizeof(*sorted), cmap_cmp);
-
+	struct cmap_entry *sorted = m->n ? malloc(m->n * sizeof(*sorted)) : NULL;
+	char buf[INET6_ADDRSTRLEN];
+	uint32_t j = 0, rest = m->rest;
 	void *tbl = blobmsg_open_table(&b, name);
-	uint32_t rest = m->rest;
+
+	for (uint32_t i = 0; sorted && i < m->cap; i++)
+		if (m->e[i].k.col) sorted[j++] = m->e[i];
+	if (sorted)
+		qsort(sorted, j, sizeof(*sorted), cmap_cmp);
 	for (uint32_t i = 0; i < j; i++) {
-		if (i < topn)
-			blobmsg_add_u32(&b, sorted[i].key, sorted[i].count);
-		else
-			rest += sorted[i].count;
+		const char *text = i < topn ? key_text(&sorted[i].k, buf) : NULL;
+
+		if (text) blobmsg_add_u32(&b, text, (uint32_t)sorted[i].n);
+		else rest += (uint32_t)sorted[i].n;
 	}
 	if (rest) blobmsg_add_u32(&b, "_rest", rest);
 	blobmsg_close_table(&b, tbl);
 	free(sorted);
 }
 
-/* miss: see flow_misses(); a flow that only the filter of one column hides is
- * counted in that column. -> the flow passes all filters */
-static bool counts_add_flow(struct cmap cols[NUM_COLS], const struct flow_entry *f,
-			    const struct flow_filter *ff)
+/* A flow counts in every column when it passes all filters, and in one column
+ * when only that column's own filter hides it (miss: see flow_misses()).
+ * This says it for the lists and for the changes that the pages are told. */
+static bool counts_in(unsigned miss, int col)
 {
-	static const char *const DIR[] = { NULL, "incoming", "outgoing", "internal" };
-	unsigned miss = flow_misses(f, ff);
-	char buf[INET6_ADDRSTRLEN];
-
-	if (miss & (miss - 1) || miss >> FF_OTHER)
-		return false;
-#define cmap_add(m, key) do { if (!miss || miss == 1u << ((m) - cols)) (cmap_add)(m, key); } while (0)
-	enum flow_dir dir = flow_direction(f, ff->locals, ff->n_locals);
-	if (dir) cmap_add(&cols[COL_DIR], DIR[dir]);
-	fmt_addr(f, 0, buf, sizeof(buf));
-	cmap_add(&cols[COL_SRC], buf);
-	const char *hn = flow_hostname(f);
-	if (hn) cmap_add(&cols[COL_HOST], hn);
-	fmt_addr(f, 1, buf, sizeof(buf));
-	cmap_add(&cols[COL_DST], buf);
-	/* the destination by its name where it has one: a site has many addresses */
-	if (!miss || miss == 1u << COL_DST)
-		(cmap_add)(&cols[COL_SITE], hn && !remote_is_src(f) ? hn : buf);
-	const char *cc = f->dst_country ? geoip_code(f->dst_country) : "unknown";
-	cmap_add(&cols[COL_COUNTRY], cc ? cc : "unknown");
-	cmap_add(&cols[COL_PROTO], proto_name(f->proto));
-	char pbuf[8]; snprintf(pbuf, sizeof(pbuf), "%u", (unsigned)f->dport);
-	cmap_add(&cols[COL_PORT], pbuf);
-	cmap_add(&cols[COL_RESULT],
-		 (f->result & FLOW_BLOCKED) ? "blocked" : "allowed");
-	if (f->name_idx && f->name_idx <= name_count)
-		cmap_add(&cols[COL_POLICY], name_table[f->name_idx]);
-#undef cmap_add
-	return !miss;
+	return !miss || miss == 1u << col;
 }
 
-static void counts_emit(struct cmap cols[NUM_COLS], uint32_t total, uint32_t topn)
+static void counts_add_flow(struct cmap cols[NUM_COLS], const struct flow_entry *f,
+			    const struct flow_filter *ff, unsigned miss)
 {
-	static const char *col_names[NUM_COLS] = {
-		"source", "destination", "country", "protocol",
-		"port", "result", "policy", "direction", "hostname", "site"
-	};
-	blobmsg_add_u32(&b, "total", total);
+	struct ckey k;
+
 	for (int c = 0; c < NUM_COLS; c++)
-		cmap_emit(&cols[c], col_names[c], topn);
+		if (counts_in(miss, c) && flow_key(f, ff, c, &k))
+			cmap_add(&cols[c], &k, 1);
 }
 
 /* room for the values of a column among n flows */
@@ -3123,82 +3268,20 @@ static void cols_init(struct cmap cols[NUM_COLS], uint32_t n)
 		cmap_init(&cols[c], c == COL_SRC || c == COL_DST || c == COL_PORT || c >= COL_HOST ? cap : 512);
 }
 
-static void counts_scan_ring(const struct flow_filter *ff, uint32_t topn)
+static void cols_emit(struct cmap cols[NUM_COLS], uint32_t total, uint32_t topn)
 {
-	struct cmap cols[NUM_COLS];
-	cols_init(cols, ring_count);
-
-	uint32_t total = 0;
-	for (uint32_t i = 0; i < ring_count; i++) {
-		uint32_t idx = (ring_head - 1 - i) & ring_mask;
-		const struct flow_entry *f = &ring[idx];
-		if (!counts_add_flow(cols, f, ff)) continue;
-		total++;
-	}
-
-	counts_emit(cols, total, topn);
-	for (int c = 0; c < NUM_COLS; c++)
+	blobmsg_add_u32(&b, "total", total);
+	for (int c = 0; c < NUM_COLS; c++) {
+		cmap_emit(&cols[c], COL_NAMES[c], topn);
 		cmap_free(&cols[c]);
+	}
 }
 
-struct live_counts_ctx {
-	const struct flow_filter *ff;
-	struct cmap *cols;
-	uint32_t total;
-};
-
-static int live_counts_cb(const struct nlmsghdr *nlh, void *data)
+static uint32_t topn_of(struct blob_attr *a)
 {
-	struct live_counts_ctx *cx = data;
-	struct nfgenmsg *nfg = mnl_nlmsg_get_payload(nlh);
-	const struct nlattr *attr;
-	struct ct_parsed ct;
+	uint32_t n = a ? blobmsg_get_u32(a) : 0;
 
-	memset(&ct, 0, sizeof(ct));
-	ct.family = nfg->nfgen_family;
-
-	mnl_attr_for_each(attr, nlh, sizeof(*nfg)) {
-		switch (mnl_attr_get_type(attr)) {
-		case CTA_TUPLE_ORIG:
-			parse_tuple(attr, &ct);
-			break;
-		case CTA_STATUS:
-			ct.status = ntohl(mnl_attr_get_u32(attr));
-			break;
-		case CTA_ID:
-			ct.ct_id = ntohl(mnl_attr_get_u32(attr));
-			break;
-		}
-	}
-
-	struct flow_entry f;
-	memset(&f, 0, sizeof(f));
-	f.family = ct.family;
-	f.proto = ct.proto;
-	memcpy(f.src, ct.src, 16);
-	memcpy(f.dst, ct.dst, 16);
-	f.sport = ct.sport;
-	f.dport = ct.dport;
-	f.result = FLOW_ALLOWED;
-	if (ct.status & (IPS_OFFLOAD | IPS_HW_OFFLOAD))
-		f.result |= FLOW_OFFLOAD_BIT;
-
-	if (should_skip(&f))
-		return MNL_CB_OK;
-
-	flow_enrich(&f);
-
-	uint32_t start_mono = 0;
-	if (ct.ct_id)
-		track_get(ct.ct_id, &start_mono);
-	if (start_mono)
-		f.start = start_mono;
-
-	if (!counts_add_flow(cx->cols, &f, cx->ff))
-		return MNL_CB_OK;
-
-	cx->total++;
-	return MNL_CB_OK;
+	return !n ? TOPN_DEFAULT : n > TOPN_MAX ? TOPN_MAX : n;
 }
 
 /* how many connections there are, with some room for new ones */
@@ -3214,167 +3297,697 @@ static uint32_t ct_count(void)
 	return n + 64;
 }
 
-static void counts_scan_live(const struct flow_filter *ff, uint32_t topn)
+/* ------------------------------------------------------------------ */
+/*  News for the open pages                                            */
+/*                                                                     */
+/*  A page with History or Live open has a "watch" here, which         */
+/*  cortex-live opens with the page's event stream and closes with it. */
+/*  The page's own question (query or live, offset 0) names the watch: */
+/*  the answer and the news that follow it are then one sequence. Each */
+/*  message says from which number to which it goes; a page that sees a */
+/*  gap asks once more. Filters are applied here, by flow_misses(), for */
+/*  the answers and for the news alike.                                 */
+/*                                                                     */
+/*  At most one message a second and watch, WATCH_ROWS connections in   */
+/*  it ("more": so many others). Nothing waits here but what fits into  */
+/*  the next message, and without a watch nothing at all is done.       */
+/* ------------------------------------------------------------------ */
+
+#define WATCH_MAX  6	/* uhttpd has five streams at most */
+#define WATCH_ID   24
+#define WATCH_ROWS 100
+#define WATCH_FEW  30	/* in a flood, which nobody can read: and no counts, the page asks again */
+#define WATCH_IDS  400	/* connections that are over, in one message */
+#define WATCH_KEYS 1024	/* values whose count changed */
+#define NEWS_FIRST 300	/* ms after the first change: its name comes within that */
+#define NEWS_GAP   1000	/* ms between two messages */
+
+struct watch {
+	char id[WATCH_ID];
+	bool set;		/* its page has asked */
+	bool live;
+	bool again;		/* something got lost: the page shall ask once more */
+	struct flow_filter ff;
+	char search[130];
+	uint32_t ver, sent;	/* changes so far; those the page knows */
+	uint32_t names_lost;
+	uint32_t more;
+	int32_t total;
+	struct cmap delta;	/* of all columns */
+	uint32_t head, low;	/* history: the next record; the oldest one on the page */
+	uint32_t round;		/* live: conn_round of its picture */
+	struct flow_entry *rows;
+	uint32_t *ids, *gone;
+	uint32_t n_rows, n_gone;
+};
+
+static struct ubus_object flows_obj;
+static struct watch *watches[WATCH_MAX];
+static bool ring_dirty;		/* a record has FLOW_ENDED_BIT or FLOW_NAMED_BIT */
+static struct uloop_timeout news_timer;
+static int64_t news_last;
+
+/* TLS connections that just opened: their names come a little later */
+static struct { uint32_t key, ct_id; } conn_recent[256];
+static uint8_t conn_recent_at;
+
+#define for_each_watch(w, is_live) \
+	for (int _i = 0; _i < WATCH_MAX; _i++) \
+		if (((w) = watches[_i]) && (w)->set && (w)->live == (is_live))
+
+static int64_t mono_ms(void)
 {
-	struct cmap cols[NUM_COLS];
-	cols_init(cols, ct_count());
-
-	struct live_counts_ctx cx = {
-		.ff = ff, .cols = cols,
-	};
-
-	char sendbuf[MNL_SOCKET_BUFFER_SIZE];
-	char rcvbuf[MNL_SOCKET_BUFFER_SIZE];
-
-	struct mnl_socket *nl = mnl_socket_open(NETLINK_NETFILTER);
-	if (nl && mnl_socket_bind(nl, 0, MNL_SOCKET_AUTOPID) >= 0) {
-		int lfd = mnl_socket_get_fd(nl);
-		struct timeval tv = { .tv_sec = 5 };
-		setsockopt(lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
-		struct nlmsghdr *nlh = mnl_nlmsg_put_header(sendbuf);
-		nlh->nlmsg_type = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_GET;
-		nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
-		nlh->nlmsg_seq = 1;
-		struct nfgenmsg *nfh = mnl_nlmsg_put_extra_header(nlh, sizeof(*nfh));
-		nfh->nfgen_family = AF_UNSPEC;
-		nfh->version = NFNETLINK_V0;
-		nfh->res_id = 0;
-
-		if (mnl_socket_sendto(nl, nlh, nlh->nlmsg_len) >= 0) {
-			ssize_t ret;
-			unsigned int portid = mnl_socket_get_portid(nl);
-			while ((ret = mnl_socket_recvfrom(nl, rcvbuf, sizeof(rcvbuf))) > 0) {
-				int r = mnl_cb_run(rcvbuf, ret, 1, portid, live_counts_cb, &cx);
-				if (r <= MNL_CB_STOP) break;
-			}
-		}
-		mnl_socket_close(nl);
-	} else if (nl) {
-		mnl_socket_close(nl);
-	}
-
-	counts_emit(cols, cx.total, topn);
-	for (int c = 0; c < NUM_COLS; c++)
-		cmap_free(&cols[c]);
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static int handle_counts(struct ubus_context *ctx, struct ubus_object *obj,
-			 struct ubus_request_data *req, const char *method,
-			 struct blob_attr *msg)
+static unsigned watch_count(bool live)
 {
-	(void)obj; (void)method;
+	unsigned n = 0;
 
-	struct blob_attr *tb[__Q_MAX];
-	blobmsg_parse(query_policy, __Q_MAX, tb,
-		      blob_data(msg), blob_len(msg));
+	for (int i = 0; i < WATCH_MAX; i++)
+		n += watches[i] && (!live || (watches[i]->set && watches[i]->live));
+	return n;
+}
 
-	int64_t woff = wall_offset();
-	struct flow_filter ff;
-	parse_filters(tb, woff, &ff);
+static struct watch *watch_find(struct blob_attr *id)
+{
+	for (int i = 0; id && i < WATCH_MAX; i++)
+		if (watches[i] && !strcmp(watches[i]->id, blobmsg_get_string(id)))
+			return watches[i];
+	return NULL;
+}
 
-	uint32_t topn = TOPN_DEFAULT;
-	if (tb[Q_LIMIT]) {
-		topn = blobmsg_get_u32(tb[Q_LIMIT]);
-		if (topn > TOPN_MAX) topn = TOPN_MAX;
-		if (topn == 0) topn = TOPN_DEFAULT;
+/* nobody looks at the open connections any more */
+static void conn_stop(void)
+{
+	if (!conn_tbl || watch_count(true)) return;
+	free(conn_tbl);
+	conn_tbl = NULL;
+	conn_cap = conn_n = 0;
+	if (record_mode != MODE_ALL)
+		ct_close();
+}
+
+/* forgets what waits; what it knows is the state of now */
+static void watch_clear(struct watch *w)
+{
+	w->again = false;
+	w->more = w->n_rows = w->n_gone = 0;
+	w->total = 0;
+	w->delta.n = w->delta.rest = 0;
+	if (w->delta.e)
+		memset(w->delta.e, 0, w->delta.cap * sizeof(*w->delta.e));
+	w->head = ring_head;
+	w->sent = w->ver;
+}
+
+static void watch_unset(struct watch *w)
+{
+	w->set = false;
+	cmap_free(&w->delta);
+	free(w->rows);
+	free(w->ids);
+	free(w->gone);
+	w->rows = NULL;
+	w->ids = w->gone = NULL;
+}
+
+static void watch_free(int i)
+{
+	if (!watches[i]) return;
+	watch_unset(watches[i]);
+	free(watches[i]);
+	watches[i] = NULL;
+}
+
+/* the page's question. false: no memory */
+static bool watch_set(struct watch *w, const struct flow_filter *ff, bool live)
+{
+	watch_unset(w);
+	w->live = live;
+	w->ff = *ff;
+	snprintf(w->search, sizeof(w->search), "%s", ff->search ? ff->search : "");
+	w->ff.search = w->search;
+	w->names_lost = dns_names_lost;
+	w->low = 0;
+	cmap_init(&w->delta, WATCH_KEYS);
+	if (live) {
+		w->rows = calloc(WATCH_ROWS, sizeof(*w->rows));
+		w->ids = calloc(WATCH_ROWS, sizeof(*w->ids));
+		w->gone = calloc(WATCH_IDS, sizeof(*w->gone));
 	}
+	if (!w->delta.e || (live && (!w->rows || !w->ids || !w->gone))) {
+		watch_unset(w);
+		return false;
+	}
+	watch_clear(w);
+	w->set = true;
+	return true;
+}
 
-	bool live = tb[Q_LIVE] && blobmsg_get_bool(tb[Q_LIVE]);
+static void news_send(struct watch *w);
+
+static void news_tick(struct uloop_timeout *t)
+{
+	(void)t;
+
+	news_last = mono_ms();
+	for (int i = 0; i < WATCH_MAX; i++)
+		if (watches[i] && watches[i]->set && watches[i]->ver != watches[i]->sent)
+			news_send(watches[i]);
+	for (uint32_t i = 0; ring_dirty && i < ring_count; i++)
+		ring[i].result &= (uint8_t)~(FLOW_ENDED_BIT | FLOW_NAMED_BIT);
+	ring_dirty = false;
+}
+
+/* w has news */
+static void news(struct watch *w)
+{
+	w->ver++;
+	if (news_timer.pending) return;
+
+	int64_t wait = news_last + NEWS_GAP - mono_ms();
+	news_timer.cb = news_tick;
+	uloop_timeout_set(&news_timer, wait > NEWS_GAP || wait < NEWS_FIRST ? NEWS_FIRST : (int)wait);
+}
+
+/* events that never came, another recording mode: the pages ask anew */
+static void news_lost(void)
+{
+	for (int i = 0; i < WATCH_MAX; i++)
+		if (watches[i] && watches[i]->set) {
+			watches[i]->again = true;
+			news(watches[i]);
+		}
+}
+
+/* f comes (n 1) or goes (n -1). -> it passes the filters */
+static bool watch_counts(struct watch *w, const struct flow_entry *f, int32_t n)
+{
+	unsigned miss = flow_misses(f, &w->ff);
+	bool any = false;
+	struct ckey k;
+
+	for (int c = 0; c < NUM_COLS; c++)
+		if (c != COL_DST && counts_in(miss, c) && flow_key(f, &w->ff, c, &k)) {
+			any = true;
+			if (!cmap_add(&w->delta, &k, n))
+				w->again = true;
+		}
+	if (!miss) w->total += n;
+	if (any || !miss) news(w);
+	return !miss;
+}
+
+/* -- history -- */
+
+static void history_changed(const struct flow_entry *f, int n)
+{
+	struct watch *w;
+
+	for_each_watch(w, false)
+		watch_counts(w, f, n);
+}
+
+static void history_ended(struct flow_entry *f)
+{
+	struct watch *w;
+
+	for_each_watch(w, false)
+		if (flow_matches(f, &w->ff)) {
+			f->result |= FLOW_ENDED_BIT;
+			ring_dirty = true;
+			news(w);
+		}
+}
+
+static void history_named(const struct flow_entry *old, struct flow_entry *f)
+{
+	struct watch *w;
+
+	if (old->hostname_idx == f->hostname_idx && old->hostname_gen == f->hostname_gen)
+		return;
+	for_each_watch(w, false) {
+		watch_counts(w, old, -1);
+		watch_counts(w, f, 1);
+		f->result |= FLOW_NAMED_BIT;
+		ring_dirty = true;
+	}
+}
+
+static void flow_row(const struct flow_entry *f, uint32_t id, int64_t woff, bool live, const struct flow_filter *ff)
+{
+	void *tbl = flow_to_blob(f, woff, live, flow_direction(f, ff->locals, ff->n_locals));
+
+	blobmsg_add_u32(&b, "i", id);
+	blobmsg_close_table(&b, tbl);
+}
+
+/* -- live -- */
+
+/* the connection is in the next message already */
+static uint32_t live_waiting(const struct watch *w, uint32_t ct_id)
+{
+	uint32_t i = 0;
+
+	while (i < w->n_rows && w->ids[i] != ct_id) i++;
+	return i;
+}
+
+/* told: the page may have it, with another name */
+static void live_add(struct watch *w, uint32_t ct_id, const struct flow_entry *f, bool told)
+{
+	uint32_t i = live_waiting(w, ct_id);
+
+	if (i < w->n_rows) told = w->rows[i].result & FLOW_NAMED_BIT;
+
+	if (i == WATCH_ROWS)	/* the newest ones are told */
+		i = w->more++ % WATCH_ROWS;
+	else if (i == w->n_rows)
+		w->n_rows++;
+	w->rows[i] = *f;
+	if (told) w->rows[i].result |= FLOW_NAMED_BIT;
+	w->ids[i] = ct_id;
+}
+
+static void live_drop(struct watch *w, uint32_t ct_id)
+{
+	uint32_t i = live_waiting(w, ct_id);
+
+	if (i < w->n_rows) {
+		bool told = w->rows[i].result & FLOW_NAMED_BIT;
+
+		w->n_rows--;
+		w->rows[i] = w->rows[w->n_rows];
+		w->ids[i] = w->ids[w->n_rows];
+		if (!told) return;
+	}
+	if (w->n_gone < WATCH_IDS) w->gone[w->n_gone++] = ct_id;
+	else w->again = true;
+}
+
+static void conn_keep(struct conn_entry *e, const struct flow_entry *f)
+{
+	e->host_idx = f->hostname_idx;
+	e->host_gen = f->hostname_gen;
+	e->country = f->dst_country;
+	e->dir = f->dir;
+	e->start = f->start;
+}
+
+/* f as the pages were told */
+static struct flow_entry conn_told(const struct conn_entry *e, const struct flow_entry *f)
+{
+	struct flow_entry o = *f;
+
+	o.hostname_idx = e->host_idx;
+	o.hostname_gen = e->host_gen;
+	o.dst_country = e->country;
+	o.dir = e->dir;
+	o.start = e->start;
+	o.end = 0;
+	return o;
+}
+
+static void conn_opened(uint32_t ct_id, const struct flow_entry *f)
+{
+	struct conn_entry *e;
+	struct watch *w;
+
+	if (!conn_tbl) return;
+	if ((e = conn_get(ct_id))) {
+		/* a list had it before its event came: now its start is known */
+		if (e->start || !f->start) return;
+		e->start = f->start;
+		struct flow_entry o = conn_told(e, f);
+		for_each_watch(w, true)
+			if (e->round >= w->round && flow_matches(&o, &w->ff)) {
+				live_add(w, ct_id, &o, true);
+				news(w);
+			}
+		return;
+	}
+	if (!(e = conn_add(ct_id))) {
+		for_each_watch(w, true) {
+			w->again = true;
+			news(w);
+		}
+		return;
+	}
+	conn_keep(e, f);
+	e->round = conn_round;
+	if (f->proto == IPPROTO_TCP && f->dport == 443) {
+		conn_recent[conn_recent_at].key = sni_key(f->src, f->dst, f->sport, f->family);
+		conn_recent[conn_recent_at++].ct_id = ct_id;
+	}
+	for_each_watch(w, true)
+		if (watch_counts(w, f, 1))
+			live_add(w, ct_id, f, false);
+}
+
+static void conn_closed(uint32_t ct_id, const struct flow_entry *f)
+{
+	struct conn_entry *e = conn_get(ct_id);
+	struct watch *w;
+
+	if (!e) return;
+	struct flow_entry o = conn_told(e, f);
+	for_each_watch(w, true)
+		if (e->round >= w->round && watch_counts(w, &o, -1))
+			live_drop(w, ct_id);
+	conn_del(e);
+}
+
+/* another name, or country, than the pages were told */
+static void conn_changed(struct conn_entry *e, const struct flow_entry *f)
+{
+	struct flow_entry o = conn_told(e, f);
+	struct watch *w;
+
+	if (o.hostname_idx == f->hostname_idx && o.hostname_gen == f->hostname_gen &&
+	    o.dst_country == f->dst_country && o.dir == f->dir)
+		return;
+	for_each_watch(w, true)
+		if (e->round >= w->round) {
+			bool had = watch_counts(w, &o, -1);
+
+			if (watch_counts(w, f, 1)) live_add(w, e->ct_id, f, true);
+			else if (had) live_drop(w, e->ct_id);
+		}
+	conn_keep(e, f);
+}
+
+static void conn_named(const struct sni_entry *s)
+{
+	uint32_t key;
+
+	if (!conn_tbl) return;
+	key = sni_key(s->src, s->dst, s->sport, s->family);
+	for (uint8_t n = 0, i = conn_recent_at; n < 255; n++) {
+		struct conn_entry *e;
+
+		if (conn_recent[--i].key != key || !conn_recent[i].ct_id) continue;
+		if (!(e = conn_get(conn_recent[i].ct_id))) return;
+
+		struct flow_entry f = { .family = s->family, .proto = IPPROTO_TCP, .sport = s->sport, .dport = 443 };
+		memcpy(f.src, s->src, 16);
+		memcpy(f.dst, s->dst, 16);
+		f = conn_told(e, &f);
+		if (f.dir == DIR_INTERNAL || remote_is_src(&f)) return;
+		f.hostname_idx = s->host_idx;
+		f.hostname_gen = s->host_gen;
+		conn_changed(e, &f);
+		return;
+	}
+}
+
+/* -- the message -- */
+
+static void add_ids(const char *name, const uint32_t *v, uint32_t n)
+{
+	if (!n) return;
+	void *arr = blobmsg_open_array(&b, name);
+	for (uint32_t i = 0; i < n; i++)
+		blobmsg_add_u32(&b, NULL, v[i]);
+	blobmsg_close_array(&b, arr);
+}
+
+static void news_send(struct watch *w)
+{
+	static uint32_t ends[2 * WATCH_IDS], gone[WATCH_IDS];
+	uint32_t n = 0, n_ends = 0, n_gone = 0, more = w->more;
+	int64_t woff = wall_offset();
 
 	blob_buf_init(&b, 0);
-	if (!live) {
-		counts_scan_ring(&ff, topn);
+	blobmsg_add_string(&b, "watch", w->id);
+	blobmsg_add_u32(&b, "from", w->sent);
+	blobmsg_add_u32(&b, "ver", w->ver);
+
+	void *arr = blobmsg_open_array(&b, "flows");
+	uint32_t fresh = ring_head - w->head, max = WATCH_ROWS;
+
+	if (w->live) {
+		/* backwards from the newest */
+		uint32_t at = more ? more - 1 : w->n_rows - 1;
+
+		if (more) max = WATCH_FEW;
+		for (; n < w->n_rows && n < max; n++) {
+			uint32_t i = (at + WATCH_ROWS - n) % WATCH_ROWS;
+			/* a hole: one that went again */
+			if (i < w->n_rows) flow_row(&w->rows[i], w->ids[i], woff, true, &w->ff);
+		}
+		more += w->n_rows - n;
 	} else {
-		counts_scan_live(&ff, topn);
+		if (fresh > ring_count) {
+			more += fresh - ring_count;
+			fresh = ring_count;
+		}
+		for (uint32_t i = 0, m = 0; i < fresh && max == WATCH_ROWS; i++)
+			if (flow_matches(&ring[(ring_head - 1 - i) & ring_mask], &w->ff) && ++m > WATCH_ROWS)
+				max = WATCH_FEW;
+		for (uint32_t i = 0; i < (ring_dirty ? ring_count : fresh); i++) {
+			uint32_t seq = ring_head - 1 - i;
+			const struct flow_entry *f = &ring[seq & ring_mask];
+			bool changed = i >= fresh;
+
+			if (changed && seq < w->low) break;
+			if (changed && !(f->result & (FLOW_ENDED_BIT | FLOW_NAMED_BIT))) continue;
+			if (!flow_matches(f, &w->ff)) {
+				if (!changed || !(f->result & FLOW_NAMED_BIT)) continue;
+				if (n_gone < WATCH_IDS) gone[n_gone++] = seq;
+				else more++;
+			} else if (changed && !(f->result & FLOW_NAMED_BIT)) {
+				if (n_ends < 2 * WATCH_IDS) {
+					ends[n_ends++] = seq;
+					ends[n_ends++] = f->end - f->start;
+				}
+				else more++;
+			} else if (n < max) {
+				flow_row(f, seq, woff, false, &w->ff);
+				n++;
+			} else {
+				more++;
+			}
+		}
+	}
+	blobmsg_close_array(&b, arr);
+	add_ids("gone", w->live ? w->gone : gone, w->live ? w->n_gone : n_gone);
+	add_ids("ends", ends, n_ends);
+
+	if (w->total) blobmsg_add_u32(&b, "total", (uint32_t)w->total);
+	if (w->delta.n && max == WATCH_ROWS) {
+		void *counts = blobmsg_open_table(&b, "counts");
+		for (int c = 0; c < NUM_COLS; c++) {
+			char buf[INET6_ADDRSTRLEN];
+			void *tbl = NULL;
+
+			for (uint32_t i = 0; i < w->delta.cap; i++) {
+				const struct cmap_entry *e = &w->delta.e[i];
+				const char *text = e->k.col == c + 1 && e->n ? key_text(&e->k, buf) : NULL;
+
+				if (!text) continue;
+				if (!tbl) tbl = blobmsg_open_table(&b, COL_NAMES[c]);
+				blobmsg_add_u32(&b, text, (uint32_t)e->n);
+			}
+			if (tbl) blobmsg_close_table(&b, tbl);
+		}
+		blobmsg_close_table(&b, counts);
+	}
+	if (more) blobmsg_add_u32(&b, "more", more);
+	/* records older than this one are gone */
+	if (!w->live) blobmsg_add_u32(&b, "first", ring_head - ring_count);
+	if (w->again) blobmsg_add_u8(&b, "again", true);
+	/* a name was forgotten: its flows count by their address now, which nobody is told */
+	if (w->names_lost != dns_names_lost) blobmsg_add_u8(&b, "stale", true);
+
+	watch_clear(w);
+	ubus_notify(ubus_ctx, &flows_obj, "flows", b.head, -1);
+}
+
+/* ------------------------------------------------------------------ */
+/*  query, live, counts                                                */
+/* ------------------------------------------------------------------ */
+
+#define LIVE_CAP 500
+
+struct answer_ctx {
+	struct flow_filter ff;
+	int64_t woff;
+	uint32_t offset, limit;
+	uint32_t total, emitted;
+	uint32_t last;		/* the last one in the list */
+	bool rows;		/* counts has none */
+	struct cmap *cols;	/* or no counts */
+	uint32_t topn;
+	struct watch *w;	/* this answer is its picture */
+};
+
+static void answer_add(struct answer_ctx *lx, const struct flow_entry *f, uint32_t id, bool live)
+{
+	unsigned miss = flow_misses(f, &lx->ff);
+
+	if (lx->cols)
+		counts_add_flow(lx->cols, f, &lx->ff, miss);
+	if (miss) return;
+	if (lx->rows && lx->total >= lx->offset && lx->emitted < lx->limit) {
+		flow_row(f, id, lx->woff, live, &lx->ff);
+		lx->emitted++;
+		lx->last = id;
+	}
+	lx->total++;
+}
+
+static int live_dump_cb(const struct nlmsghdr *nlh, void *data)
+{
+	struct answer_ctx *lx = data;
+	struct ct_parsed ct;
+	struct flow_entry f;
+
+	if (!ct_flow(nlh, &ct, &f))
+		return MNL_CB_OK;
+
+	flow_enrich(&f);
+	f.start = conn_start(ct.ct_id);
+
+	struct conn_entry *e = conn_get(ct.ct_id);
+	if (e) {
+		struct flow_entry o = conn_told(e, &f);
+
+		/* the name it had when it opened stays; the address may have
+		 * another one by now */
+		if ((!flow_hostname(&o) && flow_hostname(&f)) || (!o.dir && f.dir)) conn_changed(e, &f);
+		else f = o;
+	}
+	if (lx->w) {
+		/* the other pages hear of it here; its event will be no news then */
+		if (!e) {
+			conn_opened(ct.ct_id, &f);
+			e = conn_get(ct.ct_id);
+		}
+		if (e) e->round = conn_round;
+		else lx->w->again = true;
+	}
+	answer_add(lx, &f, ct.ct_id, true);
+	return MNL_CB_OK;
+}
+
+/* The open connections as the first picture of a watch. Events that came
+ * before are read first, those that come meanwhile after it: a connection
+ * that the picture has is not news, one it lacks cannot go. */
+static void live_picture(struct answer_ctx *lx)
+{
+	struct watch *w = lx->w, *o;
+	bool stale = false;
+
+	if (!conn_tbl) {
+		conn_cap = CONN_MIN;
+		conn_n = 0;
+		conn_tbl = calloc(conn_cap, sizeof(*conn_tbl));
+		memset(conn_recent, 0, sizeof(conn_recent));
+	}
+	if (!conn_tbl || (!ct_nl && ct_open() < 0)) {
+		watch_unset(w);
+		lx->w = NULL;
+		conn_stop();
+		ct_scan(live_dump_cb, lx);
+		return;
+	}
+
+	ct_read_cb(NULL, 0);
+	w->set = false;
+	w->round = ++conn_round;
+	w->again = false;
+	bool ok = ct_scan(live_dump_cb, lx), again = w->again || !ok;
+	watch_clear(w);
+	w->set = true;
+	ct_read_cb(NULL, 0);
+
+	/* what ended without an event */
+	for (uint32_t i = 0; ok && i < conn_cap; i++)
+		while (conn_tbl[i].ct_id && conn_tbl[i].round != conn_round) {
+			conn_del(&conn_tbl[i]);
+			stale = true;
+		}
+	for_each_watch(o, true)
+		if (o == w ? again : stale) {
+			o->again = true;
+			news(o);
+		}
+}
+
+static int answer(struct ubus_context *ctx, struct ubus_request_data *req,
+		  struct blob_attr *msg, bool rows, bool live)
+{
+	struct blob_attr *tb[__Q_MAX];
+	struct cmap cols[NUM_COLS];
+	struct answer_ctx lx = { .woff = wall_offset(), .rows = rows, .limit = rows ? live ? LIVE_CAP : REPLY_CAP : 0 };
+	struct watch *w;
+	void *arr = NULL;
+
+	blobmsg_parse(query_policy, __Q_MAX, tb, blob_data(msg), blob_len(msg));
+	parse_filters(tb, lx.woff, &lx.ff);
+
+	if (!rows) {
+		live = tb[Q_LIVE] && blobmsg_get_bool(tb[Q_LIVE]);
+		lx.topn = topn_of(tb[Q_LIMIT]);
+		tb[Q_WATCH] = NULL;
+	} else {
+		if (tb[Q_OFFSET]) lx.offset = blobmsg_get_u32(tb[Q_OFFSET]);
+		if (tb[Q_LIMIT] && blobmsg_get_u32(tb[Q_LIMIT]) < lx.limit) lx.limit = blobmsg_get_u32(tb[Q_LIMIT]);
+		lx.topn = tb[Q_COUNTS] ? topn_of(tb[Q_COUNTS]) : 0;
+	}
+	if (lx.topn) {
+		lx.cols = cols;
+		cols_init(cols, live ? ct_count() : ring_count);
+	}
+
+	w = watch_find(tb[Q_WATCH]);
+	/* a further page of the list leaves the watch as it is */
+	if (w && !lx.offset) {
+		if (watch_set(w, &lx.ff, live)) lx.w = w;
+		if (!live) conn_stop();
+	}
+
+	blob_buf_init(&b, 0);
+	if (rows) arr = blobmsg_open_array(&b, "flows");
+	if (live && lx.w) {
+		live_picture(&lx);
+	} else if (live) {
+		ct_scan(live_dump_cb, &lx);
+	} else {
+		for (uint32_t i = 0; i < ring_count; i++) {
+			uint32_t seq = ring_head - 1 - i;
+			answer_add(&lx, &ring[seq & ring_mask], seq, false);
+		}
+	}
+	if (!rows) {
+		cols_emit(cols, lx.total, lx.topn);
+	} else {
+		bool more = lx.total > lx.offset + lx.emitted;
+
+		blobmsg_close_array(&b, arr);
+		blobmsg_add_u32(&b, "total", lx.total);
+		blobmsg_add_u8(&b, "has_more", more);
+		if (lx.cols) {
+			arr = blobmsg_open_table(&b, "counts");
+			cols_emit(cols, lx.total, lx.topn);
+			blobmsg_close_table(&b, arr);
+		}
+		if (lx.w) blobmsg_add_u32(&b, "ver", lx.w->sent);
+		if (w && w->set && !live) w->low = !more ? 0 : lx.emitted ? lx.last : w->low;
 	}
 	ubus_send_reply(ctx, req, b.head);
 	return 0;
 }
 
-/* live: netlink conntrack dump with DNS + GeoIP enrichment */
-
-#define LIVE_CAP 500
-
-struct live_ctx {
-	const struct flow_filter *ff;
-	int64_t woff;
-	uint32_t offset;
-	uint32_t limit;
-	uint32_t total;
-	uint32_t skipped;
-	uint32_t emitted;
-};
-
-static int live_dump_cb(const struct nlmsghdr *nlh, void *data)
+static int handle_query(struct ubus_context *ctx, struct ubus_object *obj,
+			struct ubus_request_data *req, const char *method,
+			struct blob_attr *msg)
 {
-	struct live_ctx *lx = data;
-	struct nfgenmsg *nfg = mnl_nlmsg_get_payload(nlh);
-	const struct nlattr *attr;
-	struct ct_parsed ct;
-
-	memset(&ct, 0, sizeof(ct));
-	ct.family = nfg->nfgen_family;
-
-	mnl_attr_for_each(attr, nlh, sizeof(*nfg)) {
-		switch (mnl_attr_get_type(attr)) {
-		case CTA_TUPLE_ORIG:
-			parse_tuple(attr, &ct);
-			break;
-		case CTA_STATUS:
-			ct.status = ntohl(mnl_attr_get_u32(attr));
-			break;
-		case CTA_TIMEOUT:
-			ct.timeout = ntohl(mnl_attr_get_u32(attr));
-			break;
-		case CTA_ID:
-			ct.ct_id = ntohl(mnl_attr_get_u32(attr));
-			break;
-		}
-	}
-
-	struct flow_entry f;
-	memset(&f, 0, sizeof(f));
-	f.family = ct.family;
-	f.proto = ct.proto;
-	memcpy(f.src, ct.src, 16);
-	memcpy(f.dst, ct.dst, 16);
-	f.sport = ct.sport;
-	f.dport = ct.dport;
-	f.result = FLOW_ALLOWED;
-	if (ct.status & (IPS_OFFLOAD | IPS_HW_OFFLOAD))
-		f.result |= FLOW_OFFLOAD_BIT;
-
-	if (should_skip(&f))
-		return MNL_CB_OK;
-
-	flow_enrich(&f);
-
-	uint32_t start_mono = 0;
-	if (ct.ct_id)
-		track_get(ct.ct_id, &start_mono);
-
-	if (start_mono)
-		f.start = start_mono;
-
-	if (!flow_matches(&f, lx->ff))
-		return MNL_CB_OK;
-
-	lx->total++;
-
-	if (lx->skipped < lx->offset) {
-		lx->skipped++;
-		return MNL_CB_OK;
-	}
-	if (lx->emitted >= lx->limit)
-		return MNL_CB_OK;
-
-	void *tbl = flow_to_blob(&f, lx->woff, true, flow_direction(&f, lx->ff->locals, lx->ff->n_locals));
-	if (ct.timeout)
-		blobmsg_add_u32(&b, "timeout", ct.timeout);
-	blobmsg_close_table(&b, tbl);
-	lx->emitted++;
-	return MNL_CB_OK;
+	(void)obj; (void)method;
+	return answer(ctx, req, msg, true, false);
 }
 
 static int handle_live(struct ubus_context *ctx, struct ubus_object *obj,
@@ -3382,87 +3995,67 @@ static int handle_live(struct ubus_context *ctx, struct ubus_object *obj,
 		       struct blob_attr *msg)
 {
 	(void)obj; (void)method;
+	return answer(ctx, req, msg, true, true);
+}
 
-	struct blob_attr *tb[__Q_MAX];
-	blobmsg_parse(query_policy, __Q_MAX, tb,
-		      blob_data(msg), blob_len(msg));
+static int handle_counts(struct ubus_context *ctx, struct ubus_object *obj,
+			 struct ubus_request_data *req, const char *method,
+			 struct blob_attr *msg)
+{
+	(void)obj; (void)method;
+	return answer(ctx, req, msg, false, false);
+}
 
-	int64_t woff = wall_offset();
-	struct flow_filter ff;
-	parse_filters(tb, woff, &ff);
+/* -- cortex-live opens and closes the watches, and listens to them -- */
 
-	uint32_t offset = tb[Q_OFFSET] ? blobmsg_get_u32(tb[Q_OFFSET]) : 0;
-	uint32_t limit = tb[Q_LIMIT] ? blobmsg_get_u32(tb[Q_LIMIT]) : LIVE_CAP;
-	if (limit > LIVE_CAP) limit = LIVE_CAP;
+enum { W_ID, W_ON, __W_MAX };
+static const struct blobmsg_policy watch_policy[__W_MAX] = {
+	[W_ID] = { .name = "id", .type = BLOBMSG_TYPE_STRING },
+	[W_ON] = { .name = "on", .type = BLOBMSG_TYPE_BOOL },
+};
 
-	struct live_ctx lx = {
-		.ff = &ff, .woff = woff,
-		.offset = offset, .limit = limit,
-	};
+static int handle_watch(struct ubus_context *ctx, struct ubus_object *obj,
+			struct ubus_request_data *req, const char *method,
+			struct blob_attr *msg)
+{
+	struct blob_attr *tb[__W_MAX];
+	bool on, ok = false;
 
-	char sendbuf[MNL_SOCKET_BUFFER_SIZE];
-	char rcvbuf[MNL_SOCKET_BUFFER_SIZE];
+	(void)obj; (void)method;
+	blobmsg_parse(watch_policy, __W_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!tb[W_ID] || !tb[W_ON] || !*blobmsg_get_string(tb[W_ID]) ||
+	    strlen(blobmsg_get_string(tb[W_ID])) >= WATCH_ID)
+		return UBUS_STATUS_INVALID_ARGUMENT;
 
-	struct mnl_socket *nl = mnl_socket_open(NETLINK_NETFILTER);
-	if (!nl) {
-		blob_buf_init(&b, 0);
-		void *ea = blobmsg_open_array(&b, "flows");
-		blobmsg_close_array(&b, ea);
-		blobmsg_add_u32(&b, "total", 0);
-		ubus_send_reply(ctx, req, b.head);
-		return 0;
+	on = blobmsg_get_bool(tb[W_ON]);
+	for (int i = 0; i < WATCH_MAX && !ok; i++) {
+		struct watch *w = watches[i];
+
+		if (w && !strcmp(w->id, blobmsg_get_string(tb[W_ID]))) {
+			if (!on) watch_free(i);
+			ok = true;
+		}
 	}
-	if (mnl_socket_bind(nl, 0, MNL_SOCKET_AUTOPID) < 0) {
-		mnl_socket_close(nl);
-		blob_buf_init(&b, 0);
-		void *ea = blobmsg_open_array(&b, "flows");
-		blobmsg_close_array(&b, ea);
-		blobmsg_add_u32(&b, "total", 0);
-		ubus_send_reply(ctx, req, b.head);
-		return 0;
-	}
-
-	{
-		int lfd = mnl_socket_get_fd(nl);
-		struct timeval tv = { .tv_sec = 5 };
-		setsockopt(lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-	}
-
-	struct nlmsghdr *nlh = mnl_nlmsg_put_header(sendbuf);
-	nlh->nlmsg_type = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_GET;
-	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
-	nlh->nlmsg_seq = 1;
-	struct nfgenmsg *nfh = mnl_nlmsg_put_extra_header(nlh, sizeof(*nfh));
-	nfh->nfgen_family = AF_UNSPEC;
-	nfh->version = NFNETLINK_V0;
-	nfh->res_id = 0;
-
-	if (mnl_socket_sendto(nl, nlh, nlh->nlmsg_len) < 0) {
-		mnl_socket_close(nl);
-		blob_buf_init(&b, 0);
-		void *ea = blobmsg_open_array(&b, "flows");
-		blobmsg_close_array(&b, ea);
-		blobmsg_add_u32(&b, "total", 0);
-		ubus_send_reply(ctx, req, b.head);
-		return 0;
-	}
+	for (int i = 0; i < WATCH_MAX && on && !ok; i++)
+		if (!watches[i] && (watches[i] = calloc(1, sizeof(struct watch)))) {
+			strcpy(watches[i]->id, blobmsg_get_string(tb[W_ID]));
+			ok = true;
+		}
+	conn_stop();
 
 	blob_buf_init(&b, 0);
-	void *arr = blobmsg_open_array(&b, "flows");
-
-	ssize_t ret;
-	unsigned int portid = mnl_socket_get_portid(nl);
-	while ((ret = mnl_socket_recvfrom(nl, rcvbuf, sizeof(rcvbuf))) > 0) {
-		int r = mnl_cb_run(rcvbuf, ret, 1, portid, live_dump_cb, &lx);
-		if (r <= MNL_CB_STOP) break;
-	}
-
-	mnl_socket_close(nl);
-	blobmsg_close_array(&b, arr);
-	blobmsg_add_u32(&b, "total", lx.total);
-	blobmsg_add_u8(&b, "has_more", lx.total > lx.offset + lx.emitted);
+	blobmsg_add_u8(&b, "ok", ok);
 	ubus_send_reply(ctx, req, b.head);
 	return 0;
+}
+
+static void watch_subscribed(struct ubus_context *ctx, struct ubus_object *obj)
+{
+	(void)ctx;
+	if (obj->has_subscribers) return;
+	for (int i = 0; i < WATCH_MAX; i++)
+		watch_free(i);
+	conn_stop();
 }
 
 static const struct ubus_method flows_methods[] = {
@@ -3471,6 +4064,7 @@ static const struct ubus_method flows_methods[] = {
 	UBUS_METHOD("set_mode", handle_set_mode, sm_policy),
 	UBUS_METHOD("counts", handle_counts, query_policy),
 	UBUS_METHOD("live", handle_live, query_policy),
+	UBUS_METHOD("watch", handle_watch, watch_policy),
 };
 
 static struct ubus_object_type flows_type =
@@ -3481,6 +4075,7 @@ static struct ubus_object flows_obj = {
 	.type = &flows_type,
 	.methods = flows_methods,
 	.n_methods = ARRAY_SIZE(flows_methods),
+	.subscribe_cb = watch_subscribed,
 };
 
 /* ------------------------------------------------------------------ */
@@ -3624,6 +4219,8 @@ int main(void)
 
 	uloop_run();
 
+	for (int i = 0; i < WATCH_MAX; i++)
+		watch_free(i);
 	ct_close();
 	kmsg_close();
 	dns_close();

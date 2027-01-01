@@ -2,6 +2,7 @@
  * The real recorder (cortex-flowd.c) as a command, for the page's tests:
  *
  *   recorder <connections.tsv> <method> '<JSON arguments>'
+ *   recorder <connections.tsv> serve		one JSON command a line, see serve()
  *
  * Only what comes from the kernel is made up: the routes and the conntrack
  * messages are built here, as netlink messages, from connections.tsv; the
@@ -18,24 +19,30 @@
 #include <time.h>
 #include <stdlib.h>
 
-static long fake_now;
+static long fake_now;		/* s, and the ms within it */
+static long fake_ms;
 static int fake_clock(clockid_t c, struct timespec *ts)
 {
 	if (c != CLOCK_MONOTONIC) return clock_gettime(c, ts);
-	*ts = (struct timespec){ .tv_sec = fake_now };
+	*ts = (struct timespec){ .tv_sec = fake_now, .tv_nsec = fake_ms * 1000000 };
 	return 0;
 }
 
 #include <libmnl/libmnl.h>
-struct fake { int bus, at; };
+struct fake { int bus, at; bool events; };
 static struct mnl_socket *fake_open(int bus) { struct fake *f = calloc(1, sizeof(*f)); f->bus = bus; return (void *)f; }
 static int fake_close(struct mnl_socket *s) { free(s); return 0; }
+static int fake_bind(struct mnl_socket *s, unsigned groups) { ((struct fake *)s)->events = groups; return 0; }
 static ssize_t fake_recv(const struct mnl_socket *s, void *buf, size_t n);
+/* the time of day goes with it, once serve() runs */
+static long fake_day;
+static time_t fake_time(void) { return fake_day ? fake_day + fake_now : time(NULL); }
 
 #define clock_gettime fake_clock
+#define time(p) fake_time()
 #define mnl_socket_open fake_open
 #define mnl_socket_close fake_close
-#define mnl_socket_bind(s, g, p) ((void)(s), (void)(g), 0)
+#define mnl_socket_bind(s, g, p) fake_bind(s, g)
 #define mnl_socket_sendto(s, b, n) ((void)(s), (void)(b), (ssize_t)(n))
 #define mnl_socket_recvfrom fake_recv
 #define mnl_socket_get_fd(s) ((void)(s), -1)
@@ -44,13 +51,15 @@ static ssize_t fake_recv(const struct mnl_socket *s, void *buf, size_t n);
 #include FLOWD
 #undef main
 #undef clock_gettime
+#undef time
 
 #include "tls_hello.h"
 
 #define START 1000000L		/* the monotonic clock when the bench started */
 
 struct line { char kind, *w[14]; int n; };
-static struct line lines[2048];
+#define LINES 20000
+static struct line lines[LINES];
 static int n_lines;
 
 static bool hidden(const struct line *l)
@@ -119,11 +128,37 @@ static struct nlmsghdr *route_msg(void *buf, const struct line *l)
 	return h;
 }
 
+/* serve(): events that the recorder has not read yet, and what happens in the
+ * middle of its next look at all connections */
+static struct { int type, i; } events[65536];
+static int n_events, at_event;
+static bool overrun;
+static json_object *meanwhile;
+static void command(json_object *o);
+
 static ssize_t fake_recv(const struct mnl_socket *s, void *buf, size_t n)
 {
 	struct fake *f = (void *)s;
 	struct nlmsghdr *h = NULL;
 	(void)n;
+
+	if (f->events) {
+		if (overrun || at_event == n_events) {
+			errno = overrun ? ENOBUFS : EAGAIN;
+			overrun = false;
+			return -1;
+		}
+		h = ct_msg(buf, events[at_event].type, events[at_event].i);
+		at_event++;
+		return h->nlmsg_len;
+	}
+	if (meanwhile && f->bus != NETLINK_ROUTE && f->at > n_lines / 2) {
+		json_object *list = meanwhile;
+		meanwhile = NULL;
+		for (size_t i = 0; i < json_object_array_length(list); i++)
+			command(json_object_array_get_idx(list, i));
+		json_object_put(list);
+	}
 
 	while (!h && f->at < n_lines) {
 		int i = f->bus != NETLINK_ROUTE && getenv("FLOWS_REVERSE") ? n_lines - 1 - f->at : f->at;
@@ -157,10 +192,122 @@ static int by_age(const void *a, const void *b)
 	return (strchr("LHB", y->kind) ? atoi(y->w[0]) : 0) - (strchr("LHB", x->kind) ? atoi(x->w[0]) : 0);
 }
 
+/* -- serve: one recorder that goes on ------------------------------------- */
+
+static struct uloop_timeout *timer;
+int uloop_timeout_set(struct uloop_timeout *t, int ms)
+{
+	t->at = fake_now * 1000 + fake_ms + ms;
+	t->pending = true;
+	timer = t;
+	return 0;
+}
+
+int ubus_notify(struct ubus_context *c, struct ubus_object *o, const char *type, struct blob_attr *msg, int timeout)
+{
+	(void)c; (void)o; (void)timeout;
+	printf("{\"%s\":%s}\n", type, json_object_to_json_string_ext(J(msg), JSON_C_TO_STRING_PLAIN));
+	return 0;
+}
+
+static const char *reply_to(const char *method, json_object *args)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(flows_methods); i++)
+		if (!strcmp(flows_methods[i].name, method) && !flows_methods[i].handler(NULL, NULL, NULL, method, (struct blob_attr *)args))
+			return json_object_to_json_string_ext(J(b.head), JSON_C_TO_STRING_PLAIN);
+	return NULL;
+}
+
+static void event(int type, int i)
+{
+	/* without a socket the kernel tells nobody */
+	if (!ct_nl || n_events == ARRAY_SIZE(events)) return;
+	events[n_events].type = type;
+	events[n_events++].i = i;
+}
+
+/*
+ * {"call": [method, {arguments}]}	answers {"reply": ...}
+ * {"open": [protocol, source, port, destination, port]}, {"close": source port}
+ * {"blocked": log line}, {"dns": [address, name]}, {"hello": [source, port, destination, name]}
+ * {"read": true}	the recorder reads what the kernel has told
+ * {"lose": true}	the kernel could not tell everything
+ * {"meanwhile": [commands]}	happens during the next look at all connections
+ * {"ms": n}		time goes by; news come as {"flows": ...} before {"now": s}
+ */
+static void command(json_object *o)
+{
+	json_object_object_foreach(o, k, v) {
+#define ITEM(i) json_object_get_string(json_object_array_get_idx(v, i))
+		if (!strcmp(k, "call")) {
+			const char *r = reply_to(ITEM(0), json_object_array_get_idx(v, 1));
+			printf("{\"reply\":%s}\n", r ?: "null");
+		} else if (!strcmp(k, "open")) {
+			struct line *l = &lines[n_lines];
+			if (n_lines == LINES) exit(4);
+			*l = (struct line){ .kind = 'L', .n = 7, .w = { "0", "0" } };
+			for (int i = 0; i < 5; i++) l->w[2 + i] = strdup(ITEM(i));
+			event(IPCTNL_MSG_CT_NEW, n_lines++);
+		} else if (!strcmp(k, "close")) {
+			for (int i = n_lines - 1; i >= 0; i--)
+				if (strchr("LD", lines[i].kind) && !strcmp(lines[i].w[4], json_object_get_string(v))) {
+					event(IPCTNL_MSG_CT_DELETE, i);
+					lines[i].kind = 'x';
+					break;
+				}
+		} else if (!strcmp(k, "blocked")) {
+			parse_blocked_line(json_object_get_string(v));
+		} else if (!strcmp(k, "dns")) {
+			uint8_t a[16] = { 0 };
+			bool six = strchr(ITEM(0), ':');
+			inet_pton(six ? AF_INET6 : AF_INET, ITEM(0), a);
+			dns_cache_put(a, six ? AF_INET6 : AF_INET, dns_host_intern(ITEM(1), strlen(ITEM(1))));
+		} else if (!strcmp(k, "hello")) {
+			uint8_t data[512], frame[700];
+			tls_handle_packet(frame, wrap_tcp(frame, ITEM(0), ITEM(2), atoi(ITEM(1)), 443, 12, data, build_hello(data, ITEM(3), 40, 40)));
+		} else if (!strcmp(k, "read")) {
+			if (ct_nl) ct_read_cb(NULL, 0);
+			if (at_event == n_events) at_event = n_events = 0;
+		} else if (!strcmp(k, "lose")) {
+			at_event = n_events = 0;
+			overrun = ct_nl;
+		} else if (!strcmp(k, "meanwhile")) {
+			meanwhile = json_object_get(v);
+		} else if (!strcmp(k, "ms")) {
+			long end = fake_now * 1000 + fake_ms + json_object_get_int64(v), t = end;
+			if (timer && timer->pending && timer->at <= end) {
+				t = timer->at;
+				fake_now = t / 1000; fake_ms = t % 1000;
+				timer->pending = false;
+				timer->cb(timer);
+			}
+			fake_now = end / 1000; fake_ms = end % 1000;
+			printf("{\"now\":%ld}\n", (long)mono_to_wall(fake_now, wall_offset()));
+		}
+	}
+}
+
+static int serve(void)
+{
+	static char line[65536];
+
+	flows_obj.has_subscribers = true;
+	fake_day = time(NULL) - fake_now;
+	if (record_mode == MODE_ALL) ct_open();
+	while (fgets(line, sizeof(line), stdin)) {
+		json_object *o = json_tokener_parse(line);
+		if (!o) return 5;
+		command(o);
+		json_object_put(o);
+		fflush(stdout);
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	static char text[65536], buf[8192];
-	FILE *fp = argc == 4 ? fopen(argv[1], "r") : NULL;
+	FILE *fp = argc >= 3 ? fopen(argv[1], "r") : NULL;
 	if (!fp) return 2;
 	text[fread(text, 1, sizeof(text) - 1, fp)] = 0;
 	fclose(fp);
@@ -186,7 +333,7 @@ int main(int argc, char **argv)
 	/* as things happened: the oldest first */
 	qsort(lines, n_lines, sizeof(*lines), by_age);
 
-	ring_cap = track_cap = 4096;
+	ring_cap = track_cap = atoi(getenv("FLOWS_RING") ?: "4096");
 	ring_mask = track_mask = ring_cap - 1;
 	ring = calloc(ring_cap, sizeof(*ring));
 	track_tbl = calloc(track_cap, sizeof(*track_tbl));
@@ -220,12 +367,9 @@ int main(int argc, char **argv)
 	}
 
 	fake_now = START + time(NULL) - (getenv("FLOWS_EPOCH") ? atol(getenv("FLOWS_EPOCH")) : time(NULL));
-	json_object *args = json_tokener_parse(argv[3]);
-	for (size_t i = 0; i < ARRAY_SIZE(flows_methods); i++)
-		if (!strcmp(flows_methods[i].name, argv[2])) {
-			flows_methods[i].handler(NULL, NULL, NULL, argv[2], (struct blob_attr *)args);
-			puts(json_object_to_json_string_ext(J(b.head), JSON_C_TO_STRING_PLAIN));
-			return 0;
-		}
-	return 3;
+	if (!strcmp(argv[2], "serve"))
+		return serve();
+	const char *r = reply_to(argv[2], json_tokener_parse(argc > 3 ? argv[3] : "{}"));
+	if (r) puts(r);
+	return r ? 0 : 3;
 }

@@ -202,7 +202,7 @@ int main(void)
 
 	for (int k = 0; k < 4; k++)
 		for (int w = 0; w < 4; w++) {
-			dns_packets = sni_packets = sni_names = 0;
+			dns_packets = sni_packets = sni_count[SNI_NAME] = 0;
 			for (int i = 0; i < many[w]; i++) {
 				uint8_t r[4] = { 203, 0, 113, (uint8_t)i }, *p = f;
 				char n[40];
@@ -228,7 +228,7 @@ int main(void)
 			dns_read_cb(0, 0); sni_read_cb(0, 0);
 			/* each one is seen twice: veth0 out, veth1 in */
 			printf("%-14s %5d %-18s -> DNS socket %llu, TLS socket %llu, TLS names %llu\n", kind[k], many[w], what[w],
-				(unsigned long long)dns_packets, (unsigned long long)sni_packets, (unsigned long long)sni_names);
+				(unsigned long long)dns_packets, (unsigned long long)sni_packets, (unsigned long long)sni_count[SNI_NAME]);
 		}
 	return 0;
 }

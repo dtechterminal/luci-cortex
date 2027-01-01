@@ -58,6 +58,29 @@ static void ring_reset(void)
 static void track_reset(void)
 {
 	memset(track_tbl, 0, track_cap * sizeof(*track_tbl));
+	track_n = 0;
+}
+
+/* more open connections than the table has places: no search may run forever */
+static void test_track_full(void)
+{
+	uint32_t idx, ts, n = 0;
+
+	track_reset();
+	track_full = 0;
+	for (uint32_t i = 1; i <= track_cap * 2; i++)
+		track_put(i * 7, i, i);
+	CHECK(track_n < track_cap && track_full == track_cap * 2 - track_n, "track: a part stays free, the rest is counted");
+	CHECK(!track_get(5, &ts) && !track_pop(5, &idx, &ts), "track: what is not there is not found");
+	for (uint32_t i = 1; i <= track_cap * 2; i++)
+		if (track_pop(i * 7, &idx, &ts)) {
+			CHECK(idx == i && ts == i, "track: full table, the right entry");
+			n++;
+		}
+	CHECK(n == track_cap - track_cap / 8 && !track_n, "track: all come out again");
+	track_put(3, 1, 2);
+	CHECK(track_pop(3, &idx, &ts) && idx == 1 && ts == 2, "track: and there is room again");
+	track_reset();
 }
 
 /* ---- ring buffer tests ---- */
@@ -1513,7 +1536,7 @@ static const char *hello_name(const char *name, size_t before, size_t after, siz
 	uint8_t b[4096];
 	size_t n = build_hello(b, name, before, after);
 
-	return tls_client_hello_name(b, cut && cut < n ? cut : n, out) ? out : "";
+	return tls_client_hello_name(b, cut && cut < n ? cut : n, out) == SNI_NAME ? out : "";
 }
 
 static void test_tls_parser(void)
@@ -1537,7 +1560,7 @@ static void test_tls_parser(void)
 	for (size_t i = 0; i < n; i++) {
 		uint8_t *exact = malloc(i ? i : 1);		/* the sanitizer sees a read past it */
 		memcpy(exact, b, i);
-		CHECK(!tls_client_hello_name(exact, i, out), "tls: cut");
+		CHECK(tls_client_hello_name(exact, i, out) != SNI_NAME, "tls: cut");
 		free(exact);
 	}
 	/* lengths that lie, at every place */
@@ -1546,15 +1569,15 @@ static void test_tls_parser(void)
 			uint8_t *exact = malloc(n);
 			memcpy(exact, b, n);
 			exact[i] = (uint8_t)v;
-			if (tls_client_hello_name(exact, n, out))
+			if (tls_client_hello_name(exact, n, out) == SNI_NAME)
 				CHECK(strlen(out) == 15 && sni_valid_name((uint8_t *)out, 15, out), "tls: changed byte");
 			free(exact);
 		}
 
 	b[5] = 2;
-	CHECK(!tls_client_hello_name(b, n, out), "tls: a ServerHello is not one");
+	CHECK(tls_client_hello_name(b, n, out) != SNI_NAME, "tls: a ServerHello is not one");
 	b[5] = 1; b[0] = 23;
-	CHECK(!tls_client_hello_name(b, n, out), "tls: data is not one");
+	CHECK(tls_client_hello_name(b, n, out) != SNI_NAME, "tls: data is not one");
 }
 
 static void hello_packet(const char *src, const char *dst, uint16_t sport, uint16_t dport, const char *name)
@@ -1563,6 +1586,45 @@ static void hello_packet(const char *src, const char *dst, uint16_t sport, uint1
 	size_t n = build_hello(b, name, 10, 10);
 
 	tls_handle_packet(f, wrap_tcp(f, src, dst, sport, dport, 12, b, n));
+}
+
+/* why a hello gave no name: every packet counts in exactly one place */
+static void test_tls_reasons(void)
+{
+	const char *pc = "192.0.2.10", *cdn = "198.51.100.1";
+	uint8_t b[4096], f[4200];
+	uint64_t packets = sni_packets, sum = 0, was[SNI_RESULTS];
+	size_t n;
+
+#define HELLO(port, len) tls_handle_packet(f, wrap_tcp(f, pc, cdn, port, 443, 12, b, len))
+#define ONE(what, text) do { \
+	for (int i = 0; i < SNI_RESULTS; i++) CHECK(sni_count[i] == was[i] + (i == (what)), text); \
+	memcpy(was, sni_count, sizeof(was)); } while (0)
+	memcpy(was, sni_count, sizeof(was));
+	for (int i = 0; i < SNI_RESULTS; i++) packets -= sni_count[i];
+
+	n = build_hello(b, "reason.example.net", 10, 10);
+	HELLO(41001, n);
+	ONE(SNI_NAME, "tls_reasons: a name");
+	HELLO(41001, n);
+	ONE(SNI_DUPLICATE, "tls_reasons: the same on the next device");
+	n = build_hello(b, "reason.example.net", 1500, 20);
+	HELLO(41002, 1400);
+	ONE(SNI_SPLIT, "tls_reasons: the name is in the next packet");
+	HELLO(41002, 1400);
+	ONE(SNI_DUPLICATE, "tls_reasons: that one again");
+	n = build_hello(b, NULL, 30, 30);
+	HELLO(41003, n);
+	ONE(SNI_NONE, "tls_reasons: none sent");
+	n = build_hello(b, "192.0.2.1", 0, 0);
+	HELLO(41004, n);
+	ONE(SNI_INVALID, "tls_reasons: not a name");
+	tls_handle_raw_ip(b, 0);
+	ONE(SNI_INVALID, "tls_reasons: an empty packet");
+#undef HELLO
+#undef ONE
+	for (int i = 0; i < SNI_RESULTS; i++) sum += sni_count[i];
+	CHECK(sum + packets == sni_packets, "tls_reasons: together all packets");
 }
 
 static struct flow_entry tls_flow(const char *src, const char *dst, uint16_t sport, uint8_t dir)
@@ -1601,9 +1663,9 @@ static void test_tls_flow(void)
 	CHECK(!strcmp(tls_name_of(&ring[1]), "cdn.example.net"), "tls_flow: another connection to the same address keeps its");
 
 	/* seen again on the next interface */
-	uint64_t names = sni_names;
+	uint64_t names = sni_count[SNI_NAME];
 	hello_packet(pc, cdn, 40001, 443, "shop.example.net");
-	CHECK(sni_names == names, "tls_flow: the same packet counts once");
+	CHECK(sni_count[SNI_NAME] == names, "tls_flow: the same packet counts once");
 
 	/* the record is made when the connection ends */
 	f = tls_flow(pc, cdn, 40001, DIR_OUTGOING);
@@ -1617,7 +1679,7 @@ static void test_tls_flow(void)
 
 	/* what it is not for */
 	hello_packet(pc, cdn, 40003, 8443, "other.example.net");
-	CHECK(sni_names == names, "tls_flow: port 443 only");
+	CHECK(sni_count[SNI_NAME] == names, "tls_flow: port 443 only");
 	g = tls_flow(pc, cdn, 40004, DIR_INTERNAL);
 	ring_write(&g);
 	hello_packet(pc, cdn, 40004, 443, "inside.example.net");
@@ -1646,6 +1708,7 @@ int main(void)
 	test_ring();
 	test_track();
 	test_track_random();
+	test_track_full();
 	test_should_skip();
 	test_parse_blocked();
 	test_search();
@@ -1663,6 +1726,7 @@ int main(void)
 	test_flow_hostname();
 	test_tls_parser();
 	test_tls_flow();
+	test_tls_reasons();
 	test_filter();
 	test_handle_query_filters();
 	test_handle_query_4000();

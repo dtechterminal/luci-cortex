@@ -15,6 +15,7 @@ mkdir -p "$tmp/real" "$tmp/root"
 ln -s "$SO/fs.so" "$tmp/real/realfs.so"
 FLOWS_TEST_ROOT=$tmp/root "$UCODE" \
 	-L "$here/stubs/*.uc" \
+	-L "$pkg/root/usr/share/ucode/*.uc" \
 	-L "$tmp/real/*.so" \
 	-L "$SO/*.so" \
 	"$here/test.uc" "$pkg/root/usr/share/rpcd/ucode/cortex-flows.uc"
@@ -24,7 +25,7 @@ fw=${G2425G_FW:-/nonexistent}/packages
 if [ -f "$fw/g2425g-passthrough/files/passthrough.uc" ]; then
 	mkdir -p "$tmp/fw/g2425g"
 	ln -s "$(cd "$fw" && pwd)/g2425g-passthrough/files/passthrough.uc" "$(cd "$fw" && pwd)/g2425g-voice/files/voice.uc" "$tmp/fw/g2425g/"
-	FLOWS_TEST_ROOT=$tmp/root "$UCODE" -L "$here/stubs/*.uc" -L "$tmp/fw/*.uc" -L "$tmp/real/*.so" -L "$SO/*.so" \
+	FLOWS_TEST_ROOT=$tmp/root "$UCODE" -L "$here/stubs/*.uc" -L "$pkg/root/usr/share/ucode/*.uc" -L "$tmp/fw/*.uc" -L "$tmp/real/*.so" -L "$SO/*.so" \
 		"$here/passthrough.uc" "$pkg/root/usr/share/rpcd/ucode/cortex-flows.uc"
 else
 	echo "skip cortex.flows: passthrough files cross-check (set G2425G_FW)"
