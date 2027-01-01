@@ -84,9 +84,9 @@ jobs:
             echo "::group::$t"; sh "$t"; echo "::endgroup::"
           done
 
-      - name: luci-app-cortex (brand, checking, reset, vlan, wan, ssot, data, net, voice, vpn, health, hw)
+      - name: luci-app-cortex (brand, checking, country, reset, vlan, wan, ssot, data, net, voice, vpn, health, hw)
         run: |
-          for t in block brand checking reset vlan wan ssot data net voice vpn health hw relay live; do
+          for t in block brand checking country reset vlan wan ssot data net voice vpn health hw relay live; do
             echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
           done
 

@@ -5,6 +5,8 @@
 'require cortex.set as set';
 'require cortex.hw as hw';
 'require cortex.voice as voice';
+'require cortex.country as country';
+'require cortex.tones as tones';
 'require cortex.ui as cui';
 
 /*
@@ -33,7 +35,7 @@ return view.extend({
 	late: [ 'cortex.voice.status' ],
 
 	load() {
-		return Promise.all([ set.useStyles(), hw.fxs(), voice.status() ]);
+		return Promise.all([ set.useStyles(), hw.fxs(), voice.status(), country.load() ]);
 	},
 
 	render([ , f, vs ]) {
@@ -91,7 +93,7 @@ return view.extend({
 			], null, 'phone-service'),
 			vs?.service?.installed ? set.box(_('Phone Service'), 'power', voice.service(vs), null, 'phone-service') : '',
 			vs ? set.box(_('SIP Accounts'), 'phone', voice.accounts(vs, this.staged, (a) => voice.editAccount(this.root, vs, a, () => this.list(), this.staged)), vnotes, 'phone-sip') : '',
-			vs ? set.box(_('Line'), 'settings', voice.line(vs), null, 'phone-line') : ''
+			vs ? set.box(_('Line'), 'settings', voice.line(vs, tones), null, 'phone-line') : ''
 		]);
 	},
 

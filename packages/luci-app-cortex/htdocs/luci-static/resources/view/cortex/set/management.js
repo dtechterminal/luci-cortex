@@ -7,6 +7,7 @@
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.set as set';
+'require cortex.country as country';
 'require cortex.slot as slot';
 'require cortex.update as upd';
 'require cortex.brand as brand';
@@ -44,11 +45,11 @@ return view.extend({
 
 	load() {
 		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
-			null, set.countries(), null, data.info(), data.board(), voice.status(),
+			null, country.load(), null, data.info(), data.board(), voice.status(),
 			data.isp({}), report.available(), L.resolveDefault(callMounts(), []), reset.status() ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts, canReset ]) {
+	render([ , , zones, st, devIcons, us, , , , info, board, vs, isp, canReport, mounts, canReset ]) {
 		/* System › Firmware moved to Updates; a trial boot or a check keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isOpen(st)) {
 			location.replace(L.url('admin/settings/updates'));
@@ -65,7 +66,6 @@ return view.extend({
 		this.apps = appRoom(mounts);
 		this.board = board || {};
 		this.voice = vs;
-		this.countries = cl || [];
 		this.root = E('div', { 'class': 'u-set u-mgmt' });
 		this.slotBox = E('div', {});
 		this.draw();
@@ -155,12 +155,6 @@ return view.extend({
 		const ntp = uci.get('system', 'ntp') || {};
 		const f = new set.Form();
 		const zn = Object.keys(this.zones).sort();
-		/* the WiFi country of every radio and the LuCI language. Radios that
-		 * disagree show '*' until a country is picked, which then goes to all */
-		const radios = uci.sections('wireless', 'wifi-device');
-		const ccs = [ ...new Set(radios.map((d) => d.country || '')) ];
-		const cl = set.countryChoices(this.countries);
-		const cc = ccs.length > 1 ? (cl.length ? '*' : '') : ccs[0] || '';
 		const lang = uci.get('luci', 'main') ? uci.get('luci', 'main', 'lang') || 'auto' : null;
 		const langs = Object.entries(Object.assign({ en: 'English' }, uci.get('luci', 'languages'))).filter(([ k ]) => k[0] != '.');
 		const ssh = uci.sections('dropbear', 'dropbear');
@@ -170,13 +164,7 @@ return view.extend({
 
 		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => set.vHost(v) });
 		f.select('zonename', _('Location / Time Zone'), sys.zonename || 'UTC', zn.map((z) => [ z, z.replace(/_/g, ' ') ]));
-		if (radios.length && cl.length)
-			f.select('country', _('Country/Region'), cc, [ [ '', _('Not set') ] ].concat(cc == '*' ? [ [ cc, _('Different on each radio') ] ] : [],
-				cc && cc != '*' && !cl.some(([ k ]) => k == cc) ? [ [ cc, cc ] ] : [], cl),
-				{ help: _('Sets the WiFi radio rules (channels and transmit power) on every radio.') });
-		else if (radios.length)
-			f.input('country', _('Country/Region'), cc, { placeholder: 'IN',
-				validate: (v) => set.vCountry(v) });
+		country.field(f, _('Country/Region'), { help: _('Sets the WiFi radio rules (channels and transmit power) on every radio. Other country choices, such as the phone\'s tones, start with it.') });
 		if (lang != null)
 			f.select('lang', _('Language'), lang, [ [ 'auto', _('Same as this browser') ] ].concat(langs));
 		f.check('ntp', _('Network Time Protocol (NTP)'), ntp.enabled != '0', _('Auto'));
@@ -189,15 +177,14 @@ return view.extend({
 		const general = set.editor({
 			flat: true,
 			form: f,
-			back: () => { [ 'system', 'dropbear', 'luci', 'wireless' ].forEach((c) => uci.unload(c)); Promise.all([ uci.load('system'), set.quiet(uci.load('dropbear'), null),
-				set.quiet(uci.load('luci'), null), set.quiet(uci.load('wireless'), null) ]).then(() => this.draw()); },
+			back: () => { [ 'system', 'dropbear', 'luci', 'wireless', 'cortex' ].forEach((c) => uci.unload(c)); Promise.all([ uci.load('system'), set.quiet(uci.load('dropbear'), null),
+				set.quiet(uci.load('luci'), null), set.quiet(uci.load('wireless'), null), set.quiet(uci.load('cortex'), null) ]).then(() => this.draw()); },
 			save: (v) => {
 				const sid = sys['.name'];
 
 				set.put('system', sid, 'hostname', v.hostname);
 
-				if (v.country != null && v.country != cc)
-					radios.forEach((d) => set.put('wireless', d['.name'], 'country', v.country));
+				country.put(v.country);
 
 				if (v.lang != null && v.lang != lang)
 					set.put('luci', 'main', 'lang', v.lang);

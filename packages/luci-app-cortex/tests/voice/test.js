@@ -48,6 +48,9 @@ const voice = new Function('L', 'baseclass', 'dom', 'rpc', 'ui', 'data', 'set', 
 	L, B, { content() {} }, rpc, { changes: {} }, data, set, { chip: data.chip, cap: () => el('div') }, _, E,
 	{ getItem: () => null, setItem() {}, removeItem() {} }, { setTimeout() {} });
 
+const country = { saved: () => null, guess: () => null, name: (cc) => cc };
+const tones = new Function('baseclass', 'voice', 'country', '_', fs.readFileSync(process.argv[3].replace(/voice\.js$/, 'tones.js'), 'utf8'))(B, voice, country, _);
+
 const eq = (a, b, w) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x != y) { console.log('FAIL', w, x, '!=', y); process.exitCode = 1; } };
 const bad = (fn, v, w) => eq(fn(v, {}) != null, true, `${w}: ${v} refused`);
 const good = (fn, v, w, vals) => eq(fn(v, vals || {}), null, `${w}: ${v} accepted`);
@@ -98,7 +101,7 @@ const NEW = Object.assign({}, base, {
 /* line card */
 {
 	let f = null;
-	const grab = (st) => { const F = set.Form; set.Form = class extends F { constructor(c) { super(c); f = this; } }; voice.line(st); set.Form = F; return f; };
+	const grab = (st) => { const F = set.Form; set.Form = class extends F { constructor(c) { super(c); f = this; } }; voice.line(st, tones); set.Form = F; return f; };
 	let l = grab(OLD);
 	eq(l.texts.Port, 'Phone port 1', 'old: no device, no made-up channel');
 	eq(l.f.region.val, 'us', 'old: tone default');
@@ -110,10 +113,10 @@ const NEW = Object.assign({}, base, {
 	eq(l.f.region.val, 'gb', 'new: tone default');
 	eq(l.f.outgoing_account.choices.slice(1), [ [ 'a1', '+1-555' ] ], 'new: number as sent');
 	bad(l.f.callerid_number.o.validate, '123456', 'new cid');
-	eq(voice.regionList(OLD).map((r) => r[1]).some((n) => /\(old\)/.test(n)), true, 'old: us-old is the old variant');
-	eq(voice.regionList(NEW).filter((r) => /\(old\)/.test(r[1])).map((r) => r[0]), [ 'gb-old' ], 'new: alias from the router');
+	eq(tones.regionList(OLD).map((r) => r[1]).some((n) => /\(old\)/.test(n)), true, 'old: us-old is the old variant');
+	eq(tones.regionList(NEW).filter((r) => /\(old\)/.test(r[1])).map((r) => r[0]), [ 'gb-old' ], 'new: alias from the router');
 	const NOALIAS = Object.assign({}, NEW, { catalog: Object.assign({}, NEW.catalog, { regions: [ { id: 'us', iso: 'US', alias: null }, { id: 'us-old', iso: 'US', alias: null } ] }) });
-	eq(voice.regionList(NOALIAS).some((r) => /\(old\)/.test(r[1])), false, 'new: alias null is not an alias (no fallback map)');
+	eq(tones.regionList(NOALIAS).some((r) => /\(old\)/.test(r[1])), false, 'new: alias null is not an alias (no fallback map)');
 	eq(voice.catalog(OLD).tone_default, 'us', 'catalog fallback'); eq(voice.catalog({ codecs: { ulaw: true } }).codecs[0].id, 'ulaw', 'no catalog');
 }
 

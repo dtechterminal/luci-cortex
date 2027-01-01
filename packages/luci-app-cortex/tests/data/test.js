@@ -148,7 +148,7 @@ if (process.argv[3]) {
 	eq(set.bits2mask(24), '255.255.255.0', 'bits2mask'); eq(set.bits2mask(0), '0.0.0.0', 'bits2mask0');
 	eq(set.subnet.call(set, { ipaddr: '192.0.2.77', netmask: '255.255.255.0' }), '192.0.2.0/24', 'subnet');
 	eq(set.nextIfName('wg', [ 'wg0', 'wg1' ]), 'wg2', 'nextIfName'); eq(set.isOpen('owe'), true, 'owe open'); eq(set.personal('sae'), true, 'sae personal');
-	eq(set.enc({ encryption: 'psk2+ccmp' }), 'psk2', 'enc'); eq(set.vCountry('IN'), null, 'cc'); eq(set.vCountry('', true) != null, true, 'cc req');
+	eq(set.enc({ encryption: 'psk2+ccmp' }), 'psk2', 'enc');
 }
 
 /* cortex/radio.js widths and cortex/chanai.js fallbacks */

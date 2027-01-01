@@ -1,0 +1,8 @@
+# The router's one country, its default and the one field for it. A page that
+# needs a country list, a region list by country or a default for one takes them
+# from cortex/country.js (the phone's tones: cortex/tones.js field()).
+cortex\.setup\.country|'setup', *'country'	the router's country: cortex/country.js saved(), value(), put() (the firmware: g2425g-voice voice.uc COUNTRY_UCI)	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/country.js	-	const cc = uci.get('cortex', 'setup', 'country');
+'countrylist'|cortex\.tzcountry|type: 'region'	country lists, names and the time zone's country: cortex/country.js choices(), name(), guess()	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/country.js	-	const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist' });
+\.(select|input|multi|chips)\('(country|cc|country_code)'	the country field: cortex/country.js field()	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/country.js	-	f.select('country', _('Country'), cc, list);
+\.(select|input)\('region'	the tone region field: cortex/tones.js field()	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/tones.js	-	f.select('region', _('Tone region'), d.region, regions);
+'wireless', *[^)]*'country', *[a-zA-Z]	the radios' copies of the country: cortex/country.js put()	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/country.js	-	radios.forEach((d) => set.put('wireless', d['.name'], 'country', v.country));

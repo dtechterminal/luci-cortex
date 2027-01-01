@@ -1,0 +1,4 @@
+uci.get('cortex', 'setup', 'country')
+country_uci: 'cortex.setup.country',
+f.input('country', _('Country Code'), d.country || '', {})
+const names = new Intl.DisplayNames(undefined, { type: 'region' });

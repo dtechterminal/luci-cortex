@@ -14,7 +14,8 @@
 'require cortex.update as upd';
 'require cortex.speedtest as speedtest';
 'require cortex.voice as voice';
-'require cortex.tzcountry as tzc';
+'require cortex.country as country';
+'require cortex.tones as tones';
 
 /*
  * The setup wizard (admin/setup): a guided first run through every area
@@ -75,9 +76,6 @@ const STRENGTH = [
 	[ _('Strong'), _('Very hard to guess.') ]
 ];
 
-/* the phone region on a router whose voice package does not send
-   catalog.tone_default yet (g2425g-voice TONE_DEFAULT): the one copy */
-const TONE_OLD = 'us';
 const on = (v) => v == '1' || v === true;
 const personal = set.personal;
 const enc = set.enc;
@@ -103,28 +101,12 @@ function strength(pw) {
 	return Math.min(s, 4);
 }
 
-function browserZone() {
-	try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; }
-}
-
-/* the phone port's tone region for a country code, when there is one;
- * regions: [ { id, iso, alias } ] (cortex.voice status catalog; an alias,
- * an older variant of another region, is never the pick: on a router that
- * does not mark them yet the region itself comes first in the list) */
-function regionOf(country, regions) {
-	const c = String(country || '').toUpperCase();
-
-	return (regions || []).find((r) => r.iso == c && !r.alias)?.id || null;
-}
-
 /* is ip on the network net/bits? */
 const inSubnet = (ip, net, bits) => data.inCidr(ip, `${net}/${bits}`);
 
 return view.extend({
 	/* pure helpers, also used by the host smoke test */
 	strength: strength,
-	regionOf: regionOf,
-	browserZone: browserZone,
 
 	load() {
 		return Promise.all([
@@ -144,16 +126,14 @@ return view.extend({
 			voice.status(),
 			set.pending(),
 			set.quiet(hw.gponStatus(), null)
-		/* the radios' country list once wireless is loaded (each radio is
-		   tried: a wedged one lists nothing) */
-		]).then((r) => set.countries().then((countries) => r.concat([ countries ])));
+		]).then((r) => country.load().then(() => r));
 	},
 
 	/*
 	 * Everything the steps need, from the load results, without the DOM
 	 * (the smoke test calls this with stub data).
 	 */
-	prepare([ , st, loaded, zones, radios, ports, ifaces, snap, ai, aiSettings, off, us, sched, vs, pending, gst, countries ]) {
+	prepare([ , st, loaded, zones, radios, ports, ifaces, snap, ai, aiSettings, off, us, sched, vs, pending, gst ]) {
 		const sys = uci.sections('system', 'system')[0] || {};
 		const lan = uci.get('network', 'lan');
 		const cidr = lan?.proto == 'static' ? set.cidr(lan) : null;
@@ -171,7 +151,6 @@ return view.extend({
 		this.first = st ? !st.done : false;
 		this.pwRequired = st ? !st.password_set : false;
 		this.zones = zones || {};
-		this.countries = countries || [];
 		this.rinfo = radios || {};
 		this.portList = (ports || []).map((p) => p.device).filter(Boolean);
 		this.live = {};
@@ -212,9 +191,7 @@ return view.extend({
 		this.cur = {
 			lang: langs['.name'] ? (uci.get('luci', 'main', 'lang') || 'auto') : null,
 			langs: Object.keys(langs).filter((k) => k[0] != '.').map((k) => [ k, langs[k] ]),
-			/* the one country (SSOT); on a router set up before the SSOT it is
-			   still only on the radios, so fall back to the first radio's */
-			country: uci.get(...voice.countrySel(this.vs)) || this.radios.map((d) => d.country).filter(Boolean)[0] || '',
+			country: country.saved() || '',
 			zonename: sys.zonename || 'UTC',
 			hostname: sys.hostname || 'OpenWrt',
 			wan: w,
@@ -254,7 +231,7 @@ return view.extend({
 			igmp: br?.igmp_snooping == '1',
 			steering: globals?.packet_steering != '0',
 			phone: vs?.service?.installed ? !!vs.service.enabled : null,
-			region: vs?.voice?.region || '',
+			region: tones.regionSet(vs),
 			updOn: !!us?.settings?.enabled,
 			updAuto: !!us?.settings?.auto_install && !upd.isDev(us),
 			/* the router fills its settings in (cortex.update status
@@ -346,18 +323,7 @@ return view.extend({
 		};
 
 		const zoneList = Object.keys(this.zones).sort();
-		const bz = this.browserZone();
-		const clist = set.countryChoices(this.countries);
-		/* the country suggestion when none is set: from this browser's time zone
-		 * (a far better hint than its language: en-GB is common in India), else
-		 * from the router's own time zone once someone has set one */
-		const zoneCountry = (z) => {
-			const cc = z ? tzc.of(z) : null;
-
-			return cc && (!clist.length || clist.some(([ k ]) => k == cc)) ? cc : null;
-		};
-		const guessZone = c.country ? null : [ bz, c.zonename != 'UTC' ? c.zonename : null ].find(zoneCountry) || null;
-		const guess = guessZone ? zoneCountry(guessZone) : null;
+		const bz = country.browserZone();
 
 		if (c.zonename && zoneList.indexOf(c.zonename) < 0)
 			zoneList.unshift(c.zonename);
@@ -368,7 +334,7 @@ return view.extend({
 			intro: _('This guide walks you through every part of your router in a few minutes. Each step explains what a setting does and why you might change it. The suggested choice is already filled in: if you are not sure, keep it. Nothing changes until you apply everything on the last step, and you can change any of it later under Settings. First, where is the router?'),
 			defaults: () => ({
 				lang: c.lang,
-				country: c.country || guess || '',
+				country: country.value(),
 				zonename: c.zonename == 'UTC' && bz && this.zones[bz] ? bz : c.zonename
 			}),
 			build: (f, d) => {
@@ -376,19 +342,7 @@ return view.extend({
 					f.select('lang', _('Language'), d.lang, [ [ 'auto', _('Same as this browser') ] ].concat(c.langs), {
 						help: _('The language of this web interface.') });
 
-				if (this.radios.length) {
-					const rules = _('WiFi has to follow the radio rules of the country it is used in: they decide which channels and how much transmit power are allowed. This is set on every radio.');
-					const help = guess && d.country == guess ?
-						`${(guessZone == bz ? _('Suggested from this browser\'s time zone (%s). If the router is in another country, choose that one.') : _('Suggested from the router\'s time zone (%s). If the router is in another country, choose that one.')).format(guessZone.replace(/_/g, ' '))} ${rules}` :
-						`${rules} ${_('Choose the country the router is in.')}`;
-
-					if (clist.length)
-						f.select('country', _('Country'), d.country, [ [ '', _('Select a country') ] ].concat(clist), {
-							help: help, validate: (v) => v ? null : _('Select the country the router is in.') });
-					else
-						f.input('country', _('Country'), d.country, { placeholder: 'IN', help: help,
-							validate: (v) => set.vCountry(v, true) });
-				}
+				country.field(f, _('Country'), { val: d.country, required: true, help: _('WiFi has to follow the radio rules of the country it is used in: they decide which channels and how much transmit power are allowed. This is set on every radio.') });
 
 				f.select('zonename', _('Time zone'), d.zonename, zoneList.map((z) => [ z, z.replace(/_/g, ' ') ]), {
 					help: d.zonename != c.zonename ? _('Suggested from this browser. Used for the clock, log times and schedules (updates, speed tests, Channel AI\'s night window). The router sets its clock from the Internet.') :
@@ -398,14 +352,7 @@ return view.extend({
 				if (v.lang != null && c.lang != null && v.lang != c.lang)
 					set.put('luci', 'main', 'lang', v.lang);
 
-				if (v.country) {
-					/* the one country (SSOT); the radios' country is a copy of
-					   it (the firmware re-applies it after a sysupgrade) */
-					const [ cf, cs, co ] = voice.countrySel(this.vs);
-					if (!uci.get(cf, cs)) uci.add(cf, cs, cs);
-					set.put(cf, cs, co, v.country);
-					this.radios.forEach((d) => set.put('wireless', d['.name'], 'country', v.country));
-				}
+				country.put(v.country);
 
 				if (v.zonename && v.zonename != c.zonename && this.sysSid) {
 					set.put('system', this.sysSid, 'zonename', v.zonename);
@@ -414,7 +361,7 @@ return view.extend({
 			},
 			review: (v) => [
 				v.lang != null && c.lang != null && v.lang != c.lang ? [ _('Language'), v.lang == 'auto' ? _('Same as this browser') : (c.langs.filter(([ k ]) => k == v.lang)[0]?.[1] || v.lang) ] : null,
-				v.country && v.country != c.country ? [ _('WiFi country'), (clist.filter(([ k ]) => k == v.country)[0]?.[1] || v.country) ] : null,
+				v.country && v.country != c.country ? [ _('Country'), country.label(v.country) ] : null,
 				v.zonename && v.zonename != c.zonename ? [ _('Time zone'), v.zonename.replace(/_/g, ' ') ] : null
 			].filter(Boolean)
 		};
@@ -1016,17 +963,14 @@ return view.extend({
 			}
 		};
 
-		const regions = this.vs ? voice.regionList(this.vs) : [];
+		const regions = this.vs ? tones.regionList(this.vs) : [];
 		const missing = this.vs?.service?.firmware_missing || [];
 		const phone = {
 			id: 'phone', icon: 'phone', label: _('Phone'),
 			title: _('Phone line'),
 			intro: _('Plug an ordinary telephone into the router\'s phone port to make calls over the Internet. Calls go through an account from a phone (SIP) provider, which you add under Settings › Phone after setup.'),
 			when: () => !!this.vs,
-			/* the router's default region (status catalog.tone_default; TONE_OLD
-			   on a router that does not send it) */
-			defaults: () => ({ service: c.phone, region: c.region || regionOf(this.val('region')?.country || c.country, voice.regions(this.vs)) ||
-				this.vs?.catalog?.tone_default || TONE_OLD }),
+			defaults: () => ({ service: c.phone, region: tones.start(this.vs, this.val('region')?.country).val }),
 			build: (f, d) => {
 				if (missing.length)
 					f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
@@ -1036,18 +980,18 @@ return view.extend({
 					f.check('service', _('Phone service'), d.service, _('Run the phone service, now and at every start'), { toggle: true, icon: 'phone-call',
 						help: _('Off: the phone port stays silent and uses no resources. Turn it on if you plan to connect a phone.') });
 
-				f.select('region', _('Tone region'), d.region, regions.length ? regions : [ [ d.region, d.region ] ], {
-					help: _('The dial, ringing and busy tones your phone plays. Pick your country so they sound familiar.') });
+				tones.field(f, this.vs, _('Tone region'), { val: d.region, cc: this.val('region')?.country,
+					help: _('The dial, ringing and busy tones your phone plays.') });
 			},
 			stage: (v) => {
 				if (v.service != null && c.phone != null && !!v.service != c.phone)
 					this.tasks.push(() => voice.setService(v.service));
-				if (v.region && v.region != c.region)
+				if (v.region != null && v.region != c.region)
 					this.tasks.push(() => voice.setRegion(v.region));
 			},
 			review: (v) => [
 				v.service != null && c.phone != null && !!v.service != c.phone ? [ _('Phone service'), v.service ? _('On') : _('Off') ] : null,
-				v.region && v.region != c.region ? [ _('Tone region'), (regions.find((r) => r[0] == v.region) || [ , v.region ])[1] ] : null
+				v.region != null && v.region != c.region ? [ _('Tone region'), v.region ? (regions.find((r) => r[0] == v.region) || [ , v.region ])[1] : _('Same as the router\'s country') ] : null
 			].filter(Boolean)
 		};
 

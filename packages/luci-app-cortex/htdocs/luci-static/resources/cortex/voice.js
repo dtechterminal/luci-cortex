@@ -91,9 +91,6 @@ const FALLBACK = {
 		default: [], auto: [], providers: [], regions: [], max_accounts: 4,
 		transports: [ 'udp', 'tcp', 'tls' ], ip_versions: [ 'auto', '4', '6' ], dtmf_modes: Object.keys(DTMF_TEXT),
 		tone_default: 'us',
-		/* the uci path of the one country the user picks at setup (the SSOT
-		 * every country-derived setting is kept in sync from) */
-		country_uci: 'cortex.setup.country',
 		webphone: {
 			defaults: { extension: '101', line_extension: '200', port: '8089' },
 			port_reserved: [ '80', '443', '8088' ],
@@ -108,8 +105,6 @@ const FALLBACK = {
 		account_fields: [ 'enabled', 'registrar', 'registrar_port', 'proxy', 'proxy_port', 'outbound_proxy', 'outbound_proxy_port', 'domain',
 			'user', 'auth_user', 'password', 'display_name', 'transport', 'ip_version', 'expiry', 'codec', 'dtmf_mode', 'line' ]
 	},
-	/* catalog.regions[].alias: a zone that is another zone's older variant */
-	region_alias: { 'us-old': 'us' },
 	/* status.cwmp (g2425g-cwmp installed) */
 	cwmp: {
 		modes: [ 'off', 'voice-only', 'provision', 'full' ],
@@ -163,23 +158,6 @@ function codecOrder(cat, ids) {
 	});
 
 	return names.length == 1 ? _('%s only').format(names[0]) : names.length ? _('%s, then %s').format(names.slice(0, -1).join(', '), names[names.length - 1]) : '';
-}
-
-/* a tone region's country, in the browser's language */
-let countryNames;
-function regionText(r) {
-	try { countryNames ??= new Intl.DisplayNames(undefined, { type: 'region' }); } catch (e) { countryNames = null; }
-
-	let n = r.iso;
-	try { n = countryNames?.of(r.iso) || r.iso; } catch (e) {}
-
-	/* the fallback map only when the router sends no alias field (null: not an alias) */
-	return ('alias' in r ? r.alias : FALLBACK.region_alias[r.id]) ? _('%s (old)').format(n) : n;
-}
-
-/* [ [ id, "Country (id)" ] ] by country name */
-function regionList(st) {
-	return catalog(st).regions.map((r) => [ r.id, regionText(r) ]).sort((x, y) => x[1].localeCompare(y[1])).map(([ k, n ]) => [ k, `${n} (${k})` ]);
 }
 
 /* TR-069 modes (the router's list: status.cwmp.modes) */
@@ -294,16 +272,10 @@ return baseclass.extend({
 	/* { late } while it has not answered yet (cortex/net.js) */
 	status: () => callStatus().catch((e) => e.late ? { late: true } : null).then((r) => r && (r.voice || r.late) ? r : null),
 
-	/* tone regions ([ [ id, label ] ], [ { id, iso } ]) of a status, and the
-	 * two settings the setup wizard stages in this session */
-	regionList: regionList,
+	/* the tone regions ([ { id, iso } ]) of a status (the field for them:
+	 * cortex/tones.js), and the two settings the setup wizard stages in this
+	 * session */
 	regions: (st) => catalog(st).regions,
-	/* the uci path of the one country the user picks at setup (the SSOT the
-	 * radios' country and the tone region are kept in sync from: g2425g-voice
-	 * voice.uc COUNTRY_UCI, sent as catalog.country_uci). countrySel splits it
-	 * into the [ config, section, option ] that uci.get/set take. */
-	countryUci: (st) => catalog(st).country_uci,
-	countrySel: (st) => catalog(st).country_uci.split('.'),
 	/* the router's voice rules (status.catalog), with the fallbacks of an
 	 * older router (e.g. tone_default) */
 	catalog: catalog,
@@ -668,18 +640,18 @@ return baseclass.extend({
 		];
 	},
 
-	/* line: tone region and caller ID of the phone port */
-	line(st) {
+	/* line: tone region and caller ID of the phone port; tones: cortex/tones.js */
+	line(st, tones) {
 		const cat = catalog(st);
 		const ln = (st.lines || [])[0] || { id: cat.default_line };
 		const f = new set.Form();
-		const cur = st.voice.region || cat.tone_default;
-		const regions = regionList(st);
 		const num = numberCheck(cat.callerid_re);
 
 		/* the Asterisk channel (ln.device) as the router names it */
 		f.text(_('Port'), ln.device ? `${_('Phone port')} 1 · ${ln.device}` : `${_('Phone port')} 1`);
-		f.select('region', _('Tone Region'), cur, regions.length ? regions : [ [ cur, cur ] ], { help: _('Dial tone, ringback and busy tones of this country.') });
+		const before = tones.regionSet(st);
+
+		tones.field(f, st, _('Tone Region'), { help: _('Dial tone, ringback and busy tones of this country.') });
 		f.input('callerid_name', _('Caller ID Name'), ln.callerid_name || '', { help: _('Sent with outgoing calls where the provider allows it.') });
 		f.input('callerid_number', _('Caller ID Number'), ln.callerid_number || '', { validate: (v) => v ? num(v) : null });
 		f.select('outgoing_account', _('Outgoing Account'), ln.outgoing_account || '', [ [ '', _('First enabled account') ] ].concat((st.accounts || []).map((a) => [ a.id, a.display_name || userText(a) || a.id ])));
@@ -692,9 +664,9 @@ return baseclass.extend({
 
 			[ 'callerid_name', 'callerid_number', 'outgoing_account' ].forEach((k) => { if (!same(v[k], init[k])) { line[k] = v[k]; n++; } });
 
-			return Promise.resolve(v.region != init.region ? callVoice({ region: v.region }).then(check(f)) : null)
+			return Promise.resolve(v.region != before ? callVoice({ region: v.region }).then(check(f)) : null)
 				.then(() => n ? callLine(line).then(check(f)) : null)
-				.then(() => n + (v.region != init.region ? 1 : 0));
+				.then(() => n + (v.region != before ? 1 : 0));
 		});
 	},
 
