@@ -843,7 +843,8 @@ return baseclass.extend({
 						put('stop_time', v.sched == 'always' ? null : v.stop_time);
 					}
 
-					put('log', v.log ? '1' : null);
+					if (v.log || !(r?.log && String(r.log).substring(0, 6) == 'flows '))
+						put('log', v.log ? '1' : null);
 				});
 			},
 			remove: r ? () => uci.remove('firewall', r['.name']) : null,
