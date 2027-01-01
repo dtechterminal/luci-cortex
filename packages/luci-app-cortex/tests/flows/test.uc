@@ -338,7 +338,7 @@ eq(r.total, 0, 'empty ring: total 0');
 clean();
 let methods = loadfile(plugin, { raw_mode: true })()['cortex.flows'];
 let exported = sort(keys(methods));
-eq(exported, [ 'counts', 'live', 'query', 'set_mode', 'status' ], 'exported methods match ACL');
+eq(exported, [ "clear_history", "counts", "live", "query", "set_history", "set_mode", "status" ], 'exported methods match ACL');
 
 /* ---- SECURITY: injection via search is impossible with native ubus ---- */
 clean();
@@ -762,6 +762,39 @@ for (let bad in [ '', '{', '[]', '"x"', '{"x":5}', '{"x":"../../etc/passwd"}', '
 passthrough(STATE, '40000 02:00:5e:00:4e:12 198.51.100.7 gateway *\n');
 call('live', {});
 eq([ global.FLOWS_MOCK_RESPONSES.live.flows[0].src_mac, nets({ src: X, dst: '203.0.113.9', dir: 'outgoing' }) ], [ null, OUT ], "another address's lease: no MAC address");
+
+/* ---- the history on a drive ---- */
+{
+	const cur = uci_stub.cursor(), flows = { query: { flows: [ { src: '192.0.2.50', dst: '203.0.113.9', i: 1000 } ], total: 1, has_more: false, first: 1000, counts: { total: 1, result: { allowed: 1 } } }, status: { mode: 'all', oldest: 5000, list_max: 64 } };
+	let asked = [];
+
+	const fresh = () => { global.FLOWS_MOCK_RESPONSES = json(sprintf('%J', flows)); };
+	fresh();
+	for (let bad in [ { on: true, drive: '', size: 1024 }, { on: true, drive: "x' y", size: 1024 }, { on: true, drive: '../../etc', size: 1024 }, { on: true, drive: '1234-ABCD', size: 1024 } ])
+		eq(call('set_history', { name: '', ...bad }).ok, false, `set_history ${sprintf('%J', bad)}: no drive, or a router without one`);
+	eq(cur.get('cortex', 'flows', 'history'), null, 'nothing is turned on by that');
+
+	/* off: the drive is never asked */
+	global.HISTORY = (m, a) => { push(asked, m); return m == 'status' ? { state: 'ok', oldest: 100, rows: 7, bytes: 700 } : { flows: [ { src: '192.0.2.51', dst: '203.0.113.9', i: 999 } ], total: 4, has_more: true, counts: { result: { allowed: 3, blocked: 1 } } }; };
+	eq([ call('query', { limit: 100, counts: 5 }).total, asked ], [ 1, [] ], 'off: the memory alone');
+
+	cur.set('cortex', 'flows', 'history', '1');
+	cur.set('cortex', 'flows', 'history_drive', '1234-ABCD');
+	let r = null;
+	methods.query.call({ args: { limit: 100, counts: 5 }, reply: (x) => r = x });
+	eq([ r.total, r.has_more, map(r.flows, (f) => f.i), r.counts.result, r.status.oldest, r.status.oldest_memory ], [ 5, true, [ 1000, 999 ], { allowed: 4, blocked: 1 }, 100, 5000 ], 'on: memory, then drive, one count');
+	eq(global.FLOWS_CALLS[-2].args.keep ?? global.FLOWS_CALLS[-1].args.keep ?? filter(global.FLOWS_CALLS, (c) => c.args.keep)[0]?.args.keep, true, 'the watch is told that nothing goes away');
+
+	/* it does not answer */
+	fresh();
+	global.HISTORY = (m, a) => m == 'status' ? { state: 'ok', oldest: 100 } : null;
+	r = null;
+	methods.query.call({ args: { limit: 100, counts: 5 }, reply: (x) => r = x });
+	eq([ r.total, r.part ], [ 1, 'slow' ], 'no answer from the drive: what is in memory');
+	global.HISTORY = null;
+	eq(call('query', { limit: 100 }).total, 1, 'nor its service: the same');
+	cur.set('cortex', 'flows', 'history', '0');
+}
 
 /* done */
 if (failed)

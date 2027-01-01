@@ -248,3 +248,26 @@ export function surroundings(bus) {
 
 	return { device, enrich, on };
 };
+
+/* The recorder's answer r, and what the drive has from before it: d. top: so
+ * many values of a list, the others are its "_rest". */
+export function merge(r, d, top) {
+	r.flows = [ ...(r.flows ?? []), ...d.flows ];
+	r.total += d.total;
+	r.has_more = r.has_more || d.has_more;
+	for (let list, more in r.counts ? d.counts : {}) {
+		const c = r.counts[list] ?? {};
+
+		for (let v, n in more) c[v] = (c[v] ?? 0) + n;
+		const names = sort(filter(keys(c), (v) => v != '_rest'), (a, b) => c[b] - c[a]), out = {};
+		let rest = c._rest ?? 0;
+
+		for (let i, v in names)
+			if (i < top) out[v] = c[v];
+			else rest += c[v];
+		if (rest) out._rest = rest;
+		r.counts[list] = out;
+	}
+	if (r.counts) r.counts.total = r.total;
+	return r;
+};

@@ -885,6 +885,7 @@ body.u-flows .u-ins-side { display: flex; flex: 1; flex-direction: column; min-h
 .u-fl .u-dot, .u-fl-seg .u-dot { margin-right: 5px; }
 .u-fl-cap { padding: 4px 8px 6px; color: var(--u-t1); font-size: 11px; font-weight: 600; line-height: 16px; }
 .u-fl-reach { margin: -2px 0 8px; padding: 0 8px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-fl-reach.bad { color: var(--u-orange); }
 .u-fl-reach .u-link { font-size: inherit; line-height: inherit; }
 .u-fl-quick { display: flex; justify-content: flex-end; gap: 4px; margin-bottom: 4px; }
 .u-fl-q { display: grid; place-items: center; width: 36px; height: 32px; min-width: 0; min-height: 0; padding: 0; border: 1px solid var(--u-div); border-radius: 4px; background: none; color: var(--u-t2); cursor: pointer; }

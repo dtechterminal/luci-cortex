@@ -5,6 +5,7 @@
 'require ui';
 'require cortex.country as ccountry';
 'require cortex.data as data';
+'require cortex.flowdrive as drive';
 'require cortex.flowui as fui';
 'require cortex.net as net';
 'require cortex.ui as cui';
@@ -583,7 +584,7 @@ const Flows = baseclass.extend({
 			if (r) by.set(r.e.i, this.row(Object.assign({}, r.e, { dur: ev.ends[i + 1], end: r.e.start + ev.ends[i + 1] })));
 		}
 		ev.flows.forEach((e) => { if (live || e.i >= low) by.set(e.i, this.row(e)); });
-		this.rows = Array.from(by.values()).filter((r) => !gone.has(r.e.i) && (live || r.e.i >= ev.first));
+		this.rows = Array.from(by.values()).filter((r) => !gone.has(r.e.i) && (live || ev.first == null || r.e.i >= ev.first));
 		this.order();
 		this.total += ev.total || 0;
 		this.count(ev);
@@ -1009,7 +1010,7 @@ const Flows = baseclass.extend({
 					'click': () => this.setRange(id) }, [ t ])),
 				E('button', { 'type': 'button', 'class': `u-fl-calb${this.custom ? ' active' : ''}`, 'aria-pressed': String(!!this.custom), 'aria-haspopup': 'dialog', 'aria-label': _('Choose a time'), 'title': _('Choose a time'),
 					'click': (ev) => this.openCalendar(ev.currentTarget) }, [ data.icon('calendar-days') ]) ]),
-			this.reach = E('div', { 'class': 'u-fl-reach' }),
+			(this.reached = null, this.reach = E('div', { 'class': 'u-fl-reach' })),
 			E('div', { 'class': 'u-fl-cap', 'id': 'u-fl-int' }, [ _('Refresh Interval') ]),
 			cui.cap(INTERVALS.map((s) => ({ id: s, label: s ? `${s}s` : _('Now') })), this.interval, (s) => this.setInterval(s), 'u-fl-seg'),
 			...(live ? [] : [
@@ -1067,10 +1068,18 @@ const Flows = baseclass.extend({
 		if (!this.reach) return;
 		const short = this.mode == 'history' && st?.running && old && from < old - 60;
 		const age = short ? now() - old : 0, full = st?.entries >= st?.capacity;
-		const text = !short ? '' : full ? _('Keeps about the last %s.').format(data.fmtDuration(age)) : _('Goes back %s so far.').format(data.fmtDuration(age));
+		/* a history on a USB drive: what is wrong with it, or that there could be one */
+		const h = st?.history, bad = this.mode == 'history' && drive.problem(h);
+		const offer = short && h?.usable && !h.on;
+		const text = bad ? bad : !short ? '' : full || h?.on ? _('Keeps about the last %s.').format(data.fmtDuration(age)) : _('Goes back %s so far.').format(data.fmtDuration(age));
 
-		this.reach.hidden = !short;
-		if (this.reach.textContent != text) dom.content(this.reach, [ text ]);
+		const key = `${text}|${offer}`;
+		this.reach.hidden = !text;
+		this.reach.classList.toggle('bad', !!bad);
+		if (this.reached == key) return;
+		this.reached = key;
+		const link = (label) => E('a', { 'class': 'u-link', 'href': L.url('admin/settings/storage') }, [ label ]);
+		dom.content(this.reach, [ text, ...(offer ? [ ' ', link(_('Plug in a USB drive to keep more.')) ] : bad ? [ ' ', link(_('Storage Settings')) ] : []) ]);
 	},
 
 	/* -- cards ------------------------------------------------------------- */

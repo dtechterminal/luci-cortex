@@ -1,2 +1,4 @@
 fetch('/luci-static/resources/cortex/applications.json')
 const size = cui.store('cortex.ins.fsize') || 100;
+const d = uci.get('cortex', 'flows', 'history_size');
+import * as db from 'cortex.store';

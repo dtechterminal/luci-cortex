@@ -1,3 +1,5 @@
 # Insights > Flows: what the recorder (cortex-flowd) decides, and the page only shows.
 applications\.json	the list of apps and their names' patterns: the recorder (APPS_PATH) says which app a connection belongs to; the page reads only the icons from it	src/cortex-flowd.c,cortex/flows.js	all	const APPS = '/www/luci-static/resources/cortex/applications.json';
 cortex\.ins\.(every|frange|fsize|fcards)	what a browser remembers of the Flows page: cortex/flows.js	cortex/flows.js	ui	cui.store('cortex.ins.fsize', 50)
+history_(drive|size|name)	the settings of the flow history on a USB drive (uci cortex.flows): cortex/flowhistory.uc settings(); rpcd cortex.flows set_history writes them	cortex/flowhistory.uc,rpcd/ucode/cortex-flows.uc,init.d/cortex-flow-history,cortex-nas/files/cortex-nas.uc	all	uci set cortex.flows.history_drive=1234-ABCD
+cortex\.store	the shared database module: for flows only in cortex/flowhistory.uc, where the jobs of a drive run in a child process	cortex/flowhistory.uc	all	import { open } from 'cortex.store';

@@ -1513,11 +1513,16 @@ static int sni_open(void) { sni_ok = true; return 0; }
 static struct flow_entry *ring;
 static uint32_t ring_cap;
 static uint32_t ring_mask;
-static uint32_t ring_head;
+/* the number of the next record. The first one leaves room below for those of
+ * before, which the history on a drive has, and fits a signed number */
+#define RING_FIRST 0x40000000u
+static uint32_t ring_head = RING_FIRST;
 static uint32_t ring_count;
 static uint32_t ring_start_time;
 
 static void history_changed(const struct flow_entry *f, int n);
+
+static uint32_t ring_first(void) { return ring_head - ring_count; }
 
 static uint32_t ring_write(const struct flow_entry *f)
 {
@@ -2846,7 +2851,7 @@ enum {
 	Q_COUNTRY, Q_PROTO, Q_DPORT, Q_SRC, Q_DST, Q_POLICY, Q_LIVE,
 	Q_PORTS, Q_HOSTS, Q_ADDRS, Q_COUNTS, Q_WATCH,
 	Q_SRC_DEV, Q_DST_DEV, Q_SRC_MAC, Q_DST_MAC, Q_DST_IP, Q_SRC_PORTS, Q_SRC_COUNTRY, Q_DST_COUNTRY,
-	Q_IN, Q_OUT, Q_APP, Q_NOT, Q_VIA, Q_COLS, Q_FROM,
+	Q_IN, Q_OUT, Q_APP, Q_NOT, Q_VIA, Q_COLS, Q_FROM, Q_KEEP,
 	__Q_MAX,
 };
 
@@ -2898,6 +2903,8 @@ static const struct blobmsg_policy query_policy[__Q_MAX] = {
 	[Q_COLS]        = { .name = "cols",        .type = BLOBMSG_TYPE_STRING },
 	/* only flows recorded before the one with this number */
 	[Q_FROM]        = { .name = "from",        .type = BLOBMSG_TYPE_INT32 },
+	/* records that leave the memory are on a drive: the page's watch is not told */
+	[Q_KEEP]        = { .name = "keep",        .type = BLOBMSG_TYPE_BOOL },
 };
 
 #define COUNTRY_SET_MAX 64
@@ -2951,6 +2958,7 @@ struct flow_filter {
 	unsigned not;		/* bits: these leave out what they name */
 	unsigned cols;		/* bits: the counts that are wanted */
 	bool impossible;
+	bool keep;
 };
 
 static bool parse_mac(const char *s, uint8_t *m)
@@ -3224,6 +3232,7 @@ static void parse_filters(struct blob_attr **tb, int64_t woff, struct flow_filte
 		}
 	}
 	if (tb[Q_NOT]) ff->not = parse_bits(blobmsg_get_string(tb[Q_NOT]), COL_FILTERS, NUM_COLS);
+	ff->keep = tb[Q_KEEP] && blobmsg_get_bool(tb[Q_KEEP]);
 	ff->cols = (1u << NUM_COLS) - 1;
 	if (tb[Q_COLS]) ff->cols = parse_bits(blobmsg_get_string(tb[Q_COLS]), COL_NAMES, NUM_COLS);
 }
@@ -3977,7 +3986,8 @@ static void history_changed(const struct flow_entry *f, int n)
 	struct watch *w;
 
 	for_each_watch(w, false)
-		watch_counts(w, f, n);
+		if (n > 0 || !w->ff.keep)
+			watch_counts(w, f, n);
 }
 
 static void history_ended(struct flow_entry *f)
@@ -4278,7 +4288,7 @@ static void news_send(struct watch *w)
 	}
 	if (more) blobmsg_add_u32(&b, "more", more);
 	/* records older than this one are gone */
-	if (!w->live) blobmsg_add_u32(&b, "first", ring_head - ring_count);
+	if (!w->live && !w->ff.keep) blobmsg_add_u32(&b, "first", ring_first());
 	if (w->again) blobmsg_add_u8(&b, "again", true);
 	/* a name was forgotten: its flows count by their address now, which nobody is told */
 	if (w->names_lost != dns_names_lost) blobmsg_add_u8(&b, "stale", true);
@@ -4468,6 +4478,7 @@ static int answer(struct ubus_context *ctx, struct ubus_request_data *req,
 			cols_emit(cols, lx.ff.cols, lx.total, lx.topn);
 			blobmsg_close_table(&b, arr);
 		}
+		if (!live) blobmsg_add_u32(&b, "first", ring_first());
 		if (lx.w) blobmsg_add_u32(&b, "ver", lx.w->sent);
 		if (w && w->set && !live) w->low = !more ? 0 : lx.emitted ? lx.last : w->low;
 	}
@@ -4551,6 +4562,79 @@ static void watch_subscribed(struct ubus_context *ctx, struct ubus_object *obj)
 	conn_stop();
 }
 
+/* -- records: for the history on a drive (cortex-flow-history) -- */
+
+/* { after, limit, ids, locals, via }: the records after that one, the oldest first, each
+ * with its value in the columns that a list entry does not name; those of ids
+ * that are over by now; which records there are. */
+enum { R_AFTER, R_LIMIT, R_IDS, __R_MAX };
+static const struct blobmsg_policy records_policy[__R_MAX] = {
+	[R_AFTER] = { .name = "after", .type = BLOBMSG_TYPE_INT32 },
+	[R_LIMIT] = { .name = "limit", .type = BLOBMSG_TYPE_INT32 },
+	[R_IDS]   = { .name = "ids",   .type = BLOBMSG_TYPE_ARRAY },
+};
+
+static void record_row(uint32_t id, int64_t woff, const struct flow_filter *ff)
+{
+	static const int more[] = { COL_SITE, COL_SRC_DEV, COL_DST_DEV, COL_SRC_COUNTRY, COL_DST_COUNTRY, COL_CLIENT };
+	const struct flow_entry *f = &ring[id & ring_mask];
+	char buf[INET6_ADDRSTRLEN];
+	struct ckey k;
+
+	flow_row(f, id, woff, false, ff);
+	void *tbl = blobmsg_open_table(&b, NULL);
+	for (unsigned i = 0; i < ARRAY_SIZE(more); i++)
+		if (flow_key(f, ff, more[i], &k) && key_text(&k, buf))
+			blobmsg_add_string(&b, COL_NAMES[more[i]], key_text(&k, buf));
+	blobmsg_close_table(&b, tbl);
+}
+
+static int handle_records(struct ubus_context *ctx, struct ubus_object *obj,
+			  struct ubus_request_data *req, const char *method,
+			  struct blob_attr *msg)
+{
+	struct blob_attr *tb[__R_MAX], *q[__Q_MAX], *cur;
+	struct flow_filter ff;
+	uint32_t id = ring_first(), n = 0, limit;
+	int64_t woff = wall_offset();
+	char run[24];
+	void *arr;
+	int rem;
+
+	(void)obj; (void)method;
+	blobmsg_parse(records_policy, __R_MAX, tb, blob_data(msg), blob_len(msg));
+	blobmsg_parse(query_policy, __Q_MAX, q, blob_data(msg), blob_len(msg));
+	parse_filters(q, woff, &ff);	/* locals and via say something about a record too */
+	if (tb[R_AFTER] && blobmsg_get_u32(tb[R_AFTER]) >= id && blobmsg_get_u32(tb[R_AFTER]) < ring_head)
+		id = blobmsg_get_u32(tb[R_AFTER]) + 1;
+	limit = tb[R_LIMIT] ? blobmsg_get_u32(tb[R_LIMIT]) : 0;
+	if (limit > REPLY_CAP) limit = REPLY_CAP;
+
+	blob_buf_init(&b, 0);
+	/* the numbers begin anew with each start of the recorder */
+	snprintf(run, sizeof(run), "%d.%u", (int)getpid(), ring_start_time);
+	blobmsg_add_string(&b, "run", run);
+	blobmsg_add_u32(&b, "first", ring_first());
+	blobmsg_add_u32(&b, "next", ring_head);
+	blobmsg_add_u32(&b, "capacity", ring_cap);
+	/* in pairs: the list entry, and its other columns */
+	arr = blobmsg_open_array(&b, "flows");
+	for (; id != ring_head && n < limit; id++, n++)
+		record_row(id, woff, &ff);
+	blobmsg_close_array(&b, arr);
+	arr = blobmsg_open_array(&b, "ended");
+	if (tb[R_IDS])
+		blobmsg_for_each_attr(cur, tb[R_IDS], rem) {
+			if (blobmsg_type(cur) != BLOBMSG_TYPE_INT32) continue;
+			id = blobmsg_get_u32(cur);
+			if (id - ring_first() < ring_count && ring[id & ring_mask].end)
+				record_row(id, woff, &ff);
+		}
+	blobmsg_close_array(&b, arr);
+	ubus_send_reply(ctx, req, b.head);
+	return 0;
+}
+
 static const struct ubus_method flows_methods[] = {
 	UBUS_METHOD("query", handle_query, query_policy),
 	UBUS_METHOD_NOARG("status", handle_status),
@@ -4558,6 +4642,7 @@ static const struct ubus_method flows_methods[] = {
 	UBUS_METHOD("counts", handle_counts, query_policy),
 	UBUS_METHOD("live", handle_live, query_policy),
 	UBUS_METHOD("watch", handle_watch, watch_policy),
+	UBUS_METHOD("records", handle_records, records_policy),
 };
 
 static struct ubus_object_type flows_type =

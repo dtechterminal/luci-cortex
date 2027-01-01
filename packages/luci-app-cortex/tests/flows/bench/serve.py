@@ -7,7 +7,8 @@ rpcd plugin and the real recorder (recorder.c) on made-up connections.
 prepare.sh fills the work dir, browser.mjs starts this. 127.0.0.1 only. POST /bench
 changes the bench: {"mode": "off"}, {"hide": "40001,40002"}, {"reverse": true},
 {"down": true}, {"extra": 600}, {"nostart": true}, {"slow": {"query": 800}}, {"fail": ["live"]},
-{"names": {"Printer": "<b>"}}: what the router's answers say instead of a word.
+{"names": {"Printer": "<b>"}}: what the router's answers say instead of a word. {"drive": true}:
+a USB port with a drive, {"trouble": "gone"}: what is wrong with it.
 
 {"stream": true}: one recorder goes on, and the page gets a stream of its own, as
 from cortex-live. Then {"do": [commands of recorder.c serve()]}, {"cut": true} ends
@@ -21,6 +22,7 @@ from urllib.parse import urlparse
 WORK = Path(sys.argv[1]).resolve()
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 BENCH = Path(__file__).resolve().parent
+PACKAGES = BENCH.parents[3]
 WWW, ROOT = WORK / 'www', WORK / 'root'
 UCODE, SO = os.environ['UCODE'], os.environ['UCODE_SO']
 ANSWERS = json.loads((BENCH / 'router.json').read_text())
@@ -37,6 +39,9 @@ def environment():
     for k in ('reverse', 'down', 'nostart', 'extra'):
         if state.get(k):
             env['FLOWS_' + k.upper()] = str(int(state[k]))
+    if state.get('drive'):
+        env.update(BENCH_DRIVE=str(WORK / 'drive'), DRIVE_STATE=state.get('trouble', ''))
+        (WORK / 'drive').mkdir(exist_ok=True)
     if live:
         env.update(RECORDER=str(BENCH / 'ask.py'), FLOWS_SOCK=live.path)
     return env
@@ -182,8 +187,12 @@ def call(obj, method, args):
             return [4]
         with lock:
             out = ucode(str(BENCH / 'call.uc'), str(ROOT / 'usr/share/rpcd/ucode/cortex-flows.uc'), method, json.dumps(args),
-                        mods=('-L', str(BENCH / 'rpcd/*.uc'), '-L', str(ROOT / 'usr/share/ucode/*.uc'), '-L', str(WORK / 'real/*.so')))
+                        mods=('-L', str(BENCH / 'rpcd/*.uc'), *(('-L', str(BENCH / 'drive/*.uc'), '-L', str(PACKAGES / 'cortex-nas/files/lib/*.uc')) if state.get('drive') else ()), '-L', str(ROOT / 'usr/share/ucode/*.uc'), '-L', str(WORK / 'real/*.so')))
         return [0, renamed(json.loads(out))] if out else [2]
+    if obj == 'cortex.nas' and method == 'status':
+        disk = {'device': '/dev/sda1', 'label': 'Stick', 'uuid': '1234-ABCD', 'type': 'exfat', 'mount': '/mnt/sda1', 'ro': False, 'size': 31e9, 'used': 2e9, 'avail': 29e9, 'share': 'Stick'}
+        return [0, renamed({'enabled': True, 'access': 'guest', 'username': 'nas', 'password': '', 'readonly': False, 'running': True,
+                            'hostname': 'router', 'address': '192.0.2.1', 'disks': [disk] if state.get('drive') and state.get('trouble') != 'gone' else []})]
     a = ANSWERS.get(f'{obj}.{method}')
     if obj == 'uci' and method == 'get':
         a = a.get(args.get('config'))
@@ -228,7 +237,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             p = path[len('/cgi-bin/luci/'):].strip('/')
             if p not in pages:
                 with lock:
-                    pages[p] = ucode(str(BENCH / 'page.uc'), 'cortex/' + p.split('/')[1], p) or ''
+                    pages[p] = ucode(str(BENCH / 'page.uc'), 'cortex/' + (p.split('/')[1] if p.count('/') == 1 else 'set/' + p.split('/')[2]), p) or ''
             return self.send(pages[p], 'text/html; charset=UTF-8')
         self.send('not found', 'text/plain', 404)
 

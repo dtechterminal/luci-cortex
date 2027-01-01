@@ -5,6 +5,7 @@
 'require rpc';
 'require cortex.data as data';
 'require cortex.renew as renew';
+'require cortex.flowdrive as drive';
 'require cortex.set as set';
 'require cortex.e as E';
 
@@ -13,7 +14,8 @@
  * cortex-nas). Every mounted partition (ext4, exFAT, FAT, NTFS) is shared on
  * the LAN over SMB, named after its label, with a password or as guest.
  * Changes apply at once (rpc cortex.nas set): sharing never touches the
- * network configuration. Licensed to the public under the Apache License 2.0.
+ * network configuration. Flow History: cortex.flows set_history, on a drive
+ * that the person picks here. Licensed to the public under the Apache License 2.0.
  */
 
 const callStatus = rpc.declare({ object: 'cortex.nas', method: 'status', expect: { '': {} } });
@@ -33,31 +35,34 @@ const ACCESS = { password: _('Password'), guest: _('Anyone on the LAN (no passwo
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(callStatus(), null) ]);
+		return Promise.all([ set.useStyles(), set.quiet(callStatus(), null), set.quiet(drive.status(), null) ]);
 	},
 
-	render([ , st ]) {
+	render([ , st, flows ]) {
 		this.root = E('div', { 'class': 'u-set' });
-		this.show(st);
+		this.show(st, flows);
 		/* a disk that comes or goes; the space on it now and then */
-		renew.page(this, { on: 'disks services', draw: () => this.show(this.st), load: () => set.quiet(callStatus(), null).then((s) => { this.st = s?.disks ? s : this.st; }) });
+		renew.page(this, { on: 'disks services', draw: () => this.show(this.st, this.flowst), load: () => Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null) ]).then(([ s, f ]) => { this.st = s?.disks ? s : this.st; this.flowst = f ?? this.flowst; }) });
 
 		return this.root;
 	},
 
 	reload() {
-		return set.quiet(callStatus(), null).then((st) => this.show(st));
+		return Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null) ]).then(([ st, flows ]) => this.show(st, flows));
 	},
 
-	show(st) {
+	show(st, flows) {
 		if (!st || !st.disks) {
 			dom.content(this.root, set.box(_('Storage'), 'hard-drive', [ set.info(_('The storage service is not running.')) ]));
 			return;
 		}
 		this.st = st;
+		this.flowst = flows;
 		dom.content(this.root, [
 			set.box(_('USB Disks'), 'hard-drive', this.disks(st), null, 'storage-disks'),
-			set.box(_('File Sharing'), 'network', this.sharing(st), null, 'storage-sharing')
+			set.box(_('File Sharing'), 'network', this.sharing(st), null, 'storage-sharing'),
+			/* a router without a USB port, or whose recorder is older, has none */
+			...(flows?.history?.usable || flows?.history?.on ? [ set.box(_('Flow History'), 'history', this.history(st, flows), null, 'storage-flows') ] : [])
 		]);
 	},
 
@@ -94,6 +99,74 @@ return view.extend({
 				[ '', eject, 'u-tr' ]
 			], st.disks, null, _('Plug a USB disk or stick into the router\'s USB port. ext4, exFAT, FAT32 and NTFS are mounted and shared automatically.')),
 			E('p', { 'class': 'u-muted' }, [ _('Eject a disk before unplugging it, so nothing that is still being written is lost.') ])
+		];
+	},
+
+	/* Insights > Flows for longer than the router's memory holds */
+	history(st, flows) {
+		const h = flows.history, f = new set.Form(), bad = drive.problem(h);
+		const disks = st.disks.filter((d) => d.uuid), chosen = disks.find((d) => d.uuid == h.drive);
+		const label = (d) => `${d.label || d.device.replace(/^\/dev\//, '')} · ${_('%s free of %s').format(bytes(d.avail), bytes(d.size))}`;
+		const since = h.oldest ? _('Goes back to %s, %s used.').format(drive.date(h.oldest), bytes(h.bytes)) : _('Nothing is written yet. The first write comes within a few minutes.');
+		const state = flows.mode == 'off' ? [ 'info', _('Flows are not recorded. Turn that on under Insights > Flows first.') ] :
+			bad ? [ 'triangle-alert', bad ] :
+			!h.on ? [ 'info', _('Off. Insights > Flows keeps connections in the router\'s memory only, usually for some hours, and loses them at a restart.') ] :
+			[ 'circle-check', _('On.') + ' ' + since + (h.restarted ? ' ' + _('The history that was there was damaged, so a new one was begun.') : '') ];
+
+		f.check('on', _('Enable'), h.on, _('Keep the connections of Insights > Flows on a USB drive'));
+		f.select('drive', _('Drive'), h.drive || disks[0]?.uuid, [
+			...disks.map((d) => [ d.uuid, label(d) ]),
+			...(h.drive && !chosen ? [ [ h.drive, _('%s (not plugged in)').format(h.name || _('The drive')) ] ] : []),
+			...(!disks.length && !h.drive ? [ [ '', _('Plug in a USB drive') ] ] : [])
+		], { show: (v) => v.on, validate: (v) => v ? null : _('Plug in a USB drive first.') });
+		f.select('size', _('Size Limit'), h.size, h.sizes.map((mb) => {
+			const s = drive.lasts(h, mb), days = Math.max(1, Math.round(s / 86400));
+			return [ mb, drive.size(mb) + (!s ? '' : ` · ${days > 730 ? _('more than 2 years at the rate so far') : _('about %d days at the rate so far').format(days)}`) ];
+		}), { show: (v) => v.on });
+
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const fail = (btn, text) => {
+			btn.disabled = false;
+			dom.content(msg, [ text ]);
+			msg.className = 'u-ebar-msg u-bad';
+		};
+		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': () => {
+			if (!f.validate()) return;
+			const v = f.values(), d = disks.find((x) => x.uuid == v.drive);
+
+			save.disabled = true;
+			drive.set(!!v.on, v.drive || '', d ? d.label || d.device.replace(/^\/dev\//, '') : h.name || '', +v.size || h.size).then((r) => {
+				if (!r?.ok) throw new Error(r?.error);
+				return this.reload();
+			}).catch((e) => {
+				console.warn('cortex.flows:', e);
+				fail(save, _('The router did not save this. Reload this page to try again.'));
+			});
+		} }, [ _('Save') ]);
+		const wipe = E('button', { 'type': 'button', 'class': 'btn cbi-button-negative', 'click': () => ui.showModal(_('Delete History'), [
+			E('p', {}, [ _('Delete the flow history on %s? Other files on the drive stay. What is in the router\'s memory stays until newer connections take its place.').format(h.name || _('the drive')) ]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
+					ui.hideModal();
+					wipe.disabled = true;
+					drive.clear().then((r) => {
+						if (!r?.ok) throw new Error(r?.error);
+						return this.reload();
+					}).catch((e) => {
+						console.warn('cortex.flows:', e);
+						fail(wipe, _('The history could not be deleted. Is the drive plugged in?'));
+					});
+				} }, [ _('Delete History') ])
+			])
+		]) }, [ _('Delete History') ]);
+
+		f.refresh();
+		return [
+			E('div', { 'class': 'u-sinfo' }, [ data.icon(state[0]), E('span', {}, [ state[1] ]) ]),
+			f.node,
+			E('p', { 'class': 'u-muted' }, [ _('The history says which device visited which site, and when. Whoever takes the drive can read it. At the size limit the oldest entries go first. Other files on the drive are not touched.') ]),
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ save, ...(chosen ? [ wipe ] : []), msg ]) ])
 		];
 	},
 
