@@ -40,11 +40,11 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <arpa/inet.h>
+#include <net/if.h>
 
 #ifndef TEST_HOST
 #include <linux/if_ether.h>
 #include <linux/filter.h>
-#include <net/if.h>
 #include <netpacket/packet.h>
 #endif
 
@@ -66,7 +66,7 @@
 #define REPLY_CAP      200
 
 /* ------------------------------------------------------------------ */
-/*  Flow record (56 bytes)                                            */
+/*  Flow record (60 bytes)                                            */
 /* ------------------------------------------------------------------ */
 
 /* No byte counts: nlbwmon sets the kernel's counters to zero every 30 s, and a
@@ -88,6 +88,8 @@ struct flow_entry {
 	uint8_t  out_idx;
 	uint8_t  dst_country;	/* of the remote side: the source of an incoming flow */
 	uint8_t  dir;		/* enum flow_dir, by the routes when it was recorded */
+	uint16_t src_mac;	/* our devices, as they were then: 0 unknown, else in mac_tbl */
+	uint16_t dst_mac;
 };
 
 enum flow_dir { DIR_ANY = 0, DIR_INCOMING, DIR_OUTGOING, DIR_INTERNAL };
@@ -171,7 +173,7 @@ out:
 	return good;
 }
 
-#define NAME_TABLE_CAP 64
+#define NAME_TABLE_CAP 128
 static char name_table[NAME_TABLE_CAP][64];
 static uint8_t name_count;
 
@@ -228,6 +230,66 @@ static uint64_t dns_age_counter;
 static uint16_t dns_host_next = 1;
 static uint16_t dns_host_evict = 1;
 static uint32_t dns_names_lost;	/* a flow that had one of them shows its address now */
+
+static bool host_ends(const char *host, const char *end);
+static uint8_t flow_app(const struct flow_entry *f);
+
+/* ------------------------------------------------------------------ */
+/*  Applications: the web UI's list of name endings, one rule a line,   */
+/*  the first that fits. Without the file no flow has an application.   */
+/* ------------------------------------------------------------------ */
+
+#ifndef APPS_PATH
+#define APPS_PATH "/www/luci-static/resources/cortex/applications.json"
+#endif
+#define APP_MAX 255
+#define APP_LEN 32
+
+static struct app_rule { char end[44]; uint8_t app; } *app_rules;
+static uint32_t app_rule_n;
+static char (*app_names)[APP_LEN];	/* from 1 on */
+static uint8_t app_n;
+static uint8_t *dns_host_app;		/* of each name that is known */
+
+static uint8_t app_by_name(const char *s)
+{
+	for (unsigned i = 1; i <= app_n; i++)
+		if (!strcmp(app_names[i], s)) return (uint8_t)i;
+	return 0;
+}
+
+static void apps_load(const char *path)
+{
+	FILE *fp = fopen(path, "r");
+	char line[256], end[44], name[APP_LEN];
+
+	if (!fp) return;
+	app_names = calloc(APP_MAX + 1, sizeof(*app_names));
+	while (app_names && fgets(line, sizeof(line), fp)) {
+		if (sscanf(line, " {\"s\":\"%43[^\"]\",\"a\":\"%31[^\"]\"", end, name) != 2) continue;
+		if (!(app_rule_n % 64)) {
+			struct app_rule *t = realloc(app_rules, (app_rule_n + 64) * sizeof(*t));
+			if (!t) break;
+			app_rules = t;
+		}
+		uint8_t app = app_by_name(name);
+		if (!app) {
+			if (app_n == APP_MAX) continue;
+			app = ++app_n;
+			strcpy(app_names[app], name);
+		}
+		strcpy(app_rules[app_rule_n].end, end);
+		app_rules[app_rule_n++].app = app;
+	}
+	fclose(fp);
+}
+
+static uint8_t app_of(const char *host)
+{
+	for (uint32_t i = 0; i < app_rule_n; i++)
+		if (host_ends(host, app_rules[i].end)) return app_rules[i].app;
+	return 0;
+}
 
 static char to_lower(char c)
 {
@@ -328,6 +390,7 @@ static uint16_t dns_host_intern(const char *name, size_t len)
 
 	dns_host_hash[base + slot] = idx;
 	memcpy(dns_hosts[idx], clean, w + 1);
+	dns_host_app[idx] = app_of(clean);
 	dns_host_age[idx] = age;
 	return idx;
 }
@@ -407,6 +470,7 @@ static void dns_init(uint16_t host_cap, uint32_t cache_cap)
 	dns_cache_cap = cache_cap;
 	dns_cache_mask = cache_cap - 1;
 	dns_hosts = calloc(host_cap, DNS_HOST_LEN);
+	dns_host_app = calloc(host_cap, 1);
 	dns_host_gen = calloc(host_cap, sizeof(*dns_host_gen));
 	dns_host_age = calloc(host_cap, sizeof(*dns_host_age));
 	dns_cache = calloc(cache_cap, sizeof(*dns_cache));
@@ -421,6 +485,7 @@ static void dns_init(uint16_t host_cap, uint32_t cache_cap)
 static void dns_cleanup(void)
 {
 	free(dns_hosts);     dns_hosts = NULL;
+	free(dns_host_app);  dns_host_app = NULL;
 	free(dns_host_gen);  dns_host_gen = NULL;
 	free(dns_host_age);  dns_host_age = NULL;
 	free(dns_cache);     dns_cache = NULL;
@@ -1627,8 +1692,10 @@ struct conn_entry {
 	uint32_t round;		/* the last picture that had it, or the one before it opened */
 	uint16_t host_idx;
 	uint16_t host_gen;
+	uint16_t src_mac, dst_mac;
 	uint8_t  country;
 	uint8_t  dir;
+	uint8_t  in_idx, out_idx;
 };
 
 #define CONN_MIN 1024
@@ -1743,6 +1810,7 @@ static bool kmsg_ok;
 /* ------------------------------------------------------------------ */
 
 #define MAX_LOCALS 64
+#define IFACE_NONE 0
 
 struct local_subnet {
 	uint8_t addr[16];
@@ -1834,6 +1902,8 @@ static bool addr_in_locals(const uint8_t *addr, uint8_t family,
 #define OWN_AGE      30
 
 static struct local_subnet own_nets[OWN_MAX];
+static uint8_t own_if[OWN_MAX];		/* the interface there (name_table); 0: the router itself */
+static uint8_t own_wan_if[2];		/* IPv4, IPv6: where the Internet is, when there is one such place */
 static int own_n;
 static uint32_t own_at;
 static bool own_read;
@@ -1842,10 +1912,14 @@ struct own_route { struct local_subnet net; int oif; bool mine; };
 struct own_ctx {
 	struct own_route *r;
 	int n, wan[OWN_WANS], n_wan;
+	int def[2];		/* IPv4, IPv6: the interface of the default route; -1: there are several */
 };
 
-static void own_wan(struct own_ctx *cx, int oif)
+static void own_wan(struct own_ctx *cx, int oif, int family)
 {
+	int *def = &cx->def[family == AF_INET6];
+
+	if (oif) *def = !*def || *def == oif ? oif : -1;
 	for (int i = 0; i < cx->n_wan; i++)
 		if (cx->wan[i] == oif) return;
 	if (oif && cx->n_wan < OWN_WANS)
@@ -1888,9 +1962,9 @@ static int own_route_cb(const struct nlmsghdr *nlh, void *data)
 
 	if (rt->rtm_dst_len == 0) {
 		if (rt->rtm_type != RTN_UNICAST) return MNL_CB_OK;
-		own_wan(cx, r.oif);
+		own_wan(cx, r.oif, rt->rtm_family);
 		for (; nh && RTNH_OK(nh, nhlen); nhlen -= RTNH_ALIGN(nh->rtnh_len), nh = RTNH_NEXT(nh))
-			own_wan(cx, nh->rtnh_ifindex);
+			own_wan(cx, nh->rtnh_ifindex, rt->rtm_family);
 	} else if ((r.mine || rt->rtm_type == RTN_UNICAST) && cx->n < OWN_ROUTES) {
 		cx->r[cx->n++] = r;
 	}
@@ -1898,13 +1972,22 @@ static int own_route_cb(const struct nlmsghdr *nlh, void *data)
 	return MNL_CB_OK;
 }
 
-static void own_add(struct local_subnet *net)
+static uint8_t if_name_idx(int oif)
+{
+	char name[IF_NAMESIZE];
+
+	return oif > 0 && if_indextoname((unsigned)oif, name) ? name_intern(name, strlen(name)) : 0;
+}
+
+static void own_add(struct local_subnet *net, uint8_t iface)
 {
 	mask_subnet(net);
 	for (int i = 0; i < own_n; i++)
 		if (subnet_eq(&own_nets[i], net)) return;
-	if (own_n < OWN_MAX)
+	if (own_n < OWN_MAX) {
+		own_if[own_n] = iface;
 		own_nets[own_n++] = *net;
+	}
 }
 
 static void own_set(struct own_ctx *cx)
@@ -1915,10 +1998,43 @@ static void own_set(struct own_ctx *cx)
 		for (int k = 0; k < cx->n_wan; k++)
 			if (cx->wan[k] == cx->r[i].oif) wan = true;
 		if (cx->r[i].mine || !wan)
-			own_add(&cx->r[i].net);
+			own_add(&cx->r[i].net, cx->r[i].mine ? 0 : if_name_idx(cx->r[i].oif));
 	}
+	for (int i = 0; i < 2; i++)
+		own_wan_if[i] = if_name_idx(cx->def[i]);
 	own_at = mono_now();
 	own_read = true;
+}
+
+/* all routes or neighbours the kernel has. false: it did not tell them all */
+static bool rt_dump(uint16_t type, mnl_cb_t cb, void *data)
+{
+	char buf[MNL_SOCKET_BUFFER_SIZE];
+	struct mnl_socket *nl = mnl_socket_open(NETLINK_ROUTE);
+	int r = MNL_CB_ERROR;
+
+	if (nl && mnl_socket_bind(nl, 0, MNL_SOCKET_AUTOPID) >= 0) {
+		struct timeval tv = { .tv_sec = 1 };
+		setsockopt(mnl_socket_get_fd(nl), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+		struct nlmsghdr *nlh = mnl_nlmsg_put_header(buf);
+		nlh->nlmsg_type = type;
+		nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+		nlh->nlmsg_seq = 1;
+		/* both begin with the family: any */
+		mnl_nlmsg_put_extra_header(nlh, type == RTM_GETROUTE ? sizeof(struct rtmsg) : sizeof(struct ndmsg));
+
+		if (mnl_socket_sendto(nl, nlh, nlh->nlmsg_len) >= 0) {
+			unsigned int portid = mnl_socket_get_portid(nl);
+			ssize_t n;
+			while ((n = mnl_socket_recvfrom(nl, buf, sizeof(buf))) > 0) {
+				r = mnl_cb_run(buf, n, 1, portid, cb, data);
+				if (r <= MNL_CB_STOP) break;
+			}
+		}
+	}
+	if (nl) mnl_socket_close(nl);
+	return r == MNL_CB_STOP;
 }
 
 static void own_refresh(uint32_t age)
@@ -1926,39 +2042,117 @@ static void own_refresh(uint32_t age)
 	if (own_read && mono_now() - own_at < age)
 		return;
 
-	char buf[MNL_SOCKET_BUFFER_SIZE];
-	struct mnl_socket *nl = mnl_socket_open(NETLINK_ROUTE);
 	struct own_ctx cx = { .r = calloc(OWN_ROUTES, sizeof(struct own_route)) };
 
 	/* not before the next time, also when it fails */
 	own_at = mono_now();
 	own_read = true;
-
-	if (nl && cx.r && mnl_socket_bind(nl, 0, MNL_SOCKET_AUTOPID) >= 0) {
-		struct timeval tv = { .tv_sec = 1 };
-		setsockopt(mnl_socket_get_fd(nl), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
-		struct nlmsghdr *nlh = mnl_nlmsg_put_header(buf);
-		nlh->nlmsg_type = RTM_GETROUTE;
-		nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
-		nlh->nlmsg_seq = 1;
-		struct rtmsg *rt = mnl_nlmsg_put_extra_header(nlh, sizeof(*rt));
-		rt->rtm_family = AF_UNSPEC;
-
-		int r = MNL_CB_ERROR;
-		if (mnl_socket_sendto(nl, nlh, nlh->nlmsg_len) >= 0) {
-			unsigned int portid = mnl_socket_get_portid(nl);
-			ssize_t n;
-			while ((n = mnl_socket_recvfrom(nl, buf, sizeof(buf))) > 0) {
-				r = mnl_cb_run(buf, n, 1, portid, own_route_cb, &cx);
-				if (r <= MNL_CB_STOP) break;
-			}
-		}
-		if (r == MNL_CB_STOP)
-			own_set(&cx);
-	}
-	if (nl) mnl_socket_close(nl);
+	if (cx.r && rt_dump(RTM_GETROUTE, own_route_cb, &cx))
+		own_set(&cx);
 	free(cx.r);
+}
+
+/* the interface where an address of ours is, by the longest route. 0: the
+ * router itself, or unknown */
+static uint8_t own_iface(const uint8_t *addr, uint8_t family)
+{
+	int best = -1;
+
+	for (int i = 0; i < own_n; i++)
+		if ((best < 0 || own_nets[i].bits > own_nets[best].bits) && addr_in_locals(addr, family, &own_nets[i], 1))
+			best = i;
+	return best < 0 ? 0 : own_if[best];
+}
+
+/* ------------------------------------------------------------------ */
+/*  The devices behind our addresses, by the kernel's neighbour table.  */
+/*  A device keeps its MAC while its addresses change, IPv6 ones daily. */
+/* ------------------------------------------------------------------ */
+
+#define MAC_MAX   1024
+#define NEIGH_MAX 512
+
+static uint8_t mac_tbl[MAC_MAX][6];	/* from 1 on */
+static uint16_t mac_n;
+static struct neigh { uint8_t addr[16]; uint8_t family; uint16_t mac; } *neighs;
+static int neigh_n;
+static uint32_t neigh_at;
+static bool neigh_read;
+
+static uint16_t mac_intern(const uint8_t *mac)
+{
+	static const uint8_t none[6];
+
+	if (!memcmp(mac, none, 6)) return 0;
+	for (uint16_t i = 1; i <= mac_n; i++)
+		if (!memcmp(mac_tbl[i], mac, 6)) return i;
+	if (mac_n == MAC_MAX - 1) return 0;
+	memcpy(mac_tbl[++mac_n], mac, 6);
+	return mac_n;
+}
+
+static struct neigh *neigh_find(const uint8_t *addr, uint8_t family)
+{
+	for (int i = 0; i < neigh_n; i++)
+		if (neighs[i].family == family && !memcmp(neighs[i].addr, addr, 16)) return &neighs[i];
+	return NULL;
+}
+
+static int neigh_cb(const struct nlmsghdr *nlh, void *data)
+{
+	const struct ndmsg *nd = mnl_nlmsg_get_payload(nlh);
+	const struct nlattr *attr;
+	uint8_t addr[16] = { 0 };
+	const uint8_t *mac = NULL;
+	size_t want = nd->ndm_family == AF_INET6 ? 16 : 4;
+	bool ok = false;
+
+	(void)data;
+	if (nlh->nlmsg_type != RTM_NEWNEIGH || (nd->ndm_family != AF_INET && nd->ndm_family != AF_INET6))
+		return MNL_CB_OK;
+	mnl_attr_for_each(attr, nlh, sizeof(*nd)) {
+		size_t len = mnl_attr_get_payload_len(attr);
+
+		if (mnl_attr_get_type(attr) == NDA_DST && len == want) {
+			memcpy(addr, mnl_attr_get_payload(attr), len);
+			ok = true;
+		} else if (mnl_attr_get_type(attr) == NDA_LLADDR && len == 6) {
+			mac = mnl_attr_get_payload(attr);
+		}
+	}
+	if (!ok || !mac || mac[0] & 1) return MNL_CB_OK;
+
+	struct neigh *e = neigh_find(addr, nd->ndm_family);
+	if (!e) {
+		/* what is gone long ago makes room; the next look brings the rest */
+		if (neigh_n == NEIGH_MAX) neigh_n = 0;
+		e = &neighs[neigh_n++];
+		memcpy(e->addr, addr, 16);
+		e->family = nd->ndm_family;
+	}
+	e->mac = mac_intern(mac);
+	return MNL_CB_OK;
+}
+
+static void neigh_refresh(uint32_t age)
+{
+	if (neigh_read && mono_now() - neigh_at < age) return;
+	neigh_at = mono_now();
+	neigh_read = true;
+	if (!neighs) neighs = calloc(NEIGH_MAX, sizeof(*neighs));
+	if (neighs) rt_dump(RTM_GETNEIGH, neigh_cb, NULL);
+}
+
+static uint16_t neigh_mac(const uint8_t *addr, uint8_t family)
+{
+	const struct neigh *e;
+
+	neigh_refresh(OWN_AGE);
+	if (!(e = neigh_find(addr, family))) {
+		neigh_refresh(5);
+		e = neigh_find(addr, family);
+	}
+	return e ? e->mac : 0;
 }
 
 static enum flow_dir dir_of(const struct flow_entry *f, const struct local_subnet *nets, int n)
@@ -2050,6 +2244,18 @@ static void flow_enrich(struct flow_entry *f)
 		}
 	}
 	f->dst_country = f->dir == DIR_INTERNAL ? 0 : geoip_country(remote, f->family);
+
+	/* the two sides; what the firewall's log line says goes first */
+	for (int dst = 0; dst < 2; dst++) {
+		const uint8_t *addr = dst ? f->dst : f->src;
+		uint8_t *iface = dst ? &f->out_idx : &f->in_idx;
+		bool ours = f->dir == DIR_INTERNAL || (dst ? f->dir == DIR_INCOMING : f->dir == DIR_OUTGOING);
+
+		if (!*iface && f->dir)
+			*iface = ours ? own_iface(addr, f->family) : own_wan_if[f->family == AF_INET6];
+		if (ours && own_iface(addr, f->family))
+			*(dst ? &f->dst_mac : &f->src_mac) = neigh_mac(addr, f->family);
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -2559,21 +2765,29 @@ static const char *fmt_addr(const struct flow_entry *f, int which,
 	return buf;
 }
 
-static const char *proto_name(uint8_t p)
+static const char *const PROTO_NAMES[] = { "other", "tcp", "udp", "icmp", "icmpv6" };
+#define NUM_PROTOS 5
+
+static unsigned proto_idx(uint8_t proto)
 {
-	switch (p) {
-	case 6:  return "tcp";
-	case 17: return "udp";
-	case 1:  return "icmp";
-	case 58: return "icmpv6";
-	default: return "other";
-	}
+	return proto == 6 ? 1 : proto == 17 ? 2 : proto == 1 ? 3 : proto == 58 ? 4 : 0;
+}
+
+static const char *proto_name(uint8_t proto)
+{
+	return PROTO_NAMES[proto_idx(proto)];
+}
+
+static const char *fmt_mac(const uint8_t *m, char buf[18])
+{
+	snprintf(buf, 18, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+	return buf;
 }
 
 static void *flow_to_blob(const struct flow_entry *f, int64_t offset,
-			  bool is_live, enum flow_dir dir)
+			  bool is_live, enum flow_dir dir, uint8_t in, uint8_t out)
 {
-	char src[INET6_ADDRSTRLEN], dst[INET6_ADDRSTRLEN];
+	char src[INET6_ADDRSTRLEN], dst[INET6_ADDRSTRLEN], mac[18];
 	void *tbl = blobmsg_open_table(&b, NULL);
 
 	blobmsg_add_string(&b, "src", fmt_addr(f, 0, src, sizeof(src)));
@@ -2599,6 +2813,12 @@ static void *flow_to_blob(const struct flow_entry *f, int64_t offset,
 	if (f->hostname_idx && f->hostname_idx < dns_host_cap &&
 	    f->hostname_gen == dns_host_gen[f->hostname_idx])
 		blobmsg_add_string(&b, "hostname", dns_hosts[f->hostname_idx]);
+	if (flow_app(f))
+		blobmsg_add_string(&b, "app", app_names[flow_app(f)]);
+	if (f->src_mac)
+		blobmsg_add_string(&b, "src_mac", fmt_mac(mac_tbl[f->src_mac], mac));
+	if (f->dst_mac)
+		blobmsg_add_string(&b, "dst_mac", fmt_mac(mac_tbl[f->dst_mac], mac));
 	if (f->dst_country) {
 		const char *cc = geoip_code(f->dst_country);
 		if (cc)
@@ -2608,10 +2828,10 @@ static void *flow_to_blob(const struct flow_entry *f, int64_t offset,
 		blobmsg_add_string(&b, "dir", DIR_NAMES[dir]);
 	if (remote_is_src(f))
 		blobmsg_add_string(&b, "remote", "src");
-	if (f->in_idx && f->in_idx <= name_count)
-		blobmsg_add_string(&b, "in", name_table[f->in_idx]);
-	if (f->out_idx && f->out_idx <= name_count)
-		blobmsg_add_string(&b, "out", name_table[f->out_idx]);
+	if (in && in <= name_count)
+		blobmsg_add_string(&b, "in", name_table[in]);
+	if (out && out <= name_count)
+		blobmsg_add_string(&b, "out", name_table[out]);
 
 	return tbl;
 }
@@ -2625,6 +2845,8 @@ enum {
 	Q_DIRECTION, Q_LOCALS,
 	Q_COUNTRY, Q_PROTO, Q_DPORT, Q_SRC, Q_DST, Q_POLICY, Q_LIVE,
 	Q_PORTS, Q_HOSTS, Q_ADDRS, Q_COUNTS, Q_WATCH,
+	Q_SRC_DEV, Q_DST_DEV, Q_SRC_MAC, Q_DST_MAC, Q_SRC_PORTS, Q_SRC_COUNTRY, Q_DST_COUNTRY,
+	Q_IN, Q_OUT, Q_APP, Q_CLIENT, Q_NOT, Q_VIA, Q_COLS, Q_FROM,
 	__Q_MAX,
 };
 
@@ -2654,10 +2876,34 @@ static const struct blobmsg_policy query_policy[__Q_MAX] = {
 	   page that hears of every change to this answer */
 	[Q_COUNTS]    = { .name = "counts",    .type = BLOBMSG_TYPE_INT32 },
 	[Q_WATCH]     = { .name = "watch",     .type = BLOBMSG_TYPE_STRING },
+	/* lists again. A device is a MAC, or an address without one; "client" is
+	   one on either side. in and out: interfaces, "-" is the router itself */
+	[Q_SRC_DEV]     = { .name = "src_device",  .type = BLOBMSG_TYPE_STRING },
+	[Q_DST_DEV]     = { .name = "dst_device",  .type = BLOBMSG_TYPE_STRING },
+	[Q_SRC_MAC]     = { .name = "src_mac",     .type = BLOBMSG_TYPE_STRING },
+	[Q_DST_MAC]     = { .name = "dst_mac",     .type = BLOBMSG_TYPE_STRING },
+	[Q_SRC_PORTS]   = { .name = "src_ports",   .type = BLOBMSG_TYPE_STRING },
+	[Q_SRC_COUNTRY] = { .name = "src_country", .type = BLOBMSG_TYPE_STRING },
+	[Q_DST_COUNTRY] = { .name = "dst_country", .type = BLOBMSG_TYPE_STRING },
+	[Q_IN]          = { .name = "in",          .type = BLOBMSG_TYPE_STRING },
+	[Q_OUT]         = { .name = "out",         .type = BLOBMSG_TYPE_STRING },
+	[Q_APP]         = { .name = "app",         .type = BLOBMSG_TYPE_STRING },
+	[Q_CLIENT]      = { .name = "client",      .type = BLOBMSG_TYPE_STRING },
+	/* the filters that leave out what they name, by their names here */
+	[Q_NOT]         = { .name = "not",         .type = BLOBMSG_TYPE_STRING },
+	/* "network/bits interface", ...: what is in there has its way out by that
+	   interface, whatever the router's own is */
+	[Q_VIA]         = { .name = "via",         .type = BLOBMSG_TYPE_STRING },
+	/* the counts that are wanted (COL_NAMES); none: all */
+	[Q_COLS]        = { .name = "cols",        .type = BLOBMSG_TYPE_STRING },
+	/* only flows recorded before the one with this number */
+	[Q_FROM]        = { .name = "from",        .type = BLOBMSG_TYPE_INT32 },
 };
 
-#define COUNTRY_SET_MAX 16
-#define LIST_MAX        32
+#define COUNTRY_SET_MAX 64
+#define LIST_MAX        64
+#define VIA_MAX         4
+#define KEY_MAC         0xff	/* instead of a family: a MAC */
 
 struct addr_list {
 	uint8_t a[LIST_MAX][16];
@@ -2670,8 +2916,18 @@ struct name_list {
 	int n;
 };
 
+struct cc_set {
+	uint8_t c[COUNTRY_SET_MAX];
+	int n;
+	bool on, unknown;
+};
+
 /* one bit per filter; the low ones are the columns of "counts" */
-enum { COL_SRC, COL_DST, COL_COUNTRY, COL_PROTO, COL_PORT, COL_RESULT, COL_POLICY, COL_DIR, COL_HOST, COL_SITE, NUM_COLS, FF_OTHER = NUM_COLS };
+enum {
+	COL_SRC, COL_DST, COL_COUNTRY, COL_PROTO, COL_PORT, COL_RESULT, COL_POLICY, COL_DIR, COL_HOST, COL_SITE,
+	COL_SRC_DEV, COL_DST_DEV, COL_SRC_MAC, COL_DST_MAC, COL_SRC_PORT, COL_SRC_COUNTRY, COL_DST_COUNTRY, COL_IN, COL_OUT, COL_APP, COL_CLIENT,
+	NUM_COLS, FF_OTHER = NUM_COLS
+};
 
 struct flow_filter {
 	int result;
@@ -2681,23 +2937,34 @@ struct flow_filter {
 	struct local_subnet locals[MAX_LOCALS];
 	int n_locals;
 	unsigned dir_mask;
-	uint8_t country_set[COUNTRY_SET_MAX];
-	int n_countries;
-	bool country_unknown;
-	bool has_country;
-	uint8_t proto_filter;
-	bool has_proto;
-	bool proto_other;
-	uint16_t ports[LIST_MAX];
-	int n_ports;
-	struct addr_list srcs, dsts;
+	struct cc_set country, src_country, dst_country;
+	unsigned protos;	/* bits of PROTO_NAMES */
+	uint16_t ports[LIST_MAX], src_ports[LIST_MAX];
+	int n_ports, n_src_ports;
+	struct addr_list srcs, dsts, src_devs, dst_devs, src_macs, dst_macs, clients;
 	struct name_list dst_names, hosts;
-	char policy[64];	/* by its name: it may block for the first time later */
+	struct name_list policies, ins, outs;	/* by their names: one may block for the first time later */
+	uint8_t apps[32];	/* a bit each */
+	bool has_apps;
+	struct { struct local_subnet net; uint8_t iface; } via[VIA_MAX];
+	int n_via;
+	unsigned not;		/* bits: these leave out what they name */
+	unsigned cols;		/* bits: the counts that are wanted */
 	bool impossible;
 };
 
-/* the items of a comma-separated text: addresses go to al, other words to nl
- * (as a destination: a part of the name, or "=" and the whole name) */
+static bool parse_mac(const char *s, uint8_t *m)
+{
+	unsigned v[6];
+	char end;
+
+	if (sscanf(s, "%2x:%2x:%2x:%2x:%2x:%2x%c", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &end) != 6) return false;
+	for (int i = 0; i < 6; i++) m[i] = (uint8_t)v[i];
+	return true;
+}
+
+/* the items of a comma-separated text: addresses and MACs go to al, other words
+ * to nl (as a destination: a part of the name, or "=" and the whole name) */
 static void parse_list(const char *s, struct addr_list *al, struct name_list *nl)
 {
 	while (*s) {
@@ -2711,7 +2978,8 @@ static void parse_list(const char *s, struct addr_list *al, struct name_list *nl
 		tok[n] = '\0';
 
 		uint8_t a[16] = { 0 };
-		uint8_t fam = inet_pton(AF_INET6, tok, a) == 1 ? AF_INET6 : inet_pton(AF_INET, tok, a) == 1 ? AF_INET : 0;
+		uint8_t fam = inet_pton(AF_INET6, tok, a) == 1 ? AF_INET6 : inet_pton(AF_INET, tok, a) == 1 ? AF_INET :
+			al && parse_mac(tok, a) ? KEY_MAC : 0;
 
 		if (fam && al && al->n < LIST_MAX) {
 			memcpy(al->a[al->n], a, 16);
@@ -2722,10 +2990,101 @@ static void parse_list(const char *s, struct addr_list *al, struct name_list *nl
 	}
 }
 
+/* names as they are, one a line (a rule's name may have a comma) */
+static void parse_names(const char *s, struct name_list *nl)
+{
+	while (*s && nl->n < LIST_MAX) {
+		size_t n = strcspn(s, "\n");
+
+		if (n && n < DNS_HOST_LEN) {
+			memcpy(nl->s[nl->n], s, n);
+			nl->s[nl->n++][n] = '\0';
+		}
+		s += n + (s[n] == '\n');
+	}
+}
+
+static bool parse_countries(const char *s, struct cc_set *set)
+{
+	set->on = true;
+	for (; *s; s += strcspn(s, ","), s += *s == ',') {
+		while (*s == ' ') s++;
+		if (!strncasecmp(s, "unknown", 7)) {
+			set->unknown = true;
+		} else if (isalpha((unsigned char)s[0]) && isalpha((unsigned char)s[1])) {
+			char upper[3] = { (char)toupper(s[0]), (char)toupper(s[1]), 0 };
+			uint8_t ci = geoip_idx_from_code(upper);
+
+			if (ci && set->n < COUNTRY_SET_MAX) set->c[set->n++] = ci;
+		}
+	}
+	return set->n || set->unknown;
+}
+
+static bool parse_ports(const char *s, uint16_t *ports, int *n)
+{
+	for (; *s && *n < LIST_MAX; s += strcspn(s, ","), s += *s == ',') {
+		char *end;
+		unsigned long v = strtoul(s, &end, 10);
+
+		if (end != s && v <= 65535) ports[(*n)++] = (uint16_t)v;
+	}
+	return *n > 0;
+}
+
+static bool in_names(const struct name_list *l, const char *name)
+{
+	for (int i = 0; i < l->n; i++)
+		if (!strcmp(l->s[i], name)) return true;
+	return false;
+}
+
+static bool in_countries(const struct cc_set *set, uint8_t cc)
+{
+	if (!cc) return set->unknown;
+	for (int i = 0; i < set->n; i++)
+		if (set->c[i] == cc) return true;
+	return false;
+}
+
+static bool in_ports(const uint16_t *ports, int n, uint16_t port)
+{
+	for (int i = 0; i < n; i++)
+		if (ports[i] == port) return true;
+	return false;
+}
+
+/* -> the bits of the names in a list that are in a table */
+static unsigned parse_bits(const char *s, const char *const *names, int n)
+{
+	unsigned bits = 0;
+
+	for (; *s; s += strcspn(s, ","), s += *s == ',')
+		for (int i = 0; i < n; i++)
+			if (names[i] && strlen(names[i]) == strcspn(s, ",") && !strncmp(s, names[i], strlen(names[i])))
+				bits |= 1u << i;
+	return bits;
+}
+
+/* "not": the filter of each column */
+static const char *const COL_FILTERS[NUM_COLS] = {
+	[COL_SRC] = "src", [COL_DST] = "dst", [COL_COUNTRY] = "country", [COL_PROTO] = "proto", [COL_PORT] = "ports",
+	[COL_RESULT] = "filter", [COL_POLICY] = "policy", [COL_DIR] = "direction", [COL_HOST] = "hosts",
+	[COL_SRC_DEV] = "src_device", [COL_DST_DEV] = "dst_device", [COL_SRC_MAC] = "src_mac", [COL_DST_MAC] = "dst_mac",
+	[COL_SRC_PORT] = "src_ports", [COL_SRC_COUNTRY] = "src_country", [COL_DST_COUNTRY] = "dst_country",
+	[COL_IN] = "in", [COL_OUT] = "out", [COL_APP] = "app", [COL_CLIENT] = "client",
+};
+static const char *const COL_NAMES[NUM_COLS] = {
+	"source", "destination", "country", "protocol",
+	"port", "result", "policy", "direction", "hostname", "site",
+	"src_device", "dst_device", "src_mac", "dst_mac", "src_port", "src_country", "dst_country",
+	"in", "out", "app", "client"
+};
+
 static bool in_addrs(const struct addr_list *l, const uint8_t *addr, uint8_t fam)
 {
 	for (int i = 0; i < l->n; i++)
-		if (l->fam[i] == fam && !memcmp(l->a[i], addr, fam == AF_INET6 ? 16 : 4))
+		if (l->fam[i] == fam && !memcmp(l->a[i], addr, fam == AF_INET6 ? 16 : fam == KEY_MAC ? 6 : 4))
 			return true;
 	return false;
 }
@@ -2790,48 +3149,26 @@ static void parse_filters(struct blob_attr **tb, int64_t woff, struct flow_filte
 			ff->dir_mask = 0;
 	}
 
-	if (tb[Q_COUNTRY]) {
-		ff->has_country = true;
-		const char *cc = blobmsg_get_string(tb[Q_COUNTRY]);
-		char tmp[128]; snprintf(tmp, sizeof(tmp), "%s", cc);
-		for (char *tok = strtok(tmp, ","); tok; tok = strtok(NULL, ",")) {
-			while (*tok == ' ') tok++;
-			if (!strcasecmp(tok, "unknown")) {
-				ff->country_unknown = true;
-			} else if (tok[0] && tok[1]) {
-				char upper[3] = { (char)toupper(tok[0]), (char)toupper(tok[1]), 0 };
-				uint8_t ci = geoip_idx_from_code(upper);
-				if (ci && ff->n_countries < COUNTRY_SET_MAX)
-					ff->country_set[ff->n_countries++] = ci;
-			}
-		}
-		if (!ff->n_countries && !ff->country_unknown)
-			ff->impossible = true;
+	{
+		const struct { int q; struct cc_set *set; } cc[] = {
+			{ Q_COUNTRY, &ff->country }, { Q_SRC_COUNTRY, &ff->src_country }, { Q_DST_COUNTRY, &ff->dst_country },
+		};
+		for (unsigned i = 0; i < 3; i++)
+			if (tb[cc[i].q] && !parse_countries(blobmsg_get_string(tb[cc[i].q]), cc[i].set))
+				ff->impossible = true;
 	}
 
 	if (tb[Q_PROTO]) {
-		ff->has_proto = true;
-		const char *ps = blobmsg_get_string(tb[Q_PROTO]);
-		if (!strcmp(ps, "tcp"))        ff->proto_filter = 6;
-		else if (!strcmp(ps, "udp"))   ff->proto_filter = 17;
-		else if (!strcmp(ps, "icmp"))  ff->proto_filter = 1;
-		else if (!strcmp(ps, "icmpv6")) ff->proto_filter = 58;
-		else if (!strcmp(ps, "other")) ff->proto_other = true;
-		else ff->impossible = true;
+		ff->protos = parse_bits(blobmsg_get_string(tb[Q_PROTO]), PROTO_NAMES, NUM_PROTOS);
+		if (!ff->protos) ff->impossible = true;
 	}
 
 	if (tb[Q_DPORT] && blobmsg_get_u32(tb[Q_DPORT]))
 		ff->ports[ff->n_ports++] = (uint16_t)blobmsg_get_u32(tb[Q_DPORT]);
-	if (tb[Q_PORTS]) {
-		const char *s = blobmsg_get_string(tb[Q_PORTS]);
-		for (; *s && ff->n_ports < LIST_MAX; s += strcspn(s, ","), s += *s == ',') {
-			char *end;
-			unsigned long v = strtoul(s, &end, 10);
-			if (end != s && v <= 65535)
-				ff->ports[ff->n_ports++] = (uint16_t)v;
-		}
-		if (!ff->n_ports) ff->impossible = true;
-	}
+	if (tb[Q_PORTS] && !parse_ports(blobmsg_get_string(tb[Q_PORTS]), ff->ports, &ff->n_ports))
+		ff->impossible = true;
+	if (tb[Q_SRC_PORTS] && !parse_ports(blobmsg_get_string(tb[Q_SRC_PORTS]), ff->src_ports, &ff->n_src_ports))
+		ff->impossible = true;
 
 	if (tb[Q_SRC]) {
 		parse_list(blobmsg_get_string(tb[Q_SRC]), &ff->srcs, NULL);
@@ -2848,10 +3185,47 @@ static void parse_filters(struct blob_attr **tb, int64_t woff, struct flow_filte
 	if (tb[Q_ADDRS])
 		parse_list(blobmsg_get_string(tb[Q_ADDRS]), &ff->search_addrs, NULL);
 
-	if (tb[Q_POLICY]) {
-		snprintf(ff->policy, sizeof(ff->policy), "%s", blobmsg_get_string(tb[Q_POLICY]));
-		if (!*ff->policy) ff->impossible = true;
+	{
+		const struct { int q; struct addr_list *al; struct name_list *nl; } l[] = {
+			{ Q_SRC_DEV, &ff->src_devs, NULL }, { Q_DST_DEV, &ff->dst_devs, NULL },
+			{ Q_SRC_MAC, &ff->src_macs, NULL }, { Q_DST_MAC, &ff->dst_macs, NULL },
+			{ Q_CLIENT, &ff->clients, NULL },
+			{ Q_POLICY, NULL, &ff->policies }, { Q_IN, NULL, &ff->ins }, { Q_OUT, NULL, &ff->outs },
+		};
+		for (unsigned i = 0; i < sizeof(l) / sizeof(l[0]); i++) {
+			if (!tb[l[i].q]) continue;
+			if (l[i].al) parse_list(blobmsg_get_string(tb[l[i].q]), l[i].al, NULL);
+			else parse_names(blobmsg_get_string(tb[l[i].q]), l[i].nl);
+			if (l[i].al ? !l[i].al->n : !l[i].nl->n) ff->impossible = true;
+		}
 	}
+	if (tb[Q_APP]) {
+		struct name_list nl = { .n = 0 };
+
+		/* one that nobody visited yet has no number, and no flow */
+		ff->has_apps = true;
+		parse_names(blobmsg_get_string(tb[Q_APP]), &nl);
+		for (int i = 0; i < nl.n; i++) {
+			uint8_t app = app_by_name(nl.s[i]);
+			if (app) ff->apps[app / 8] |= (uint8_t)(1u << app % 8);
+		}
+		if (!nl.n) ff->impossible = true;
+	}
+	if (tb[Q_VIA]) {
+		const char *v = blobmsg_get_string(tb[Q_VIA]);
+
+		for (; *v && ff->n_via < VIA_MAX; v += strcspn(v, ","), v += *v == ',') {
+			char net[64], ifname[IF_NAMESIZE];
+
+			if (sscanf(v, " %63[^ ,] %15[^ ,]", net, ifname) != 2 ||
+			    !parse_cidr(net, &ff->via[ff->n_via].net)) continue;
+			mask_subnet(&ff->via[ff->n_via].net);
+			ff->via[ff->n_via++].iface = name_intern(ifname, strlen(ifname));
+		}
+	}
+	if (tb[Q_NOT]) ff->not = parse_bits(blobmsg_get_string(tb[Q_NOT]), COL_FILTERS, NUM_COLS);
+	ff->cols = (1u << NUM_COLS) - 1;
+	if (tb[Q_COLS]) ff->cols = parse_bits(blobmsg_get_string(tb[Q_COLS]), COL_NAMES, NUM_COLS);
 }
 
 static const char *flow_hostname(const struct flow_entry *f)
@@ -2897,12 +3271,54 @@ static bool search_matches(const struct flow_entry *f, const struct flow_filter 
 	return in_addrs(&ff->search_addrs, f->src, f->family) || in_addrs(&ff->search_addrs, f->dst, f->family);
 }
 
+static uint8_t flow_app(const struct flow_entry *f)
+{
+	return f->hostname_idx && f->dir != DIR_INTERNAL && !remote_is_src(f) && flow_hostname(f) ?
+		dns_host_app[f->hostname_idx] : 0;
+}
+
+/* an address is that of our own device: one in the house, or the router */
+static bool side_ours(const struct flow_entry *f, bool dst, enum flow_dir dir)
+{
+	return dir == DIR_INTERNAL || dir == (dst ? DIR_INCOMING : DIR_OUTGOING) || (dst ? f->dst_mac : f->src_mac);
+}
+
+/* the interfaces of both sides, with the ways out that "via" names. 0: none */
+static void flow_ifaces(const struct flow_entry *f, const struct flow_filter *ff, uint8_t *in, uint8_t *out)
+{
+	*in = f->in_idx <= name_count ? f->in_idx : 0;
+	*out = f->out_idx <= name_count ? f->out_idx : 0;
+	for (int i = 0; i < ff->n_via; i++) {
+		if (f->dir == DIR_OUTGOING && addr_in_locals(f->src, f->family, &ff->via[i].net, 1))
+			*out = ff->via[i].iface;
+		else if (f->dir == DIR_INCOMING && addr_in_locals(f->dst, f->family, &ff->via[i].net, 1))
+			*in = ff->via[i].iface;
+	}
+}
+
+/* a device is named by its MAC, or its address */
+static bool is_device(const struct addr_list *l, const struct flow_entry *f, bool dst)
+{
+	uint16_t mac = dst ? f->dst_mac : f->src_mac;
+
+	return (mac && in_addrs(l, mac_tbl[mac], KEY_MAC)) || in_addrs(l, dst ? f->dst : f->src, f->family);
+}
+
+static bool is_mac(const struct addr_list *l, uint16_t mac)
+{
+	return mac && in_addrs(l, mac_tbl[mac], KEY_MAC);
+}
+
 /* The filters that f does not pass, one bit each. counts() lists for a
  * column what its own filter hides too, so more values can be picked. */
 static unsigned flow_misses(const struct flow_entry *f, const struct flow_filter *ff)
 {
 	unsigned miss = 0;
 	const char *hn = flow_hostname(f);
+
+/* "not" turns a filter around */
+#define CHECK(col, on, ok) \
+	do { if ((on) && !(ok) == !(ff->not & 1u << (col))) miss |= 1u << (col); } while (0)
 
 	if (ff->impossible || f->start < ff->since_mono || f->start >= ff->before_mono)
 		return 1u << FF_OTHER;
@@ -2912,34 +3328,44 @@ static unsigned flow_misses(const struct flow_entry *f, const struct flow_filter
 		bool ok = false;
 		for (int i = 0; hn && i < ff->hosts.n && !ok; i++)
 			ok = host_ends(hn, ff->hosts.s[i]);
-		if (!ok) miss |= 1u << COL_HOST;
+		CHECK(COL_HOST, true, ok);
 	}
-
-	if (ff->result >= 0 && (f->result & FLOW_BLOCKED) != (uint8_t)ff->result)
-		miss |= 1u << COL_RESULT;
-
-	if (ff->dir_mask && !(ff->dir_mask & (1u << flow_direction(f, ff->locals, ff->n_locals))))
-		miss |= 1u << COL_DIR;
-
-	if (ff->has_country) {
-		bool ok = ff->country_unknown && f->dst_country == 0;
-		for (int i = 0; i < ff->n_countries && !ok; i++)
-			ok = f->dst_country == ff->country_set[i];
-		if (!ok) miss |= 1u << COL_COUNTRY;
+	CHECK(COL_RESULT, ff->result >= 0, (f->result & FLOW_BLOCKED) == (uint8_t)ff->result);
+	CHECK(COL_PROTO, ff->protos, ff->protos & 1u << proto_idx(f->proto));
+	CHECK(COL_PORT, ff->n_ports, in_ports(ff->ports, ff->n_ports, f->dport));
+	CHECK(COL_SRC_PORT, ff->n_src_ports, in_ports(ff->src_ports, ff->n_src_ports, f->sport));
+	CHECK(COL_SRC, ff->srcs.n, in_addrs(&ff->srcs, f->src, f->family));
+	CHECK(COL_SRC_MAC, ff->src_macs.n, is_mac(&ff->src_macs, f->src_mac));
+	CHECK(COL_DST_MAC, ff->dst_macs.n, is_mac(&ff->dst_macs, f->dst_mac));
+	CHECK(COL_COUNTRY, ff->country.on, in_countries(&ff->country, f->dst_country));
+	CHECK(COL_SRC_COUNTRY, ff->src_country.on,
+	      remote_is_src(f) && in_countries(&ff->src_country, f->dst_country));
+	CHECK(COL_DST_COUNTRY, ff->dst_country.on,
+	      f->dir != DIR_INTERNAL && !remote_is_src(f) && in_countries(&ff->dst_country, f->dst_country));
+	if (ff->has_apps) {
+		uint8_t app = flow_app(f);
+		CHECK(COL_APP, true, app && ff->apps[app / 8] & 1u << app % 8);
 	}
+	CHECK(COL_POLICY, ff->policies.n,
+	      f->name_idx && f->name_idx <= name_count && in_names(&ff->policies, name_table[f->name_idx]));
 
-	if (ff->has_proto && (ff->proto_other ? strcmp(proto_name(f->proto), "other") != 0 : f->proto != ff->proto_filter))
-		miss |= 1u << COL_PROTO;
+	if (ff->dir_mask || ff->src_devs.n || ff->dst_devs.n || ff->clients.n) {
+		enum flow_dir dir = flow_direction(f, ff->locals, ff->n_locals);
 
-	if (ff->n_ports) {
-		bool ok = false;
-		for (int i = 0; i < ff->n_ports && !ok; i++)
-			ok = f->dport == ff->ports[i];
-		if (!ok) miss |= 1u << COL_PORT;
+		CHECK(COL_DIR, ff->dir_mask, ff->dir_mask & 1u << dir);
+		CHECK(COL_SRC_DEV, ff->src_devs.n, side_ours(f, false, dir) && is_device(&ff->src_devs, f, false));
+		CHECK(COL_DST_DEV, ff->dst_devs.n, side_ours(f, true, dir) && is_device(&ff->dst_devs, f, true));
+		CHECK(COL_CLIENT, ff->clients.n,
+		      (side_ours(f, false, dir) && is_device(&ff->clients, f, false)) ||
+		      (side_ours(f, true, dir) && is_device(&ff->clients, f, true)));
 	}
+	if (ff->ins.n || ff->outs.n) {
+		uint8_t in, out;
 
-	if (ff->srcs.n && !in_addrs(&ff->srcs, f->src, f->family))
-		miss |= 1u << COL_SRC;
+		flow_ifaces(f, ff, &in, &out);
+		CHECK(COL_IN, ff->ins.n, in_names(&ff->ins, in ? name_table[in] : "-"));
+		CHECK(COL_OUT, ff->outs.n, in_names(&ff->outs, out ? name_table[out] : "-"));
+	}
 
 	if (ff->dsts.n || ff->dst_names.n) {
 		bool ok = in_addrs(&ff->dsts, f->dst, f->family);
@@ -2951,11 +3377,9 @@ static unsigned flow_misses(const struct flow_entry *f, const struct flow_filter
 		for (int i = 0; i < ff->dst_names.n && !ok; i++)
 			ok = ff->dst_names.s[i][0] == '=' ? hn && !strcmp(hn, ff->dst_names.s[i] + 1) :
 			     (hn && strstr(hn, ff->dst_names.s[i])) || strstr(buf, ff->dst_names.s[i]);
-		if (!ok) miss |= 1u << COL_DST;
+		CHECK(COL_DST, true, ok);
 	}
-
-	if (*ff->policy && (!f->name_idx || f->name_idx > name_count || strcmp(name_table[f->name_idx], ff->policy)))
-		miss |= 1u << COL_POLICY;
+#undef CHECK
 
 	return miss;
 }
@@ -3109,19 +3533,14 @@ struct cmap_entry {
 
 struct cmap {
 	struct cmap_entry *e;
-	uint32_t cap;
+	uint32_t cap, max;	/* it grows up to max */
 	uint32_t n;
 	uint32_t rest;
 };
 
-static const char *const COL_NAMES[NUM_COLS] = {
-	"source", "destination", "country", "protocol",
-	"port", "result", "policy", "direction", "hostname", "site"
-};
-
-static void cmap_init(struct cmap *m, uint32_t cap)
+static void cmap_init(struct cmap *m, uint32_t cap, uint32_t max)
 {
-	*m = (struct cmap){ .e = calloc(cap, sizeof(struct cmap_entry)), .cap = cap };
+	*m = (struct cmap){ .e = calloc(cap, sizeof(struct cmap_entry)), .cap = cap, .max = max };
 }
 
 static void cmap_free(struct cmap *m)
@@ -3130,11 +3549,28 @@ static void cmap_free(struct cmap *m)
 	memset(m, 0, sizeof(*m));
 }
 
+static bool cmap_add(struct cmap *m, const struct ckey *k, int32_t n);
+
+static void cmap_grow(struct cmap *m)
+{
+	struct cmap big;
+
+	cmap_init(&big, m->cap * 2, m->max);
+	if (!big.e) return;
+	big.rest = m->rest;
+	for (uint32_t i = 0; i < m->cap; i++)
+		if (m->e[i].k.col) cmap_add(&big, &m->e[i].k, m->e[i].n);
+	free(m->e);
+	*m = big;
+}
+
 /* false: no room, it went to the rest */
 static bool cmap_add(struct cmap *m, const struct ckey *k, int32_t n)
 {
 	uint32_t i = dns_name_hash((const char *)k, sizeof(*k));
 
+	if (m->e && m->n >= m->cap / 4 * 3 && m->cap < m->max)
+		cmap_grow(m);
 	if (m->e)
 		for (i &= m->cap - 1; ; i = (i + 1) & (m->cap - 1)) {
 			struct cmap_entry *e = &m->e[i];
@@ -3174,7 +3610,43 @@ static bool flow_key(const struct flow_entry *f, const struct flow_filter *ff, i
 		v = (uint32_t)f->hostname_gen << 16 | f->hostname_idx;
 		if (!named) return false;
 		break;
+	case COL_SRC_DEV:
+	case COL_DST_DEV:
+	case COL_SRC_MAC:
+	case COL_DST_MAC:
+	case COL_CLIENT: {
+		enum flow_dir dir = flow_direction(f, ff->locals, ff->n_locals);
+		bool dst = col == COL_DST_DEV || col == COL_DST_MAC ||
+			   (col == COL_CLIENT && !side_ours(f, false, dir));
+		uint16_t mac = dst ? f->dst_mac : f->src_mac;
+
+		if (mac) {
+			memcpy(k->a, mac_tbl[mac], 6);
+			k->fam = KEY_MAC;
+			return true;
+		}
+		if (col == COL_SRC_MAC || col == COL_DST_MAC || !side_ours(f, dst, dir)) return false;
+		memcpy(k->a, dst ? f->dst : f->src, 16);
+		k->fam = f->family;
+		return true;
+	}
+	case COL_SRC_COUNTRY:
+	case COL_DST_COUNTRY:
+		if (f->dir == DIR_INTERNAL || remote_is_src(f) != (col == COL_SRC_COUNTRY)) return false;
+		/* fall through */
 	case COL_COUNTRY: v = geoip_code(f->dst_country) ? f->dst_country : 0; break;
+	case COL_SRC_PORT: v = f->sport; break;
+	case COL_IN:
+	case COL_OUT: {
+		uint8_t in, out;
+
+		flow_ifaces(f, ff, &in, &out);
+		v = col == COL_IN ? in : out;
+		break;
+	}
+	case COL_APP:
+		if (!(v = flow_app(f))) return false;
+		break;
 	case COL_PROTO:   v = strcmp(proto_name(f->proto), "other") ? f->proto : 0; break;
 	case COL_PORT:    v = f->dport; break;
 	case COL_RESULT:  v = f->result & FLOW_BLOCKED; break;
@@ -3196,15 +3668,23 @@ static const char *key_text(const struct ckey *k, char buf[INET6_ADDRSTRLEN])
 {
 	uint32_t v;
 
+	if (k->fam == KEY_MAC)
+		return fmt_mac(k->a, buf);
 	if (k->fam)
 		return inet_ntop(k->fam == AF_INET6 ? AF_INET6 : AF_INET, k->a, buf, INET6_ADDRSTRLEN);
 	memcpy(&v, k->a, sizeof(v));
 	switch (k->col - 1) {
+	case COL_SRC_COUNTRY:
+	case COL_DST_COUNTRY:
 	case COL_COUNTRY: return v ? geoip_code((uint8_t)v) : "unknown";
+	case COL_IN:
+	case COL_OUT:     return v ? name_table[v] : "-";
+	case COL_APP:     return app_names[v];
 	case COL_PROTO:   return proto_name((uint8_t)v);
 	case COL_RESULT:  return v ? "blocked" : "allowed";
 	case COL_POLICY:  return name_table[v];
 	case COL_DIR:     return DIR_NAMES[v];
+	case COL_SRC_PORT:
 	case COL_PORT:
 		snprintf(buf, INET6_ADDRSTRLEN, "%u", (unsigned)v);
 		return buf;
@@ -3255,23 +3735,23 @@ static void counts_add_flow(struct cmap cols[NUM_COLS], const struct flow_entry 
 	struct ckey k;
 
 	for (int c = 0; c < NUM_COLS; c++)
-		if (counts_in(miss, c) && flow_key(f, ff, c, &k))
+		if (ff->cols & 1u << c && counts_in(miss, c) && flow_key(f, ff, c, &k))
 			cmap_add(&cols[c], &k, 1);
 }
 
-/* room for the values of a column among n flows */
-static void cols_init(struct cmap cols[NUM_COLS], uint32_t n)
+static void cols_init(struct cmap cols[NUM_COLS], unsigned wanted)
 {
-	uint32_t cap = 256;
-	while (cap < n * 2 && cap < 65536) cap <<= 1;
-	for (int c = 0; c < NUM_COLS; c++)
-		cmap_init(&cols[c], c == COL_SRC || c == COL_DST || c == COL_PORT || c >= COL_HOST ? cap : 512);
+	for (int c = 0; c < NUM_COLS; c++) {
+		if (wanted & 1u << c) cmap_init(&cols[c], 128, 65536);
+		else memset(&cols[c], 0, sizeof(cols[c]));
+	}
 }
 
-static void cols_emit(struct cmap cols[NUM_COLS], uint32_t total, uint32_t topn)
+static void cols_emit(struct cmap cols[NUM_COLS], unsigned wanted, uint32_t total, uint32_t topn)
 {
 	blobmsg_add_u32(&b, "total", total);
 	for (int c = 0; c < NUM_COLS; c++) {
+		if (!(wanted & 1u << c)) continue;
 		cmap_emit(&cols[c], COL_NAMES[c], topn);
 		cmap_free(&cols[c]);
 	}
@@ -3282,19 +3762,6 @@ static uint32_t topn_of(struct blob_attr *a)
 	uint32_t n = a ? blobmsg_get_u32(a) : 0;
 
 	return !n ? TOPN_DEFAULT : n > TOPN_MAX ? TOPN_MAX : n;
-}
-
-/* how many connections there are, with some room for new ones */
-static uint32_t ct_count(void)
-{
-	FILE *fp = fopen("/proc/sys/net/netfilter/nf_conntrack_count", "r");
-	unsigned n = 0;
-
-	if (!fp || fscanf(fp, "%u", &n) != 1)
-		n = 4096;
-	if (fp) fclose(fp);
-
-	return n + 64;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3432,7 +3899,9 @@ static bool watch_set(struct watch *w, const struct flow_filter *ff, bool live)
 	w->ff.search = w->search;
 	w->names_lost = dns_names_lost;
 	w->low = 0;
-	cmap_init(&w->delta, WATCH_KEYS);
+	cmap_init(&w->delta, WATCH_KEYS, WATCH_KEYS);
+	/* nobody lists all destinations unless asked to */
+	if (w->ff.cols == (1u << NUM_COLS) - 1) w->ff.cols &= ~(1u << COL_DST);
 	if (live) {
 		w->rows = calloc(WATCH_ROWS, sizeof(*w->rows));
 		w->ids = calloc(WATCH_ROWS, sizeof(*w->ids));
@@ -3491,7 +3960,7 @@ static bool watch_counts(struct watch *w, const struct flow_entry *f, int32_t n)
 	struct ckey k;
 
 	for (int c = 0; c < NUM_COLS; c++)
-		if (c != COL_DST && counts_in(miss, c) && flow_key(f, &w->ff, c, &k)) {
+		if (w->ff.cols & 1u << c && counts_in(miss, c) && flow_key(f, &w->ff, c, &k)) {
 			any = true;
 			if (!cmap_add(&w->delta, &k, n))
 				w->again = true;
@@ -3539,7 +4008,10 @@ static void history_named(const struct flow_entry *old, struct flow_entry *f)
 
 static void flow_row(const struct flow_entry *f, uint32_t id, int64_t woff, bool live, const struct flow_filter *ff)
 {
-	void *tbl = flow_to_blob(f, woff, live, flow_direction(f, ff->locals, ff->n_locals));
+	uint8_t in, out;
+
+	flow_ifaces(f, ff, &in, &out);
+	void *tbl = flow_to_blob(f, woff, live, flow_direction(f, ff->locals, ff->n_locals), in, out);
 
 	blobmsg_add_u32(&b, "i", id);
 	blobmsg_close_table(&b, tbl);
@@ -3594,6 +4066,10 @@ static void conn_keep(struct conn_entry *e, const struct flow_entry *f)
 	e->host_gen = f->hostname_gen;
 	e->country = f->dst_country;
 	e->dir = f->dir;
+	e->src_mac = f->src_mac;
+	e->dst_mac = f->dst_mac;
+	e->in_idx = f->in_idx;
+	e->out_idx = f->out_idx;
 	e->start = f->start;
 }
 
@@ -3606,6 +4082,10 @@ static struct flow_entry conn_told(const struct conn_entry *e, const struct flow
 	o.hostname_gen = e->host_gen;
 	o.dst_country = e->country;
 	o.dir = e->dir;
+	o.src_mac = e->src_mac;
+	o.dst_mac = e->dst_mac;
+	o.in_idx = e->in_idx;
+	o.out_idx = e->out_idx;
 	o.start = e->start;
 	o.end = 0;
 	return o;
@@ -3667,7 +4147,8 @@ static void conn_changed(struct conn_entry *e, const struct flow_entry *f)
 	struct watch *w;
 
 	if (o.hostname_idx == f->hostname_idx && o.hostname_gen == f->hostname_gen &&
-	    o.dst_country == f->dst_country && o.dir == f->dir)
+	    o.dst_country == f->dst_country && o.dir == f->dir &&
+	    o.src_mac == f->src_mac && o.dst_mac == f->dst_mac)
 		return;
 	for_each_watch(w, true)
 		if (e->round >= w->round) {
@@ -3817,6 +4298,7 @@ struct answer_ctx {
 	int64_t woff;
 	uint32_t offset, limit;
 	uint32_t total, emitted;
+	uint32_t from, seen;	/* rows older than this one (0: all), and how many passed */
 	uint32_t last;		/* the last one in the list */
 	bool rows;		/* counts has none */
 	struct cmap *cols;	/* or no counts */
@@ -3831,12 +4313,13 @@ static void answer_add(struct answer_ctx *lx, const struct flow_entry *f, uint32
 	if (lx->cols)
 		counts_add_flow(lx->cols, f, &lx->ff, miss);
 	if (miss) return;
-	if (lx->rows && lx->total >= lx->offset && lx->emitted < lx->limit) {
+	lx->total++;
+	if (!lx->rows || (lx->from && id >= lx->from)) return;
+	if (lx->seen++ >= lx->offset && lx->emitted < lx->limit) {
 		flow_row(f, id, lx->woff, live, &lx->ff);
 		lx->emitted++;
 		lx->last = id;
 	}
-	lx->total++;
 }
 
 static int live_dump_cb(const struct nlmsghdr *nlh, void *data)
@@ -3857,8 +4340,17 @@ static int live_dump_cb(const struct nlmsghdr *nlh, void *data)
 
 		/* the name it had when it opened stays; the address may have
 		 * another one by now */
-		if ((!flow_hostname(&o) && flow_hostname(&f)) || (!o.dir && f.dir)) conn_changed(e, &f);
-		else f = o;
+		bool named = flow_hostname(&o) != NULL;
+		if ((!named && flow_hostname(&f)) || (!o.dir && f.dir) ||
+		    (!o.src_mac && f.src_mac) || (!o.dst_mac && f.dst_mac)) {
+			if (named) {
+				f.hostname_idx = o.hostname_idx;
+				f.hostname_gen = o.hostname_gen;
+			}
+			conn_changed(e, &f);
+		} else {
+			f = o;
+		}
 	}
 	if (lx->w) {
 		/* the other pages hear of it here; its event will be no news then */
@@ -3934,18 +4426,19 @@ static int answer(struct ubus_context *ctx, struct ubus_request_data *req,
 		lx.topn = topn_of(tb[Q_LIMIT]);
 		tb[Q_WATCH] = NULL;
 	} else {
+		if (tb[Q_FROM]) lx.from = blobmsg_get_u32(tb[Q_FROM]);
 		if (tb[Q_OFFSET]) lx.offset = blobmsg_get_u32(tb[Q_OFFSET]);
 		if (tb[Q_LIMIT] && blobmsg_get_u32(tb[Q_LIMIT]) < lx.limit) lx.limit = blobmsg_get_u32(tb[Q_LIMIT]);
 		lx.topn = tb[Q_COUNTS] ? topn_of(tb[Q_COUNTS]) : 0;
 	}
 	if (lx.topn) {
 		lx.cols = cols;
-		cols_init(cols, live ? ct_count() : ring_count);
+		cols_init(cols, lx.ff.cols);
 	}
 
 	w = watch_find(tb[Q_WATCH]);
 	/* a further page of the list leaves the watch as it is */
-	if (w && !lx.offset) {
+	if (w && !lx.offset && !lx.from) {
 		if (watch_set(w, &lx.ff, live)) lx.w = w;
 		if (!live) conn_stop();
 	}
@@ -3963,16 +4456,16 @@ static int answer(struct ubus_context *ctx, struct ubus_request_data *req,
 		}
 	}
 	if (!rows) {
-		cols_emit(cols, lx.total, lx.topn);
+		cols_emit(cols, lx.ff.cols, lx.total, lx.topn);
 	} else {
-		bool more = lx.total > lx.offset + lx.emitted;
+		bool more = lx.seen > lx.offset + lx.emitted;
 
 		blobmsg_close_array(&b, arr);
 		blobmsg_add_u32(&b, "total", lx.total);
 		blobmsg_add_u8(&b, "has_more", more);
 		if (lx.cols) {
 			arr = blobmsg_open_table(&b, "counts");
-			cols_emit(cols, lx.total, lx.topn);
+			cols_emit(cols, lx.ff.cols, lx.total, lx.topn);
 			blobmsg_close_table(&b, arr);
 		}
 		if (lx.w) blobmsg_add_u32(&b, "ver", lx.w->sent);
@@ -4184,6 +4677,7 @@ int main(void)
 		dns_init(hcap, ccap);
 		sni_init(ring_cap / 4);
 	}
+	apps_load(APPS_PATH);
 #ifndef TEST_HOST
 	geoip_load(&geoip_v4, GEOIP_V4_PATH);
 	geoip_load(&geoip_v6, GEOIP_V6_PATH);

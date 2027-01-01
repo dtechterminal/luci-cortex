@@ -23,6 +23,8 @@ enum blobmsg_type {
 
 static const char *want_name;
 static const char *want_val = "";
+/* several at once: name, value, name, value, ..., NULL */
+static const char *const *want_args;
 
 struct blob_attr {
 	uint32_t id_len;
@@ -64,11 +66,12 @@ static inline void blobmsg_add_u8(struct blob_buf *b, const char *n, bool v)
 	{ (void)b; (void)n; (void)v; }
 static inline int blobmsg_parse(const struct blobmsg_policy *p, int n,
 	struct blob_attr **tb, void *d, int l)
-	{ (void)d; (void)l; for(int i=0;i<n;i++){tb[i]=NULL;if(want_name&&!strcmp(p[i].name,want_name))tb[i]=(struct blob_attr*)1;} return 0; }
+	{ (void)d; (void)l; for(int i=0;i<n;i++){tb[i]=NULL;if(want_name&&!strcmp(p[i].name,want_name))tb[i]=(struct blob_attr*)1;
+		for(int k=0;want_args&&want_args[k];k+=2)if(!strcmp(p[i].name,want_args[k]))tb[i]=(struct blob_attr*)(uintptr_t)(k+2);} return 0; }
 static inline const char *blobmsg_get_string(struct blob_attr *a)
-	{ (void)a; return want_val; }
+	{ return (uintptr_t)a > 1 ? want_args[(uintptr_t)a - 1] : want_val; }
 static inline uint32_t blobmsg_get_u32(struct blob_attr *a)
-	{ (void)a; return 0; }
+	{ return (uintptr_t)a > 1 ? (uint32_t)strtoul(want_args[(uintptr_t)a - 1], NULL, 10) : 0; }
 static inline bool blobmsg_get_bool(struct blob_attr *a)
 	{ (void)a; return false; }
 static inline int blobmsg_data_len(struct blob_attr *a)
