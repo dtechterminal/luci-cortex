@@ -9,8 +9,8 @@ luci-cortex is the Cortex web UI for OpenWrt routers:
   multi-WAN, NAS, client id, Tailscale, AmneziaWG, updates, reports) and
   `cortex-common` (shared ucode helpers) complete the feed.
 
-The firmware for the Nokia G-2425G,
-[g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt), pins this
+The firmware's shared source,
+[DTTOS-wrt-main](https://github.com/dtechterminal/DTTOS-wrt-main), pins this
 feed by commit in `configs/feeds.conf`. The phone, TR-069 and fibre
 services live there, and its `AGENTS.md` has the router-side rules.
 

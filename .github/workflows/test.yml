@@ -1,12 +1,10 @@
 name: test
 
-# Host tests for every package. ucode and fwtool are built from the
-# revisions the firmware's OpenWrt base pins (package/utils/ucode,
-# package/system/fwtool), with the module set of OpenWrt's host ucode.
-# OpenSSL is the version the firmware ships (package/libs/openssl
-# PKG_VERSION and PKG_HASH): ubuntu-24.04 has 3.0, without the ML-DSA that
-# cortex-sigverify checks, and REQUIRE_SIGVERIFY makes its tests fail
-# instead of skipping.
+# Host tests for every package, on the ucode, fwtool and OpenSSL the
+# firmware's OpenWrt base pins. DTTOS-wrt-main reads the versions there and
+# builds the tools (.github/actions/host-tools). ubuntu-24.04's own OpenSSL is
+# 3.0, without the ML-DSA that cortex-sigverify checks, and REQUIRE_SIGVERIFY
+# makes its tests fail instead of skipping.
 
 on:
   push:
@@ -16,10 +14,6 @@ permissions:
   contents: read
 
 env:
-  UCODE_REV: fda347dd78e9e5be0bc52ec64ee8b99103ee4cbe
-  FWTOOL_REV: 04cd252e4e9394ffacd51f56f1f124abc534f715
-  OPENSSL_VER: 3.5.9
-  OPENSSL_SHA256: 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
   REQUIRE_SIGVERIFY: 1
 
 jobs:
@@ -28,54 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Host tools (ucode, fwtool)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq cmake libjson-c-dev zlib1g-dev
-          H=$RUNNER_TEMP/host
-          git clone -q https://github.com/ucode-lang/ucode.git "$H/ucode"
-          git -C "$H/ucode" checkout -q "$UCODE_REV"
-          cmake -S "$H/ucode" -B "$H/ucode/build" -DCMAKE_INSTALL_PREFIX="$H/hostpkg" \
-            -DCMAKE_INSTALL_RPATH="$H/hostpkg/lib" \
-            -DFS_SUPPORT=ON -DMATH_SUPPORT=ON -DSOCKET_SUPPORT=ON -DSTRUCT_SUPPORT=ON \
-            -DDEBUG_SUPPORT=ON -DZLIB_SUPPORT=ON \
-            -DRESOLV_SUPPORT=OFF -DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF -DUBUS_SUPPORT=OFF \
-            -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF -DLOG_SUPPORT=OFF -DDIGEST_SUPPORT=OFF \
-            -DFFI_SUPPORT=OFF -DNETADDR_SUPPORT=OFF -DSERIAL_SUPPORT=OFF
-          make -s -C "$H/ucode/build" -j"$(nproc)" install
-          git clone -q https://github.com/openwrt/fwtool.git "$H/fwtool"
-          git -C "$H/fwtool" checkout -q "$FWTOOL_REV"
-          git clone -q --depth 1 https://github.com/openwrt/libubox.git "$H/libubox"
-          gcc -O2 -I "$H/libubox" -o "$H/hostpkg/bin/fwtool" "$H/fwtool/fwtool.c"
-          {
-            echo "UCODE=$H/hostpkg/bin/ucode"
-            echo "UCODE_HOST=$H/hostpkg"
-            echo "FWTOOL=$H/hostpkg/bin/fwtool"
-          } >> "$GITHUB_ENV"
-
-      - name: OpenSSL cache
-        id: openssl-cache
-        uses: actions/cache@v4
+      - uses: dtechterminal/DTTOS-wrt-main/.github/actions/host-tools@main
         with:
-          path: ${{ runner.temp }}/openssl
-          key: openssl-${{ env.OPENSSL_VER }}-${{ env.OPENSSL_SHA256 }}-ubuntu-24.04
-
-      - name: OpenSSL with ML-DSA (cortex-sigverify)
-        run: |
-          O=$RUNNER_TEMP/openssl
-          if [ ! -x "$O/bin/openssl" ]; then
-            t=$RUNNER_TEMP/openssl-$OPENSSL_VER.tar.gz
-            curl -fsSL -o "$t" "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VER/openssl-$OPENSSL_VER.tar.gz"
-            echo "$OPENSSL_SHA256  $t" | sha256sum -c -
-            tar -xzf "$t" -C "$RUNNER_TEMP"
-            cd "$RUNNER_TEMP/openssl-$OPENSSL_VER"
-            ./Configure --prefix="$O" --libdir=lib no-docs no-tests "-Wl,-rpath,$O/lib" >/dev/null
-            make -s -j"$(nproc)" build_sw >/dev/null
-            make -s install_sw >/dev/null
-          fi
-          "$O/bin/openssl" version
-          "$O/bin/openssl" list -signature-algorithms | grep -q ML-DSA-65
-          echo "OPENSSL_PREFIX=$O" >> "$GITHUB_ENV"
+          fwtool: true
+          openssl: true
 
       # cortex-common and every other cortex-* package
       - name: cortex-* packages
