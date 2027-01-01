@@ -262,9 +262,7 @@ return view.extend({
 		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw));
 
 		slotDraw(st);
-		/* only a trial boot changes by itself; a board without slots is not asked again */
-		if (st || net.old() != null)
-			data.poll(() => st && !slot.isTrial(st) ? Promise.resolve() : slot.status().then((s) => slotDraw(st = s)), 60);
+		slot.follow(st, slotDraw);
 		net.again(() => this.ssl().then((c) => { this.certs = c; this.draw(); }));
 
 		this.draw();

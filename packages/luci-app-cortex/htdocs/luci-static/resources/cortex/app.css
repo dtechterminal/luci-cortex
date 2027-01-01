@@ -584,6 +584,8 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-slot-out { max-height: 240px; overflow: auto; padding: 8px; border-radius: 4px; background: var(--u-n02); font-size: 11px; line-height: 16px; white-space: pre-wrap; }
 
 @media (max-width: 768px) {
+	/* unlike the other banners: what it says to do, or not to do, counts on a phone too */
+	.u-banner.u-slot-banner p { display: block; flex-basis: 100%; white-space: normal; }
 	.u-slot-btns { width: 100%; margin-left: 0; }
 	.u-slot-btns .btn { flex: 1; }
 }

@@ -47,8 +47,8 @@ return view.extend({
 	},
 
 	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts ]) {
-		/* System › Firmware moved to Updates; a trial boot keeps it here */
-		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
+		/* System › Firmware moved to Updates; a trial boot or a check keeps it here */
+		if (location.hash == '#firmware' && us && !slot.isOpen(st)) {
 			location.replace(L.url('admin/settings/updates'));
 			return E('div');
 		}
@@ -64,7 +64,12 @@ return view.extend({
 		this.voice = vs;
 		this.countries = cl || [];
 		this.root = E('div', { 'class': 'u-set u-mgmt' });
+		this.slotBox = E('div', {});
 		this.draw();
+		/* once: this page may be drawn again from the new answers */
+		if (!this.follows)
+			slot.follow(st, (s) => this.slotDraw(s));
+		this.follows = true;
 		const jump = () => this.jump();
 
 		if (this.jumps)
@@ -344,6 +349,14 @@ return view.extend({
 		];
 	},
 
+	/* in a place of its own: a new state leaves what is typed elsewhere alone */
+	slotDraw(s) {
+		this.slot = s;
+		this.slotBox.hidden = !s;
+		dom.content(this.slotBox, s ? set.box(_('Firmware slots'), 'hard-drive', slot.card(s, (n) => this.slotDraw(n))) : '');
+		return this.slotBox;
+	},
+
 	/* firmware slots, the setup wizard and a restart with a confirmation */
 	controls() {
 		const reboot = (ev) => {
@@ -353,6 +366,7 @@ return view.extend({
 
 			ui.showModal(_('Restart the router?'), [
 				E('p', {}, [ _('The router restarts now. Every device loses its connection for about two minutes.') ]),
+				slot.isChecking(this.slot) ? E('p', {}, [ E('strong', {}, [ _('The router is still checking its new firmware: a restart now starts the stock firmware.') ]) ]) : '',
 				E('div', { 'class': 'button-row' }, [ cancel,
 					E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => set.reboot().then((r) => {
 						if (r != 0) throw new Error(_('The reboot command failed with code %d').format(r));
@@ -369,7 +383,7 @@ return view.extend({
 		};
 
 		return [
-			this.slot ? set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) : '',
+			this.slotDraw(this.slot),
 			this.row(_('Firmware'), this.link(null, _('Updates') + ' ›', { href: L.url('admin/settings/updates') })),
 			this.row(_('Setup'), this.link('list-checks', _('Run setup again'), { href: L.url('admin/setup') })),
 			this.canReport ? this.row(_('Support'), E('div', { 'class': 'u-bk-col' }, [ report.button(),
