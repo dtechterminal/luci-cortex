@@ -64,6 +64,7 @@ return view.extend({
 		this.devIcons = devIcons;
 		this.ispOn = isp?.enabled !== false;
 		this.slot = st;
+		this.upd = us;
 		this.info = info || {};
 		this.apps = appRoom(mounts);
 		this.board = board || {};
@@ -368,7 +369,7 @@ return view.extend({
 	slotDraw(s) {
 		this.slot = s;
 		this.slotBox.hidden = !s;
-		dom.content(this.slotBox, s ? set.box(_('Firmware slots'), 'hard-drive', slot.card(s, (n) => this.slotDraw(n))) : '');
+		dom.content(this.slotBox, s ? set.box(_('Firmware slots'), 'hard-drive', slot.card(s, (n) => this.slotDraw(n), upd.guide(this.upd))) : '');
 		return this.slotBox;
 	},
 
@@ -381,7 +382,7 @@ return view.extend({
 
 			ui.showModal(_('Restart the router?'), [
 				E('p', {}, [ _('The router restarts now. Every device loses its connection for about two minutes.') ]),
-				slot.isChecking(this.slot) ? E('p', {}, [ E('strong', {}, [ _('The router is still checking its new firmware: a restart now starts the stock firmware.') ]) ]) : '',
+				slot.isChecking(this.slot) ? E('p', {}, [ E('strong', {}, [ _('The router is still checking its new firmware: a restart now starts %s.').format(slot.back(this.slot)) ]) ]) : '',
 				E('div', { 'class': 'button-row' }, [ cancel,
 					E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => set.reboot().then((r) => {
 						if (r != 0) throw new Error(_('The reboot command failed with code %d').format(r));

@@ -205,6 +205,27 @@ check 'grep -qx -- "-v $S/firmware.bin" $tmp/sysupgrade.log' 'install: sysupgrad
 check '[ "$(j $S/progress.json "d[\"phase\"]")" = installing ]' 'install: phase installing'
 rm -f "$tmp/sysupgrade.log"
 
+# two firmware slots: the note for g2425g-slots
+ordered() { cat "$tmp/order" 2>/dev/null | tr '\n' ' '; }
+again() { rm -f $tmp/sysupgrade.log "$tmp/order"; cli download --wait $REL > "$tmp/o"; }
+rm -f $S/firmware.bin $S/progress.json
+again; sha=$(j $S/progress.json 'd["sha256"]')
+cli install --wait $REL > "$tmp/o"
+check '[ ! -e "$tmp/order" ] && [ -e $tmp/sysupgrade.log ]' 'slots: no note on a router without them'
+ready() { sed -i 's/"phase": *"[a-z]*"/"phase": "ready"/' $S/progress.json; rm -f $tmp/sysupgrade.log; }
+ready; cli install --wait --order "$tmp/order" $REL > "$tmp/o"
+check '[ "$(ordered)" = "release=$(j $S/progress.json "d[\"tag\"]") " ]' 'slots: without the yes the stock firmware is not in the note'
+ready; cli install --wait --replace-stock --order "$tmp/order" $REL > "$tmp/o"
+check '[ "$(ordered)" = "release=$(j $S/progress.json "d[\"tag\"]") replace_stock=$sha " ]' 'slots: the yes names this image by its SHA-256'
+ready; cli install --replace-stock --order "$tmp/order" $REL > "$tmp/o"; n=0
+while [ ! -e $tmp/sysupgrade.log ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+check '[ "$(ordered)" = "release=$(j $S/progress.json "d[\"tag\"]") replace_stock=$sha " ]' 'slots: the background run hands the yes on'
+ready; cli auto --replace-stock --order "$tmp/order" $REL --settings '{"auto_install":"1"}' > "$tmp/o" || true
+check '[ -e $tmp/sysupgrade.log ] && ! grep -q replace_stock "$tmp/order"' 'slots: an automatic update never has the yes, and an old one is gone'
+ready; : > "$tmp/T-fail"; cli install --wait --replace-stock --order "$tmp/order" $REL > "$tmp/o" || true; rm -f "$tmp/T-fail"
+check '[ ! -e "$tmp/order" ] && [ ! -e $tmp/sysupgrade.log ]' 'slots: no note stays behind a refused image'
+again
+
 # the auto-install gate, through "auto" (cron)
 mode newtag; age
 AUTO_ON='{"auto_install":"1"}'

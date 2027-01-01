@@ -5,6 +5,7 @@
 'require cortex.data as data';
 'require cortex.renew as renew';
 'require cortex.set as set';
+'require cortex.slot as slot';
 'require cortex.update as upd';
 'require cortex.e as E';
 
@@ -29,11 +30,12 @@ function hourLabel(t) {
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), upd.status(), data.board() ]);
+		return Promise.all([ set.useStyles(), upd.status(), data.board(), slot.status() ]);
 	},
 
-	render([ , st, board ]) {
+	render([ , st, board, slots ]) {
 		this.st = st;
+		this.slots = slots;
 		this.model = board?.model || _('This router');
 		this.root = E('div', { 'class': 'u-set u-upds' });
 		this.draw();
@@ -149,6 +151,8 @@ return view.extend({
 			E('p', { 'class': 'u-fhelp' }, [ _('A firmware update restarts the router. Everything is offline for a few minutes.'), ' ', dev ? _('Development builds are never updated automatically.') :
 				_('Auto-Update installs only newer releases, a few minutes after the chosen hour. A new firmware that does not come up healthy falls back by itself.') ]),
 			...upd.keepNote(),
+			/* the setting is in the card of the firmware slots */
+			slot.hasStock(this.slots) ? set.links([ [ _('Stock firmware: keep it, or use its place for updates'), L.url('admin/settings/management') + '#maintenance' ] ]) : '',
 			bar
 		]);
 	},

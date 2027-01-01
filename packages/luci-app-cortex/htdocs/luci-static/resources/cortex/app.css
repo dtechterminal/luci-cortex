@@ -571,11 +571,16 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 
 /* Firmware slot (cortex/slot.js): trial-boot banner and the System card */
 .u-slot-banner { flex-wrap: wrap; }
+.u-banner.u-slot-banner p { white-space: normal; }
 .u-slot-btns { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
 .u-slot-btns .btn { height: 28px; padding: 0 12px; }
 .u-slot-btns a { margin-left: 4px; }
 .u-slot { max-width: 601px; }
 .u-slot-kv { margin-bottom: 16px; }
+.u-slot-stock { margin-bottom: 16px; }
+.u-slot-stock .u-fcheck { display: flex; align-items: flex-start; margin-top: 8px; }
+.u-slot-stock .u-fcheck input { margin-top: 3px; }
+.u-slot-stock .u-fhelp { display: block; }
 .u-slot-kv .u-kv { display: flex; justify-content: space-between; gap: 16px; min-height: 32px; align-items: center; border-bottom: 1px solid var(--u-div); }
 .u-slot-kv .u-kv > :first-child { color: var(--u-t2); }
 .u-slot-kv .u-kv > :last-child { color: var(--u-t1); text-align: right; }

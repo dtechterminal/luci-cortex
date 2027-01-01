@@ -18,11 +18,14 @@
 //       newer tag is refused; a release without a signature is installed by
 //       hand only, never automatically, and not at all with
 //       require_signature (cortex.update signature_gate)
-//   cortex-update install [--force-flavour] [--wait]
+//   cortex-update install [--force-flavour] [--replace-stock] [--wait]
 //       check the downloaded image again and start sysupgrade (settings
 //       kept) detached; refused on a dev build without --force-flavour.
 //       The checks run in the background unless --wait; the phases
-//       (verifying, installing, failed) go to progress.json
+//       (verifying, installing, failed) go to progress.json.
+//       On a router with two firmware slots the update may replace the
+//       stock firmware only with --replace-stock: a person has agreed to
+//       lose it. For this image only, and never from "auto"
 //   cortex-update auto         the daily cron run: check, and install
 //                              only when auto_install allows it
 //   cortex-update boot         the run some minutes after a start: check; a
@@ -42,6 +45,7 @@
 // --board NAME --meminfo F --self CMD (how to run this script again)
 // --settings JSON (instead of uci) --no-log --sigverify CMD --keys DIR
 // --cortex-api URL --cortex-base URL (the release's files)
+// --order F (the note for the slots, instead of cortex.update SLOT_ORDER)
 //
 // The run dir decides which image is fetched and the hash it must have:
 // it is made 0700, and every command but cron refuses to run unless it is
@@ -62,7 +66,7 @@ let O = {};
 
 function opts(args) {
 	const o = { _: [] };
-	const flags = [ 'force', 'background', 'wait', 'force-flavour', 'allow-http', 'no-log' ];
+	const flags = [ 'force', 'background', 'wait', 'force-flavour', 'replace-stock', 'allow-http', 'no-log' ];
 
 	for (let i = 0; i < length(args); i++) {
 		if (substr(args[i], 0, 2) != '--')
@@ -170,7 +174,7 @@ function spawn(args) {
 function passthrough() {
 	let a = '';
 
-	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'spawn', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log', 'sigverify', 'keys', 'cortex-api', 'cortex-base' ])
+	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'spawn', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log', 'sigverify', 'keys', 'cortex-api', 'cortex-base', 'order' ])
 		if (O[k] != null) a += ` --${k} ${shq(O[k])}`;
 	for (let k in [ 'allow-http', 'no-log' ])
 		if (O[k]) a += ` --${k}`;
@@ -549,6 +553,26 @@ function cmd_download(o) {
 	return { ok: true, ready: true, tag: rel.tag, sha256: sha, signed: P.signed };
 }
 
+/* what the firmware's g2425g-slots has to know about this update */
+function order_path() {
+	return O.order ?? (fs.access(up.SLOTS, 'x') ? up.SLOT_ORDER : null);
+}
+
+function order(tag, replace_sha) {
+	const f = order_path();
+
+	if (!f) return;
+
+	fs.unlink(f);
+	fs.writefile(f, `release=${tag}\n${replace_sha ? `replace_stock=${replace_sha}\n` : ''}`);
+}
+
+function no_order() {
+	const f = order_path();
+
+	if (f) fs.unlink(f);
+}
+
 function cmd_install(o) {
 	const p = read_json(`${RUN}/${up.PROGRESS_FILE}`);
 	const st = read_json(`${RUN}/${up.STATE_FILE}`);
@@ -579,7 +603,7 @@ function cmd_install(o) {
 
 	if (!o.wait) {
 		progress(P);
-		spawn(`install --wait${o['force-flavour'] ? ' --force-flavour' : ''}${passthrough()}`);
+		spawn(`install --wait${o['force-flavour'] ? ' --force-flavour' : ''}${o['replace-stock'] ? ' --replace-stock' : ''}${passthrough()}`);
 
 		return { ok: true, started: true, tag: p.tag };
 	}
@@ -588,12 +612,15 @@ function cmd_install(o) {
 		return { ok: false, error: 'running' };
 
 	progress(P);
+	/* before the image check, which asks the slots as well */
+	order(p.tag, o['replace-stock'] && p.sha256);
 
 	/* the file sat in /tmp since the download: check all of it again */
 	const bad = fs.stat(img)?.size == st.release.asset.size ? verify(img, p.sha256) : 'the downloaded image is gone or changed size';
 
 	if (bad) {
 		fs.unlink(img);
+		no_order();
 		P.phase = 'failed';
 		P.error = bad;
 		progress(P);
@@ -608,7 +635,7 @@ function cmd_install(o) {
 	P.flavour = i.flavour;
 	P.install_started = time();
 	progress(P);
-	log(`installing ${p.tag} over ${i.release ?? 'unknown'} (${i.flavour} build${o['force-flavour'] && i.flavour != 'release' ? ', flavour change confirmed' : ''}); settings kept`);
+	log(`installing ${p.tag} over ${i.release ?? 'unknown'} (${i.flavour} build${o['force-flavour'] && i.flavour != 'release' ? ', flavour change confirmed' : ''}); settings kept${o['replace-stock'] ? '; the stock firmware may be replaced' : ''}`);
 
 	const spawn = O.spawn ?? '/sbin/start-stop-daemon';
 	const r = run(`${spawn} -S -b -x ${O.sysupgrade ?? '/sbin/sysupgrade'} -- -v ${shq(img)}`);
@@ -616,6 +643,7 @@ function cmd_install(o) {
 	unlock('install');
 
 	if (r.rc != 0) {
+		no_order();
 		P.phase = 'failed';
 		P.error = `could not start sysupgrade: ${r.out}`;
 		progress(P);
