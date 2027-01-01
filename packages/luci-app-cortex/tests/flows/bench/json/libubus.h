@@ -9,7 +9,9 @@ struct ubus_context; struct ubus_object; struct ubus_request_data;
 typedef int (*ubus_handler_t)(struct ubus_context *, struct ubus_object *, struct ubus_request_data *, const char *, struct blob_attr *);
 struct ubus_method { const char *name; ubus_handler_t handler; const struct blobmsg_policy *policy; int n_policy; };
 struct ubus_object_type { const char *name; const struct ubus_method *methods; int n_methods; };
-struct ubus_object { const char *name; struct ubus_object_type *type; const struct ubus_method *methods; int n_methods; };
+struct ubus_object { const char *name; struct ubus_object_type *type; const struct ubus_method *methods; int n_methods;
+	void (*subscribe_cb)(struct ubus_context *, struct ubus_object *); bool has_subscribers; };
+int ubus_notify(struct ubus_context *c, struct ubus_object *o, const char *type, struct blob_attr *msg, int timeout);
 #define UBUS_METHOD(n, h, p) { .name = n, .handler = h, .policy = p, .n_policy = ARRAY_SIZE(p) }
 #define UBUS_METHOD_NOARG(n, h) { .name = n, .handler = h }
 #define UBUS_OBJECT_TYPE(n, m) { .name = n, .methods = m, .n_methods = ARRAY_SIZE(m) }

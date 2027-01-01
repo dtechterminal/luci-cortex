@@ -287,6 +287,57 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			t.stop();
 		}
 
+		/* a feed that goes on from an answer (Flows): told when it comes and when it ends */
+		{
+			const ev = [], flows = { open: (id) => ev.push('open ' + id), take: (d) => ev.push(d), lost: () => ev.push('lost') };
+			const up = () => t.lines.filter((l) => l.open).map((l) => l.url.split('/').pop()).join();
+			let id = '11', may = [ 'flows' ];
+
+			news.rates = []; news.ver = { net: 1, clients: 1 };
+			t = tab({}, 's1', (o, m, a) => m == 'page' ? (id ? { id, stream: `cortex.live.page.${id}` } : {}) : m == 'watch' && a?.page ? { ...news, feeds: a.feeds.filter((f) => may.includes(f)) } : say(o, m), {});
+			told = 0;
+			t.net.onNews('net', () => { told++; });
+			await wait(20);
+			ok(t.net.feed('flows', flows), 'there are streams here');
+			await wait(30);
+			ok(up() == 'cortex.live.page.11' && ev.join() == 'open 11', `its own stream instead of the common one, never "lost" on the way: ${up()} ${ev}`);
+			t.lines[1].say('flows', { ver: 1 }); t.lines[1].say('changed', { epoch: 'e1', ver: { net: 2, clients: 1 } }); t.lines[1].say('other', {});
+			await wait(20);
+			ok(ev.length == 2 && ev[1].ver == 1 && told == 1, `it brings the news of the page and the topics: ${JSON.stringify(ev)} ${told}`);
+			t.net.feed('activity', () => {});
+			await wait(30);
+			ok(ev.length == 2 && t.lines.length == 2, 'another feed: the same stream, no new "open"');
+
+			/* questions that the news go on from are never shared */
+			t.sent.length = 0;
+			await Promise.all([ 1, 2 ].map(() => t.call('cortex.flows', 'live', { watch: 'a' })));
+			ok(asked(t, 'cortex.flows.live') == 2, 'each question with a watch is asked');
+
+			ev.length = 0;
+			t.show(false); await wait(10);
+			ok(!up() && ev.join() == 'lost', `hidden: none, and the page knows: ${up()} ${ev}`);
+			id = '22';
+			t.show(true); await wait(30);
+			ok(up() == 'cortex.live.page.22' && ev.join() == 'lost,open 22', `on show: asked for again: ${ev}`);
+
+			/* the recorder is off */
+			may = []; ev.length = 0;
+			t.net.feed('flows', null); t.net.feed('flows', flows); await wait(30);
+			ok(up() == 'cortex.live.page.22' && ev.join() == 'lost' && t.net.live(), `not given: the page is told, the stream stays: ${up()} ${ev}`);
+			may = [ 'flows' ];
+			t.net.feed('flows', null); t.net.feed('flows', flows); await wait(30);
+			ok(ev.join() == 'lost,open 22', `wanted once more: ${ev}`);
+
+			/* no stream of its own to be had: the common one, and the page is told */
+			id = null; ev.length = 0;
+			t.show(false); t.show(true); await wait(30);
+			ok(up() == 'cortex.live' && ev.join() == 'lost,lost' && t.net.live(), `no own stream: the common one: ${up()} ${ev}`);
+			ev.length = 0;
+			t.net.leave(); await wait(30);
+			ok(up() == 'cortex.live' && !ev.length, 'it goes with the page');
+			t.stop();
+		}
+
 		/* feeds: one stream on an object of its own, which the watch names; a view that goes ends them */
 		{
 			t = tab({}, 's1', (o, m) => m == 'page' ? { id: 'ab', stream: 'cortex.live.page.ab' } : say(o, m), {});

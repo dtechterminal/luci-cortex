@@ -33,6 +33,8 @@ struct ubus_object {
 	struct ubus_object_type *type;
 	const struct ubus_method *methods;
 	int n_methods;
+	void (*subscribe_cb)(struct ubus_context *, struct ubus_object *);
+	bool has_subscribers;
 };
 
 #define UBUS_METHOD(n, h, p) { .name = n, .handler = h, .policy = p, .n_policy = ARRAY_SIZE(p) }
@@ -50,5 +52,8 @@ static inline void ubus_free(struct ubus_context *c)
 static inline int ubus_send_reply(struct ubus_context *c, struct ubus_request_data *r,
 	struct blob_attr *a)
 	{ (void)c; (void)r; (void)a; return 0; }
+static inline int ubus_notify(struct ubus_context *c, struct ubus_object *o,
+	const char *type, struct blob_attr *a, int timeout)
+	{ (void)c; (void)o; (void)type; (void)a; (void)timeout; return 0; }
 
 #endif

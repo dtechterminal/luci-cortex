@@ -13,6 +13,14 @@ static inline int uloop_fd_add(struct uloop_fd *u, unsigned int flags)
 	{ (void)u; (void)flags; return 0; }
 static inline int uloop_fd_delete(struct uloop_fd *u)
 	{ (void)u; return 0; }
+/* recorder.c runs them, by its own clock */
+struct uloop_timeout {
+	bool pending;
+	void (*cb)(struct uloop_timeout *);
+	long at;
+};
+int uloop_timeout_set(struct uloop_timeout *t, int ms);
+
 static inline int uloop_init(void)
 	{ return 0; }
 static inline void uloop_run(void) {}

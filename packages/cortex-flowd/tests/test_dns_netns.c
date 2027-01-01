@@ -502,12 +502,12 @@ int main(void)
 					if (k == 1) { fl = wrap_vlan(w1, sizeof(w1), f, fl, 4051); p = w1; }
 					if (k >= 2) { fl = wrap_pppoe(w1, sizeof(w1), f, fl); p = w1; }
 					if (k == 3) { fl = wrap_vlan(w2, sizeof(w2), w1, fl, 4051); p = w2; }
-					sni_packets = sni_names = 0;
+					sni_packets = sni_count[SNI_NAME] = 0;
 					CHECK(send_raw("veth1", p, fl) == 0, "tls: sent");
 					usleep(2000);
 					sni_read_cb(NULL, 0);
 					if (other) { CHECK(sni_packets == 0, "tls: others stay in the kernel"); continue; }
-					CHECK(sni_packets > 0 && sni_names == 1, "tls: a hello arrives and has a name");
+					CHECK(sni_packets > 0 && sni_count[SNI_NAME] == 1, "tls: a hello arrives and has a name");
 					inet_pton(fam, src, s16);
 					inet_pton(fam, dst, d16);
 					struct sni_entry *e = sni_find(s16, d16, (uint16_t)(3000 + k), fam, false);

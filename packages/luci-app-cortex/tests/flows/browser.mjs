@@ -5,11 +5,12 @@
  *
  *   node browser.mjs <work dir> <chromium>		(browser.sh prepares both)
  *
- * Each test has its own server and its own tab; they run side by side.
+ * Each test has its own server and its own tab; they run side by side, some at a time.
  */
 import { spawn } from 'node:child_process';
 import { cpSync, readFileSync, appendFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { launch, sleep } from './bench/cdp.mjs';
 
@@ -64,10 +65,10 @@ const rows = (p) => p.eval((t) => [ ...document.querySelectorAll(t) ].map((r) =>
 const settled = (p) => p.until(() => !document.querySelector('.u-fl.busy') && document.querySelector('.u-fl-t'), 'an answer');
 /* after(): what a click asks for has come and is drawn */
 async function after(p, act, method) {
-	const n = p.calls.length;
+	const n = p.calls.length, found = (c) => method ? c.method == method : c.args.counts;
 	await act();
-	for (const end = Date.now() + 8000; !p.calls.slice(n).some((c) => c.method == (method || 'counts')); await sleep(30))
-		if (Date.now() > end) throw new Error(`no ${method || 'counts'} call after the click`);
+	for (const end = Date.now() + 8000; !p.calls.slice(n).some(found); await sleep(30))
+		if (Date.now() > end) throw new Error(`no ${method || 'question'} after the click`);
 	await sleep(50);
 	await settled(p);
 	await sleep(150);
@@ -129,7 +130,7 @@ async function run({ name, view, what, o }) {
 test('live rows, counts and map', 'live', async (p, is) => {
 	const r = await rows(p), lands = tally(LIVE, 'land');
 	is(LIVE.length >= 30 && same(keys(r), LIVE.map(key)), 'Live shows every running connection', r.length);
-	is(p.calls.some((c) => c.method == 'counts' && c.args.live === true), 'the counts are asked for Live');
+	is(p.calls.length == 1 && p.calls[0].method == 'live' && p.calls[0].args.counts > 0, 'one question brings the rows and their counts');
 	await openGroup(p, 'Country'); await openGroup(p, 'Direction'); await openGroup(p, 'Status');
 	const c = await group(p, 'Country');
 	is(c['United States'] == lands.US && c.Sweden == lands.SE && Object.values(c).reduce((a, b) => a + b, 0) == LIVE.length && c.Unknown == LIVE.filter((f) => !f.land).length,
@@ -323,10 +324,7 @@ test('recorder states', 'live', async (p, is, s) => {
 	is(await note() == '', 'nothing about the recorder before it has answered', await note());
 	await p.until((t) => document.querySelectorAll(t).length, 'rows', 8000, TABLE);
 	is(await note() == '', 'nor when all is well', await note());
-	await s.set({ slow: {}, fail: [ 'status' ] });
-	await after(p, () => p.click('.u-fl-refresh'));
-	is(/could not be read/.test(await note()), 'an unread state says so', await note());
-	await s.set({ fail: [ 'live', 'counts', 'status' ] });
+	await s.set({ slow: {}, fail: [ 'live' ] });
 	await after(p, () => p.click('.u-fl-refresh'));
 	is(/did not answer/.test(await p.eval(() => document.querySelector('.u-fl').textContent)), 'no answer says so');
 	await s.set({ fail: [] });
@@ -337,7 +335,7 @@ test('recorder states', 'live', async (p, is, s) => {
 	await p.eval(() => [ ...document.querySelectorAll('input[name="fl-mode"]') ].find((i) => i.parentNode.textContent == 'Off').click());
 	await p.until(() => /Recording is off/.test(document.querySelector('.u-fl-state').textContent), 'off');
 	is(p.calls.some((c) => c.method == 'set_mode' && c.args.mode == 'off') && /Recording Off/.test(await p.eval(() => document.querySelector('.u-fl').textContent)), 'Off is set and shown');
-}, { bench: { slow: { status: 1500 } }, raw: true, fails: true });
+}, { bench: { slow: { live: 1500 } }, raw: true, fails: true });
 
 test('names are text', 'live', async (p, is) => {
 	const r = await rows(p);
@@ -403,11 +401,223 @@ test('digits', 'history', async (p, is) => {
 	is(!odd.length, 'all zeros are drawn alike', odd.slice(0, 5));
 });
 
+/* -- with a stream --------------------------------------------------------- */
+
+const STREAM = { bench: { stream: true } };
+const asked = (p) => p.calls.filter((c) => c.method == 'live' || c.method == 'query').length;
+const open = (port, dst = '198.51.100.20', src = '192.0.2.10', dport = 443) => ({ open: [ 'tcp', src, String(port), dst, String(dport) ] });
+const close = (port) => ({ close: String(port) });
+const READ = { read: true };
+/* the row with this source port is there, or is not */
+const shown = (p, port, yes = true) => p.until((t, port, yes) => [ ...document.querySelectorAll(t) ].some((r) => r.dataset.key.split(' ')[2] == port) == yes, `${port} ${yes ? 'on' : 'off'} the list`, 4000, TABLE, port, yes);
+const ready = (p, s) => p.until(() => true).then(async () => { for (let i = 0; i < 100; i++) { const b = await (await fetch(s.url + '/bench')).json(); if (b.tabs == 1 && b.now == 1) return b; await sleep(50); } throw new Error('no stream'); });
+const more = (p) => p.eval(() => document.querySelector('.u-fl-more').textContent);
+const buttons = (p) => p.eval(() => !!document.getElementById('u-fl-int'));
+
+test('news in History', 'history', async (p, is, s) => {
+	await ready(p, s);
+	await openGroup(p, 'Country'); await openGroup(p, 'Status');
+	const n = asked(p), before = await count(p), c0 = await group(p, 'Country'), st0 = await group(p, 'Status');
+	is(n == 1, 'one question at the start', p.calls.map((c) => c.method));
+	await s.set({ do: [ open(51001, '203.0.113.34'), READ ] });
+	await shown(p, 51001);
+	const first = (await rows(p))[0];
+	is(first.key.includes(' 51001 ') && first.src_name.includes('WorkLaptop') && first.dst_name.includes('bbc.co.uk'), 'a new connection is the first row, with its names', first);
+	is(await count(p) == before + 1 || before == 100, 'one row more', [ before, await count(p) ]);
+	await p.eval(() => document.activeElement.blur());
+	let c = await group(p, 'Country');
+	is(c['United Kingdom'] == (c0['United Kingdom'] || 0) + 1, 'its country counts one more', [ c0, c ]);
+	const shade = () => p.eval(() => document.querySelector('.u-fl-map [data-cc="GB"] title').textContent);
+	is((await shade()).endsWith(`: ${c['United Kingdom']}`), 'on the map too', await shade());
+
+	/* the same rows stay: no new elements for what did not change */
+	await p.eval((t) => { document.querySelectorAll(t).forEach((r) => r.old = true); }, TABLE);
+	await s.set({ do: [ { blocked: 'DTTOS DROP wan in: IN=pppoe-wan OUT= SRC=203.0.113.99 DST=203.0.113.254 LEN=60 TTL=52 PROTO=TCP SPT=51002 DPT=23 SYN' } ] });
+	await sleep(1500);
+	const log = await p.eval((t) => [ ...document.querySelectorAll(t) ].map((r) => !!r.old).filter((x) => !x).length, TABLE);
+	is(log <= 1, 'the other rows are left alone', log);
+	await s.set({ do: [ close(51001), READ ] });
+	await sleep(1500);
+	is((await rows(p)).some((r) => r.key.includes(' 51001 ')), 'an ended one stays in History');
+	is(asked(p) == n, 'and nothing was asked for all that', asked(p) - n);
+	is(!(await buttons(p)), 'no interval buttons');
+}, STREAM);
+
+test('news in Live', 'live', async (p, is, s) => {
+	await ready(p, s);
+	await openGroup(p, 'Country');
+	const n = asked(p), c0 = await group(p, 'Country');
+	is(n == 1 && !(await buttons(p)), 'one question at the start, no interval buttons', n);
+	await s.set({ do: [ open(51011, '203.0.113.34'), open(51012), READ ] });
+	await shown(p, 51011); await shown(p, 51012);
+	is(await count(p) == LIVE.length + 2 && await more(p) == `${LIVE.length + 2} connections`, 'two more connections', await more(p));
+	await p.click(`${TABLE}[data-key*=" 51011 "]`);
+	await p.until(() => document.querySelector('.u-pnl .u-kv'), 'the panel');
+	await s.set({ do: [ close(51011), READ ] });
+	await shown(p, 51011, false);
+	is((await p.eval(() => document.querySelector('.u-pnl').textContent)).includes('This connection has ended.'), 'the open panel says that it ended');
+	is(await count(p) == LIVE.length + 1, 'and its row goes', await count(p));
+	await sleep(300);
+	const c = await group(p, 'Country');
+	is((c['United Kingdom'] || 0) == (c0['United Kingdom'] || 0), 'the counts are back', c);
+	const dur = () => p.eval(() => document.querySelector('.u-fl-t tbody .u-fl-c-dur').textContent), d = await dur();
+	await sleep(6000);
+	is(await dur() != d, 'the durations go on by themselves', d);
+	is(asked(p) == n, 'nothing was asked for all that', asked(p) - n);
+}, { ...STREAM, store: { 'cortex.cols.flows': [ 'dur' ] } });
+
+test('news and filters', 'history', async (p, is, s) => {
+	await ready(p, s);
+	await pick(p, 'Country', 'Sweden');
+	const n = asked(p), had = await count(p), se = PAST.find((f) => f.land == 'SE' && !f.dst.includes(':') && f.dir == 'Outgoing');
+	await s.set({ do: [ open(51021, '203.0.113.34'), open(51022, se.dst), READ ] });
+	await shown(p, 51022);
+	const r = await rows(p);
+	is(r.length == had + 1 && !r.some((x) => x.key.includes(' 51021 ')), 'only what the filter lets through', r.length);
+	is(asked(p) == n && p.calls[n - 1].args.watch?.length == 16, 'without a question; the filter came with the last one', p.calls[n - 1].args);
+	await after(p, () => p.click('.u-side-links button, .u-side-links a', 'Clear Filters'));
+	is((await rows(p)).some((x) => x.key.includes(' 51021 ')), 'the other one was not lost');
+}, STREAM);
+
+for (const view of [ 'history', 'live' ])
+	test(`a scrolled list in ${view}`, view, async (p, is, s) => {
+		await ready(p, s);
+		await p.eval(() => scrollTo(0, 620));
+		await sleep(400);
+		/* the rows on show and where */
+		const look = () => p.eval((t) => { const edge = document.querySelector('.u-fl-t th').getBoundingClientRect().bottom; return [ ...document.querySelectorAll(t) ].map((r) => [ r.dataset.key, Math.round(r.getBoundingClientRect().top) ]).filter((x) => x[1] >= edge).slice(0, 10); }, TABLE);
+		const was = await look(), y = await p.eval(() => scrollY), n = asked(p);
+		is(y > 300 && was.length == 10, 'the page is scrolled', [ y, was.length ]);
+		await p.eval(() => { window.ys = []; const f = () => { window.ys.push(scrollY); window.raf = requestAnimationFrame(f); }; f(); });
+		for (let k = 0; k < 3; k++) {
+			await s.set({ do: [ ...[ 0, 1, 2, 3 ].map((i) => open(51100 + k * 10 + i)), READ ] });
+			await shown(p, 51103 + k * 10);
+		}
+		const now = await look();
+		is(JSON.stringify(now) == JSON.stringify(was), 'twelve new rows above: what is on show stays where it is', [ was.slice(0, 3), now.slice(0, 3) ]);
+		is(await p.eval(() => scrollY) == y + 12 * 24, 'the list got longer above', [ y, await p.eval(() => scrollY) ]);
+		is(asked(p) == n, 'without a question', asked(p) - n);
+		if (view == 'live') {
+			await s.set({ do: [ close(51100), close(51101), READ ] });
+			await shown(p, 51101, false);
+			is(JSON.stringify(await look()) == JSON.stringify(was), 'two rows above go: the same', (await look()).slice(0, 3));
+		}
+		/* the whole question once more, as after a lost stream */
+		await s.set({ cut: true });
+		for (let i = 0; asked(p) == n && i < 100; i++) await sleep(50);
+		await settled(p); await sleep(300);
+		is(asked(p) == n + 1, 'the stream was lost: one question', asked(p) - n);
+		is(JSON.stringify(await look()) == JSON.stringify(was), 'and still the same rows in the same place', (await look()).slice(0, 3));
+		await p.eval(() => scrollTo(0, 0));
+		await sleep(300);
+		await s.set({ do: [ open(51190), READ ] });
+		await shown(p, 51190);
+		is(await p.eval(() => scrollY) == 0 && (await rows(p))[0].key.includes(' 51190 '), 'at the top new rows are in sight');
+	}, STREAM);
+
+test('a lost message', 'live', async (p, is, s) => {
+	await ready(p, s);
+	const n = asked(p);
+	await s.set({ swallow: 1, do: [ open(51201), READ ] });
+	await sleep(1500);
+	is(!(await rows(p)).some((r) => r.key.includes(' 51201 ')) && asked(p) == n, 'a message got lost');
+	await s.set({ do: [ open(51202), READ ] });
+	await shown(p, 51201); await shown(p, 51202);
+	is(asked(p) == n + 1, 'the next one shows the gap: one question brings both', asked(p) - n);
+	await s.set({ do: [ open(51203), READ ] });
+	await shown(p, 51203);
+	is(asked(p) == n + 1, 'then the news go on', asked(p) - n);
+}, STREAM);
+
+test('no stream for a while', 'live', async (p, is, s) => {
+	await ready(p, s);
+	const n = asked(p);
+	await s.set({ stream: false });
+	await p.until(() => document.getElementById('u-fl-int'), 'the interval buttons', 9000);
+	is(asked(p) == n + 1, 'without a stream the page asks by itself', asked(p) - n);
+	await s.set({ stream: true });
+	await p.until(() => !document.getElementById('u-fl-int'), 'no buttons again', 40000);
+	await settled(p);
+	await s.set({ do: [ open(51301), READ ] });
+	await shown(p, 51301);
+}, STREAM);
+
+test('pages that nobody sees', 'live', async (p, is, s) => {
+	const tabs = async () => (await (await fetch(s.url + '/bench')).json());
+	await ready(p, s);
+	const n = asked(p), hide = (yes) => p.eval((yes) => {
+		Object.defineProperty(document, 'hidden', { configurable: true, get: () => yes });
+		Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => yes ? 'hidden' : 'visible' });
+		document.dispatchEvent(new Event('visibilitychange'));
+	}, yes);
+	await hide(true);
+	await sleep(600);
+	let b = await tabs();
+	is(b.tabs == 0 && b.watches == 0, 'a hidden tab: no stream, and the recorder follows nothing', b);
+	await s.set({ do: [ open(51401), READ ] });
+	await sleep(6000);
+	is(asked(p) == n && (await tabs()).sent == b.sent, 'nothing asked and nothing sent', asked(p) - n);
+	await hide(false);
+	await shown(p, 51401);
+	is(asked(p) == n + 1, 'on show again: one question', asked(p) - n);
+	await ready(p, s);
+	await p.click('#u-side .u-cap button', 'Activity');
+	await sleep(600);
+	b = await tabs();
+	is(b.tabs == 0 && b.watches == 0, 'nor while Activity is on show', b);
+	await p.click('#u-side .u-cap button', 'Flows');
+	await ready(p, s);
+	await p.goto(`${s.url}/luci-static/resources/cortex/flags-licence.txt`);
+	await sleep(600);
+	b = await tabs();
+	is(b.tabs == 0 && b.watches == 0, 'nor after the page was left', b);
+}, STREAM);
+
+test('a flood', 'history', async (p, is, s) => {
+	await ready(p, s);
+	const n = asked(p), flood = () => p.eval(() => { const f = document.querySelector('.u-fl-flood'); return !f.hidden && f.textContent; });
+	is(!(await flood()), 'no note while it is calm');
+	let port = 52000;
+	for (const end = Date.now() + 5000; Date.now() < end; await sleep(200))
+		await s.set({ do: [ ...Array.from({ length: 200 }, () => open(port++)), READ ] });
+	is(/^Too many changes/.test(await flood()), 'the page says that it does not show each one', await flood());
+	is(asked(p) - n <= 1, 'and does not ask each time', asked(p) - n);
+	const r = await rows(p);
+	is(r.length < 1000 && +r[0].key.split(' ')[2] > 52500, 'the newest are there', [ r.length, r[0].key ]);
+	await s.set({ do: [ close(port - 1), READ ] });
+	await p.until(() => document.querySelector('.u-fl-flood').hidden, 'the note goes', 8000);
+	for (let i = 0; asked(p) < n + 2 && i < 200; i++) await sleep(50);
+	await settled(p); await sleep(300);
+	const want = (await (await fetch(s.url + '/ubus', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [ '', 'cortex.flows', 'query', { offset: 0, limit: 100 } ] }) })).json()).result[1];
+	is(await more(p) == `${await count(p)} of ${want.total}` && (await rows(p))[0].key.endsWith(` ${want.flows[0].i}`), 'then the list is complete again', [ await more(p), want.total ]);
+}, STREAM);
+
+test('a flood above', 'history', async (p, is, s) => {
+	await ready(p, s);
+	await p.eval(() => scrollTo(0, 620));
+	await sleep(400);
+	const look = () => p.eval((t) => { const edge = document.querySelector('.u-fl-t th').getBoundingClientRect().bottom; return [ ...document.querySelectorAll(t) ].map((r) => [ r.dataset.key, Math.round(r.getBoundingClientRect().top) ]).filter((x) => x[1] >= edge).slice(0, 10); }, TABLE);
+	const was = JSON.stringify(await look()), full = () => p.calls.filter((c) => c.args.counts).length, n = full();
+	let port = 53000;
+	for (let i = 0; i < 4; i++) await s.set({ do: [ ...Array.from({ length: 100 }, () => open(port++)), READ ] });
+	await p.until(() => !document.querySelector('.u-fl-flood').hidden, 'the note');
+	is(JSON.stringify(await look()) == was, 'the note comes: a scrolled list stays where it is', [ was, await look() ]);
+	await p.until(() => document.querySelector('.u-fl-flood').hidden, 'the note goes', 8000);
+	is(JSON.stringify(await look()) == was, 'it goes: the same', await look());
+	for (let i = 0; full() == n && i < 240; i++) await sleep(50);
+	await settled(p); await sleep(500);
+	is(JSON.stringify(await look()) == was, 'and when the list is complete again', await look());
+	const ports = new Set((await rows(p)).map((r) => +r.key.split(' ')[2]));
+	is(Array.from({ length: 400 }, (x, i) => 53000 + i).every((q) => ports.has(q)), 'with every one of them', ports.size);
+}, STREAM);
+
 /* -- run ------------------------------------------------------------------- */
 
 const only = process.env.ONLY;
 browser = await launch(CHROMIUM);
-try { await Promise.all(tests.filter((t) => !only || t.name.includes(only)).map(run)); }
+/* side by side, but no more of them than the computer has room for */
+const left = tests.filter((t) => !only || t.name.includes(only)), many = Math.max(3, Math.min(10, availableParallelism() / 2));
+try { await Promise.all(Array.from({ length: many }, async () => { for (let t; (t = left.shift());) await run(t); })); }
 finally { servers.forEach((s) => s.proc.kill()); await browser.close(); }
 console.log(`Flows page in the browser: ${checks - failed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

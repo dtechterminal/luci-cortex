@@ -28,7 +28,7 @@ static inline void *blobmsg_open(struct blob_buf *b, const char *k, json_object 
 #define blobmsg_close_array(b, c) ((void)(c), (b)->n--)
 #define blobmsg_close_table(b, c) ((void)(c), (b)->n--)
 #define blobmsg_add_string(b, k, v) blobmsg_put(b, k, json_object_new_string(v))
-#define blobmsg_add_u32(b, k, v) blobmsg_put(b, k, json_object_new_int64((uint32_t)(v)))
+#define blobmsg_add_u32(b, k, v) blobmsg_put(b, k, json_object_new_int((int32_t)(uint32_t)(v)))
 #define blobmsg_add_u64(b, k, v) blobmsg_put(b, k, json_object_new_int64((int64_t)(v)))
 #define blobmsg_add_u8(b, k, v) blobmsg_put(b, k, json_object_new_boolean(v))
 

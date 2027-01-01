@@ -36,11 +36,13 @@ const PERIOD = 250;	// ms between two sets of counters
 const LEASE = 30;	// s that one "watch" keeps the counters coming
 const NAMES_MAX = 16;	// devices per "watch"
 const BEAT = 15;	// s of silence before a beat
+const BEAT_PAGE = 5;	// the same while a page has a stream of its own: uhttpd notices a browser that vanished 20 s after it sent something
 const GAP_MAX = 15;	// s between two news of a topic that keeps changing: 2, 4, 8, 15
 const KICK_GAP = 1000;	// ms: the streams are ended at most this often
 const BUS_CHECK = 30;	// s between two looks whether ubusd still knows us
 const PAGES = 5;	// streams with feeds at a time; uhttpd has as many streams at most
 const PAGE_WAIT = 10000;	// ms that a page may take to open its stream
+const AROUND_AGE = 30;	// s that names and networks of the flows are kept; news of them end it at once
 const SHARE = 20;	// a feed rests so many times as long as it worked: 5 % of one processor at most
 const ANSWER = 30000;	// ms until a question to a service counts as lost
 const TELL_MAX = 32768;	// longer news is not sent: uhttpd ends a stream with 64 kB waiting. The page asks
@@ -81,13 +83,16 @@ const STEPS = { update: 1, tailscale: 1, report: 1, speed: 1, disks: 1 };
  *             how it is known (cortex.activity OWN, NET, LEAST, NONE)
  *   usage     { all, zeros, c: { "MAC protocol port": [ down, up, booked down,
  *             booked up ] } }, bytes (cortex.activity usage())
+ *   flows     Insights > Flows. The recorder (cortex-flowd) has no rounds, it
+ *             says itself what is new: on(page), off(page) instead of ask. See
+ *             "Flows" below
  *   log       { text }: new log lines; { more: true }: too many, read the log
  *   the rest  { of: [ call, arguments ], r }: the answer of a service to the
  *             question of the pages (calls()), when it is another one; r is
  *             missing when it is long or there is none: the page asks itself.
  *             It is asked once, however many pages show it
  */
-let lan, log;
+let lan, log, flows_on, flows_off;
 const calls = (every, object, method, args) => ({ every, right: [ 'ubus', object, method ], call: [ object, method, args ?? {} ] });
 const FEEDS = {
 	gpon: calls(3000, 'cortex.gpon', 'status'),
@@ -119,13 +124,15 @@ const FEEDS = {
 
 		return [ { zeros: u.zeros, c: { ...(last?.c ?? {}), ...u.sums } },
 			length(u.sums) || u.zeros != last?.zeros ? { zeros: u.zeros, c: u.sums } : null ];
-	} }
+	} },
+	flows: { right: [ 'ubus', 'cortex.flows', 'query' ], on: (p) => flows_on(p), off: (p) => flows_off(p) }
 };
 
 let feed_start;
 const ver = {}, wait = {}, want = {}, src = {};
 let conn, obj, epoch, tick_t, beat_t, kick_t, last = 0, next = 0, kicked = -KICK_GAP;
 let session, away = false, wifi = null, nl = null, activity = null;
+let recorder = null, around = null, around_at = 0;
 const pages = {};	// id -> { obj, here, feeds: { name: what it knows }, t }
 const feeds = {};	// name -> { t, next }: the feeds that run
 
@@ -156,6 +163,8 @@ function hit(name) {
 
 	ver[name]++;
 	activity?.look();
+	if (name in [ 'net', 'clients' ])
+		around = null;
 
 	if (wait[name]) {
 		wait[name].more = true;
@@ -238,6 +247,11 @@ function tick() {
 	tick_t.set(next - now());
 }
 
+function feed_end(name, p) {
+	delete p.feeds[name];
+	FEEDS[name].off?.(p);
+}
+
 function watch(req) {
 	const until = now() + LEASE * 1000, have = lsdir(NET) ?? [];
 	const rates = filter(slice(req.args.rates ?? [], 0, NAMES_MAX), (n) => n in have);
@@ -258,7 +272,7 @@ function watch(req) {
 	p.want = filter(req.args.feeds ?? [], (n) => n in FEEDS);
 	for (let n in keys(p.feeds))
 		if (!(n in p.want))
-			delete p.feeds[n];
+			feed_end(n, p);
 
 	const fresh = filter(p.want, (n) => !(n in p.feeds));
 	let left = length(fresh);
@@ -268,9 +282,14 @@ function watch(req) {
 
 	// the session's rights, asked without waiting: rpcd may be busy
 	const done = (name, may) => {
-		if (may && pages[p.id] && (name in p.want)) {
-			p.feeds[name] = null;
-			feed_start(name, p);
+		if (may && pages[p.id] && (name in p.want) && !(name in p.feeds)) {
+			if (!FEEDS[name].on) {
+				p.feeds[name] = null;
+				feed_start(name, p);
+			}
+			else if (FEEDS[name].on(p)) {
+				p.feeds[name] = true;
+			}
 		}
 		if (--left == 0) {
 			p.asks = null;
@@ -457,7 +476,86 @@ function page_close(id) {
 	delete pages[id];
 	p.t.cancel();
 	p.obj.remove();
+	for (let n in keys(p.feeds))
+		feed_end(n, p);
 }
+
+/*
+ * Flows. The recorder has a "watch" with the id of the page's own object. The
+ * page names it with its question (cortex.flows query or live), and from that
+ * answer on the recorder tells what changed, with the page's filters applied,
+ * once a second at most. Here only the names of devices and networks are
+ * added. Nothing is kept: a message that gets lost leaves a gap in its numbers
+ * (from, ver), and the page asks once more.
+ */
+const with_flows = () => filter(values(pages), (p) => p.feeds.flows);
+
+// loaded with the first Flows page: most pages never need it
+let surroundings;
+
+function news(m) {
+	const d = m.data, p = pages[d?.watch];
+
+	if (m.type != 'flows' || !p?.here || !p.feeds.flows)
+		return;
+
+	if (!around || now() > around_at + AROUND_AGE * 1000) {
+		surroundings ??= loadstring('import { surroundings } from "cortex.flows"; return surroundings;')();
+		around = surroundings(conn);
+		around_at = now();
+	}
+	around.enrich(d.flows);
+
+	// a device the filter lists may not have yet
+	const devices = {};
+	for (let col in [ 'source', 'site' ])
+		for (let addr, n in d.counts?.[col])
+			if (n > 0) {
+				const is = around.device(addr);
+				if (is)
+					devices[addr] = is;
+			}
+	if (length(devices))
+		d.devices = devices;
+	delete d.watch;
+
+	last = now();
+	p.obj.notify('flows', d);
+}
+
+function recorder_end() {
+	if (length(with_flows()))
+		return;
+	recorder?.remove();
+	recorder = around = null;
+}
+
+// false: no recorder, or it has no room for one more
+flows_on = (p) => {
+	if (!recorder) {
+		// it ended: the pages open a new stream and ask again
+		recorder = conn.subscriber(news, () => uloop.timer(1, () => {
+			for (let q in with_flows())
+				page_close(q.id);
+		}));
+		if (!recorder.subscribe('cortex-flowd')) {
+			recorder.remove();
+			recorder = null;
+			return false;
+		}
+	}
+
+	if (conn.call('cortex-flowd', 'watch', { id: p.id, on: true })?.ok)
+		return true;
+
+	recorder_end();
+	return false;
+};
+
+flows_off = (p) => {
+	conn.call('cortex-flowd', 'watch', { id: p.id, on: false });
+	recorder_end();
+};
 
 // a page is there: the first words at once, Firefox shows a stream only then
 function joined() {
@@ -542,7 +640,7 @@ f.close();
 tick_t = uloop.timer(-1, tick);
 
 beat_t = uloop.timer(-1, () => {
-	const left = last + BEAT * 1000 - now();
+	const every = (length(pages) ? BEAT_PAGE : BEAT) * 1000, left = last + every - now();
 
 	if (!anyone())
 		return;
@@ -550,7 +648,7 @@ beat_t = uloop.timer(-1, () => {
 	if (left <= 0)
 		send('beat', {});
 
-	beat_t.set(left > 0 ? left : BEAT * 1000);
+	beat_t.set(left > 0 ? left : every);
 });
 
 kick_t = uloop.timer(-1, () => {

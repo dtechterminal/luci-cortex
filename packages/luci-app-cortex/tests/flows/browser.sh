@@ -1,7 +1,8 @@
 #!/bin/sh
-# The recorder's filters against its counts (filters.py), then the Flows page in
+# The recorder's filters against its counts (filters.py), its news against its
+# answers (news.py), then the Flows page in
 # a real browser (browser.mjs), with its own servers on free ports of 127.0.0.1.
-# Under half a minute. CORTEX_ROOT: the unpacked packages (the theme's
+# About half a minute. CORTEX_ROOT: the unpacked packages (the theme's
 # too), to test what was built instead of the source tree; then a file the
 # packages lack fails it.
 #
@@ -30,6 +31,8 @@ for f in www/luci-static/resources/cortex/flags-licence.txt root/usr/share/corte
 	[ -s "$work/w/$f" ] || { echo "FAILED the packages lack ${f#*/}"; exit 1; }
 done
 python3 "$here/filters.py" "$work/w"
+# what the recorder tells the open pages, against its own answers
+python3 "$here/news.py" "$work/w"
 
 node=${NODE:-}
 for n in "$(command -v node || true)" "$HOME"/.local/lib/nodejs/*/bin/node "$HOME"/.nvm/versions/node/*/bin/node; do
