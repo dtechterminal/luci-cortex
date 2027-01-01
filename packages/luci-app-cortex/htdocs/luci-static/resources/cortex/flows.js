@@ -3,7 +3,9 @@
 'require dom';
 'require rpc';
 'require ui';
+'require cortex.country as ccountry';
 'require cortex.data as data';
+'require cortex.flowui as fui';
 'require cortex.net as net';
 'require cortex.ui as cui';
 
@@ -18,25 +20,34 @@
  * state), then the router tells what changes, filtered by the recorder as the
  * list was, on the page's event stream (cortex/net.js, feed()). Each
  * message goes from one number to the next; after a gap the page asks once
- * more. Without the stream Live asks again at the chosen interval.
+ * more. Without the stream, or with a refresh interval, the page asks again
+ * by itself. Every name, domain and address here is somebody else's text: it
+ * is only ever put on the page as text (children of E() in an array).
  * Licensed to the public under the Apache License 2.0.
  */
 
 /* what query and live take alike */
-const FILTERS = [ 'status', 'search', 'addrs', 'since', 'direction', 'proto', 'ports', 'country', 'src', 'dst', 'policy', 'hosts' ];
+const FILTERS = [ 'status', 'search', 'addrs', 'since', 'before', 'direction', 'proto', 'ports', 'services', 'country', 'src', 'dst', 'policy', 'app',
+	'src_device', 'dst_device', 'src_mac', 'dst_mac', 'dst_ip', 'src_ports', 'src_country', 'dst_country',
+	'src_net', 'dst_net', 'src_zone', 'dst_zone', 'not', 'cols' ];
 const declare = (method, params) => rpc.declare({ object: 'cortex.flows', method, params, expect: { '': {} }, reject: true });
 const CALL = {
-	history: declare('query', FILTERS.concat('offset', 'limit', 'counts', 'watch')),
-	live: declare('live', FILTERS.concat('offset', 'limit', 'counts', 'watch')),
+	history: declare('query', FILTERS.concat('offset', 'limit', 'counts', 'watch', 'from')),
+	live: declare('live', FILTERS.concat('offset', 'limit', 'counts', 'watch', 'from')),
 	setMode: declare('set_mode', [ 'mode' ])
 };
 const ask = (method, f, ...more) => CALL[method](...FILTERS.map((k) => f[k]), ...more);
 
 /* rows per request: what fills a tall screen twice; all the recorder gives at once */
 const PAGE = { history: 100, live: 500 };
+const LIVE_ALL = 4000;	/* connections of Live that are loaded to sort them; more only as the pages need them */
 const EXPORT = 200, EXPORT_MAX = 100000;
 const VALUES = 250;		/* values per list in counts */
-const INTERVALS = [ 10, 30, 45, 60 ];
+/* seconds between two questions; 0: the router tells what is new as it happens */
+const INTERVALS = [ 0, 10, 30, 45, 60 ];
+const RANGES = { '1h': 3600, '1d': 86400, '1w': 7 * 86400, '1m': 30 * 86400 };
+const SIZES = [ 25, 50, 100, 200 ];	/* rows per page */
+const TOP = 5, TOP_ALL = 30;	/* lines of a card, and of its See More */
 /* ms between two full questions, at least: after a gap; when the router had
    more news than a message holds; when its counts may be a little off (a full
    filter list, a forgotten name, a time filter); in any case */
@@ -54,8 +65,34 @@ const SERVICES = {
 	8080: 'HTTP-Alt', 8443: 'HTTPS-Alt', 8883: 'MQTT/TLS', 9100: 'Printer', 51820: 'WireGuard'
 };
 const DIRECTION = { incoming: _('Incoming'), outgoing: _('Outgoing'), internal: _('Internal') };
+const ARROW = { incoming: 'arrow-down', outgoing: 'arrow-up', internal: 'move-horizontal' };
 const MODE = { off: _('Off'), blocked: _('Blocked Only'), all: _('All Traffic') };
-const AGES = [ [ 3600, _('Last hour') ], [ 21600, _('Last 6 hours') ], [ 86400, _('Last 24 hours') ] ];
+
+/* The filters of the side column, in its order. col: the recorder's count with
+ * its values; param: what the filter is called there, when not like here */
+const SIDES = (k, t, mac, ip, port) => [
+	{ id: `${k}_zone`, title: _('%s Zone').format(t), col: k == 'src' ? 'in' : 'out' },
+	{ id: `${k}_net`, title: _('%s Network').format(t), col: k == 'src' ? 'in' : 'out' },
+	{ id: `${k}_mac`, title: _('%s MAC').format(t), col: `${k}_mac`, typed: /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i },
+	{ id: `${k}_ip`, title: _('%s IP').format(t), col: ip, param: ip == 'source' ? 'src' : ip, typed: /^[0-9.]{7,15}$|^[0-9a-f:]*:[0-9a-f:.]*$/i },
+	{ id: `${k}_port`, title: _('%s Port').format(t), col: port, param: k == 'src' ? 'src_ports' : 'ports', typed: /^[0-9]{1,5}$/ },
+	{ id: `${k}_country`, title: _('%s Region').format(t), col: `${k}_country` }
+];
+const GROUPS = [
+	{ id: 'source', title: _('Source'), col: 'src_device', param: 'src_device' }, ...SIDES('src', _('Source'), 'src_mac', 'source', 'src_port'),
+	{ id: 'destination', title: _('Destination'), col: 'site', param: 'dst' }, ...SIDES('dst', _('Destination'), 'dst_mac', 'dst_ip', 'port'),
+	{ id: 'service', title: _('Service'), col: 'port', param: 'services' },
+	{ id: 'application', title: _('Application'), col: 'app', param: 'app', sep: '\n' },
+	{ id: 'protocol', title: _('Protocol'), col: 'protocol', param: 'proto' },
+	{ id: 'policy', title: _('Policy'), col: 'policy', sep: '\n' }
+];
+const GROUP = Object.fromEntries(GROUPS.map((g) => [ g.id, g ]));
+/* the cards over the table */
+const CARDS = [
+	{ id: 'site', title: _('Top Destinations'), group: 'destination' },
+	{ id: 'client', title: _('Top Clients') },
+	{ id: 'app', title: _('Top Apps'), group: 'application' }
+];
 
 /* flags.png: 20 x 15 px flags of flag-icons (MIT, flags-licence.txt), 20 in a row, in this order */
 const FLAGS = (
@@ -67,12 +104,7 @@ const FLAGS = (
 	'RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ ' +
 	'UA UG UM UN US UY UZ VA VC VE VG VI VN VU WF WS XK XX YE YT ZA ZM ZW').split(' ');
 
-const regions = (() => { try { return new Intl.DisplayNames([ 'en' ], { type: 'region' }); } catch (e) { return null; } })();
-
-function countryName(cc) {
-	if (!cc || cc == 'unknown') return _('Unknown');
-	try { return regions?.of(cc) || cc; } catch (e) { return cc; }
-}
+const countryName = (cc) => !cc || cc == 'unknown' ? _('Unknown') : ccountry.name(cc);
 
 function flag(cc) {
 	const i = FLAGS.indexOf(cc);
@@ -88,9 +120,14 @@ function service(port, proto) {
 	return SERVICES[port] || `${String(proto || '').toUpperCase()}/${port}`.replace(/^\//, '');
 }
 
-const when = (t, o) => new Date(t * 1000).toLocaleString(undefined, Object.assign({ hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }, o));
-const clock = (t) => when(t);
-const stamp = (t) => _('%s at %s').format(new Date(t * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }), clock(t));
+const CLOCK = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
+const clock = (t) => data.fmtDateTime(t, { format: CLOCK });
+const day = (t, year) => data.fmtDateTime(t, { format: { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) } });
+const stamp = (t) => _('%s at %s').format(day(t, true), clock(t));
+/* "Today at 4:21:35 PM" */
+const since = (t) => _('%s at %s').format(new Date(t * 1000).toDateString() == new Date().toDateString() ? _('Today') : day(t), clock(t));
+const amount = (n) => Number(n || 0).toLocaleString();
+const pct = (n, all) => !all ? '0%' : n && n / all < .001 ? '<0.1%' : `${(n / all * 100).toFixed(1).replace(/^(0|100)\.0$/, '$1')}%`;
 const now = () => Math.floor(Date.now() / 1000);
 
 /* the table: cui's, with its Customize Columns, drawn as rows of 24 px with a filter in each title */
@@ -154,11 +191,8 @@ const FlowTable = cui.Table.extend({
 	},
 
 	build(cols) {
-		/* the width of what follows Service: it goes behind an open panel */
-		const at = cols.findIndex((c) => c.key == 'service');
-		const sum = (list) => list.reduce((n, c) => n + c.w, 0);
-		this.node.style.setProperty('--fl-rest', `${sum(cols.slice(at + 1))}px`);
-		this.node.style.setProperty('--fl-min', `${sum(cols)}px`);
+		const sum = cols.reduce((n, c) => n + c.w, 0);
+		this.node.style.setProperty('--fl-min', `${sum}px`);
 
 		this.lines = new Map();		/* id -> { r, tr } */
 		this.body = E('tbody');
@@ -171,11 +205,11 @@ const FlowTable = cui.Table.extend({
 				}, [ data.icon('list-filter') ]) : '' ]) ]))) ]),
 			this.body
 		]));
-		cols.forEach((c, i) => { if (c.key != 'dst_name') this.content.querySelectorAll('th')[i].style.width = `${c.w}px`; });
+		cols.forEach((c, i) => this.content.querySelectorAll('th')[i].style.width = `${(c.w / sum * 100).toFixed(2)}%`);
 	},
 
 	line(r, cols) {
-		return E('tr', { 'class': `u-click${r.id == this.selected ? ' sel' : ''}`, 'data-key': r.id, 'tabindex': '0',
+		return E('tr', { 'class': `u-click${r.blocked ? ' no' : ''}${r.id == this.selected ? ' sel' : ''}`, 'data-key': r.id, 'tabindex': '0',
 			'click': () => this.opts.onclick(r),
 			'keydown': (ev) => { if (ev.key == 'Enter') this.opts.onclick(r); }
 		}, cols.map((c) => {
@@ -184,6 +218,9 @@ const FlowTable = cui.Table.extend({
 			return E('td', { 'class': `u-fl-c-${c.key}${c.phone ? ' u-ph' : ''}` }, [ v == null || v === '' ? '-' : v ]);
 		}));
 	},
+
+	/* the table has its own scroll bar; on a phone the page scrolls */
+	scroller() { return matchMedia(PHONE).matches ? window : this.content; },
 
 	/* null while the first row is on show. Else a function that, after a
 	   change, scrolls so that the rows on show are where they were */
@@ -202,7 +239,7 @@ const FlowTable = cui.Table.extend({
 			const by = i < 0 ? 0 : this.lines.get(ids[i]).tr.getBoundingClientRect().top - (top + (from + i) * h);
 
 			/* when those above it went, it moves up into their place */
-			if (by) window.scrollBy({ top: i ? by + i * h : by, behavior: 'instant' });
+			if (by) this.scroller().scrollBy({ top: i ? by + i * h : by, behavior: 'instant' });
 		};
 	}
 });
@@ -211,16 +248,27 @@ const asset = (name) => L.Request.get(`${L.resource('cortex/' + name)}?v=${L.env
 	.then((res) => res.ok ? res.json() : Promise.reject(new Error(`${name}: ${res.status}`)))
 	.catch((e) => { console.warn('cortex.flows:', e); return null; });
 
+const isAddr = (v) => /^[\d.]+(,|$)|:/.test(v);
+const zoneLabel = (z) => z == '-' ? _('This router') : data.netLabel(z);
+const zoneName = (s) => s.client?.kind == 'gateway' ? zoneLabel('-') : s.zone ? zoneLabel(s.zone) : null;
+
 const Flows = baseclass.extend({
 	/* snap: data.load()'s; side: the node for the filters */
 	__init__(snap, side) {
 		this.side = side;
 		this.mode = cui.store('cortex.ins.fview') == 'live' ? 'live' : 'history';
-		this.interval = INTERVALS.includes(+cui.store('cortex.ins.livei')) ? +cui.store('cortex.ins.livei') : INTERVALS[0];
+		this.interval = INTERVALS.includes(+cui.store('cortex.ins.every')) ? +cui.store('cortex.ins.every') : 0;
 		this.map = cui.store('cortex.ins.map') ?? true;
+		this.summary = cui.store('cortex.ins.fcards') ?? true;
+		this.range = cui.store('cortex.ins.frange') in RANGES ? cui.store('cortex.ins.frange') : '1d';
+		this.size = SIZES.includes(+cui.store('cortex.ins.fsize')) ? +cui.store('cortex.ins.fsize') : 100;
+		this.page = 0;
+		this.anchor = null;	/* on a further page: the first row of the list, as it was then */
 		this.apps = [];
 		this.query = '';
-		this.filters = {};
+		this.filters = {};	/* id -> [ value ] */
+		this.not = new Set();	/* the ids of those that leave out what they name */
+		this.names = {};
 		this.rows = [];
 		this.pages = 1;
 		this.req = 0;
@@ -232,7 +280,7 @@ const Flows = baseclass.extend({
 		this.setClients(snap);
 
 		/* collapsed until somebody opens them */
-		[ 'status', 'source', 'destination', 'service', 'direction', 'country', 'policy', 'recording' ].forEach((id) => {
+		[ ...GROUPS.map((g) => g.id), 'recording' ].forEach((id) => {
 			if (cui.store(`cortex.grp.fl.${id}`) == null) cui.store(`cortex.grp.fl.${id}`, true);
 		});
 
@@ -242,11 +290,13 @@ const Flows = baseclass.extend({
 			active: (id) => this.values(id).length, running: () => this.mode == 'live', menu: (c, button) => this.openMenu(c, button),
 			noData: [], unavailable: () => this.failed ? [ _('Flows unavailable'), _('The router did not answer. Reload this page to try again.') ] : null
 		});
-		this.more = E('div', { 'class': 'u-fl-more', 'role': 'status' });
-		this.end = E('div', { 'class': 'u-fl-end' }, [ this.more ]);
+		this.cards = E('div', { 'class': 'u-fl-cards' });
+		this.foot = this.buildPager();
+		this.table.node.prepend(this.cards);
+		this.table.node.append(this.foot);
 		this.bar = E('div', { 'class': 'u-fl-bar' });
 		this.flood = E('div', { 'class': 'u-fl-flood', 'role': 'status', 'hidden': '' }, [ _('Too many changes to show each one. The newest are here, and the list is complete again every %d seconds.').format(AGAIN.flood / 1000) ]);
-		this.node = E('div', { 'class': 'u-fl' }, [ this.bar, this.flood, this.table.node, this.end ]);
+		this.node = E('div', { 'class': 'u-fl' }, [ this.bar, this.flood, this.table.node ]);
 		this.news = { open: (id) => this.opened(id), take: (ev) => this.take(ev), lost: () => this.lost() };
 		this.search = cui.search(_('Search'), (q) => {
 			window.clearTimeout(this.typing);
@@ -254,8 +304,7 @@ const Flows = baseclass.extend({
 		});
 		this.build();
 
-		new IntersectionObserver((list) => { if (list[0].isIntersecting) this.next(); }, { rootMargin: '600px' }).observe(this.end);
-		const away = (ev) => { if (this.menu && !ev.target.closest('.u-fl-menu, .u-fl-f')) this.closeMenu(); };
+		const away = (ev) => { if (this.menu && !ev.target.closest('.u-fl-menu, .u-fl-f, .u-fl-calb')) this.closeMenu(); };
 		const key = (ev) => { if (ev.key == 'Escape') { this.closeMenu(true); this.sheet(false); } };
 		const seen = () => { if (document.visibilityState == 'visible' && !this.flying) this.arm(); };
 		const scrim = document.getElementById('u-scrim'), shut = () => this.sheet(false);
@@ -285,7 +334,21 @@ const Flows = baseclass.extend({
 		document.body.classList.add('u-flows');
 		dom.content(this.side, this.parts);
 		/* there was none before: it is asked for again, but nobody waits for that */
-		if (!net.feed('flows', this.news) || this.alone) this.goAlone();
+		if (this.interval || !net.feed('flows', this.news) || this.alone) this.goAlone();
+	},
+
+	setInterval(s) {
+		this.interval = s;
+		cui.store('cortex.ins.every', s);
+		if (!s) {
+			/* asked for until it comes; then the questions stop */
+			if (!net.feed('flows', this.news)) this.goAlone();
+			return;
+		}
+		this.watch = this.ver = null;
+		this.keep();
+		net.feed('flows', null);
+		this.goAlone();
 	},
 
 	hide() {
@@ -302,17 +365,16 @@ const Flows = baseclass.extend({
 
 	/* the stream is there: what it will tell goes on from the answer asked for now */
 	opened(id) {
+		if (!this.on || this.interval) return;
 		this.keep();
 		this.watch = id;
-		if (this.alone) {
-			this.alone = false;
-			this.buildTop();
-		}
+		this.alone = false;
 		this.refresh(!!this.seen && !this.moved);
 	},
 
 	/* it ended, or there is none. It comes back by itself (net.js) */
 	lost() {
+		if (this.interval) return;
 		this.watch = this.ver = null;
 		window.clearTimeout(this.soon);
 		/* from the first loss on, however often it is tried again meanwhile */
@@ -331,7 +393,6 @@ const Flows = baseclass.extend({
 
 	goAlone() {
 		this.alone = true;
-		this.buildTop();
 		this.refresh(!!this.seen && !this.moved);
 	},
 
@@ -341,21 +402,25 @@ const Flows = baseclass.extend({
 		this.bar.querySelector('.u-fl-filters')?.setAttribute('aria-expanded', String(open));
 	},
 
-	/* Live goes on by itself: with the stream only the durations do; without
-	   it the next refresh comes, counted from the last one */
+	/* With the stream only the durations of Live go on; without it the next
+	   question comes, counted from the last one, and never so soon that the
+	   router does little else */
 	arm() {
 		window.clearTimeout(this.timer);
-		if (!this.on || this.mode != 'live') return;
-		if (!this.alone)
-			this.timer = window.setTimeout(() => {
-				if (!document.hidden) this.table.tick();
-				this.arm();
-			}, CALM);
-		else
-			this.timer = window.setTimeout(() => {
-				/* the answer on its way, or the tab when it shows again, goes on */
-				if (!this.flying && document.visibilityState != 'hidden') this.refresh(true);
-			}, Math.max(0, this.asked + this.interval * 1000 - Date.now()));
+		if (!this.on) return;
+		if (!this.alone) {
+			if (this.mode == 'live')
+				this.timer = window.setTimeout(() => {
+					if (!document.hidden) this.table.tick();
+					this.arm();
+				}, CALM);
+			return;
+		}
+		const every = Math.max((this.interval || INTERVALS[1]) * 1000, 10 * (this.took || 0));
+		this.timer = window.setTimeout(() => {
+			/* the answer on its way, or the tab when it shows again, goes on */
+			if (!this.flying && document.visibilityState != 'hidden') this.refresh(true);
+		}, Math.max(0, this.asked + every - Date.now()));
 	},
 
 	setMode(mode) {
@@ -371,6 +436,8 @@ const Flows = baseclass.extend({
 	changed() {
 		window.clearTimeout(this.typing);
 		this.pages = 1;
+		this.page = 0;
+		this.anchor = null;
 		this.moved = true;
 		this.drawFilters();
 		this.refresh();
@@ -378,17 +445,33 @@ const Flows = baseclass.extend({
 
 	/* -- asking the recorder ---------------------------------------------- */
 
-	args() {
-		const f = this.filters, list = (id) => (f[id] || []).join(',');
-		const hosts = (f.application || []).flatMap((a) => this.apps.filter((r) => r.a == a).map((r) => r.s));
-		const q = this.query;
+	/* the counts that are on show: the cards, the map, the open lists */
+	cols() {
+		const on = [ 'result' ];
 
-		return {
-			status: f.status?.[0] || '', direction: list('direction'), country: list('country'), ports: list('service'),
-			src: list('source'), dst: list('destination'), policy: f.policy?.[0] || '', proto: f.protocol?.[0] || '',
-			hosts: hosts.join(','), since: this.mode == 'history' && f.time ? now() - f.time[0] : 0,
-			search: q, addrs: !q ? '' : Object.keys(this.clients).filter((a) => this.clients[a].display.toLowerCase().includes(q)).slice(0, 32).join(',')
+		if (this.summary && this.mode == 'history') on.push(...CARDS.map((c) => c.id));
+		if (this.map) on.push('country');
+		GROUPS.forEach((g) => { if (this.menu?.id == g.id || !cui.store(`cortex.grp.fl.${g.id}`)) on.push(g.col); });
+		return [ ...new Set(on) ].join(',');
+	},
+
+	/* from and to, in seconds; 0: open */
+	span() {
+		if (this.mode != 'history') return [ 0, 0 ];
+		return this.custom ? this.custom.map((t) => Math.floor(t / 1000)) : [ now() - RANGES[this.range], 0 ];
+	},
+
+	args() {
+		const f = this.filters, q = this.query, [ since, before ] = this.span();
+		const a = {
+			status: this.mode == 'history' ? f.status?.[0] || '' : '', direction: (f.direction || []).join(','), country: (f.country || []).join(','),
+			since, before, search: q, cols: this.cols(), not: [ ...this.not ].filter((id) => f[id]).map((id) => GROUP[id].param || id).join(',')
 		};
+
+		/* a device by what it is called here: by its MAC and its addresses */
+		if (q) a.addrs = [ ...new Set(this.snap.clients.filter((c) => c.display?.toLowerCase().includes(q)).flatMap((c) => [ c.mac?.toLowerCase(), c.ip, ...(c.ipaddrs || []), ...(c.ip6addrs || []) ])) ].filter(Boolean).slice(0, 50).join(',');
+		GROUPS.forEach((g) => { if (f[g.id]) a[g.param || g.id] = f[g.id].join(g.sep || ','); });
+		return Object.assign(Object.fromEntries(FILTERS.map((k) => [ k, '' ])), a);
 	},
 
 	/*
@@ -400,8 +483,10 @@ const Flows = baseclass.extend({
 		const req = ++this.req, mode = this.mode, f = this.args(), live = mode == 'live', watch = this.watch || '';
 		/* as many rows as are on the page already; of History only those that
 		   somebody has scrolled to */
-		const want = quiet && !live && this.table.place() ? Math.ceil((this.rows.length + this.missed) / EXPORT) : 0, deep = Math.min(DEEP, want);
-		const size = deep ? EXPORT : PAGE[mode], n = live ? this.pages : deep || 1;
+		const want = quiet && !live && !this.page && this.table.place() ? Math.ceil((this.rows.length + this.missed) / EXPORT) : 0, deep = Math.min(DEEP, want);
+		/* a further page stays as it is: only the counts are asked for */
+		const still = quiet && !live && this.page > 0;
+		const size = still ? 1 : deep ? EXPORT : PAGE[mode], n = live ? this.pages : deep || 1;
 
 		this.asked = Date.now();
 		this.due = Infinity;
@@ -411,18 +496,25 @@ const Flows = baseclass.extend({
 		if (!live) this.pages = 1;
 
 		/* the router answers in this order: the first one names the stream */
-		const p = this.flying = Promise.allSettled([ Promise.all(Array.from({ length: n }, (x, i) => ask(mode, f, i * size, size, i ? 0 : VALUES, watch))) ]).then(([ r ]) => {
+		const p = this.flying = Promise.allSettled([ Promise.all(Array.from({ length: n }, (x, i) => ask(mode, f, i * size, size, i ? 0 : VALUES, watch, 0))) ]).then(([ r ]) => {
 			if (req != this.req) return;
 			this.flying = null;
+			this.took = Date.now() - this.asked;
 			if (r.reason) console.warn('cortex.flows:', r.reason);
 
 			const pages = r.value || [], old = this.rows, first = pages[0] || {};
 			this.status = first.status || false;
 			this.counts = first.counts || null;
 			this.failed = !r.value;
-			this.rows = [];
-			this.total = 0;
-			pages.forEach((page) => this.add(page, old));
+			if (still && r.value) {
+				this.total = first.total || 0;
+				this.gap = true;
+			} else {
+				this.rows = [];
+				this.total = 0;
+				this.gap = false;
+				pages.forEach((page) => this.add(page, old));
+			}
 			this.missed = 0;
 			/* the rest of a long list follows on, unless something between was missed */
 			if (deep && deep == want && this.hasMore) {
@@ -438,7 +530,7 @@ const Flows = baseclass.extend({
 			if (watch && watch == this.watch) {
 				this.ver = first.ver ?? null;
 				if (this.ver == null) this.again(AGAIN.flood);
-				else this.again(f.since ? AGAIN.drift : AGAIN.always);
+				else this.again(this.mode == 'history' && (f.before || f.since > (this.status.oldest || 0)) ? AGAIN.drift : AGAIN.always);
 				this.waits.splice(0).forEach((ev) => this.take(ev, true));
 			}
 			this.draw();
@@ -496,8 +588,8 @@ const Flows = baseclass.extend({
 		this.total += ev.total || 0;
 		this.count(ev);
 
-		if (!live && this.rows.length > TRIM && !this.table.place()) {
-			this.rows.length = PAGE.history;
+		if (!live && !this.page && this.rows.length > Math.max(TRIM, this.size) && !this.table.place()) {
+			this.rows.length = Math.max(PAGE.history, this.size);
 			this.hasMore = true;
 		}
 		if (ev.more) {
@@ -538,7 +630,7 @@ const Flows = baseclass.extend({
 		if (!this.on || this.flying || !this.hasMore) return;
 
 		const req = this.req, size = PAGE[this.mode], live = this.mode == 'live';
-		const p = this.flying = ask(this.mode, this.args(), live ? this.pages * size : this.rows.length, size, 0, this.watch || '').then((page) => {
+		const p = this.flying = ask(this.mode, this.args(), live ? this.pages * size : 0, size, 0, this.watch || '', live ? 0 : this.rows.at(-1)?.e.i || 0).then((page) => {
 			if (req != this.req) return;
 			this.pages++;
 			this.add(page);
@@ -569,28 +661,90 @@ const Flows = baseclass.extend({
 	},
 
 	/* the newest first. The kernel's list has no order: by what does not change then */
-	order() {
-		this.rows.sort(this.mode == 'live' ? (a, b) => (b.start || 0) - (a.start || 0) || (a.id < b.id ? -1 : 1) :
-			(a, b) => b.e.i - a.e.i);
+	before(a, b) {
+		return this.mode == 'live' ? (b.start || 0) - (a.start || 0) || (a.id < b.id ? -1 : 1) : b.e.i - a.e.i;
+	},
+
+	order() { this.rows.sort((a, b) => this.before(a, b)); },
+
+	/* -- pages ------------------------------------------------------------- */
+
+	/* the rows of the page on show. What came after the list was left for its
+	   further pages waits on the first one: nothing moves meanwhile. A list
+	   that is scrolled grows, so what is on show does not fall off its end */
+	slice() {
+		const rows = this.anchor ? this.rows.filter((r) => r === this.anchor || this.before(r, this.anchor) > 0) : this.rows;
+		let end = (this.page + 1) * this.size;
+
+		if (!this.page && this.last && this.table.place()) end = Math.max(end, rows.findIndex((r) => r.id == this.last) + 1);
+		return rows.slice(this.page * this.size, end);
+	},
+
+	/* how many flows the pages are made of */
+	all() { return this.anchor ? this.anchorTotal : this.total || 0; },
+
+	turn(step) {
+		const page = this.page + step;
+
+		if (page < 0 || (step > 0 && page * this.size >= this.all())) return;
+		if (!this.page && page) {
+			this.anchor = this.rows[0];
+			this.anchorTotal = this.total;
+		}
+		this.page = page;
+		this.last = null;
+		if (!page) this.anchor = null;
+		this.draw();
+		this.table.content.scrollTop = 0;
+		if (matchMedia(PHONE).matches) window.scrollTo({ top: 0, behavior: 'instant' });
+		if (!page && this.gap) this.refresh();
+	},
+
+	buildPager() {
+		const step = (n, label, icon) => E('button', { 'type': 'button', 'class': 'u-fl-step', 'aria-label': label, 'click': () => this.turn(n) }, [ data.icon(icon) ]);
+
+		this.prevPage = step(-1, _('Previous'), 'chevron-left');
+		this.nextPage = step(1, _('Next'), 'chevron-right');
+		this.more = E('span', { 'class': 'u-fl-more', 'role': 'status' });
+		return E('div', { 'class': 'u-fl-foot' }, [ this.prevPage, this.nextPage, this.more,
+			E('label', { 'class': 'u-fl-size' }, [ _('Rows Per Page:'), E('select', { 'change': (ev) => {
+				this.size = +ev.target.value;
+				cui.store('cortex.ins.fsize', this.size);
+				this.page = 0;
+				this.anchor = this.last = null;
+				this.draw();
+				this.table.content.scrollTop = 0;
+			} }, SIZES.map((n) => E('option', { 'value': n, 'selected': n == this.size ? '' : null }, [ String(n) ]))) ]) ]);
+	},
+
+	drawPager(rows) {
+		const at = this.page * this.size, all = this.all(), live = this.mode == 'live';
+
+		this.more.textContent = !rows.length ? '' : (live ? _('%s-%s of %s Connections') : _('%s-%s of %s Flows')).format(amount(at + 1), amount(at + rows.length), amount(all));
+		this.prevPage.disabled = !this.page;
+		this.nextPage.disabled = at + rows.length >= all;
+		this.foot.hidden = !rows.length && !this.page;
 	},
 
 	/* -- what a flow says ------------------------------------------------- */
 
 	setClients(snap) {
 		this.snap = snap;
+		snap.clients ??= [];
 		this.clients = {};
-		(snap.clients || []).forEach((c) => [ c.ip, ...(c.ipaddrs || []), ...(c.ip6addrs || []) ].forEach((a) => { if (a) this.clients[a] = c; }));
+		snap.clients.forEach((c) => [ c.mac?.toLowerCase(), c.ip, ...(c.ipaddrs || []), ...(c.ip6addrs || []) ].forEach((a) => { if (a) this.clients[a] = c; }));
 	},
 
-	/* an address of this side: { name, client, mac, vendor }. known: what the
-	   router says about it (rpcd cortex.flows, devices()) */
+	/* an address or a MAC of this side: { name, client, mac, vendor }. known: what
+	   the router says about it (rpcd cortex.flows, devices()) */
 	device(addr, known = {}) {
-		const c = this.clients[addr];
+		const c = this.clients[addr] || this.clients[known.mac?.toLowerCase()];
 		if (c) return { name: c.display, client: c, mac: c.mac, vendor: c.vendor, model: c.model };
 		if (known.self) return { name: this.snap.board?.hostname || _('This router'), client: { kind: 'gateway' } };
+		const mac = known.mac ? { mac: known.mac, vendor: known.vendor } : {};
 		/* the router behind a passthrough port: its maker and the end of its MAC */
-		if (known.mac) return { name: `${known.vendor || _('Device')} ${known.mac.slice(-5).toLowerCase()}`, client: { kind: 'router' }, mac: known.mac, vendor: known.vendor };
-		return known.name ? { name: known.name, client: {} } : {};
+		if (known.behind && known.mac) return { name: `${known.vendor || _('Device')} ${known.mac.slice(-5).toLowerCase()}`, client: { kind: 'router' }, ...mac };
+		return known.name ? { name: known.name, client: {}, ...mac } : mac;
 	},
 
 	app(host) {
@@ -602,20 +756,22 @@ const Flows = baseclass.extend({
 	row(e) {
 		const remote = e.remote == 'src' ? 'src' : e.dir == 'internal' ? null : 'dst';
 		const side = (k) => {
-			const d = this.device(e[k], { self: e[`${k}_self`], mac: e[`${k}_mac`], vendor: e[`${k}_vendor`], name: e[`${k}_name`] });
+			const d = this.device(e[k], { self: e[`${k}_self`], behind: e[`${k}_behind`], mac: e[`${k}_mac`], vendor: e[`${k}_vendor`], name: e[`${k}_name`] });
 			const far = k == remote && !d.name;
 
 			return Object.assign(d, { addr: e[k], port: e[k == 'src' ? 'sport' : 'dport'], zone: e[`${k}_zone`], net: e[`${k}_net`],
 				country: far ? e.country : null, host: far ? e.hostname : null });
 		};
 		const src = side('src'), dst = side('dst'), live = this.mode == 'live', start = e.start;
+		const place = (k, dev) => k.client?.kind == 'gateway' ? null : k.net ? data.netLabel(k.net) : dev;
 		const label = (s) => s.name || (s.host ? `${s.host} (${s.addr})` : s.addr);
 
 		return {
 			/* a connection keeps its two ends, and its number */
 			id: [ e.proto, e.src, e.sport, e.dst, e.dport, e.i ].join(' '),
 			e, src, dst, src_name: label(src), dst_name: label(dst),
-			status: live ? _('Active') : e.result == 'blocked' ? _('Blocked') : _('Allowed'), blocked: e.result == 'blocked',
+			action: e.result == 'blocked' ? _('Block') : _('Allow'), blocked: e.result == 'blocked', app: e.app || this.app(e.hostname)?.a,
+			from: place(src, e['in']), to: place(dst, e.out),
 			service: service(e.dport, e.proto), rule: e.rule, direction: DIRECTION[e.dir], dir: e.dir,
 			start, get dur() { return e.dur ?? (live && start ? Math.max(0, now() - start) : null); },
 			country: e.country, host: e.hostname, proto: String(e.proto || '').toUpperCase(), family: e.family == 'ipv6' ? 'IPv6' : 'IPv4'
@@ -627,72 +783,97 @@ const Flows = baseclass.extend({
 		const side = (s, label) => E('span', { 'class': 'u-fl-side' }, [
 			s.client ? (s.client.kind ? cui.client(s.client, 16) : '') : s.country && FLAGS.includes(s.country) ? flag(s.country) : '', text(label) ]);
 
+		const hide = (key, title, w, render, menu = key) => ({ key, title, w, render, menu, hidden: true });
+		const per = (k, t) => [
+			hide(`${k}_mac`, _('%s MAC').format(t), 140, (r) => r[k].mac?.toLowerCase()),
+			hide(`${k}_ip`, _('%s IP').format(t), 140, (r) => text(r[k].addr)),
+			hide(`${k}_port`, _('%s Port').format(t), 90, (r) => r[k].port ? String(r[k].port) : null),
+			hide(`${k}_country`, _('%s Region').format(t), 140, (r) => r[k].country ? country(r[k].country) : null)
+		];
+		const zone = (k, t) => hide(`${k}_zone`, _('%s Zone').format(t), 120, (r) => zoneName(r[k]));
+
+		/* w: px at the least, and its share of the room there is beyond that */
 		return [
-			{ key: 'status', title: _('Status'), w: 80, fixed: true, phone: true, menu: 'status', render: (r) => r.blocked ? E('span', { 'class': 'u-bad' }, [ r.status ]) : r.status },
-			{ key: 'src_name', title: _('Source'), w: 190, fixed: true, phone: true, menu: 'source', render: (r) => side(r.src, r.src_name) },
-			{ key: 'dst_name', title: _('Destination'), w: 210, fixed: true, phone: true, menu: 'destination', render: (r) => side(r.dst, r.dst_name) },
-			{ key: 'service', title: _('Service'), w: 86, fixed: true, menu: 'service' },
-			{ key: 'app', title: _('Application'), w: 130, hidden: true, menu: 'application', render: (r) => this.app(r.host)?.a },
-			{ key: 'category', title: _('App Category'), w: 130, hidden: true, render: (r) => this.app(r.host)?.c },
-			{ key: 'rule', title: _('Policy'), w: 160, hidden: true, menu: 'policy', render: (r) => r.rule ? text(r.rule) : null },
-			{ key: 'direction', title: _('Direction'), w: 100, hidden: true, menu: 'direction' },
-			{ key: 'country', title: _('Country'), w: 150, hidden: true, menu: 'country', render: (r) => r.country ? country(r.country) : null },
-			{ key: 'proto', title: _('Protocol'), w: 90, hidden: true, menu: 'protocol' },
-			{ key: 'start', title: _('Time'), w: 90, menu: this.mode == 'history' ? 'time' : null, render: (r) => r.start ? clock(r.start) : null },
-			{ key: 'dur', title: _('Duration'), w: 90, hidden: true, render: (r) => r.dur == null ? null : data.fmtDuration(r.dur) },
-			{ key: 'sport', title: _('Source Port'), w: 100, hidden: true, render: (r) => r.src.port ? String(r.src.port) : null },
-			{ key: 'dport', title: _('Dest. Port'), w: 100, hidden: true, render: (r) => r.dst.port ? String(r.dst.port) : null },
-			{ key: 'family', title: _('IP Version'), w: 100, hidden: true }
+			zone('src', _('Src.')),
+			{ key: 'src_name', title: _('Source'), w: 168, fixed: true, phone: true, menu: 'source', render: (r) => side(r.src, r.src_name) },
+			...per('src', _('Src.')), zone('dst', _('Dst.')),
+			{ key: 'dst_name', title: _('Destination'), w: 262, fixed: true, phone: true, menu: 'destination', render: (r) => side(r.dst, r.dst_name) },
+			...per('dst', _('Dst.')),
+			{ key: 'service', title: _('Service'), w: 92, menu: 'service' },
+			{ key: 'app', title: _('Application'), w: 120, menu: 'application', render: (r) => r.app ? text(r.app) : null },
+			hide('proto', _('Protocol'), 96, null, 'protocol'),
+			{ key: 'dir', title: _('Dir.'), w: 66, phone: true, menu: 'direction', render: (r) => r.dir ? E('span', { 'class': 'u-fl-dir', 'role': 'img', 'aria-label': r.direction, 'title': r.direction }, [ data.icon(ARROW[r.dir]) ]) : null },
+			{ key: 'in', title: _('In'), w: 76, menu: 'src_net', render: (r) => r.from ? text(r.from) : null },
+			{ key: 'out', title: _('Out'), w: 76, menu: 'dst_net', render: (r) => r.to ? text(r.to) : null },
+			hide('policy', _('Policy'), 160, (r) => r.rule ? text(r.rule) : null),
+			{ key: 'action', title: _('Action'), w: 82, menu: this.mode == 'history' ? 'status' : null },
+			hide('category', _('Category'), 130, (r) => this.category(r.app), null),
+			hide('family', _('IP Version'), 90, null, null),
+			hide('dur', _('Duration'), 90, (r) => r.dur == null ? null : data.fmtDuration(r.dur), null),
+			{ key: 'start', title: _('Date / Time'), w: 160, render: (r) => r.start ? since(r.start) : null }
 		/* without one known start the column would be a row of dashes */
 		].filter((c) => c.key != 'start' || this.mode == 'history' || this.rows.some((r) => r.start));
 	},
+
+	category(app) { return app && this.apps.find((r) => r.a == app)?.c; },
 
 	/* -- filters ---------------------------------------------------------- */
 
 	values(id) { return this.filters[id] || []; },
 	filtered() { return !!this.query || Object.keys(this.filters).length > 0; },
 
-	/* one: only one value at a time (the recorder's filter takes one) */
-	pick(id, value, on, one) {
-		const v = one ? [] : this.values(id).filter((x) => x != value);
+	/* how many single values the recorder takes in one filter */
+	room(values) { return values.flatMap((v) => v.split(',')).length <= (this.status?.list_max || 32); },
 
-		if (on) v.push(value);
-		if (v.length) this.filters[id] = v; else delete this.filters[id];
+	/* one: only one value at a time */
+	pick(id, values, on, one) {
+		const v = one ? [] : this.values(id).filter((x) => !values.includes(x));
+
+		if (on) v.push(...values);
+		if (!this.room(v)) {
+			ui.addTimeLimitedNotification(null, E('p', {}, [ _('That is too much for one filter. Take some out first.') ]), 5000, 'warning');
+			return this.drawFilters();
+		}
+		if (v.length) this.filters[id] = v;
+		else {
+			delete this.filters[id];
+			if (!on) this.not.delete(id);
+		}
 		this.changed();
 	},
 
-	/* -> [ { value, label, n } ]: what a filter offers, the most frequent
-	   first; what is picked stays on the list */
+	/* -> [ { value, label, n, node() } ]: what a filter offers, the most
+	   frequent first; what is picked stays on the list */
 	options(id) {
-		const c = this.counts || {}, known = c.devices || {};
-		const list = (counts, label) => Object.keys(counts || {}).filter((k) => k != '_rest').map((k) => ({ value: k, label: label(k), n: counts[k] }));
-		/* one entry per name: a device and a service have several addresses or ports */
-		const merge = (l) => {
+		const g = GROUP[id], c = this.counts || {}, known = c.devices || {}, nets = c.nets || {}, counts = c[g.col] || {};
+		const list = (label) => Object.keys(counts).filter((k) => k != '_rest').map((k) => ({ value: k, label: label(k), n: counts[k] })).filter((o) => o.label);
+		/* one entry per name: a device has several addresses, a service several ports */
+		const merge = (l, same) => {
 			const by = new Map();
-			l.forEach((o) => { const h = by.get(o.label); if (h) { h.value += `,${o.value}`; h.n += o.n; } else by.set(o.label, o); });
+			l.forEach((o) => { const h = by.get(o.label); if (h) { if (!same) h.value += `,${o.value}`; h.n += o.n; } else by.set(o.label, o); });
 			return Array.from(by.values());
 		};
-		const fixed = (o, counts) => Object.keys(o).map((k) => ({ value: k, label: o[k], n: counts?.[k] || 0 }));
 		const device = (a) => this.device(a, known[a]).name || a;
+		const withIcon = (l) => l.map((o) => {
+			const a = o.value.split(',')[0], c = this.device(a, known[a]).client;
+			return c?.kind ? Object.assign(o, { node: () => E('span', { 'class': 'u-fl-side' }, [ cui.client(c, 16), E('span', { 'title': o.label }, [ o.label ]) ]) }) : o;
+		});
+		const kind = id.replace(/^(src|dst)_/, '');
 		let l;
 
-		switch (id) {
-		case 'status': return fixed({ allowed: _('Allowed'), blocked: _('Blocked') }, c.result);
-		case 'direction': return fixed(DIRECTION, c.direction);
-		case 'time': return AGES.map(([ s, label ]) => ({ value: String(s), label }));
-		case 'source': l = merge(list(c.source, device)); break;
+		switch (kind) {
+		case 'source': l = withIcon(merge(list(device))); break;
 		/* a name is asked for in full: "=" */
-		case 'destination': l = merge(list(c.site, device).map((o) => Object.assign(o, { value: /^[\d.]+$|:/.test(o.value) ? o.value : `=${o.value}` }))); break;
-		case 'service': l = merge(list(c.port, (k) => +k ? SERVICES[k] || k : 'ICMP')); break;
-		case 'country': l = list(c.country, countryName); break;
-		case 'policy': l = list(c.policy, (k) => k); break;
-		case 'protocol': l = list(c.protocol, (k) => k == 'other' ? _('Other') : k.toUpperCase()); break;
-		case 'application': l = merge(list(c.hostname, (k) => this.app(k)?.a).filter((o) => o.label)).map((o) => Object.assign(o, { value: o.label })); break;
-		default: return [];
+		case 'destination': l = withIcon(merge(list(device))).map((o) => Object.assign(o, { value: isAddr(o.value) ? o.value : `=${o.value}` })); break;
+		case 'zone': l = merge(list((k) => nets[k]?.zone).map((o) => Object.assign(o, { value: o.label, label: zoneLabel(o.label) })), true); break;
+		case 'net': l = merge(list((k) => nets[k]?.name).map((o) => Object.assign(o, { value: o.label, label: o.label == '-' ? _('This router') : data.netLabel(o.label) })), true); break;
+		case 'country': l = list(countryName).map((o) => Object.assign(o, { node: () => country(o.value) })); break;
+		case 'service': l = merge(list((k) => +k ? SERVICES[k] || null : 'ICMP')); break;
+		case 'protocol': l = list((k) => k == 'other' ? _('Other') : k.toUpperCase()); break;
+		default: l = list((k) => k);
 		}
-		this.names ??= {};
 		this.values(id).forEach((v, i, on) => {
-			const label = this.names[`${id} ${v}`] || v, o = l.find((o) => o.label == label);
+			const label = this.names[`${id} ${v}`] || v.replace(/^=/, ''), o = l.find((o) => o.label == label);
 
 			/* the same name, with one more address by now */
 			if (o) on[i] = o.value;
@@ -703,36 +884,43 @@ const Flows = baseclass.extend({
 		return l.sort((a, b) => b.n - a.n || a.label.localeCompare(b.label, undefined, { numeric: true }));
 	},
 
-	checks(id, max) {
-		const one = [ 'status', 'policy', 'protocol', 'time' ].includes(id);
-		const all = this.options(id), on = this.values(id);
-		const l = all.filter((o, i) => i < max || on.includes(o.value));
+	/* the list of a filter, in the side column or under a column's title */
+	box(id) {
+		const g = GROUP[id];
 
-		return l.map((o) => {
-			const c = cui.check(id == 'country' ? country(o.value) : E('span', { 'title': o.label }, [ o.label ]), o.n, on.includes(o.value), (v) => this.pick(id, o.value, v, one));
-			c.dataset.of = JSON.stringify([ id, o.label ]);
-			return c;
-		})
-			.concat(all.length > l.length ? E('div', { 'class': 'u-fl-note' }, [ _('%d more: use the search').format(all.length - l.length) ]) :
-				!l.length ? E('div', { 'class': 'u-fl-note' }, [ _('None in this view') ]) : []);
+		return new fui.FilterBox({
+			title: g.title, options: () => this.options(id), values: () => this.values(id), excluded: () => this.not.has(id),
+			pick: (values, on) => this.pick(id, values, on), room: (values) => this.room([ ...new Set([ ...this.values(id), ...values ]) ]),
+			exclude: (on) => {
+				this.not[on ? 'add' : 'delete'](id);
+				if (this.values(id).length) this.changed();
+				else this.drawFilters();
+			},
+			typed: (text) => g.typed?.test(text) ? { value: text.toLowerCase(), label: text.toLowerCase(), n: null } :
+				id == 'destination' && /^[a-z0-9.:-]{3,63}$/i.test(text) ? { value: text.toLowerCase(), label: _('%s (any part of the name)').format(text.toLowerCase()), n: null } : null
+		});
+	},
+
+	/* the count of a list that nobody saw yet comes with the next answer */
+	need(id) {
+		if (this.counts && !(GROUP[id].col in this.counts)) this.refresh(true);
 	},
 
 	/* After news: the numbers at once. New entries and another order only now
 	   and then, and never under a pointer or the keyboard's focus: what is
 	   about to be clicked must not move away */
 	recount() {
-		const side = this.parts[0], lists = {};
+		const side = this.parts[0];
 
 		this.drawMap();
+		this.drawCards();
 		if (!this.menu && !side.matches(':hover') && !side.contains(document.activeElement) && Date.now() - this.drawn > CALM)
 			return this.drawFilters();
-		[ side, this.menu?.node ].forEach((node) => node?.querySelectorAll('[data-of]').forEach((c) => {
-			const [ id, label ] = JSON.parse(c.dataset.of), n = `(${(lists[id] ??= this.options(id)).find((o) => o.label == label)?.n || 0})`;
-			const cnt = c.querySelector('.u-cnt');
-
-			if (cnt && cnt.textContent != n) cnt.textContent = n;
-		}));
+		GROUPS.forEach((g) => { if (this.isOpen(g.id)) this.boxes[g.id].recount(); });
+		this.menu?.box?.recount();
 	},
+
+	isOpen(id) { return !cui.store(`cortex.grp.fl.${id}`); },
 
 	openMenu(c, button) {
 		const again = this.menu?.id == c.menu;
@@ -742,18 +930,28 @@ const Flows = baseclass.extend({
 
 		const node = E('div', { 'class': 'u-fl-menu', 'role': 'group', 'aria-label': _('Filter by %s').format(c.title) });
 		this.menu = { id: c.menu, node, button: () => this.table.node.querySelector(`[data-filter="${c.menu}"]`) };
+		if (GROUP[c.menu]) {
+			this.menu.box = this.box(c.menu);
+			node.append(this.menu.box.node);
+			node.classList.add('wide');
+			this.need(c.menu);
+		}
 		this.drawMenu();
 		document.body.appendChild(node);
 
 		const b = button.getBoundingClientRect();
 		node.style.left = `${Math.max(8, Math.min(b.left - 8, innerWidth - node.offsetWidth - 8))}px`;
 		node.style.top = `${b.bottom + 6}px`;
-		node.style.maxHeight = `${Math.min(360, innerHeight - b.bottom - 18)}px`;
-		node.querySelector('input')?.focus({ preventScroll: true });
+		node.style.maxHeight = `${Math.min(400, innerHeight - b.bottom - 18)}px`;
+		node.querySelector('input[type=search], input')?.focus({ preventScroll: true });
 	},
 
 	drawMenu() {
-		if (this.menu) dom.content(this.menu.node, this.checks(this.menu.id, 100));
+		const m = this.menu;
+
+		if (m?.box) return m.box.draw();
+		if (m) dom.content(m.node, (m.id == 'direction' ? Object.keys(DIRECTION).map((d) => [ d, DIRECTION[d] ]) : [ [ 'allowed', _('Allow') ], [ 'blocked', _('Block') ] ]).map(([ v, t ]) =>
+			cui.check(E('span', {}, [ t ]), null, this.values(m.id).includes(v), (on) => this.pick(m.id, [ v ], on, m.id == 'status'))));
 	},
 
 	closeMenu(refocus) {
@@ -770,15 +968,29 @@ const Flows = baseclass.extend({
 		this.top = E('div', { 'class': 'u-fl-top' });
 		this.mapBox = E('div', { 'class': 'u-fl-map' });
 		this.note = E('div', { 'class': 'u-fl-state', 'role': 'status', 'hidden': '' });
-		this.groups = E('div');
+		this.dirs = E('div', { 'class': 'u-fl-dirs' });
+		this.boxes = Object.fromEntries(GROUPS.map((g) => [ g.id, this.box(g.id) ]));
+		this.heads = {};
+		this.recBox = cui.group('fl.recording', _('Recording'), []);
+		this.groups = E('div', {}, [ ...GROUPS.map((g) => {
+			const node = cui.group(`fl.${g.id}`, g.title, [ this.boxes[g.id].node ]), head = node.querySelector('button');
+
+			this.heads[g.id] = head.querySelector('span');
+			head.addEventListener('click', () => {
+				if (!this.isOpen(g.id)) return;
+				this.boxes[g.id].draw();
+				this.need(g.id);
+			});
+			return node;
+		}), this.recBox ]);
 		this.links = E('div', { 'class': 'u-fl-links' });
 		this.parts = [
 			E('div', { 'class': 'u-fl-scroll' }, [
 				E('div', { 'class': 'u-fl-search' }, [ this.search, E('button', { 'type': 'button', 'class': 'u-fl-refresh', 'aria-label': _('Refresh'), 'data-tip': _('Refresh'),
 					'click': () => this.refresh(true) }, [ data.icon('refresh-cw') ]) ]),
-				this.top,
-				cui.toggle(_('Flows on Map'), this.map, (on) => { this.map = on; cui.store('cortex.ins.map', on); this.drawMap(); }),
-				this.mapBox, this.note, this.groups
+				this.top, this.note,
+				cui.toggle(_('Flows on Map'), this.map, (on) => { this.map = on; cui.store('cortex.ins.map', on); this.drawMap(); if (on && this.counts && !this.counts.country) this.refresh(true); }),
+				this.mapBox, this.dirs, this.groups
 			]),
 			this.links
 		];
@@ -787,41 +999,170 @@ const Flows = baseclass.extend({
 	},
 
 	buildTop() {
-		const live = this.mode == 'live';
+		const live = this.mode == 'live', btn = (on, label, icon, fn) => E('button', { 'type': 'button', 'class': `u-fl-q${on ? ' active' : ''}`, 'aria-pressed': String(on), 'aria-label': label, 'title': label, 'click': fn }, [ data.icon(icon) ]);
+		const status = this.filters.status?.[0];
 
 		dom.content(this.top, [
-			cui.cap([ { id: 'history', label: _('History') }, { id: 'live', label: E('span', {}, [ live ? cui.dot('ok') : '', _('Live') ]) } ], this.mode, (id) => this.setMode(id), 'u-fl-seg'),
-			live && this.alone ? E('div', { 'class': 'u-fl-cap', 'id': 'u-fl-int' }, [ _('Refresh Interval') ]) : '',
-			live && this.alone ? cui.cap(INTERVALS.map((s) => ({ id: s, label: `${s}s` })), this.interval, (s) => {
-				this.interval = s;
-				cui.store('cortex.ins.livei', s);
-				this.arm();
-			}, 'u-fl-seg') : ''
+			cui.cap([ { id: 'history', label: _('History') }, { id: 'live', label: _('Live'), dot: true } ].map((o) => ({ id: o.id, label: E('span', {}, [ o.dot ? cui.dot(live ? 'ok' : '') : '', o.label ]) })), this.mode, (id) => this.setMode(id), 'u-fl-seg'),
+			live ? '' : this.ranges = E('div', { 'class': 'u-cap u-fl-seg', 'role': 'group', 'aria-label': _('Time Range') }, [
+				...[ [ '1h', '1h' ], [ '1d', '1D' ], [ '1w', '1W' ], [ '1m', '1M' ] ].map(([ id, t ]) => E('button', { 'type': 'button', 'class': !this.custom && this.range == id ? 'active' : '', 'aria-pressed': String(!this.custom && this.range == id),
+					'click': () => this.setRange(id) }, [ t ])),
+				E('button', { 'type': 'button', 'class': `u-fl-calb${this.custom ? ' active' : ''}`, 'aria-pressed': String(!!this.custom), 'aria-haspopup': 'dialog', 'aria-label': _('Choose a time'), 'title': _('Choose a time'),
+					'click': (ev) => this.openCalendar(ev.currentTarget) }, [ data.icon('calendar-days') ]) ]),
+			this.reach = E('div', { 'class': 'u-fl-reach' }),
+			E('div', { 'class': 'u-fl-cap', 'id': 'u-fl-int' }, [ _('Refresh Interval') ]),
+			cui.cap(INTERVALS.map((s) => ({ id: s, label: s ? `${s}s` : _('Now') })), this.interval, (s) => this.setInterval(s), 'u-fl-seg'),
+			...(live ? [] : [
+				E('div', { 'class': 'u-fl-quick' }, [
+					btn(status == 'allowed', _('Allowed'), 'circle-check', () => this.pick('status', [ 'allowed' ], status != 'allowed', true)),
+					btn(status == 'blocked', _('Blocked'), 'circle-x', () => this.pick('status', [ 'blocked' ], status != 'blocked', true)) ]),
+				cui.toggle(_('Flow Summary'), this.summary, (on) => {
+					this.summary = on;
+					cui.store('cortex.ins.fcards', on);
+					this.drawCards();
+					if (on && this.counts && !CARDS.every((c) => c.id in this.counts)) this.refresh(true);
+				}),
+				cui.group('fl.flows', _('Flows'), [ [ null, _('All Flows') ], [ 'blocked', _('Blocked') ] ].map(([ v, t ]) => E('label', { 'class': 'u-check' }, [
+					E('input', { 'type': 'radio', 'name': 'fl-status', 'checked': (status ?? null) == v ? '' : null, 'change': () => this.pick('status', [ v ], !!v, true) }), E('span', {}, [ t ]) ])))
+			])
 		]);
-		this.top.querySelectorAll('.u-fl-seg button').forEach((b) => b.setAttribute('aria-label', b.textContent));
+		this.top.querySelectorAll('.u-fl-seg button:not([aria-label])').forEach((b) => b.setAttribute('aria-label', b.textContent));
+		this.drawReach();
+	},
+
+	setRange(id, custom) {
+		this.custom = custom || null;
+		if (id) {
+			this.range = id;
+			cui.store('cortex.ins.frange', id);
+		}
+		this.closeMenu();
+		this.buildTop();
+		this.changed();
+	},
+
+	openCalendar(button) {
+		const again = this.menu?.id == 'time';
+
+		this.closeMenu();
+		if (again) return;
+
+		const cal = new fui.Calendar({
+			from: this.custom?.[0] ?? Date.now() - RANGES[this.range] * 1000, to: this.custom?.[1] ?? Date.now(), oldest: this.status?.oldest ? this.status.oldest * 1000 : null,
+			apply: (from, to) => this.setRange(null, [ from, to ]), cancel: () => this.closeMenu(true)
+		});
+		const node = E('div', { 'class': 'u-fl-menu cal' }, [ cal.node ]), b = button.getBoundingClientRect();
+
+		this.menu = { id: 'time', node, button: () => this.top.querySelector('.u-fl-calb') };
+		document.body.appendChild(node);
+		node.style.left = `${Math.max(8, Math.min(b.left - 8, innerWidth - node.offsetWidth - 8))}px`;
+		node.style.top = `${Math.max(8, Math.min(b.bottom + 6, innerHeight - node.offsetHeight - 8))}px`;
+		node.querySelector('.u-cal-days .end')?.focus({ preventScroll: true });
+	},
+
+	/* how far back the list really goes, when that is less than was asked for */
+	drawReach() {
+		const st = this.status, [ from ] = this.span(), old = st?.oldest;
+
+		if (!this.reach) return;
+		const short = this.mode == 'history' && st?.running && old && from < old - 60;
+		const age = short ? now() - old : 0, full = st?.entries >= st?.capacity;
+		const text = !short ? '' : full ? _('Keeps about the last %s.').format(data.fmtDuration(age)) : _('Goes back %s so far.').format(data.fmtDuration(age));
+
+		this.reach.hidden = !short;
+		if (this.reach.textContent != text) dom.content(this.reach, [ text ]);
+	},
+
+	/* -- cards ------------------------------------------------------------- */
+
+	/* the most frequent of a count: [ { label, n, node } ] */
+	top5(card, max) {
+		const c = this.counts || {}, known = c.devices || {}, counts = c[card.id] || {}, by = new Map();
+		const g = card.group, on = g ? this.values(g).flatMap((v) => v.split(',')).map((v) => v.replace(/^=/, '')) : [], not = this.not.has(g);
+
+		for (const k in counts) {
+			/* a filter's own values are all in the count: here only what the list shows */
+			if (k == '_rest' || (on.length && (card.id == 'app' ? on.includes(k) : on.some((v) => v == k || (!isAddr(v) && k.includes(v)))) == not)) continue;
+			const d = card.id == 'app' ? {} : this.device(k, known[k]), label = d.name || k, o = by.get(label);
+
+			if (o) o.n += counts[k];
+			else by.set(label, { label, n: counts[k], client: d.client });
+		}
+		return Array.from(by.values()).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label)).slice(0, max);
+	},
+
+	lines(list) {
+		return list.map((o) => E('div', { 'class': 'u-fl-line' }, [
+			E('span', { 'class': 'u-fl-side' }, [ o.icon ? data.icon(o.icon) : o.client?.kind ? cui.client(o.client, 16) : '', E('span', { 'title': o.label }, [ o.label ]) ]), E('span', {}, [ o.text ?? amount(o.n) ]) ]));
+	},
+
+	drawCards() {
+		const c = this.counts, on = this.summary && this.mode == 'history' && !this.failed;
+
+		this.cards.hidden = !on;
+		if (!on) return;
+
+		const res = c?.result || {}, st = this.filters.status?.[0], n = (k) => st && st != k ? 0 : res[k] || 0, all = n('allowed') + n('blocked');
+		const old = Math.max(this.status?.oldest || 0, this.span()[0]), till = this.span()[1] || now();
+		const cards = [ { title: _('Flow Summary'), list: !c ? [] : [
+			{ label: _('Total'), icon: 'arrow-down-up', n: all },
+			{ label: _('Allowed'), icon: 'circle-check', text: `${amount(n('allowed'))} (${pct(n('allowed'), all)})` },
+			{ label: _('Blocked'), icon: 'circle-x', text: `${amount(n('blocked'))} (${pct(n('blocked'), all)})` },
+			...(this.status?.oldest && till > old ? [ { label: _('Time Covered'), icon: 'clock', text: data.fmtDuration(till - old) } ] : [])
+		] }, ...CARDS.map((k) => ({ ...k, list: this.top5(k, TOP) })) ];
+		const look = JSON.stringify(cards);
+
+		if (look == this.cardLook && this.cards.hasChildNodes()) return;
+		this.cardLook = look;
+		const focus = this.cards.contains(document.activeElement) ? document.activeElement.dataset.card : null;
+		dom.content(this.cards, cards.map((k) => E('section', { 'class': 'u-fl-card', 'aria-label': k.title }, [
+			E('div', { 'class': 'u-fl-card-h' }, [ E('span', {}, [ k.title ]), k.id && k.list.length ? E('button', { 'type': 'button', 'class': 'u-link', 'data-card': k.id, 'aria-label': _('See More: %s').format(k.title), 'click': () => this.showTop(k) }, [ _('See More') ]) : '' ]),
+			...(k.list.length ? this.lines(k.list) : [ E('div', { 'class': 'u-fl-note' }, [ !c ? _('Loading…') : k.id == 'app' ? _('No known apps yet') : _('None') ]) ])
+		])));
+		if (focus) this.cards.querySelector(`[data-card="${focus}"]`)?.focus({ preventScroll: true });
+	},
+
+	showTop(card) {
+		const list = this.top5(card, TOP_ALL);
+
+		this.open = null;
+		this.table.select(null);
+		this.panel.open(card.title, [ { id: 'top', render: () => [
+			cui.section(null, this.lines(list)),
+			E('div', { 'class': 'u-fl-note' }, [ card.id == 'app' ? _('By number of flows, for the sites whose app is known.') : _('By number of flows.'), ' ', _('Showing %d records.').format(list.length) ])
+		] } ]);
 	},
 
 	drawFilters() {
 		const n = Object.values(this.filters).reduce((s, v) => s + v.length, 0) + (this.query ? 1 : 0);
 		const live = this.mode == 'live', st = this.status;
 		this.drawn = Date.now();
-		const at = this.groups.contains(document.activeElement) ? [ ...this.groups.querySelectorAll('input, button') ].indexOf(document.activeElement) : -1;
-		const group = (id, title) => {
-			const k = this.values(id).length;
-			return cui.group(`fl.${id}`, k ? `${title} (${k})` : title, this.checks(id, 30));
-		};
+		const recAt = this.recBox.contains(document.activeElement) ? document.activeElement.value : null;
+		const topAt = this.top.contains(document.activeElement) ? [ ...this.top.querySelectorAll('input, button') ].indexOf(document.activeElement) : -1;
+
+		GROUPS.forEach((g) => {
+			const k = this.values(g.id).length, t = k ? `${g.title} (${k})` : g.title;
+
+			if (this.heads[g.id].textContent != t) this.heads[g.id].textContent = t;
+			if (this.isOpen(g.id)) this.boxes[g.id].draw();
+		});
+		this.buildTop();
+		const dir = this.values('direction'), dirAt = this.dirs.contains(document.activeElement) ? document.activeElement.dataset.dir : null;
+		dom.content(this.dirs, [ E('span', {}, [ _('Direction') ]), ...Object.keys(DIRECTION).map((d) => E('button', {
+			'type': 'button', 'class': `u-fl-q${dir.includes(d) ? ' active' : ''}`, 'data-dir': d, 'aria-pressed': String(dir.includes(d)), 'aria-label': DIRECTION[d], 'title': DIRECTION[d],
+			'click': () => this.pick('direction', [ d ], !dir.includes(d)) }, [ data.icon(ARROW[d]) ])) ]);
+		if (dirAt) this.dirs.querySelector(`[data-dir="${dirAt}"]`)?.focus({ preventScroll: true });
 
 		/* nothing about the recorder before it has answered */
-		const problem = st == null ? null : !st ? _('The recorder\'s state could not be read.') : st.mode == 'off' ? _('Recording is off.') : !st.running ? _('The flow recorder is not running.') : null;
+		const problem = st == null ? null : !st ? _('The recorder\'s state could not be read.') : st.mode == 'off' ? _('Recording is off.') : !st.running ? _('The flow recorder is not running.') :
+			/* packages can be installed one at a time */
+			!st.list_max ? _('The flow recorder is older than this page: some filters and cards do not work. Update the router, or the package cortex-flowd.') : null;
 		this.note.hidden = !problem;
 		this.note.textContent = problem || '';
 
-		dom.content(this.groups, [
-			group('status', _('Status')), group('source', _('Source')), group('destination', _('Destination')), group('service', _('Service')),
-			group('direction', _('Direction')), group('country', _('Country')), group('policy', _('Policy')),
-			cui.group('fl.recording', _('Recording'), this.recording())
-		]);
-		if (at >= 0) this.groups.querySelectorAll('input, button')[at]?.focus({ preventScroll: true });
+		dom.content(this.recBox.querySelector('.u-fgrp-body'), this.recording());
+		if (recAt) this.recBox.querySelector(`input[value="${recAt}"]`)?.focus({ preventScroll: true });
+		if (topAt >= 0) this.top.querySelectorAll('input, button')[topAt]?.focus({ preventScroll: true });
 
 		dom.content(this.links, [ cui.links([
 			[ _('Clear Filters'), () => this.clear(), !n ],
@@ -839,6 +1180,7 @@ const Flows = baseclass.extend({
 
 	clear() {
 		this.filters = {};
+		this.not.clear();
 		this.query = '';
 		this.search.querySelector('input').value = '';
 		this.changed();
@@ -852,14 +1194,14 @@ const Flows = baseclass.extend({
 			return [ E('div', { 'class': 'u-fl-note' }, [ st == null ? _('Asking the router…') : _('Could not be read.') ]) ];
 
 		return Object.keys(MODE).map((m) => E('label', { 'class': 'u-check' }, [
-			E('input', { 'type': 'radio', 'name': 'fl-mode', 'checked': st.mode == m ? '' : null, 'change': (ev) => {
+			E('input', { 'type': 'radio', 'name': 'fl-mode', 'value': m, 'checked': st.mode == m ? '' : null, 'change': (ev) => {
 				ev.target.closest('.u-fgrp-body').inert = true;
 				CALL.setMode(m).catch((e) => {
 					console.warn('cortex.flows:', e);
 					ui.addNotification(null, E('p', {}, [ _('The recording mode could not be changed.') ]), 'danger');
 				}).then(() => this.refresh()).then(() => {
 					/* the recorder starts: so can the stream */
-					if (this.alone) window.setTimeout(() => { if (this.on && this.alone) { net.feed('flows', null); net.feed('flows', this.news); } }, 2000);
+					if (this.alone) window.setTimeout(() => { if (this.on && this.alone && !this.interval) { net.feed('flows', null); net.feed('flows', this.news); } }, 2000);
 				});
 			} }), E('span', {}, [ MODE[m] ]) ])).concat(E('div', { 'class': 'u-fl-note' }, [
 				_('Kept in the router\'s memory only, until it restarts or the space is used up. Name lookups (DNS), address requests (DHCP) and traffic between devices on the same network are not recorded.') ]));
@@ -876,6 +1218,10 @@ const Flows = baseclass.extend({
 		if (!this.shapes) this.buildMap();
 
 		const counts = this.counts?.country || {}, on = this.values('country');
+		if (this.landBox.dataset.on != String(on)) {
+			this.landBox.dataset.on = String(on);
+			dom.content(this.landBox, this.lands());
+		}
 		const max = Math.max(1, ...Object.keys(counts).filter((k) => k != 'unknown' && k != '_rest').map((k) => counts[k]));
 
 		this.shapes.forEach((s) => {
@@ -890,6 +1236,11 @@ const Flows = baseclass.extend({
 			s.el.style.display = s.dot && !n && !sel ? 'none' : '';
 			s.tip.textContent = `${countryName(s.cc)}: ${n}`;
 		});
+	},
+
+	/* the countries picked on the map, each with a button that takes it back */
+	lands() {
+		return this.values('country').map((cc) => E('button', { 'type': 'button', 'class': 'u-fl-land', 'title': _('Remove'), 'click': () => this.pick('country', [ cc ], false) }, [ country(cc), data.icon('x') ]));
 	},
 
 	credit() {
@@ -912,9 +1263,10 @@ const Flows = baseclass.extend({
 		Object.keys(this.world.dot).forEach((cc) => shape(cc, 'circle', { 'cx': this.world.dot[cc][0], 'cy': this.world.dot[cc][1], 'r': 5 }, true));
 		svg.addEventListener('click', (ev) => {
 			const cc = ev.target.closest('[data-cc]')?.dataset.cc;
-			if (cc) this.pick('country', cc, !this.values('country').includes(cc));
+			if (cc) this.pick('country', [ cc ], !this.values('country').includes(cc));
 		});
-		dom.content(this.mapBox, [ svg, this.credit() ]);
+		this.landBox = E('div', { 'class': 'u-fl-lands' });
+		dom.content(this.mapBox, [ svg, this.landBox, this.credit() ]);
 	},
 
 	/* -- table ------------------------------------------------------------ */
@@ -931,7 +1283,7 @@ const Flows = baseclass.extend({
 		else this.node.classList.remove('busy');
 
 		/* the note comes and goes above the rows: a scrolled list stays in its place */
-		const scrolled = this.table.place(), high = this.flood.offsetHeight;
+		const scrolled = this.table.scroller() === window && this.table.place(), high = this.flood.offsetHeight;
 		this.flood.hidden = !(Date.now() - this.flooded < 3000);
 		if (scrolled && this.flood.offsetHeight != high) window.scrollBy({ top: this.flood.offsetHeight - high, behavior: 'instant' });
 		this.table.cols = this.columns();
@@ -940,11 +1292,14 @@ const Flows = baseclass.extend({
 			st && !st.running ? [ _('Flow Recorder Not Running'), _('Restart the router, or switch the recording off and on again.') ] :
 			live ? [ _('No Active Flows'), _('No connections are open right now.') ] :
 			[ _('No Flows'), st && st.mode == 'blocked' ? _('Nothing has been blocked yet. Only blocked connections are recorded.') : _('No connections have been recorded yet.') ];
-		this.table.update(this.rows, this.seen && this.filtered() && !(st && (st.mode == 'off' || !st.running)));
-		this.more.textContent = !this.rows.length ? '' : this.total > this.rows.length ? _('%d of %d').format(this.rows.length, this.total) :
-			live ? _('%d connections').format(this.rows.length) : _('%d flows').format(this.rows.length);
-		/* a short first page: the end is on show still */
-		if (this.hasMore && this.end.getBoundingClientRect().top < innerHeight + 600)
+		const rows = this.slice(), at = (this.page + 1) * this.size;
+		this.table.update(rows, this.seen && this.filtered() && !(st && (st.mode == 'off' || !st.running)));
+		this.last = rows.at(-1)?.id;
+		this.drawPager(rows);
+		this.drawCards();
+		this.drawReach();
+		/* the rest of this page, and for Live all there are: the kernel's list has no order */
+		if (this.hasMore && !this.flying && (live ? this.rows.length < Math.max(LIVE_ALL, at + this.size) : rows.length < this.size && at - this.size < this.all()))
 			window.setTimeout(() => this.next(), 0);
 	},
 
@@ -979,29 +1334,31 @@ const Flows = baseclass.extend({
 	},
 
 	detail() {
-		const { r, gone } = this.open, app = this.app(r.host);
-		/* what ends at the router itself, or starts there, crosses only one network */
-		const netName = (s) => s.net && s.client?.kind != 'gateway' ? data.netLabel(s.net) : null;
-		const chip = (t) => t ? data.chip(data.netLabel(t), 'off') : null;
+		const { r, gone } = this.open, far = (s) => s.client?.kind != 'gateway' && s.net ? data.netLabel(s.net) : null;
+		const chip = (t) => t ? data.chip(t, 'off') : null;
 		const who = (s) => !s.name ? null : s.client?.mac ?
 			E('a', { 'class': 'u-fl-who', 'href': `${L.url('admin/clients')}#client=${s.client.mac}` }, [ cui.client(s.client, 16), E('span', {}, [ s.name ]) ]) :
 			E('span', { 'class': 'u-fl-who' }, [ s.client?.kind ? cui.client(s.client, 16) : '', E('span', {}, [ s.name ]) ]);
 		const side = (title, s, id) => cui.section(title, cui.kv([
-			[ _('Client'), who(s) ], [ _('Host Name'), s.host ], [ _('IP Address'), s.addr ], [ _('MAC Address'), s.mac?.toLowerCase() ],
-			[ _('Vendor'), s.vendor ], [ _('Model'), s.model ], [ _('Country'), s.country ? country(s.country) : null ],
-			[ _('Port'), s.port ? String(s.port) : null ], [ _('Zone'), chip(s.zone) ]
+			[ s.client?.kind == 'gateway' ? _('Device') : _('Client'), who(s) ], [ _('IP Address'), s.addr ], [ _('MAC Address'), s.mac?.toLowerCase() ], [ _('Hostname'), s.host ],
+			[ _('Vendor'), s.vendor ], [ _('Model'), s.model ], [ _('Region'), s.country ? country(s.country) : null ],
+			[ _('Port'), s.port ? String(s.port) : null ], [ _('Zone'), chip(zoneName(s)) ], [ _('Network'), far(s) ]
 		]), { id });
 
 		return [
 			gone ? E('div', { 'class': 'u-fl-gone', 'role': 'status' }, [ _('This connection has ended.') ]) : '',
 			cui.section(null, cui.kv([
-				[ _('Action'), r.blocked ? E('span', { 'class': 'u-bad' }, [ _('Blocked') ]) : _('Allow') ],
-				[ _('Service'), r.service ], [ _('Application'), app?.a ], [ _('App Category'), app?.c ],
-				[ _('Policy Type'), r.rule ? _('Firewall') : null ], [ _('Policy'), r.rule ], [ _('Direction'), r.direction ],
-				[ _('Incoming Network / Interface'), netName(r.src) ], [ _('Outgoing Network / Interface'), netName(r.dst) ],
-				[ _('Duration'), r.dur == null || r.blocked ? null : data.fmtDuration(r.dur) ]
+				[ _('Action'), r.action ], [ _('Policy'), r.rule ], [ _('Policy Type'), r.rule ? _('Firewall') : null ],
+				[ _('Direction'), r.dir ? E('span', { 'class': 'u-fl-side' }, [ data.icon(ARROW[r.dir]), E('span', {}, [ r.direction ]) ]) : null ],
+				[ _('Service'), r.service ], [ _('Application'), r.app ], [ _('Category'), this.category(r.app) ],
+				[ _('Incoming Network / Interface'), r.from ], [ _('Outgoing Network / Interface'), r.to ]
 			])),
-			side(_('Source'), r.src, 'fl.src'), side(_('Destination'), r.dst, 'fl.dst')
+			side(_('Source'), r.src, 'fl.src'), side(_('Destination'), r.dst, 'fl.dst'),
+			cui.section(_('Traffic Info'), cui.kv([
+				[ _('Protocol'), r.proto ], [ _('IP Version'), r.family ],
+				[ _('Duration'), r.dur == null || r.blocked ? null : data.fmtDuration(r.dur) ],
+				[ _('Session Started'), r.start ? stamp(r.start) : null ], [ _('Session Ended'), r.e.end && !r.blocked ? stamp(r.e.end) : null ]
+			]), { id: 'fl.info' })
 		];
 	},
 
@@ -1009,17 +1366,18 @@ const Flows = baseclass.extend({
 
 	download() {
 		const live = this.mode == 'live', size = live ? PAGE.live : EXPORT, f = this.args(), rows = [];
-		const page = (at) => ask(this.mode, f, at, size).then((p) => {
+		const page = (at, from) => ask(this.mode, f, at, size, 0, '', from).then((p) => {
 			rows.push(...(p.flows || []).map((e) => this.row(e)));
-			return p.has_more && p.flows?.length && rows.length < EXPORT_MAX ? page(at + size) : null;
+			return p.has_more && p.flows?.length && rows.length < EXPORT_MAX ? live ? page(at + size, 0) : page(0, p.flows.at(-1).i) : null;
 		});
-		const time = (t) => t ? when(t, { year: 'numeric', month: '2-digit', day: '2-digit' }) : '';
-		const head = [ _('Time'), _('Status'), _('Source'), _('Source Address'), _('Source Port'), _('Destination'), _('Destination Address'), _('Destination Port'),
-			_('Service'), _('Protocol'), _('Application'), _('Policy'), _('Direction'), _('Country'), _('Duration (s)') ];
+		/* local time, as spreadsheets read it */
+		const time = (t) => t ? new Date((t - new Date(t * 1000).getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 19).replace('T', ' ') : '';
+		const head = [ _('Time'), _('Action'), _('Source'), _('Source Address'), _('Source Port'), _('Destination'), _('Destination Address'), _('Destination Port'),
+			_('Service'), _('Protocol'), _('Application'), _('Policy'), _('Direction'), _('Region'), _('In'), _('Out'), _('Duration (s)') ];
 
-		return page(0).then(() => cui.downloadCSV(live ? 'cortex-flows-live.csv' : 'cortex-flows.csv', [ head ].concat(rows.map((r) => [
-			time(r.start), r.status, r.src.name || r.src.host || '', r.src.addr, r.src.port || '', r.dst.name || r.dst.host || '', r.dst.addr, r.dst.port || '',
-			r.service, r.proto, this.app(r.host)?.a || '', r.rule || '', r.direction || '', r.country || '', r.dur ?? '' ]))), (e) => {
+		return page(0, 0).then(() => cui.downloadCSV(live ? 'cortex-flows-live.csv' : 'cortex-flows.csv', [ head ].concat(rows.map((r) => [
+			time(r.start), r.action, r.src.name || r.src.host || '', r.src.addr, r.src.port || '', r.dst.name || r.dst.host || '', r.dst.addr, r.dst.port || '',
+			r.service, r.proto, r.app || '', r.rule || '', r.direction || '', r.country || '', r.from || '', r.to || '', r.dur ?? '' ]))), (e) => {
 			console.warn('cortex.flows:', e);
 			ui.addNotification(null, E('p', {}, [ _('The flows could not be downloaded.') ]), 'danger');
 		});

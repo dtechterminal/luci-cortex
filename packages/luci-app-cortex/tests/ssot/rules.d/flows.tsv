@@ -1,0 +1,3 @@
+# Insights > Flows: what the recorder (cortex-flowd) decides, and the page only shows.
+applications\.json	the list of apps and their names' patterns: the recorder (APPS_PATH) says which app a connection belongs to; the page reads only the icons from it	src/cortex-flowd.c,cortex/flows.js	all	const APPS = '/www/luci-static/resources/cortex/applications.json';
+cortex\.ins\.(every|frange|fsize|fcards)	what a browser remembers of the Flows page: cortex/flows.js	cortex/flows.js	ui	cui.store('cortex.ins.fsize', 50)

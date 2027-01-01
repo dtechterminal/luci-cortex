@@ -21,8 +21,12 @@ DST6 = ['2001:db8:f00::11', '2001:db8:f01::22', '2001:db8:1::10']
 NAMES = ['www.example.net', 'store.ui.com', 'bbc.co.uk', 'a.example.org', 'www.youtube.com']
 FILTERS = {'direction': ['incoming', 'outgoing', 'internal', 'incoming,outgoing'], 'country': ['US', 'SE', 'GB,US', 'unknown'], 'proto': ['tcp', 'udp', 'icmp'],
            'ports': ['443', '53,80', '22'], 'src': ['192.0.2.10', '192.0.2.11,2001:db8:1::10'], 'dst': ['=www.youtube.com', 'example', '198.51.100.11,ui.com', '203.0.113'],
-           'hosts': ['.example.net', '.ui.com,.co.uk'], 'search': ['example', '443', '192.0.2.1', 'udp', 'Forw'], 'policy': ['Block IoT'], 'filter': ['blocked', 'allowed']}
-COLS = ['source', 'country', 'protocol', 'port', 'result', 'policy', 'direction', 'hostname', 'site']
+           'hosts': ['.example.net', '.ui.com,.co.uk'], 'search': ['example', '443', '192.0.2.1', 'udp', 'Forw'], 'policy': ['Block IoT'], 'filter': ['blocked', 'allowed'],
+           'src_device': ['02:00:5e:00:00:10', '02:00:5e:00:00:11,192.0.2.1'], 'dst_mac': ['02:00:5e:00:00:10'], 'dst_ip': ['198.51.100.11,192.0.2.10'],
+           'src_country': ['US'], 'dst_country': ['GB,unknown'], 'in': ['br-lan', 'pppoe-wan\n-'], 'out': ['pppoe-wan'], 'app': ['YouTube', 'YouTube\nBBC'],
+           'not': ['proto,ports', 'src_device,in,app', 'dst,country,direction,dst_country', 'search,policy,src']}
+COLS = ['source', 'country', 'protocol', 'port', 'result', 'policy', 'direction', 'hostname', 'site',
+        'src_device', 'dst_device', 'src_mac', 'dst_mac', 'dst_ip', 'src_country', 'dst_country', 'in', 'out', 'app', 'client']
 
 
 class Recorder:
@@ -86,7 +90,7 @@ class Page:
         if not self.live:
             self.rows = {i: f for i, f in self.rows.items() if i >= e['first']}
         self.total += e.get('total', 0)
-        for c, d in e.get('counts', {}).items():
+        for c, d in ((c, d) for c, d in e.get('counts', {}).items() if c in COLS):
             for k, n in d.items():
                 self.counts[c][k] = self.counts[c].get(k, 0) + n
         return True

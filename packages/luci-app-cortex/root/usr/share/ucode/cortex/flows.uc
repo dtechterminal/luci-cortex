@@ -6,7 +6,8 @@
 import * as uci from 'uci';
 import * as fs from 'fs';
 
-export function dhcp_hosts() {
+/* the names in the leases, by address, or by MAC */
+export function dhcp_hosts(by_mac) {
 	const raw = fs.readfile('/tmp/dhcp.leases', 65536);
 	if (!raw) return {};
 	const map = {};
@@ -14,7 +15,7 @@ export function dhcp_hosts() {
 	for (let i = 0; i < length(lines); i++) {
 		const parts = split(lines[i], ' ');
 		if (length(parts) >= 4 && parts[3] != '*')
-			map[parts[2]] = parts[3];
+			map[by_mac ? lc(parts[1]) : parts[2]] = parts[3];
 	}
 	return map;
 };
@@ -153,15 +154,17 @@ function is_passthrough(pt, addr) {
 
 /* What is known about the addresses of this router's side: -> (addr) -> {
  * name: from the lease, mac and vendor: of the router behind a passthrough
- * port, self: this router } or null */
+ * port (behind), self: this router } or null */
 function devices(nets, pt, hosts) {
 	return (addr) => {
 		const d = {};
 		const a = iptoarr(addr ?? '');
-		if (!a) return null;
+		/* a MAC: what the lease of it says */
+		if (!a) return hosts[addr] ? { name: hosts[addr] } : pt?.mac == addr ? { mac: pt.mac, vendor: pt.vendor, behind: true } : null;
 
 		if (hosts[addr]) d.name = hosts[addr];
 		if (is_passthrough(pt, addr)) {
+			d.behind = true;
 			if (pt.mac) d.mac = pt.mac;
 			if (pt.vendor) d.vendor = pt.vendor;
 		}
@@ -171,13 +174,29 @@ function devices(nets, pt, hosts) {
 	};
 }
 
+/* The places a flow can come from or go to: [ { dev, name, zone } ], one for each
+ * interface. "-": no interface, the router itself. */
+export function interfaces(bus) {
+	const nets = networks(bus), out = [ { dev: '-', name: '-', zone: '-' } ];
+	const pt = passthrough_client();
+
+	for (let dev in uniq(filter(map(nets, (n) => n.dev), (d) => d))) {
+		const n = network_on(nets, dev);
+		push(out, { dev, name: n.name, zone: n.zone ?? '' });
+	}
+	for (let dev in [ pt?.near, pt?.far ])
+		if (dev && !length(filter(out, (o) => o.dev == dev)))
+			push(out, { dev, name: dev, zone: '' });
+	return out;
+};
+
 const KNOWN_MAX = 2000;	/* addresses remembered at a time */
 
-/* The router as it is now: -> { device(addr), enrich(flows) }, see devices()
+/* The router as it is now: -> { device(addr), on(interface), enrich(flows) }, see devices()
  * and network_of(). bus: a ubus connection. */
 export function surroundings(bus) {
 	const nets = networks(bus), pt = passthrough_client();
-	const find = devices(nets, pt, dhcp_hosts());
+	const find = devices(nets, pt, { ...dhcp_hosts(), ...dhcp_hosts(true) });
 	let known = {}, n = 0;
 
 	/* the same few addresses come again and again */
@@ -193,6 +212,11 @@ export function surroundings(bus) {
 	}
 
 	const device = (addr) => once(addr ?? '', () => find(addr));
+	/* the network on an interface, for the lists: { name, zone } */
+	const on = (dev) => once(`on ${dev}`, () => {
+		const n = dev == '-' ? { name: '-', zone: '-' } : network_on(nets, dev);
+		return { name: n?.name ?? dev, zone: n?.zone ?? '' };
+	});
 	const network = (dev, addr, remote) => once(`${dev} ${addr} ${remote}`, () => network_of(nets, dev, addr, remote));
 
 	function enrich(flows) {
@@ -222,5 +246,5 @@ export function surroundings(bus) {
 		}
 	}
 
-	return { device, enrich };
+	return { device, enrich, on };
 };

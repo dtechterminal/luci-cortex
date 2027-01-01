@@ -29,11 +29,24 @@ static int fake_clock(clockid_t c, struct timespec *ts)
 }
 
 #include <libmnl/libmnl.h>
-struct fake { int bus, at; bool events; };
+#include <linux/rtnetlink.h>
+#include <string.h>
+struct fake { int bus, at; bool events, neighbours; };
 static struct mnl_socket *fake_open(int bus) { struct fake *f = calloc(1, sizeof(*f)); f->bus = bus; return (void *)f; }
 static int fake_close(struct mnl_socket *s) { free(s); return 0; }
 static int fake_bind(struct mnl_socket *s, unsigned groups) { ((struct fake *)s)->events = groups; return 0; }
 static ssize_t fake_recv(const struct mnl_socket *s, void *buf, size_t n);
+static ssize_t fake_send(struct mnl_socket *s, const void *b, size_t n)
+{
+	((struct fake *)s)->neighbours = ((const struct nlmsghdr *)b)->nlmsg_type == RTM_GETNEIGH;
+	return n;
+}
+#include <net/if.h>
+static char *fake_ifname(unsigned i, char *name)
+{
+	static const char *const names[] = { "lo", "br-lan", "pppoe-wan", "lan1.4051" };
+	return i < 4 ? strcpy(name, names[i]) : NULL;
+}
 /* the time of day goes with it, once serve() runs */
 static long fake_day;
 static time_t fake_time(void) { return fake_day ? fake_day + fake_now : time(NULL); }
@@ -43,7 +56,8 @@ static time_t fake_time(void) { return fake_day ? fake_day + fake_now : time(NUL
 #define mnl_socket_open fake_open
 #define mnl_socket_close fake_close
 #define mnl_socket_bind(s, g, p) fake_bind(s, g)
-#define mnl_socket_sendto(s, b, n) ((void)(s), (void)(b), (ssize_t)(n))
+#define mnl_socket_sendto(s, b, n) fake_send(s, b, n)
+#define if_indextoname fake_ifname
 #define mnl_socket_recvfrom fake_recv
 #define mnl_socket_get_fd(s) ((void)(s), -1)
 #define mnl_socket_get_portid(s) ((void)(s), 0u)
@@ -128,6 +142,23 @@ static struct nlmsghdr *route_msg(void *buf, const struct line *l)
 	return h;
 }
 
+/* neighbour <address> <MAC> */
+static struct nlmsghdr *neigh_msg(void *buf, const struct line *l)
+{
+	struct nlmsghdr *h = mnl_nlmsg_put_header(buf);
+	struct ndmsg *n;
+	uint8_t a[16], m[6];
+
+	h->nlmsg_type = RTM_NEWNEIGH;
+	n = mnl_nlmsg_put_extra_header(h, sizeof(*n));
+	n->ndm_family = strchr(l->w[0], ':') ? AF_INET6 : AF_INET;
+	inet_pton(n->ndm_family, l->w[0], a);
+	parse_mac(l->w[1], m);
+	mnl_attr_put(h, NDA_DST, n->ndm_family == AF_INET6 ? 16 : 4, a);
+	mnl_attr_put(h, NDA_LLADDR, 6, m);
+	return h;
+}
+
 /* serve(): events that the recorder has not read yet, and what happens in the
  * middle of its next look at all connections */
 static struct { int type, i; } events[65536];
@@ -163,8 +194,8 @@ static ssize_t fake_recv(const struct mnl_socket *s, void *buf, size_t n)
 	while (!h && f->at < n_lines) {
 		int i = f->bus != NETLINK_ROUTE && getenv("FLOWS_REVERSE") ? n_lines - 1 - f->at : f->at;
 		f->at++;
-		if (f->bus == NETLINK_ROUTE ? lines[i].kind == 'R' : strchr("LD", lines[i].kind) && !hidden(&lines[i]))
-			h = f->bus == NETLINK_ROUTE ? route_msg(buf, &lines[i]) : ct_msg(buf, IPCTNL_MSG_CT_NEW, i);
+		if (f->bus == NETLINK_ROUTE ? lines[i].kind == (f->neighbours ? 'M' : 'R') : strchr("LD", lines[i].kind) && !hidden(&lines[i]))
+			h = f->bus == NETLINK_ROUTE ? f->neighbours ? neigh_msg(buf, &lines[i]) : route_msg(buf, &lines[i]) : ct_msg(buf, IPCTNL_MSG_CT_NEW, i);
 	}
 	if (!h) {
 		h = mnl_nlmsg_put_header(buf);
@@ -338,6 +369,7 @@ int main(int argc, char **argv)
 	ring = calloc(ring_cap, sizeof(*ring));
 	track_tbl = calloc(track_cap, sizeof(*track_tbl));
 	dns_init(2048, 4096);
+	apps_load(APPS_PATH);
 	sni_init(1024);
 	geoip_load(&geoip_v4, GEOIP_V4_PATH);
 	geoip_load(&geoip_v6, GEOIP_V6_PATH);

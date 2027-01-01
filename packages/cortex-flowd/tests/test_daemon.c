@@ -1769,7 +1769,6 @@ static void test_sides(void)
 	CHECK(hq_total(ASK("src_device", "192.0.2.1")) == 1, "sides: a device without a MAC by its address");
 	CHECK(hq_total(ASK("src_device", "198.51.100.9")) == 0, "sides: a stranger is no device");
 	CHECK(hq_total(ASK("dst_device", "02:00:00:00:00:A1")) == 2, "sides: the device as the destination");
-	CHECK(hq_total(ASK("client", "02:00:00:00:00:a1")) == 4, "sides: the device on either side");
 	CHECK(hq_total(ASK("src_mac", "02:00:00:00:00:a2")) == 2, "sides: source MAC");
 	CHECK(hq_total(ASK("src_ports", "1001,1005,70000")) == 2, "sides: source ports");
 	CHECK(hq_total(ASK("dst_country", "US")) == 2, "sides: country of the destination");

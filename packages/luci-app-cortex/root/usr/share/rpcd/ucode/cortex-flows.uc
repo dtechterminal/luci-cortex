@@ -9,7 +9,7 @@
 
 import { connect } from 'ubus';
 import * as uci from 'uci';
-import { dhcp_hosts, parse_cidr, passthrough_client, surroundings } from 'cortex.flows';
+import { dhcp_hosts, interfaces, parse_cidr, passthrough_client, surroundings } from 'cortex.flows';
 
 function daemon_call(method, args) {
 	const c = connect();
@@ -25,13 +25,56 @@ function uci_mode() {
 	return cur.get('cortex', 'flows', 'mode') ?? 'blocked';
 }
 
-const LIST_MAX = 32;	/* the recorder's own limit for a list */
+const LIST_MAX = 64;	/* the recorder's own limit for a list */
 const DIRECTIONS = [ 'incoming', 'outgoing', 'internal' ];
 
 const FILTER_ARGS = {
 	status: '', search: '', addrs: '', since: 0, before: 0, direction: '', locals: [],
-	proto: '', dport: 0, ports: '', country: '', src: '', dst: '', policy: '', hosts: ''
+	proto: '', dport: 0, ports: '', country: '', src: '', dst: '', policy: '', hosts: '',
+	/* one side each. device: MACs, or addresses of devices without one; net, zone:
+	 * their names here, "-" is the router itself. services: ports again */
+	src_device: '', dst_device: '', src_mac: '', dst_mac: '', dst_ip: '', src_ports: '', services: '',
+	src_country: '', dst_country: '', src_net: '', dst_net: '', src_zone: '', dst_zone: '',
+	app: '', not: '',	/* not: the filters that leave out what they name, by these names */
+	cols: ''		/* the counts that are wanted; none: all */
 };
+
+/* what goes to the recorder as it is, and how long it may be */
+const TEXT_ARGS = {
+	search: 128, country: 256, proto: 32, policy: 4096, hosts: 1024, addrs: 2048, filter: 16,
+	src_device: 4096, dst_device: 4096, src_mac: 2048, dst_mac: 2048, dst_ip: 4096, src_ports: 512,
+	src_country: 256, dst_country: 256, app: 2048, cols: 512
+};
+
+/* Several filters of one thing, [ { list, not } ] -> one of them: { list, not },
+ * null when they leave nothing, or false when there is none. */
+function combine(filters) {
+	let only = null;
+	const no = {};
+
+	for (let f in filters) {
+		if (f.not) for (let v in f.list) no[v] = true;
+		else only = only == null ? uniq(f.list) : filter(only, (v) => v in f.list);
+	}
+	if (only == null) return length(no) ? { list: keys(no), not: true } : false;
+	only = filter(only, (v) => !no[v]);
+	return length(only) ? { list: only, not: false } : null;
+}
+
+/* the counts that have devices' addresses or MACs */
+const DEVICE_COLS = [ 'source', 'site', 'src_device', 'dst_device', 'src_mac', 'dst_mac', 'dst_ip', 'client' ];
+
+function filter_keys(o, fn) {
+	const out = {};
+	for (let k, v in o) if (fn(v)) out[k] = v;
+	return out;
+}
+
+function on_bus(fn) {
+	const c = connect(), r = c ? fn(c) : null;
+	c?.disconnect();
+	return r;
+}
 
 function words(s) {
 	return filter(map(split(s, ','), (w) => trim(w)), (w) => w != '');
@@ -55,12 +98,12 @@ function recorder_args(a) {
 	const text = (k, max) => type(a[k]) != 'string' || a[k] == '' ? null : length(a[k]) > max ? false : a[k];
 	let bad = false;
 
-	for (let k, max in { search: 128, country: 128, proto: 8, policy: 64, ports: 256, hosts: 1024, addrs: 2048, filter: 16 }) {
+	for (let k, max in TEXT_ARGS) {
 		const v = text(k, max);
 		if (v === false) bad = true;
 		else if (v != null) p[k] = v;
 	}
-	for (let k in [ 'offset', 'limit', 'since', 'before', 'dport' ])
+	for (let k in [ 'offset', 'limit', 'since', 'before', 'dport', 'from' ])
 		if (type(a[k]) == 'int' && a[k] > 0)
 			p[k] = a[k];
 
@@ -79,7 +122,37 @@ function recorder_args(a) {
 
 	if (bad) return null;
 
+	/* what is combined from several filters */
+	const not = words(text('not', 512) || ''), no = filter(not, (k) => k in TEXT_ARGS || k in [ 'src', 'dst', 'direction' ]);
+	const put = (key, filters) => {
+		const c = combine(map(filter(filters, (f) => f.list != null), (f) => ({ ...f, not: f.name in not })));
+		if (!c) return c !== null;
+		p[key] = join(key in [ 'in', 'out' ] ? '\n' : ',', c.list);
+		if (c.not) push(no, key);
+		return true;
+	};
+	const list = (k) => {
+		const v = text(k, 1024);
+		return v == null ? null : words(v || '');
+	};
+
+	if (!put('ports', [ { name: 'ports', list: list('ports') }, { name: 'services', list: list('services') } ]))
+		return null;
+	if (text('src_net', 1) != null || text('src_zone', 1) != null || text('dst_net', 1) != null || text('dst_zone', 1) != null) {
+		const nets = on_bus((c) => interfaces(c)) ?? [];
+		const devs = (key, names) => names == null ? null :
+			uniq(map(filter(nets, (n) => n[key] in names), (n) => n.dev));
+
+		for (let side, key in { src: 'in', dst: 'out' })
+			if (!put(key, [ { name: `${side}_net`, list: devs('name', list(`${side}_net`)) },
+			                { name: `${side}_zone`, list: devs('zone', list(`${side}_zone`)) } ]))
+				return null;
+	}
+	if (length(no)) p.not = join(',', no);
+
 	const pt = passthrough_client();
+	/* what belongs to the passthrough has its own way out */
+	if (pt?.far) p.via = join(',', map(pt.cidrs, (c) => `${c} ${pt.far}`));
 	const hosts = dhcp_hosts();
 
 	/* for flows recorded before the recorder knew an address of ours */
@@ -108,19 +181,21 @@ function recorder_args(a) {
 	return p;
 }
 
-function here() {
-	const c = connect(), around = c ? surroundings(c) : null;
-	c?.disconnect();
-	return around;
-}
+const here = () => on_bus((c) => surroundings(c));
 
-/* the filter lists show device names too */
-function add_devices(counts, around) {
+/* the filter lists show device names, and networks instead of interfaces */
+function add_names(counts, around) {
 	counts.devices = {};
-	for (let addr in [ ...keys(counts.source ?? {}), ...keys(counts.site ?? {}) ]) {
-		const d = around?.device(addr);
-		if (d) counts.devices[addr] = d;
-	}
+	for (let col in DEVICE_COLS)
+		for (let addr, n in counts[col] ?? {})
+			counts.devices[addr] ??= around?.device(addr);
+	counts.devices = filter_keys(counts.devices, (d) => d != null);
+
+	counts.nets = {};
+	for (let col in [ 'in', 'out' ])
+		for (let dev, n in counts[col] ?? {})
+			counts.nets[dev] ??= dev == '_rest' ? null : around?.on(dev);
+	counts.nets = filter_keys(counts.nets, (d) => d != null);
 }
 
 function status() {
@@ -129,7 +204,7 @@ function status() {
 	/* tls_*: the packets that open a TLS connection, and what came of them:
 	 * a name; none, because it is in the next packet (split), the client sent
 	 * none (noname) or it made no sense (invalid); seen before (duplicate) */
-	for (let k in [ 'entries', 'capacity', 'entry_bytes', 'ram_bytes', 'since', 'now', 'oldest', 'events_lost', 'watches',
+	for (let k in [ 'entries', 'capacity', 'entry_bytes', 'ram_bytes', 'since', 'now', 'oldest', 'events_lost', 'watches', 'list_max',
 	                'tls_packets', 'tls_names', 'tls_split', 'tls_noname', 'tls_invalid', 'tls_duplicate' ])
 		out[k] = r?.[k] ?? 0;
 	for (let k in [ 'ct_ok', 'kmsg_ok', 'dns_ok', 'tls_ok', 'following' ])
@@ -155,7 +230,7 @@ function flow_list(method) {
 		const around = length(r.flows) || r.counts ? here() : null;
 
 		around?.enrich(r.flows);
-		if (r.counts) add_devices(r.counts, around);
+		if (r.counts) add_names(r.counts, around);
 		if (a.counts > 0) r.status = status();
 		return r;
 	};
@@ -163,12 +238,12 @@ function flow_list(method) {
 
 const methods = {
 	query: {
-		args: { ...FILTER_ARGS, filter: '', offset: 0, limit: 0, counts: 0, watch: '' },
+		args: { ...FILTER_ARGS, filter: '', offset: 0, limit: 0, counts: 0, watch: '', from: 0 },
 		call: flow_list('query')
 	},
 
 	live: {
-		args: { ...FILTER_ARGS, offset: 0, limit: 0, counts: 0, watch: '' },
+		args: { ...FILTER_ARGS, offset: 0, limit: 0, counts: 0, watch: '', from: 0 },
 		call: flow_list('live')
 	},
 
@@ -180,8 +255,7 @@ const methods = {
 
 			const r = (p ? daemon_call('counts', p) : null) ?? { total: 0 };
 
-			if (length(r.source) || length(r.site))
-				add_devices(r, here());
+			add_names(r, here());
 			return r;
 		}
 	},

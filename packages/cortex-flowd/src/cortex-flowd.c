@@ -2845,8 +2845,8 @@ enum {
 	Q_DIRECTION, Q_LOCALS,
 	Q_COUNTRY, Q_PROTO, Q_DPORT, Q_SRC, Q_DST, Q_POLICY, Q_LIVE,
 	Q_PORTS, Q_HOSTS, Q_ADDRS, Q_COUNTS, Q_WATCH,
-	Q_SRC_DEV, Q_DST_DEV, Q_SRC_MAC, Q_DST_MAC, Q_SRC_PORTS, Q_SRC_COUNTRY, Q_DST_COUNTRY,
-	Q_IN, Q_OUT, Q_APP, Q_CLIENT, Q_NOT, Q_VIA, Q_COLS, Q_FROM,
+	Q_SRC_DEV, Q_DST_DEV, Q_SRC_MAC, Q_DST_MAC, Q_DST_IP, Q_SRC_PORTS, Q_SRC_COUNTRY, Q_DST_COUNTRY,
+	Q_IN, Q_OUT, Q_APP, Q_NOT, Q_VIA, Q_COLS, Q_FROM,
 	__Q_MAX,
 };
 
@@ -2876,19 +2876,19 @@ static const struct blobmsg_policy query_policy[__Q_MAX] = {
 	   page that hears of every change to this answer */
 	[Q_COUNTS]    = { .name = "counts",    .type = BLOBMSG_TYPE_INT32 },
 	[Q_WATCH]     = { .name = "watch",     .type = BLOBMSG_TYPE_STRING },
-	/* lists again. A device is a MAC, or an address without one; "client" is
-	   one on either side. in and out: interfaces, "-" is the router itself */
+	/* lists again. A device is a MAC, or an address without one. in and out:
+	   interfaces, "-" is the router itself */
 	[Q_SRC_DEV]     = { .name = "src_device",  .type = BLOBMSG_TYPE_STRING },
 	[Q_DST_DEV]     = { .name = "dst_device",  .type = BLOBMSG_TYPE_STRING },
 	[Q_SRC_MAC]     = { .name = "src_mac",     .type = BLOBMSG_TYPE_STRING },
 	[Q_DST_MAC]     = { .name = "dst_mac",     .type = BLOBMSG_TYPE_STRING },
+	[Q_DST_IP]      = { .name = "dst_ip",      .type = BLOBMSG_TYPE_STRING },
 	[Q_SRC_PORTS]   = { .name = "src_ports",   .type = BLOBMSG_TYPE_STRING },
 	[Q_SRC_COUNTRY] = { .name = "src_country", .type = BLOBMSG_TYPE_STRING },
 	[Q_DST_COUNTRY] = { .name = "dst_country", .type = BLOBMSG_TYPE_STRING },
 	[Q_IN]          = { .name = "in",          .type = BLOBMSG_TYPE_STRING },
 	[Q_OUT]         = { .name = "out",         .type = BLOBMSG_TYPE_STRING },
 	[Q_APP]         = { .name = "app",         .type = BLOBMSG_TYPE_STRING },
-	[Q_CLIENT]      = { .name = "client",      .type = BLOBMSG_TYPE_STRING },
 	/* the filters that leave out what they name, by their names here */
 	[Q_NOT]         = { .name = "not",         .type = BLOBMSG_TYPE_STRING },
 	/* "network/bits interface", ...: what is in there has its way out by that
@@ -2925,7 +2925,7 @@ struct cc_set {
 /* one bit per filter; the low ones are the columns of "counts" */
 enum {
 	COL_SRC, COL_DST, COL_COUNTRY, COL_PROTO, COL_PORT, COL_RESULT, COL_POLICY, COL_DIR, COL_HOST, COL_SITE,
-	COL_SRC_DEV, COL_DST_DEV, COL_SRC_MAC, COL_DST_MAC, COL_SRC_PORT, COL_SRC_COUNTRY, COL_DST_COUNTRY, COL_IN, COL_OUT, COL_APP, COL_CLIENT,
+	COL_SRC_DEV, COL_DST_DEV, COL_SRC_MAC, COL_DST_MAC, COL_DST_IP, COL_SRC_PORT, COL_SRC_COUNTRY, COL_DST_COUNTRY, COL_IN, COL_OUT, COL_APP, COL_CLIENT,
 	NUM_COLS, FF_OTHER = NUM_COLS
 };
 
@@ -2941,7 +2941,7 @@ struct flow_filter {
 	unsigned protos;	/* bits of PROTO_NAMES */
 	uint16_t ports[LIST_MAX], src_ports[LIST_MAX];
 	int n_ports, n_src_ports;
-	struct addr_list srcs, dsts, src_devs, dst_devs, src_macs, dst_macs, clients;
+	struct addr_list srcs, dsts, src_devs, dst_devs, src_macs, dst_macs, dst_ips;
 	struct name_list dst_names, hosts;
 	struct name_list policies, ins, outs;	/* by their names: one may block for the first time later */
 	uint8_t apps[32];	/* a bit each */
@@ -3068,16 +3068,16 @@ static unsigned parse_bits(const char *s, const char *const *names, int n)
 
 /* "not": the filter of each column */
 static const char *const COL_FILTERS[NUM_COLS] = {
-	[COL_SRC] = "src", [COL_DST] = "dst", [COL_COUNTRY] = "country", [COL_PROTO] = "proto", [COL_PORT] = "ports",
+	[COL_SRC] = "src", [COL_SITE] = "dst", [COL_DST_IP] = "dst_ip", [COL_COUNTRY] = "country", [COL_PROTO] = "proto", [COL_PORT] = "ports",
 	[COL_RESULT] = "filter", [COL_POLICY] = "policy", [COL_DIR] = "direction", [COL_HOST] = "hosts",
 	[COL_SRC_DEV] = "src_device", [COL_DST_DEV] = "dst_device", [COL_SRC_MAC] = "src_mac", [COL_DST_MAC] = "dst_mac",
 	[COL_SRC_PORT] = "src_ports", [COL_SRC_COUNTRY] = "src_country", [COL_DST_COUNTRY] = "dst_country",
-	[COL_IN] = "in", [COL_OUT] = "out", [COL_APP] = "app", [COL_CLIENT] = "client",
+	[COL_IN] = "in", [COL_OUT] = "out", [COL_APP] = "app",
 };
 static const char *const COL_NAMES[NUM_COLS] = {
 	"source", "destination", "country", "protocol",
 	"port", "result", "policy", "direction", "hostname", "site",
-	"src_device", "dst_device", "src_mac", "dst_mac", "src_port", "src_country", "dst_country",
+	"src_device", "dst_device", "src_mac", "dst_mac", "dst_ip", "src_port", "src_country", "dst_country",
 	"in", "out", "app", "client"
 };
 
@@ -3189,7 +3189,7 @@ static void parse_filters(struct blob_attr **tb, int64_t woff, struct flow_filte
 		const struct { int q; struct addr_list *al; struct name_list *nl; } l[] = {
 			{ Q_SRC_DEV, &ff->src_devs, NULL }, { Q_DST_DEV, &ff->dst_devs, NULL },
 			{ Q_SRC_MAC, &ff->src_macs, NULL }, { Q_DST_MAC, &ff->dst_macs, NULL },
-			{ Q_CLIENT, &ff->clients, NULL },
+			{ Q_DST_IP, &ff->dst_ips, NULL },
 			{ Q_POLICY, NULL, &ff->policies }, { Q_IN, NULL, &ff->ins }, { Q_OUT, NULL, &ff->outs },
 		};
 		for (unsigned i = 0; i < sizeof(l) / sizeof(l[0]); i++) {
@@ -3256,6 +3256,14 @@ static bool host_ends(const char *host, const char *end)
 	return h + 1 == e && end[0] == '.' && !strcmp(host, end + 1);
 }
 
+/* a device is named by its MAC, or its address */
+static bool is_device(const struct addr_list *l, const struct flow_entry *f, bool dst)
+{
+	uint16_t mac = dst ? f->dst_mac : f->src_mac;
+
+	return (mac && in_addrs(l, mac_tbl[mac], KEY_MAC)) || in_addrs(l, dst ? f->dst : f->src, f->family);
+}
+
 static bool search_matches(const struct flow_entry *f, const struct flow_filter *ff)
 {
 	const char *q = ff->search, *hn = flow_hostname(f);
@@ -3268,7 +3276,7 @@ static bool search_matches(const struct flow_entry *f, const struct flow_filter 
 		return true;
 	if (f->name_idx && f->name_idx <= name_count && ci_strstr(name_table[f->name_idx], q))
 		return true;
-	return in_addrs(&ff->search_addrs, f->src, f->family) || in_addrs(&ff->search_addrs, f->dst, f->family);
+	return is_device(&ff->search_addrs, f, false) || is_device(&ff->search_addrs, f, true);
 }
 
 static uint8_t flow_app(const struct flow_entry *f)
@@ -3294,14 +3302,6 @@ static void flow_ifaces(const struct flow_entry *f, const struct flow_filter *ff
 		else if (f->dir == DIR_INCOMING && addr_in_locals(f->dst, f->family, &ff->via[i].net, 1))
 			*in = ff->via[i].iface;
 	}
-}
-
-/* a device is named by its MAC, or its address */
-static bool is_device(const struct addr_list *l, const struct flow_entry *f, bool dst)
-{
-	uint16_t mac = dst ? f->dst_mac : f->src_mac;
-
-	return (mac && in_addrs(l, mac_tbl[mac], KEY_MAC)) || in_addrs(l, dst ? f->dst : f->src, f->family);
 }
 
 static bool is_mac(const struct addr_list *l, uint16_t mac)
@@ -3335,6 +3335,7 @@ static unsigned flow_misses(const struct flow_entry *f, const struct flow_filter
 	CHECK(COL_PORT, ff->n_ports, in_ports(ff->ports, ff->n_ports, f->dport));
 	CHECK(COL_SRC_PORT, ff->n_src_ports, in_ports(ff->src_ports, ff->n_src_ports, f->sport));
 	CHECK(COL_SRC, ff->srcs.n, in_addrs(&ff->srcs, f->src, f->family));
+	CHECK(COL_DST_IP, ff->dst_ips.n, in_addrs(&ff->dst_ips, f->dst, f->family));
 	CHECK(COL_SRC_MAC, ff->src_macs.n, is_mac(&ff->src_macs, f->src_mac));
 	CHECK(COL_DST_MAC, ff->dst_macs.n, is_mac(&ff->dst_macs, f->dst_mac));
 	CHECK(COL_COUNTRY, ff->country.on, in_countries(&ff->country, f->dst_country));
@@ -3349,15 +3350,12 @@ static unsigned flow_misses(const struct flow_entry *f, const struct flow_filter
 	CHECK(COL_POLICY, ff->policies.n,
 	      f->name_idx && f->name_idx <= name_count && in_names(&ff->policies, name_table[f->name_idx]));
 
-	if (ff->dir_mask || ff->src_devs.n || ff->dst_devs.n || ff->clients.n) {
+	if (ff->dir_mask || ff->src_devs.n || ff->dst_devs.n) {
 		enum flow_dir dir = flow_direction(f, ff->locals, ff->n_locals);
 
 		CHECK(COL_DIR, ff->dir_mask, ff->dir_mask & 1u << dir);
 		CHECK(COL_SRC_DEV, ff->src_devs.n, side_ours(f, false, dir) && is_device(&ff->src_devs, f, false));
 		CHECK(COL_DST_DEV, ff->dst_devs.n, side_ours(f, true, dir) && is_device(&ff->dst_devs, f, true));
-		CHECK(COL_CLIENT, ff->clients.n,
-		      (side_ours(f, false, dir) && is_device(&ff->clients, f, false)) ||
-		      (side_ours(f, true, dir) && is_device(&ff->clients, f, true)));
 	}
 	if (ff->ins.n || ff->outs.n) {
 		uint8_t in, out;
@@ -3377,7 +3375,7 @@ static unsigned flow_misses(const struct flow_entry *f, const struct flow_filter
 		for (int i = 0; i < ff->dst_names.n && !ok; i++)
 			ok = ff->dst_names.s[i][0] == '=' ? hn && !strcmp(hn, ff->dst_names.s[i] + 1) :
 			     (hn && strstr(hn, ff->dst_names.s[i])) || strstr(buf, ff->dst_names.s[i]);
-		CHECK(COL_DST, true, ok);
+		CHECK(COL_SITE, true, ok);
 	}
 #undef CHECK
 
@@ -3414,6 +3412,7 @@ static int handle_status(struct ubus_context *ctx, struct ubus_object *obj,
 	blobmsg_add_u32(&b, "ram_bytes",
 		(uint32_t)(ring_cap * sizeof(struct flow_entry) + sni_cap * sizeof(struct sni_entry) +
 			   (track_tbl ? track_cap * sizeof(struct track_entry) : 0)));
+	blobmsg_add_u32(&b, "list_max", LIST_MAX);
 	blobmsg_add_u32(&b, "oldest", oldest);
 	blobmsg_add_u32(&b, "since", mono_to_wall(ring_start_time, offset));
 	blobmsg_add_u32(&b, "now", (uint32_t)time(NULL));
@@ -3603,6 +3602,7 @@ static bool flow_key(const struct flow_entry *f, const struct flow_filter *ff, i
 	switch (col) {
 	case COL_SRC:
 	case COL_DST:
+	case COL_DST_IP:
 		memcpy(k->a, col == COL_SRC ? f->src : f->dst, 16);
 		k->fam = f->family;
 		return true;
@@ -3614,7 +3614,7 @@ static bool flow_key(const struct flow_entry *f, const struct flow_filter *ff, i
 	case COL_DST_DEV:
 	case COL_SRC_MAC:
 	case COL_DST_MAC:
-	case COL_CLIENT: {
+	case COL_CLIENT: {	/* our side; between two of ours: the one that began */
 		enum flow_dir dir = flow_direction(f, ff->locals, ff->n_locals);
 		bool dst = col == COL_DST_DEV || col == COL_DST_MAC ||
 			   (col == COL_CLIENT && !side_ours(f, false, dir));

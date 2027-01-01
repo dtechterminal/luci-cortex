@@ -654,15 +654,15 @@ for (let m in [ 'query', 'live', 'counts' ]) {
 	eq(asked({ src: 'nobody' }), null, `${m}: a source that no device has finds nothing`);
 	eq(asked({ dst: 'www.example.net,printer' }), { dst: 'www.example.net,printer,192.0.2.51' }, `${m}: destinations by site and device name`);
 	eq(asked({ ports: '443,80', hosts: '.example.net', addrs: '192.0.2.50' }),
-		{ ports: '443,80', hosts: '.example.net', addrs: '192.0.2.50' }, `${m}: ports, sites, search addresses`);
+		{ hosts: '.example.net', addrs: '192.0.2.50', ports: '443,80' }, `${m}: ports, sites, search addresses`);
 	eq(asked({ country: 'DE,SE' }), { country: 'DE,SE' }, `${m}: two countries`);
 	for (let k in [ 'status', 'direction' ])
 		eq(asked({ [k]: 'nonsense' }), null, `${m}: ${k}=nonsense finds nothing`);
-	eq(asked({ proto: 'nonsense-long' }), null, `${m}: proto=nonsense-long finds nothing`);
+	eq(asked({ proto: 'nonsense,that,is,longer,than,all,of,them' }), null, `${m}: proto=nonsense finds nothing`);
 
 	passthrough(STATE, LEASE);
-	eq(asked({ direction: 'incoming' }), { direction: 'incoming', locals: [ '198.51.100.77/32', '2001:db8:7b:1e::/64' ] },
-		`${m}: the router behind a passthrough port counts as ours`);
+	eq(asked({ direction: 'incoming' }), { direction: 'incoming', via: '198.51.100.77/32 pppoept-wan,2001:db8:7b:1e::/64 pppoept-wan',
+		locals: [ '198.51.100.77/32', '2001:db8:7b:1e::/64' ] }, `${m}: the router behind a passthrough port counts as ours, with its own way out`);
 	eq(asked({ src: 'ubiq' })?.src, '198.51.100.77', `${m}: and is found by its vendor`);
 }
 eq(call('counts', { live: true }) && global.FLOWS_CALLS[-1]?.args?.live, true, 'counts: of the live connections');
@@ -679,6 +679,33 @@ const WAN = { interface: 'wan', up: true, l3_device: 'pppoe-wan', 'ipv4-address'
 global.FLOWS_IFACES = [ { interface: 'loopback', up: true, device: 'lo' }, LAN, WAN ];
 uci_stub.seed_section('firewall', 'z1', 'zone', { name: 'internal', network: [ 'lan' ] });
 uci_stub.seed_section('firewall', 'z2', 'zone', { name: 'external', network: 'wan wan6' });
+/* ---- filters by network and zone are the recorder's by interface ---- */
+{
+	const asked = (args) => {
+		global.FLOWS_MOCK_RESPONSES = { query: { flows: [], total: 0 } };
+		global.FLOWS_CALLS = [];
+		call('query', args);
+		return global.FLOWS_CALLS[0]?.args;
+	};
+	passthrough('');
+	eq(asked({ src_net: 'lan' }), { 'in': 'br-lan' }, 'sides: a network is its interface');
+	eq(asked({ dst_zone: 'external', not: 'dst_zone' }), { out: 'pppoe-wan', not: 'out' }, 'sides: all but a zone');
+	eq(asked({ src_net: 'lan,wan', src_zone: 'external' }), { 'in': 'pppoe-wan' }, 'sides: network and zone, what both allow');
+	eq(asked({ src_net: 'lan', src_zone: 'external' }), null, 'sides: network and zone that exclude each other find nothing');
+	eq(asked({ src_zone: 'internal', src_net: 'lan', not: 'src_net' }), null, 'sides: a zone without its only network finds nothing');
+	eq(asked({ src_zone: '-' }), { 'in': '-' }, 'sides: the router itself');
+	eq(asked({ src_net: "lan' OR 1=1 --" }), null, 'sides: a network that is not there finds nothing');
+	eq(asked({ ports: '80,443', services: '443,22' }), { ports: '443' }, 'sides: port and service, what both allow');
+	eq(asked({ ports: '80,443', services: '443', not: 'services,nonsense' }), { ports: '80' }, 'sides: a port without a service');
+	eq(asked({ app: 'Videos, more\nOther', not: 'app', cols: 'app,in', from: 77 }), { app: 'Videos, more\nOther', cols: 'app,in', from: 77, not: 'app' }, 'sides: the rest goes as it is');
+
+	global.FLOWS_MOCK_RESPONSES = { query: { flows: [], total: 1, counts: { 'in': { 'br-lan': 1, '-': 2, eth9: 1, _rest: 3 }, src_device: { '192.0.2.50': 1, '02:00:5e:00:00:01': 1, '02:00:00:00:00:99': 1 } } } };
+	const c = call('query', { counts: 5 }).counts;
+	eq(c.nets, { 'br-lan': { name: 'lan', zone: 'internal' }, '-': { name: '-', zone: '-' }, eth9: { name: 'eth9', zone: '' } }, 'names: the networks of the interfaces');
+	passthrough(STATE, LEASE);
+	eq([ c.devices['192.0.2.50']?.name, c.devices['02:00:5e:00:00:01']?.name, c.devices['02:00:00:00:00:99'] ], [ 'test-phone', 'test-phone', null ], 'names: devices by address and by MAC');
+}
+
 const FLOWS = () => ({ live: { flows: [
 	{ src: '192.0.2.50', dst: '198.51.100.1', dir: 'outgoing' },
 	{ src: '203.0.113.9', dst: '192.0.2.50', dir: 'incoming', remote: 'src' },
