@@ -5,6 +5,7 @@
 'require rpc';
 'require cortex.data as data';
 'require cortex.net as net';
+'require cortex.slot as slot';
 
 /*
  * Firmware updates, UniFi style: an "Update Available" popup with the
@@ -266,10 +267,11 @@ function progressModal(st) {
 	};
 }
 
-function rebooting(st) {
+function rebooting(st, slots) {
 	ui.showModal(_('Installing %s').format(st.latest.tag), [
 		E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
-		E('p', {}, [ _('The new firmware starts as a trial boot. Once it is up and reachable it makes itself the default again by itself. If it does not come up healthy, the router falls back on its own to the stock firmware kept in slot A, from where OpenWrt can be installed again.') ]),
+		/* only a router with a second firmware slot checks and goes back */
+		slots ? E('p', {}, [ _('After the restart the router checks the new firmware by itself, which takes about two minutes. There is nothing to confirm. If the check fails, it goes back to the stock firmware, from where OpenWrt can be installed again.') ]) : '',
 		E('p', { 'class': 'u-muted' }, [ _('This page reloads when the router answers again.') ])
 	]);
 }
@@ -278,7 +280,7 @@ function rebooting(st) {
    it down), then wait for it to come back. ui.awaitReconnect reloads the
    page as soon as the web server answers, so it starts only once the
    router is down. */
-async function awaitDown(st, pm) {
+async function awaitDown(st, pm, slots) {
 	const t0 = Date.now();
 	let shown = false;
 
@@ -294,15 +296,17 @@ async function awaitDown(st, pm) {
 
 		if (p?.phase == 'failed') return pm.fail(p.error);
 		if (p?.phase == 'verifying') pm.set(_('Checking the image again…'), null);
-		if (p?.phase == 'installing' && !shown) { rebooting(st); shown = true; }
+		if (p?.phase == 'installing' && !shown) { rebooting(st, slots); shown = true; }
 	}
 
-	rebooting(st);
+	rebooting(st, slots);
 	ui.awaitReconnect(window.location.host);
 }
 
 async function run(st, force) {
 	const pm = progressModal(st), here = net.here();
+	/* asked now: later the router is busy or gone */
+	const slots = await slot.status();
 
 	try {
 		let r = await callDownload();
@@ -331,7 +335,7 @@ async function run(st, force) {
 
 		if (!r?.ok) throw new Error(r?.message || r?.error);
 
-		return awaitDown(st, pm);
+		return awaitDown(st, pm, slots);
 	}
 	catch (e) {
 		if (here()) pm.fail(e?.message || String(e));
