@@ -23,7 +23,6 @@ const callPowers = rpc.declare({ object: 'iwinfo', method: 'txpowerlist', params
 const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { 'changes': {} } });
 /* the setup wizard and Settings > System share these */
 const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
-const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
 
@@ -144,7 +143,8 @@ const Form = baseclass.extend({
 			E('div', { 'class': `u-frow u-frow-ic${f.cls ? ` ${f.cls}` : ''}` }, [
 				E('span', { 'class': 'u-frow-icon' }, [ data.icon(f.icon) ]), E('div', { 'class': 'u-frow-main' }, [ heading, ctl ]) ]) :
 			E('div', { 'class': `u-frow${f.cls ? ` ${f.cls}` : ''}` }, [ heading, ctl ]);
-		f.init = JSON.stringify(f.get ? f.get() : null);
+		/* unsaved: the value is a suggestion, so the form has a change to save */
+		f.init = f.unsaved ? null : JSON.stringify(f.get ? f.get() : null);
 		this.rows.push(f);
 		this.node.appendChild(f.row);
 
@@ -418,28 +418,15 @@ return baseclass.extend({
 	vMtu: (v) => !v || (/^[0-9]+$/.test(v) && +v >= MTU_MIN && +v <= MTU_MAX) ? null : _('Enter %d-%d.').format(MTU_MIN, MTU_MAX),
 	vAdminPw: (v) => String(v ?? '').length >= ADMIN_PW_MIN ? null : _('Use at least %d characters.').format(ADMIN_PW_MIN),
 	vHost: (v, opt) => (opt && !v) || data.HOSTNAME.test(v || '') ? null : _('Letters, digits and hyphens (not at the start or end), up to 63 characters.'),
-	/* an ISO 3166 country code; empty is fine unless required */
-	vCountry: (v, req) => (!v && !req) || /^[A-Z]{2}$/.test(v || '') ? null : _('Use a two-letter code, e.g. DE.'),
 
 	/* set.css and app.css: resolves once both have loaded (or failed) */
 	useStyles() {
 		return Promise.all([ data.loadCss('set'), data.useStyles() ]);
 	},
 
-	/* luci getTimezones, iwinfo's country list (asked of each radio in
-	 * turn: one may list nothing), the admin password and reboot */
+	/* luci getTimezones, the admin password and reboot; the country list is
+	 * cortex/country.js's */
 	timezones: () => quiet(callTimezones(), {}),
-	countries() {
-		return quiet(uci.load('wireless'), null).then(() => {
-			const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
-			const next = (i) => i >= radios.length ? Promise.resolve([]) :
-				quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
-
-			return next(0);
-		}).then((l) => (l || []).filter((c) => c?.iso3166 && c.iso3166 != '00'));
-	},
-	/* countries() -> select choices [ code, 'Name (CC)' ] */
-	countryChoices: (list) => (list || []).map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]),
 	/* the header's mark of a router without a password goes with it: other
 	   pages may follow without a page load (menu-cortex.js) */
 	setPassword: (user, pw) => callSetPassword(user, pw).then((ok) => {

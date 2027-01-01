@@ -147,9 +147,8 @@ const data = Object.assign(Object.create(dataReal), { icon: () => null, portLabe
 const view = { extend: (p) => Base.extend(p) };
 const tasks = [];
 const REGIONS = [ { id: 'de', iso: 'DE' }, { id: 'in', iso: 'IN' }, { id: 'uk', iso: 'GB' }, { id: 'us', iso: 'US' }, { id: 'us-old', iso: 'US', alias: 'us' } ];
-const voice = { regions: (st) => st?.catalog?.regions || [], regionList: (st) => (st?.catalog?.regions || []).map((r) => [ r.id, `${r.iso} (${r.id})` ]), status: () => null, setService: (on) => { tasks.push([ 'phone', on ]); return { ok: true }; },
-	setRegion: (r) => { tasks.push([ 'region', r ]); return { ok: true }; },
-	countrySel: () => [ 'cortex', 'setup', 'country' ] };
+const voice = { regions: (st) => st?.catalog?.regions || [], catalog: (st) => Object.assign({ regions: [], tone_default: 'us' }, st?.catalog), status: () => null, setService: (on) => { tasks.push([ 'phone', on ]); return { ok: true }; },
+	setRegion: (r) => { tasks.push([ 'region', r ]); return { ok: true }; } };
 const upd = { isDev: (st) => st?.installed?.flavour != 'release', status: () => null,
 	setSettings: (e, a, t) => { tasks.push([ 'update', e, a, t ]); return { ok: true }; } };
 const speedtest = { DAYS: [ 'Sunday', 'Monday' ], schedule: () => null, setSchedule: (o) => { tasks.push([ 'speedtest', o ]); return { ok: true }; } };
@@ -168,8 +167,13 @@ const chanai = Object.assign(Object.create(Object.getPrototypeOf(chanaiReal)), c
 const wan = load('cortex/wan.js', { baseclass: Base, uci: uciProxy, set, vlan, vui });
 const radio = load('cortex/radio.js', { baseclass: Base, uci: uciProxy, data, set, chanai });
 const tzc = load('cortex/tzcountry.js', { baseclass: Base });
+const country = load('cortex/country.js', { baseclass: Base, uci: uciProxy, rpc, set, tzc });
+const tones = load('cortex/tones.js', { baseclass: Base, voice, country });
+const COUNTRIES = [ { iso3166: 'IN', country: 'India' }, { iso3166: 'DE', country: 'Germany' } ];
+country.use(COUNTRIES, null);
+country.browserZone = () => null;
 function wizard() {
-	return load('view/cortex/setup.js', { view, dom, uci: uciProxy, ui, rpc, request: {}, data, set, hw, wan, vui, chanai, radio, upd, speedtest, voice, tzc });
+	return load('view/cortex/setup.js', { view, dom, uci: uciProxy, ui, rpc, request: {}, data, set, hw, wan, vui, chanai, radio, upd, speedtest, voice, country, tones });
 }
 
 /* ---- fixtures ---- */
@@ -219,8 +223,7 @@ function loadResults(st) {
 		{ enabled: false, interval: 'daily', hours: 6, weekday: 0, time: '03:00' },
 		Object.assign({ voice: { region: '' }, service: { installed: true, enabled: false, firmware_missing: [] }, catalog: { regions: REGIONS } }, st.cwmp ? { cwmp: st.cwmp } : {}),
 		0,
-		st.gst || null,
-		[ { iso3166: 'IN', country: 'India' }, { iso3166: 'DE', country: 'Germany' } ] ];
+		st.gst || null ];
 }
 
 /* confirm a step with its defaults plus overrides; keep: "Keep the default" */
@@ -245,8 +248,8 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(w.strength('abcdefgh12') == 1, 'strength: two kinds under 12 is weak');
 	check(w.strength('Tr0ub4dor&3xyz!') == 3, 'strength: mixed 15 characters is good');
 	check(w.strength('Correct Horse Battery 9') == 4, 'strength: long and mixed is strong');
-	check(w.regionOf('US', [ { id: 'us-old', iso: 'US', alias: 'us' }, { id: 'us', iso: 'US' } ]) == 'us', 'tone region: an alias is never the pick');
-	check(w.regionOf('IN', REGIONS) == 'in' && w.regionOf('GB', REGIONS) == 'uk' && w.regionOf('us', REGIONS) == 'us' && w.regionOf('ZZ', REGIONS) == null && w.regionOf('IN') == null, 'tone region from country');
+	check(tones.regionOf('US', [ { id: 'us-old', iso: 'US', alias: 'us' }, { id: 'us', iso: 'US' } ]) == 'us', 'tone region: an alias is never the pick');
+	check(tones.regionOf('IN', REGIONS) == 'in' && tones.regionOf('GB', REGIONS) == 'uk' && tones.regionOf('us', REGIONS) == 'us' && tones.regionOf('ZZ', REGIONS) == null && tones.regionOf('IN') == null, 'tone region from country');
 }
 
 /* ---- 2. a fresh release router, every step confirmed ---- */
@@ -676,11 +679,13 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	const region = (zone, fix, countries) => {
 		uci = new Uci(fix);
 		const w = wizard();
-		w.browserZone = () => zone;
-		const r = loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE });
-		if (countries) r[r.length - 1] = countries;
-		w.prepare(r);
-		return w.steps.find((x) => x.id == 'region').defaults();
+		country.browserZone = () => zone;
+		country.use(countries || COUNTRIES, null);
+		w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE }));
+		const d = w.steps.find((x) => x.id == 'region').defaults();
+		country.browserZone = () => null;
+		country.use(COUNTRIES, null);
+		return d;
 	};
 
 	check(region('Asia/Calcutta', noCountry).country == 'IN', 'country suggested from the browser time zone (old name)');
