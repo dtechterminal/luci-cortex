@@ -18,7 +18,8 @@ const svgEl = data.svgEl, store = data.store;
 
 const Table = baseclass.extend({
 	/*
-	 * cols: [{ key, title, cls, tip, render(row), value(row), hidden, phone, fixed, action, w }]
+	 * cols: [{ key, title, cls, tip, render(row), value(row), hidden, phone, fixed, action, live, w }]
+	 * live: its values change all the time (live()).
 	 * w: the column's width in px (cells beyond it are cut with an ellipsis).
 	 * opts: { id, rowKey, onclick(row), canOpen(row), noData, unavailable(), empty(), noun }
 	 * noData and unavailable() supply [title, text] for an empty or unavailable source.
@@ -90,6 +91,57 @@ const Table = baseclass.extend({
 		}
 	},
 
+	/* the rows in the order of the sorted column */
+	order(rows) {
+		const s = this.sort, c = s.key && this.cols.find((x) => x.key == s.key);
+
+		return !c ? rows : rows.slice().sort((a, b) => {
+			const x = this.value(c, a), y = this.value(c, b);
+
+			if (x == null || y == null)
+				return (x == null) - (y == null);
+
+			return s.dir * ((typeof x == 'number' && typeof y == 'number') ? x - y :
+				String(x).localeCompare(String(y), undefined, { numeric: true }));
+		});
+	},
+
+	/* new values in the live columns: only the cells that changed are drawn,
+	   so the focus, a tooltip and a click under way stay. The rows take
+	   their new places when the pointer is not on them */
+	live(rows = this.rows) {
+		const body = this.content.querySelector('tbody'), key = this.opts.rowKey || 'id';
+		const start = this.page * this.pageSize, list = this.order(rows).slice(start, start + this.pageSize);
+		const trs = Array.from(body?.rows ?? []);
+
+		if ((trs.length != list.length || trs.some((tr, i) => tr.getAttribute('data-key') != String(list[i][key]))) && !body?.matches(':hover'))
+			return this.update(rows);
+
+		const by = new Map(rows.map((r) => [ String(r[key]), r ]));
+		const cols = this.cols.filter((c) => this.visible(c));
+
+		this.rows = rows;
+		trs.forEach((tr) => {
+			const r = by.get(tr.getAttribute('data-key'));
+
+			if (r)
+				cols.forEach((c, i) => {
+					if (!c.live)
+						return;
+					const td = E('td', {}, [ this.content_of(c, r) ]);
+
+					if (td.innerHTML != tr.cells[i].innerHTML)
+						dom.content(tr.cells[i], Array.from(td.childNodes));
+				});
+		});
+	},
+
+	content_of(c, r) {
+		const v = c.render ? c.render(r) : this.value(c, r);
+
+		return (v == null || v === '') ? '-' : v;
+	},
+
 	update(rows, filtered = this.filtered) {
 		this.rows = rows;
 		this.filtered = !!filtered;
@@ -103,22 +155,7 @@ const Table = baseclass.extend({
 		const s = this.sort;
 		const active = document.activeElement;
 		const focusKey = this.node.contains(active) ? active.getAttribute('data-table-focus') : null;
-		let list = rows;
-
-		if (s.key) {
-			const c = this.cols.filter((x) => x.key == s.key)[0];
-
-			if (c)
-				list = rows.slice().sort((a, b) => {
-					const x = this.value(c, a), y = this.value(c, b);
-
-					if (x == null || y == null)
-						return (x == null) - (y == null);
-
-					return s.dir * ((typeof x == 'number' && typeof y == 'number') ? x - y :
-						String(x).localeCompare(String(y), undefined, { numeric: true }));
-				});
-		}
+		const list = this.order(rows);
 
 		const lastPage = Math.max(0, Math.ceil(list.length / this.pageSize) - 1);
 		this.page = Math.max(0, Math.min(this.page, lastPage));
@@ -154,8 +191,7 @@ const Table = baseclass.extend({
 					'data-key': r[key],
 					'click': openable ? () => this.opts.onclick(r) : null
 				}, cols.map((c) => {
-					const v = c.render ? c.render(r) : this.value(c, r);
-					const content = (v == null || v === '') ? '-' : v;
+					const content = this.content_of(c, r);
 
 					return E('td', { 'class': [ c.cls, c.phone ? 'u-ph' : '' ].join(' '), 'style': c.w ? `max-width:${c.w}px` : null }, [
 						openable && c.action ? E('button', {

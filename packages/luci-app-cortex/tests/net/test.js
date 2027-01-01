@@ -101,7 +101,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 	let r = await v.done;
 	ok(r[0].m == 'board' && r[1] === true && r[2].m == 'new', `last, late and new answers: ${JSON.stringify(r)}`);
 	ok(JSON.stringify(t.sent) == '[["uci.get"]]', `only uci is waited for: ${JSON.stringify(t.sent)}`);
-	await wait(30);
+	await wait(150);
 	ok(t.sent.flat().includes('system.board') && t.sent.flat().includes('cortex.voice.status') && t.net.old() == null, 'the rest is asked behind it');
 
 	/* any other view, another session, and after a sign-out: only new answers */
@@ -283,6 +283,40 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			t.net.rates([ 'lan1' ], () => {});
 			await wait(40);
 			ok(asked(t, 'cortex.live.watch') == 2 && t.net.live(), `the late counters are asked for: ${asked(t, 'cortex.live.watch')}`);
+			t.stop();
+		}
+
+		/* feeds: one stream on an object of its own, which the watch names; a view that goes ends them */
+		{
+			t = tab({}, 's1', (o, m) => m == 'page' ? { id: 'ab', stream: 'cortex.live.page.ab' } : say(o, m), {});
+			const got = [];
+			t.net.onNews('net', () => {});
+			await wait(20);
+			t.net.feed('activity', (d) => got.push(d));
+			await wait(40);
+			ok(!t.lines[0].open && t.lines.length == 2 && /\/subscribe\/cortex\.live\.page\.ab$/.test(t.lines[1].url), `a stream of its own, the other ends: ${t.lines.map((l) => l.url)}`);
+			ok(!t.net.fed('activity'), 'asked for, not here yet');
+			t.lines[1].say('activity', { all: true }); t.lines[1].say('usage', { all: true });
+			await wait(10);
+			ok(got.length == 1 && t.net.fed('activity') && !t.net.fed('usage'), 'the feed comes to the view, one nobody wants does not');
+			t.sent.length = 0;
+			t.net.feed('usage', () => {});
+			await wait(20);
+			ok(t.lines.length == 2 && asked(t, 'cortex.live.watch') == 1, 'another feed on the same stream');
+			t.net.leave();
+			t.lines[1].say('activity', {});
+			await wait(10);
+			ok(got.length == 1 && !t.net.fed('activity') && t.lines[1].open, 'the view goes: no more of it, the stream stays');
+			await t.open(null, () => 1, true).done;
+			await wait(30);
+			ok(asked(t, 'cortex.live.watch') == 2, 'and the router is told that nobody wants them');
+			t.stop();
+
+			/* a router that has no stream of its own to give */
+			t = tab({}, 's1', say, {});
+			t.net.feed('activity', () => {});
+			await wait(40);
+			ok(t.lines.length == 1 && /cortex\.live$/.test(t.lines[0].url) && t.net.live() && !t.net.fed('activity'), 'refused: the plain stream, and the view polls');
 			t.stop();
 		}
 

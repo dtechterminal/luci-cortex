@@ -1,6 +1,6 @@
 'use strict';
 
-import { world, event } from 'world';
+import { world, event, timer } from 'world';
 
 const W = world();
 
@@ -13,14 +13,16 @@ export function connect() {
 
 			o = W.objs[name] = {
 				methods, cb: cb ?? (() => null),
-				subscribed: () => W.objs[name] === o && W.viewers > 0,
+				subscribed: () => W.objs[name] === o && (name == 'cortex.live' ? W.viewers : W.here[name] ?? 0) > 0,
 				notify: (type, data) => {
 					// uhttpd forwards text: what is told must not change afterwards
-					push(W.notes, { at: W.ms, type, data: json(sprintf('%J', data)) });
+					push(W.notes, { at: W.ms, type, to: name, data: json(sprintf('%J', data)) });
 					return 0;
 				},
 				remove: () => {
-					W.viewers = 0;	/* the streams end */
+					if (name == 'cortex.live')
+						W.viewers = 0;	/* the streams end */
+					delete W.here[name];
 					delete W.objs[name];
 				}
 			};
@@ -48,6 +50,12 @@ export function connect() {
 			};
 		},
 		list: (name) => W.bus && name in W.objs ? [ {} ] : null,
+		// answered a moment later, as rpcd does
+		defer: (object, method, args, cb) => {
+			push(W.asked, [ object, method, args ]);
+			timer(20, () => cb(0, { access: !(args.object in W.denied) }));
+			return {};
+		},
 		call: () => null
 	};
 };

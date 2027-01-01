@@ -5,6 +5,7 @@
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.nlbw as nlbw';
+'require cortex.net as net';
 
 /*
  * Cortex insights: traffic activity from the bandwidth monitor (nlbwmon),
@@ -51,6 +52,7 @@ return view.extend({
 			cui.cap([ { id: 'flows', label: _('Flows'), icon: 'arrow-down-up' }, { id: 'activity', label: _('Activity'), icon: 'chart-column' } ], this.view, (v) => {
 				this.view = v;
 				cui.store('cortex.ins.view', v);
+				this.follow();
 				this.drawSide();
 				this.draw();
 			}),
@@ -60,11 +62,13 @@ return view.extend({
 		this.table = new cui.Table([], { id: 'ins' });
 		this.chartBox = E('div', { 'class': 'u-ins-chart' });
 		this.flows = E('div', { 'class': 'u-ins-flows' });
-		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
+		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('p', { 'class': 'u-muted u-ins-src' }, [ data.countNote(snap) ]), E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 
 		this.drawSide();
+		this.follow();
 		this.fetch();
-		data.poll(() => this.period ? Promise.resolve() : this.fetch(), 30);
+		/* the stored totals every 30 s; what moves between two bookings comes with the stream */
+		data.poll(() => this.period || net.fed('usage') ? Promise.resolve() : this.fetch(), 30);
 
 		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.flows, this.body ]);
 	},
@@ -122,7 +126,7 @@ return view.extend({
 			return;
 		}
 
-		const sel = E('select', { 'aria-label': _('Accounting period'), 'change': (ev) => { this.period = ev.target.value; this.fetch(); } },
+		const sel = E('select', { 'aria-label': _('Accounting period'), 'change': (ev) => { this.period = ev.target.value; this.follow(); this.fetch(); } },
 			[ E('option', { 'value': '' }, [ _('Current period') ]) ].concat(this.periods.map((p) => E('option', { 'value': p, 'selected': p == this.period ? '' : null }, [ `${_('Period from')} ${p}` ]))));
 		this.metric = E('span', { 'class': 'u-ins-metric-v' });
 
@@ -214,7 +218,23 @@ return view.extend({
 		});
 	},
 
+	/* live totals: only of the current period, and only while they show */
+	follow() {
+		const on = this.view != 'flows' && !this.period;
+
+		if (on == !!this.now)
+			return;
+		this.now = on ? nlbw.running() : null;
+		net.feed('usage', !on ? null : (m) => {
+			if (this.now.add(m))
+				this.fetch();
+			else
+				this.draw(true);
+		});
+	},
+
 	fetch() {
+		const now = this.now;
 		const args = [ 'download', '-g', 'mac,proto,port', '-o', '-rx_bytes' ];
 
 		if (this.period)
@@ -233,7 +253,11 @@ return view.extend({
 				}));
 			}
 
+			/* meanwhile another period was chosen */
+			if (now !== this.now)
+				return;
 			this.raw = j ? rows : null;
+			if (j) now?.read(rows);
 			this.draw();
 		});
 	},
@@ -266,7 +290,7 @@ return view.extend({
 
 		this.known = clients;
 
-		(this.raw || []).forEach((r) => {
+		((net.fed('usage') && this.now?.rows()) || this.raw || []).forEach((r) => {
 			/* nlbwmon books traffic it cannot tie to a host to 00:00:00:00:00:00 */
 			const c = clients[r.mac];
 			const app = this.appName(r.proto, r.port);
@@ -297,12 +321,12 @@ return view.extend({
 			apps ? { key: 'name', title: _('Application'), fixed: true, phone: true, cls: 'u-c-name' } :
 				{ key: 'name', title: _('Client'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (r) => E('span', { 'class': 'u-name' }, [ cui.client(r, 20),
 					E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ r.name ]), E('span', { 'class': 'u-sub' }, [ r.ip || r.mac ]) ]) ]) },
-			{ key: 'total', title: _('Total Data (Traffic %)'), render: (r) => `${data.fmtBytes(r.total)} (${pct(r).toFixed(pct(r) < 10 ? 1 : 0)}%)` },
-			{ key: 'rx', title: _('Download'), phone: true, render: (r) => data.fmtBytes(r.rx) },
-			{ key: 'tx', title: _('Upload'), render: (r) => data.fmtBytes(r.tx) },
-			{ key: 'topname', title: apps ? _('Top Client') : _('Top Application'), value: (r) => this.top(r) },
-			{ key: 'n', title: apps ? _('Clients') : _('Applications') },
-			{ key: 'share', title: _('Share'), hidden: true, value: (r) => r.total, render: (r) => share(r.total, total) },
+			{ key: 'total', title: _('Total Data (Traffic %)'), live: true, render: (r) => `${data.fmtBytes(r.total)} (${pct(r).toFixed(pct(r) < 10 ? 1 : 0)}%)` },
+			{ key: 'rx', title: _('Download'), phone: true, live: true, render: (r) => data.fmtBytes(r.rx) },
+			{ key: 'tx', title: _('Upload'), live: true, render: (r) => data.fmtBytes(r.tx) },
+			{ key: 'topname', title: apps ? _('Top Client') : _('Top Application'), live: true, value: (r) => this.top(r) },
+			{ key: 'n', title: apps ? _('Clients') : _('Applications'), live: true },
+			{ key: 'share', title: _('Share'), hidden: true, live: true, value: (r) => r.total, render: (r) => share(r.total, total) },
 			apps ? { key: 'proto', title: _('Protocol'), hidden: true } : { key: 'ip', title: _('IP Address'), hidden: true },
 			apps ? { key: 'port', title: _('Port'), hidden: true, render: (r) => r.port ? String(r.port) : '-' } : { key: 'vendor', title: _('Vendor'), hidden: true },
 			{ key: 'conns', title: _('Connections'), hidden: true }
@@ -319,7 +343,8 @@ return view.extend({
 		return this.mode == 'clients' ? keys[0] : (this.known?.[keys[0]]?.display || (keys[0] == '00:00:00:00:00:00' ? _('Unattributed') : keys[0]));
 	},
 
-	draw() {
+	/* live: only the numbers changed */
+	draw(live) {
 		if (this.view == 'flows')
 			return;
 
@@ -333,6 +358,12 @@ return view.extend({
 		const rows = searched.filter((r) => groups.every(([ id, , fn ]) => !this.filters[id] || this.filters[id].indexOf(fn(r)) >= 0));
 		const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
 		const total = sum('total');
+
+		if (live && this.table.rows) {
+			this.table.cols = this.columns(total);
+			this.table.live(rows);
+			return;
+		}
 
 		dom.content(this.groupsBox, groups.map(([ id, title, fn ]) => {
 			const counts = {};

@@ -35,10 +35,6 @@ function expTone(e) {
 	return t ? `u-${t[2]}` : e ? 'u-bad' : '';
 }
 
-function rate(v, cls, arrow) {
-	return (v == null) ? null : E('span', { 'class': cls }, [ arrow ? E('span', { 'class': 'u-arrow' }, [ arrow ]) : '', data.fmtRate(v) ]);
-}
-
 /* Filter groups, in the 10.6 order: [ id, title, value(client), fixed keys ]
    Fixed keys stay listed with a zero count (e.g. WiFi with radios off). */
 const GROUPS = [
@@ -126,9 +122,9 @@ return view.extend({
 			{ key: 'ip6', w: 160, title: _('IPv6 Address'), hidden: true, cls: 'u-mono u-c-ip6',
 				value: (c) => ip6Of(c), render: (c) => ip6Of(c) ? E('span', { 'data-tip': (c.ip6addrs || []).join('\n') }, [ ip6Of(c) ]) : null },
 			{ key: 'mac', title: _('MAC Address'), hidden: true, cls: 'u-mono' },
-			{ key: 'activity', w: 98, title: _('Activity'), phone: true, render: (c) => rate(c.activity, '') },
-			{ key: 'down', w: 98, title: _('Download'), render: (c) => rate(c.down, 'u-down', '↓') },
-			{ key: 'up', w: 98, title: _('Upload'), render: (c) => rate(c.up, 'u-up', '↑') },
+			{ key: 'activity', w: 98, title: _('Activity'), phone: true, live: true, render: (c) => data.clientRate(c, 'activity') },
+			{ key: 'down', w: 98, title: _('Download'), live: true, render: (c) => data.clientRate(c, 'down', 'u-down', '↓') },
+			{ key: 'up', w: 98, title: _('Upload'), live: true, render: (c) => data.clientRate(c, 'up', 'u-up', '↑') },
 			{ key: 'usage', w: 114, title: _('Data Usage'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'), value: (c) => (c.rx_bytes != null) ? c.rx_bytes + c.tx_bytes : null, render: (c) => (c.rx_bytes != null) ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null },
 			{ key: 'uptime', w: 134, title: _('Uptime'), render: (c) => c.uptime ? data.fmtDuration(c.uptime) : null }
 		], {
@@ -202,6 +198,11 @@ return view.extend({
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
 				this.open(this.table.selected, true);
 		}), 10);
+		data.liveRates(() => {
+			data.setRates(this.snap.clients);
+			this.table.live();
+			this.drawRates?.();
+		});
 
 		return root;
 	},
@@ -222,6 +223,8 @@ return view.extend({
 	},
 
 	draw() {
+		data.setRates(this.snap.clients);
+
 		const all = this.all();
 		const q = this.query;
 
@@ -541,6 +544,17 @@ return view.extend({
 	 */
 	insights(c) {
 		const w = c.wireless;
+		const rates = E('span');
+
+		this.drawRates = () => {
+			const now = this.snap.clients.find((x) => x.mac == c.mac) || c;
+
+			if (rates.isConnected || !rates.hasChildNodes())
+				dom.content(rates, now.how == null || now.activity > 0 || now.activity == null || now.how < 3 ?
+					[ data.clientRate(now, 'down', 'u-down', '↓') || '-', '  ', data.clientRate(now, 'up', 'u-up', '↑') || '-' ] : data.clientRate(now, 'activity'));
+		};
+		this.drawRates();
+
 		const logs = E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
 
 		L.resolveDefault(fs.exec_direct('/sbin/logread'), '').then((text) => {
@@ -555,7 +569,7 @@ return view.extend({
 			cui.section(w ? _('WiFi Experience') : _('Wired Experience'), [
 				...cui.kv([
 					[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : '-' ],
-					[ E('span', {}, [ rate(c.down || 0, 'u-down', '↓'), '  ', rate(c.up || 0, 'u-up', '↑') ]), c.uptime ? data.fmtDuration(c.uptime) : '-' ]
+					[ rates, c.uptime ? data.fmtDuration(c.uptime) : '-' ]
 				])
 			]),
 			cui.section(null, [ this.history(c) ], { cls: 'u-psec-chart' }),

@@ -30,4 +30,11 @@ if grep -q 'cortex\.live' "$net"; then
 	known cortex/net.js $(sed -n '/^const COVER = {/,/^};/p' "$net" | grep -oE "\[ *'[a-z ]+'" | tr -d "['")
 fi
 
+# what the pages ask for all the time (net.feed) are feeds of cortex-live
+feeds=$(sed -n '/^const FEEDS = {/,/^};/p' "$app/root/usr/sbin/cortex-live" | sed -n 's/^\t\([a-z]*\): {.*/\1/p')
+[ -n "$feeds" ] || { echo "cortex-live: FEEDS not found"; fail=1; }
+for t in $(grep -rhoE "net\.(feed|fed)\('[a-z]+'" "$app/htdocs" | sed "s/.*'\([a-z]*\)'/\1/" | sort -u); do
+	echo "$feeds" | grep -qx "$t" || { echo "a page asks for the feed '$t', which cortex-live has not"; fail=1; }
+done
+
 exit $fail

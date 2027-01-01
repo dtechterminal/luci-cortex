@@ -45,7 +45,7 @@ const live = () => W.objs['cortex.live'];
 const watch = (rates) => live().methods.watch.call({ args: { rates } });
 
 ok(live(), 'cortex.live is published');
-eq(sort(keys(live().methods)), [ 'sample', 'watch' ], 'its methods');
+eq(sort(keys(live().methods)), [ 'page', 'sample', 'watch' ], 'its methods');
 for (let m in live().methods)
 	eq(live().methods[m].args.ubus_rpc_session, '', `${m} takes the session uhttpd adds`);
 

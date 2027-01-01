@@ -89,6 +89,12 @@ const CLASS_GLYPH = {
 /* nlbwmon readings per MAC, for rates while cortex-clientid is not running */
 const fallbackPrev = {};
 
+/* how the rate of a client is known (cortex.activity OWN, NET, LEAST, NONE):
+   LEAST: hardware NAT forwards some of its traffic uncounted; NONE: all */
+const LEAST = 2, NONE = 3;
+/* the live rates: MAC -> [ down, up, how ], from the activity feed (cortex-live) */
+let live = new Map();
+
 const snapshotCache = new Map();
 
 function snapshotField(name, read, polling, fallback) {
@@ -763,6 +769,52 @@ return baseclass.extend({
 		net.onNews('net clients', go);
 	},
 
+	/* fn() whenever the rates of the clients changed, while the view shows */
+	liveRates(fn) {
+		net.feed('activity', (m) => {
+			if (m.all)
+				live = new Map();
+			Object.entries(m.c).forEach(([ mac, r ]) => live.set(mac, r));
+			m.gone?.forEach((mac) => live.delete(mac));
+			fn();
+		});
+	},
+
+	/* the newest rates into a snapshot's clients; those the feed has nothing
+	   about keep what the bandwidth monitor gave */
+	setRates(clients) {
+		if (net.fed('activity'))
+			clients.forEach((c) => {
+				const r = live.get(c.mac);
+
+				if (r) {
+					[ c.down, c.up, c.how ] = r;
+					c.activity = c.down + c.up;
+				}
+			});
+
+		return clients;
+	},
+
+	/* a client's rate (key: activity, down or up) as a node, null when there is none */
+	clientRate(c, key, cls, arrow) {
+		if (c[key] == null)
+			return null;
+		if (c.how == NONE && c.online)
+			return E('span', { 'class': 'u-muted', 'data-tip': _('Hardware NAT forwards the traffic of this device without counting it, and the device shares its LAN port with others.') }, [ _('Not known') ]);
+
+		return E('span', { 'class': cls || null, 'data-tip': c.how == LEAST ? _('At least this much: hardware NAT forwards some of the traffic of this device without counting it.') : null },
+			[ arrow ? E('span', { 'class': 'u-arrow' }, [ arrow ]) : '', c.how == LEAST ? '≥ ' : '', this.fmtRate(c[key]) ]);
+	},
+
+	/* said under totals of the bandwidth monitor, '' when they hold everything */
+	countNote(snap) {
+		const u = snap.uncounted;
+
+		return u == 'all' ? _('These totals are too low: hardware NAT is on, and this router cannot count what it forwards.') :
+			u == 'some' ? _('These totals can be too low: with hardware NAT on, this router counts a limited number of connections at a time.') : '';
+	},
+
 	board() { return quiet(callBoard(), {}); },
 
 	/* netifd's interface dump, the built-in ports (in name order) and
@@ -1255,6 +1307,8 @@ return baseclass.extend({
 			c.tx_bytes = nl ? nl.tx : null;
 			c.down = nl ? nl.down : null;
 			c.up = nl ? nl.up : null;
+			/* what hardware NAT forwards, these readings may miss: no 0 that is not one */
+			c.how = nl && d.ident?.uncounted == 'all' ? (c.down + c.up > 0 ? LEAST : NONE) : null;
 			c.activity = (c.down != null) ? c.down + c.up : null;
 			c.conns = nl ? nl.conns : null;
 
@@ -1359,6 +1413,8 @@ return baseclass.extend({
 			clients: list,
 			llonly: hidden,
 			identify: d.ident != null,
+			/* what hardware NAT forwards and the connection counters miss: 'all', 'some' or null */
+			uncounted: d.ident?.uncounted ?? null,
 			/* raw `uci get network` (session view): port VLAN profiles, cortex/vlanui.js */
 			netcfg: d.netcfg || {}
 		};

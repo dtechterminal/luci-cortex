@@ -1,2 +1,3 @@
 const es = new EventSource('/ubus/subscribe/cortex.live');
 fetch(`${base}/subscribe/cortex.live`, { signal })
+const groups = +readfile('/sys/module/econet_eth/parameters/en75_ppe_acnt');

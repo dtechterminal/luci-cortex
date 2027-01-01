@@ -1,9 +1,11 @@
 // rpcd ucode plugin: object "cortex.clientid".
 //
-//   list                               -> { clients: { "AA:BB:..": {...} }, updated, running, rates }
+//   list                               -> { clients: { "AA:BB:..": {...} }, updated, running, rates, uncounted }
 //             rates: { "AA:BB:..": { conns, rx, tx, down, up } } from
 //             nlbwmon (bytes this period, bit/s), null while the
 //             collector is not sampling it
+//             uncounted: what hardware NAT forwards and these counters
+//             miss: 'all', 'some' or null (cortex.hwnat)
 //             silent: the device no longer answers on the LAN
 //             (cortex.clientid.presence)
 //   refresh   { mac? }                 -> { ok }
@@ -59,7 +61,7 @@ function rates() {
 	try { r = json(readfile(RATES) ?? 'null'); }
 	catch (e) { r = null; }
 
-	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 3 * SAMPLE_S) ? r.rates : null;
+	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 3 * SAMPLE_S) ? r : null;
 }
 
 function override_section(mac) {
@@ -188,7 +190,9 @@ const methods = {
 					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
 			});
 
-			return { clients: clients, updated: d?.updated, running: !!d, rates: rates() };
+			const r = rates();
+
+			return { clients: clients, updated: d?.updated, running: !!d, rates: r?.rates, uncounted: r?.uncounted };
 		}
 	},
 

@@ -12,7 +12,7 @@
 
 const ACTION = '/usr/libexec/nlbwmon-action';
 const PROTOCOLS = '/usr/share/nlbwmon/protocols';
-const PNUM = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
+const PNUM = { IP: 0, ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 
 /* the protocols file ("<number> <port> <name>" lines) -> { 'number port': name } */
 function parseNames(text) {
@@ -26,6 +26,9 @@ function parseNames(text) {
 	return out;
 }
 
+/* an app's key in the name map: a protocol (name or number) and a port */
+const key = (proto, port) => `${PNUM[String(proto).toUpperCase()] ?? proto} ${port}`;
+
 return baseclass.extend({
 	ACTION, PROTOCOLS, PNUM, parseNames,
 
@@ -34,6 +37,59 @@ return baseclass.extend({
 	periods() { return this.run([ 'periods' ]); },
 	/* the name map of the protocols file, {} without it */
 	names: () => L.resolveDefault(fs.read(PROTOCOLS), '').then(parseNames),
-	/* an app's key in that map: a protocol (name or number) and a port */
-	key: (proto, port) => `${PNUM[String(proto).toUpperCase()] ?? proto} ${port}`
+	key,
+
+	/*
+	 * Totals that go on between two readings. nlbwmon books every 30 s; the
+	 * usage feed (cortex-live) says what every key ("MAC number port") moved
+	 * and how much of that is booked. What nlbwmon had when it was read, plus
+	 * what a key moved, less what was booked then, is its total now.
+	 */
+	running: () => {
+		const sums = new Map();		/* key -> [ down, up, booked down, booked up ] */
+		let base = null, zeros = null;
+
+		return {
+			/* a message of the feed; true: nlbwmon has booked, read it again */
+			add(m) {
+				if (m.all) sums.clear();
+				Object.entries(m.c).forEach(([ k, v ]) => sums.set(k, v));
+
+				const again = m.all || m.zeros != zeros;
+
+				zeros = m.zeros;
+				/* other sums: what was read before has no place in them */
+				if (m.all) base = null;
+				return !!again;
+			},
+			/* rows { mac, proto, port, conns, rx, tx } just read from nlbwmon */
+			read(rows) {
+				base = { rows: new Map(rows.map((r) => [ `${r.mac} ${key(r.proto, r.port)}`, r ])), booked: new Map(Array.from(sums, ([ k, v ]) => [ k, [ v[2], v[3] ] ])) };
+			},
+			/* the rows now; null before the first reading */
+			rows() {
+				if (!base)
+					return null;
+
+				const out = new Map(base.rows);
+
+				sums.forEach((v, k) => {
+					const b = base.booked.get(k) || [ 0, 0 ], rx = v[0] - b[0], tx = v[1] - b[1], r = out.get(k);
+
+					if (rx <= 0 && tx <= 0)
+						return;
+					if (r) {
+						out.set(k, Object.assign({}, r, { rx: r.rx + Math.max(0, rx), tx: r.tx + Math.max(0, tx) }));
+						return;
+					}
+
+					const [ mac, num, port ] = k.split(' ');
+
+					out.set(k, { mac, proto: Object.keys(PNUM).find((n) => PNUM[n] == num) ?? num, port: +port, conns: 0, rx: Math.max(0, rx), tx: Math.max(0, tx) });
+				});
+
+				return Array.from(out.values());
+			}
+		};
+	}
 });

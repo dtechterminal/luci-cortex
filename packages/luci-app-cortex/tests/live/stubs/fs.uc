@@ -2,14 +2,14 @@
 
 import { world } from 'world';
 
-const F = world().files;
+const W = world(), F = W.files;
 
 export function readfile(p) { return p in F ? F[p] : null; };
 export function writefile(p, d) { F[p] = d; return length(d); };
 export function rename(a, b) { F[b] = F[a]; delete F[a]; return true; };
 export function unlink(p) { delete F[p]; return true; };
 export function mkdir() { return true; };
-export function access() { return false; };
+export function access(p) { return length(filter(keys(F), (f) => f == p || index(f, p + '/') == 0)) > 0; };
 export function stat() { return null; };
 export function popen() { return null; };
 export function glob() { return []; };
@@ -25,5 +25,10 @@ export function lsdir(d) {
 };
 
 export function open(p) {
-	return p == '/dev/urandom' ? { read: (n) => substr('\x01\x02\x03\x04\x05\x06\x07\x08', 0, n), close: () => true } : null;
+	if (p != '/dev/urandom')
+		return null;
+
+	const first = W.ids = (W.ids ?? 0) + 1;
+
+	return { read: (n) => substr(chr(first) + '\x02\x03\x04\x05\x06\x07\x08', 0, n), close: () => true };
 };
