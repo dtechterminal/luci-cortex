@@ -10,7 +10,7 @@ export function rename(a, b) { F[b] = F[a]; delete F[a]; return true; };
 export function unlink(p) { delete F[p]; return true; };
 export function mkdir() { return true; };
 export function access(p) { return length(filter(keys(F), (f) => f == p || index(f, p + '/') == 0)) > 0; };
-export function stat() { return null; };
+export function stat(p) { return p in F ? { size: length(F[p]) } : null; };
 export function popen() { return null; };
 export function glob() { return []; };
 
@@ -25,8 +25,11 @@ export function lsdir(d) {
 };
 
 export function open(p) {
-	if (p != '/dev/urandom')
-		return null;
+	if (p != '/dev/urandom') {
+		let at = 0;
+
+		return p in F ? { seek: (n) => { at = n; return true; }, read: (n) => substr(F[p], at, n), close: () => true } : null;
+	}
 
 	const first = W.ids = (W.ids ?? 0) + 1;
 

@@ -16,6 +16,9 @@ const { UCODE, UCODE_SO, CORTEX_PACKAGES, LUCI_WWW } = process.env;
 const WWW = [ join(CORTEX_PACKAGES, 'luci-app-cortex/htdocs'), join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), LUCI_WWW ];
 const THEME = join(CORTEX_PACKAGES, 'luci-theme-cortex/ucode/template/themes/cortex');
 const MENU = JSON.parse(readFileSync(join(CORTEX_PACKAGES, 'luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json'), 'utf8'));
+/* the feeds that are a service's answer: name -> [ call, arguments ], from cortex-live itself */
+const CALLS = Object.fromEntries([ ...readFileSync(join(CORTEX_PACKAGES, 'luci-app-cortex/root/usr/sbin/cortex-live'), 'utf8')
+	.matchAll(/^\t(\w+): calls\(\d+, '([^']+)', '([^']+)'(?:, \{ (\w+): '([^']+)' \})?\)/gm) ].map(([ , f, o, m, k, v ]) => [ f, [ `${o}.${m}`, k ? { [k]: v } : {} ] ]));
 const pages = new Map();
 
 /* every page of ours: path -> view */
@@ -48,6 +51,8 @@ export async function serve(id, change) {
 	const s = { router: r, live: true, lines: new Map(), opened: 0, ver: { net: 1, clients: 1 }, watched: [], feeds: {}, missing, lost, hooks: {} };
 	let n = 0;
 
+	const write = (a, ev, d) => a.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`);
+	const told = (f) => { const v = r.answers[CALLS[f][0]]; return { of: CALLS[f], ...(v == null ? {} : { r: typeof v == 'function' ? v(CALLS[f][1]) : v }) }; };
 	const call = ([ , obj, method, args ]) => {
 		const name = `${obj}.${method}`;
 
@@ -65,7 +70,10 @@ export async function serve(id, change) {
 			s.watched.push(args);
 			const r = { epoch: 'bench', ver: s.ver, lease: 30, rates: args.rates ?? [] };
 			if (!(args.page in s.feeds)) return [ 0, r ];
+			const more = (args.feeds ?? []).filter((f) => !s.feeds[args.page].includes(f));
 			s.feeds[args.page] = args.feeds ?? [];
+			/* what a service answers comes at once, then when it is another answer */
+			setTimeout(() => more.forEach((f) => s.lines.forEach((id, a) => { if (id == args.page && (f in CALLS || f == 'log')) write(a, f, { all: true, ...f in CALLS ? told(f) : {} }); })), 50);
 			return [ 0, { ...r, feeds: args.feeds ?? [] } ];
 		}
 		const a = r.answers[name];
@@ -115,10 +123,11 @@ export async function serve(id, change) {
 	await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
 	s.url = `http://127.0.0.1:${srv.address().port}`;
 	s.at = (path) => `${s.url}/cgi-bin/luci/${path}`;
-	const write = (a, ev, d) => a.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`);
 	/* an event for every stream; a feed: only for the pages that want it */
 	s.say = (ev, d) => s.lines.forEach((id, a) => write(a, ev, d));
 	s.feed = (name, d) => { let k = 0; s.lines.forEach((id, a) => { if (s.feeds[id]?.includes(name)) { write(a, name, d); k++; } }); return k; };
+	/* a service has another answer now */
+	s.tell = (f) => s.feed(f, told(f));
 	s.changed = (...t) => { t.forEach((x) => s.ver[x] = (s.ver[x] ?? 0) + 1); s.say('changed', { epoch: 'bench', ver: s.ver }); };
 	s.cut = () => s.lines.forEach((id, a) => a.destroy());
 	s.wants = (name) => Object.values(s.feeds).some((f) => f.includes(name));

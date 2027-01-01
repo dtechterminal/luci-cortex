@@ -20,7 +20,7 @@ const data = { icon: () => '', poll: (fn, every) => { interval.push(every); agai
 const L = { resolveDefault: (p, d) => Promise.resolve(p).catch(() => d), url: (s) => s };
 const load = (name, deps) => new Function(...Object.keys(deps), fs.readFileSync(`${dir}/cortex/${name}.js`, 'utf8'))(...Object.values(deps));
 globalThis.window = { setInterval: () => 0, clearInterval() {} };
-const slot = load('slot', { baseclass: { extend: (o) => o }, dom: { content() {} }, ui, rpc, data, net: { old: () => old }, L, _: (s) => s, E });
+const slot = load('slot', { baseclass: { extend: (o) => o }, dom: { content() {} }, ui, rpc, data, net: { old: () => old, feed() {}, fed: () => false }, L, _: (s) => s, E });
 
 let failed = 0, n = 0;
 const ok = (good, what, got) => { n++; if (!good) { failed++; console.log(`FAIL ${what}${got === undefined ? '' : `: ${got}`}`); } };

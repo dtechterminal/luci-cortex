@@ -6,7 +6,7 @@ pkg=$(dirname "$here")
 top=$(cd "$pkg/../.." && pwd)
 UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
 [ -x "$UCODE" ] || UCODE=$(command -v ucode)
-LIBS="-L $pkg/files/lib/*.uc -L ${UCODE_HOST:-$top/openwrt/staging_dir/hostpkg}/lib/ucode/*.so"
+LIBS="-L $here/stubs/*.uc -L $pkg/files/lib/*.uc -L ${UCODE_HOST:-$top/openwrt/staging_dir/hostpkg}/lib/ucode/*.so"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

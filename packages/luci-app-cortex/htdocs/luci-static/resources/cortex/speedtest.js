@@ -3,6 +3,7 @@
 'require dom';
 'require rpc';
 'require cortex.data as data';
+'require cortex.net as net';
 
 /*
  * Internet speed test (package cortex-speedtest, rpcd object
@@ -130,6 +131,11 @@ const Widget = baseclass.extend({
 				this.enter(true);
 			else
 				this.draw();
+			/* a test that somebody else or the schedule started */
+			if (!this.news) {
+				this.news = true;
+				net.onNews('speed', () => this.testing ? null : this.load());
+			}
 
 			return true;
 		});
@@ -158,6 +164,8 @@ const Widget = baseclass.extend({
 
 	enter(poll) {
 		window.clearTimeout(this.back);
+		/* the live speed, from the router's stream; asked for without it */
+		net.feed('speedtest', () => this.testing && !this.asking ? this.poll() : null);
 		this.testing = true;
 		this.o.onMode?.(true);
 		this.draw();
@@ -169,12 +177,14 @@ const Widget = baseclass.extend({
 		window.clearTimeout(this.back);
 		window.clearTimeout(this.timer);
 		this.testing = false;
+		net.feed('speedtest', null);
 		this.o.onMode?.(false);
 		this.draw();
 	},
 
 	poll() {
 		window.clearTimeout(this.timer);
+		this.asking = true;
 
 		return callStatus().then((st) => {
 			const was = this.st?.state;
@@ -183,9 +193,10 @@ const Widget = baseclass.extend({
 
 			if (st.state == 'running' || (was == 'start' && st.state == 'idle')) {
 				if (document.body.contains(this.node) || !this.node.isConnected)
-					this.timer = window.setTimeout(() => this.poll(), POLL_MS);
+					this.timer = window.setTimeout(() => this.poll(), net.fed('speedtest') ? POLL_MS * 10 : POLL_MS);
 			}
 			else if (st.state == 'done') {
+				net.feed('speedtest', null);
 				return callHistory(1).then((h) => {
 					this.last = (h || [])[0] || this.last;
 					this.say(_('Speed test finished: download %s, upload %s, latency %s ms.').format(mbps(st.down), mbps(st.up), st.latency ?? '-'));
@@ -193,12 +204,13 @@ const Widget = baseclass.extend({
 				});
 			}
 			else if (st.state == 'failed' || st.state == 'cancelled') {
+				net.feed('speedtest', null);
 				this.say(st.state == 'failed' ? _('Speed test failed.') : _('Speed test cancelled.'));
 				this.back = window.setTimeout(() => this.leave(), st.state == 'failed' ? 8000 : 3000);
 			}
 		}).catch(() => {
 			this.timer = window.setTimeout(() => this.poll(), POLL_MS * 4);
-		}).finally(() => this.draw());
+		}).finally(() => { this.asking = false; this.draw(); });
 	},
 
 	say(text) {

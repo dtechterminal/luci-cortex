@@ -497,7 +497,7 @@ return baseclass.extend({
 			if (!here())
 				return;
 			if (show(s.addon || {}))
-				return window.setTimeout(poll, 2000);
+				return net.next('voice', 2000).then(poll);
 			if (!s.addon?.needed)
 				window.location.reload();
 		}, () => window.setTimeout(poll, 4000));
@@ -509,14 +509,14 @@ return baseclass.extend({
 			callAddon().then((r) => {
 				if (r?.error)
 					return show({ state: 'error', detail: r.error });
-				window.setTimeout(poll, 1000);
+				net.next('voice', 1000, 2000).then(poll);
 			}, (e) => show({ state: 'error', detail: e.message }));
 		});
 
 		if (show(ad))
-			window.setTimeout(poll, 2000);
+			net.next('voice', 2000).then(poll);
 
-		return E('div', { 'class': 'u-sinfo warn', 'data-state': 'addon' }, [ data.icon('download'), E('div', {}, [
+		return E('div', { 'class': 'u-sinfo warn', 'data-state': 'addon', 'data-own': '' }, [ data.icon('download'), E('div', {}, [
 			E('strong', {}, [ _('Calls need the voice add-on.') ]), ' ',
 			_('Asterisk, the phone software, is not part of the firmware image. The router downloads the add-on of this release from GitHub, checks it and installs it. A firmware update removes it: install it again afterwards.'),
 			E('div', { 'class': 'u-sacts' }, [ btn, msg ])
@@ -794,6 +794,12 @@ return baseclass.extend({
 		else {
 			dom.content(node, E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]));
 			load();
+			/* a new call; one follower for the page, for the log that shows */
+			if (!this.calling) {
+				data.follow(() => this.calling?.node.isConnected ? this.calling.load() : Promise.resolve(), 60, { on: 'calls', rest: 60 });
+				net.onLeave(() => { this.calling = null; });
+			}
+			this.calling = { node, load };
 		}
 
 		return [

@@ -4,6 +4,7 @@
 'require uci';
 'require ui';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.chanai as chanai';
@@ -114,6 +115,8 @@ return view.extend({
 
 		/* the editors open in the drawer over the list (deep links too) */
 		this.list();
+		renew.page(this, { on: 'net clients chanai', draw: this.list, uci: [ 'wireless', 'network', 'firewall', 'cortex' ],
+			load: () => Promise.all([ data.load(true, { bandwidth: false }), chanai.status() ]).then(([ s, ai ]) => { this.snap = s; this.ai = ai ?? this.ai; }) });
 		if (m) this.editRadio(m[1]); else if (hash == '#new') this.edit(null);
 
 		if (hash == '#plan')

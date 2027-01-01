@@ -24,6 +24,7 @@ import * as nl80211 from 'nl80211';
 import { cursor } from 'uci';
 import { router_seed } from 'cortex.common';
 import * as ai from 'cortex.chanai';
+import { news } from 'cortex.news';
 
 let syslog_mod = null;
 try {
@@ -452,7 +453,12 @@ export function create(opts) {
 			return sort(out, (a, b) => (a.t ?? 0) - (b.t ?? 0));
 		},
 
-		write_status: (o) => write_atomic(`${run}/status.json`, sprintf('%J', o)),
+		write_status: (o) => {
+			const ok = write_atomic(`${run}/status.json`, sprintf('%J', o));
+
+			news('chanai');
+			return ok;
+		},
 		write_history: (h) => write_atomic(`${run}/history.json`, sprintf('%J', h)),
 		write_state: (s) => write_atomic(`${run}/state.json`, sprintf('%J', s))
 	};

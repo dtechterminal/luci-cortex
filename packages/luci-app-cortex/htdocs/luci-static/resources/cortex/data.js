@@ -876,10 +876,18 @@ return baseclass.extend({
 		return poll.add(() => Date.now() - t0 < 2000 ? Promise.resolve() : fn(), interval);
 	},
 
-	/* a page's snapshot: when the router says that something changed and
-	   every `rest` seconds, or every `interval` seconds without its stream */
-	follow(fn, interval, rest = 30) {
-		let t = 0, busy = false, more = false;
+	/* what a page shows of the router: fn() when the router says that one of
+	   the topics `on` changed (cortex-live TOPICS) or the feed `feed` brings
+	   something, and every `rest` seconds all the same; without its stream
+	   every `interval` seconds. feed: a name, or a function that lists
+	   those needed now (a page with tabs); then call what this returns when
+	   they are others */
+	follow(fn, interval, { rest = 30, on = 'net clients', feed = null } = {}) {
+		const wants = () => [].concat((typeof feed == 'function' ? feed() : feed) ?? []);
+		let has = [];
+		/* the page has just asked all of it */
+		const t0 = Date.now();
+		let t = t0, busy = false, more = false;
 		const go = () => {
 			/* LuCI stopped the polls (Save & Apply, the pause button): the news waits with them */
 			if (!poll.active()) { t = 0; return Promise.resolve(); }
@@ -889,8 +897,42 @@ return baseclass.extend({
 			return Promise.resolve(fn()).finally(() => { busy = false; if (more) { more = false; go(); } });
 		};
 
-		this.poll(() => net.live() && Date.now() - t < rest * 1000 - 500 ? Promise.resolve() : go(), interval);
-		net.onNews('net clients', go);
+		net.again(go);
+		poll.add(() => Date.now() - t0 < 2000 || net.live() && wants().every(net.fed) && Date.now() - t < rest * 1000 - 500 ? Promise.resolve() : go(), interval);
+		if (on) net.onNews(on, go);
+
+		const feeds = () => {
+			const want = wants();
+
+			has.forEach((n) => want.includes(n) || net.feed(n, null));
+			want.forEach((n) => has.includes(n) || net.feed(n, go));
+			has = want;
+		};
+
+		feeds();
+		return feeds;
+	},
+
+	/* the counters of these devices, as the router's stream sends them, once
+	   a second: fn({ dev: [ rx, tx ] bytes }, { dev: [ rx, tx ] bit/s } or
+	   null at the first ones), while the view shows */
+	liveCounters(names, fn) {
+		let last = null;
+
+		net.rates(names, (m) => {
+			const ms = last ? m.t - last.t : 0;
+
+			/* a clock that goes back: the router has restarted */
+			if (ms >= 0 && last && ms < 950)
+				return;
+
+			const r = {};
+
+			for (const n in ms > 0 ? m.d : {})
+				if (last.d[n]) r[n] = m.d[n].map((v, i) => Math.max(0, (v - last.d[n][i]) * 8000 / ms));
+			last = m;
+			fn(m.d, ms > 0 ? r : null);
+		});
 	},
 
 	/* fn() whenever the rates of the clients changed, while the view shows */

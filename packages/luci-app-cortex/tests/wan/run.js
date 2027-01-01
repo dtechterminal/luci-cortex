@@ -1279,7 +1279,7 @@ function passthrough(w, st, o) {
 	const ui = { showModal: (title, nodes) => { p.title = title; p.modal = nodes; const b = nodes[nodes.length - 1].kids; p.go = b[2]; }, hideModal: () => { p.modal = null; } };
 	const set = Object.assign({}, w.set, { Form: d.Form, pending: () => Promise.resolve(p.pending), info: (x) => E('div', {}, [ x ]), status: (up, x) => E('span', { up }, [ x ]),
 		links: (l) => { p.links = l.filter(Boolean); return ''; }, box: (title, icon, body) => E('box', {}, body) });
-	const data = Object.assign({}, w.data, { icon: () => '', poll: (fn, s) => { p.poll = fn; p.every = s; } });
+	const data = Object.assign({}, w.data, { icon: () => '', follow: (fn, s, o) => { p.poll = fn; p.every = s; p.feed = o.feed; } });
 
 	p.words = words;
 	p.said = () => words(p.modal);
@@ -1287,7 +1287,7 @@ function passthrough(w, st, o) {
 	p.link = (name) => p.links.find((l) => l[0] == name)?.[1];
 	p.ui = new Function('baseclass', 'dom', 'rpc', 'uci', 'ui', 'data', 'set', 'wan', 'voice', 'bridge', 'brui', 'net', 'L', 'E', '_', 'location', 'setTimeout', 'console',
 		fs.readFileSync(path.join(RES, 'cortex/passthroughui.js'), 'utf8'))({ extend: (x) => x }, dom, rpc, w.uci, ui, data, set, w.wan,
-		{ status: () => Promise.resolve(p.voice || null) }, w.br, Object.assign({}, d.ui, { warn: (x) => E('div', {}, x), closeOnly: (title, x) => { p.closed = x; } }), { here: () => () => !p.left }, L, E, _,
+		{ status: () => Promise.resolve(p.voice || null) }, w.br, Object.assign({}, d.ui, { warn: (x) => E('div', {}, x), closeOnly: (title, x) => { p.closed = x; } }), { here: () => () => !p.left, onLeave() {} }, L, E, _,
 		{ reload: () => { p.reloads++; } }, (fn) => { p.waits++; fn(); }, { warn: () => {} });
 	return p;
 }
@@ -1399,7 +1399,7 @@ ta('passthrough box: the state, then keep, try longer and stop', async () => {
 	for (const x of [ 'in 50m', 'Connected · 2h 5m', '203.0.113.9 · taken by the router behind (02:00:00:00:00:09)', '2001:db8:5:6::/64 · taken by the router behind', '12 IPv4, 3 IPv6',
 		'Fibre (VLAN 100) → LAN 1 (VLAN 100)', 'with VLAN ID 100' ])
 		eq([ x, text().indexOf(x) >= 0 ], [ x, true ], 'shown');
-	eq([ text().indexOf('00030001') < 0, p.links.map((l) => l[0]), p.every ], [ true, [ 'Keep Passthrough', 'Try 60 More Minutes', 'Stop Passthrough' ], 10 ], 'links, poll');
+	eq([ text().indexOf('00030001') < 0, p.links.map((l) => l[0]), p.every, p.feed ], [ true, [ 'Keep Passthrough', 'Try 60 More Minutes', 'Stop Passthrough' ], 10, 'passthrough' ], 'links, its feed, a poll without one');
 
 	p.link('Try 60 More Minutes')();
 	await p.go.click();

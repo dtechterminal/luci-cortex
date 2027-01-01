@@ -3,6 +3,7 @@
 'require uci';
 'require cortex.set as set';
 'require cortex.tailscale as mod';
+'require cortex.data as data';
 
 /*
  * The tailscale tab of Settings > VPN as its own page, for LuCI's menu
@@ -18,6 +19,7 @@ return view.extend({
 	render() {
 		const root = E('div', { 'class': 'u-set' });
 		root.append(...mod.render(this));
+		data.follow(() => mod.refresh(), 60, { on: 'tailscale', feed: 'tailscaled', rest: 60 });
 		return root;
 	},
 

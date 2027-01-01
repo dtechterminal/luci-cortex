@@ -15,6 +15,7 @@
 import * as fs from 'fs';
 import { cursor } from 'uci';
 import * as nas from 'cortex.nas';
+import { news } from 'cortex.news';
 
 const RUNCONF = '/var/run/config/ksmbd';
 const LOCK = '/var/lock/cortex-nas.lock';
@@ -153,13 +154,16 @@ function locked(fn) {
 
 const cmd = ARGV[0];
 
-if (cmd == 'sync')
+if (cmd == 'sync') {
 	locked(sync);
+	news('disks');
+}
 else if (cmd == 'status')
 	print(sprintf('%.J\n', { settings: settings(), running: running(), disks: disks() }));
 else if (cmd == 'eject') {
 	const r = locked(() => eject(ARGV[1]));
 
+	news('disks');
 	print(sprintf('%J\n', r));
 	exit(r.ok ? 0 : 1);
 }

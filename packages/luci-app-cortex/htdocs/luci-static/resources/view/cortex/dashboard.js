@@ -282,19 +282,22 @@ return view.extend({
 			this.counters();
 			this.draw();
 		}), 30);
-		/* data.poll: these were all fetched just now (load(), above) */
 		data.poll(() => this.history(), 120);
 		data.poll(() => this.loadApps().then(() => dashw.draw(this)), 120);
-		data.poll(() => this.loadCalls(), 60);
+		data.follow(() => this.loadCalls(), 60, { on: 'calls', rest: 60 });
 		if (this.chanai)
-			data.poll(() => dashw.layout().includes('channels') ? chanai.status().then((r) => { this.chanai = r ?? this.chanai; dashw.draw(this); }) : Promise.resolve(), 60);
-		data.poll(() => Promise.all([ L.resolveDefault(upd.rawStatus(), this.upd), latency.status(), data.isp(this.isp) ]).then(([ u, l, isp ]) => {
+			data.follow(() => dashw.layout().includes('channels') ? chanai.status().then((r) => { this.chanai = r ?? this.chanai; dashw.draw(this); }) : Promise.resolve(), 60, { on: 'chanai', rest: 300 });
+		data.follow(() => Promise.all([ L.resolveDefault(upd.rawStatus(), this.upd), data.isp(this.isp) ]).then(([ u, isp ]) => {
 			this.upd = u;
 			this.isp = isp;
-			this.latSt = l || this.latSt;
-			this.uptime();
 			this.draw();
-		}), 300);
+		}), 300, { on: 'update net', rest: 300 });
+		data.follow(() => latency.status().then((l) => {
+			this.latSt = l || this.latSt;
+			this.draw();
+		}), 300, { on: 'latency', rest: 300 });
+		/* its histories cover a day */
+		data.poll(() => this.uptime(), 300);
 		this.ispWait();
 
 		return E('div', {}, [ this.slotBox, root ]);

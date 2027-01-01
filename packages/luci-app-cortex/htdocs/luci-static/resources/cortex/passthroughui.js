@@ -43,7 +43,7 @@ const WAN = 'wan';
 const TRIAL_MIN = 60;
 /* the router reloads its network: seconds to wait for what was asked */
 const SETTLE_S = 40;
-/* seconds between two looks at the state while the box is shown */
+/* seconds between two looks at the state while the box is shown, without the router's stream */
 const POLL_S = 10;
 
 const NO_ANSWER = _('The router did not answer. Reload this page to try again.');
@@ -274,7 +274,7 @@ return baseclass.extend({
 	/* the box on the Internet page while passthrough p (find()) is on; st:
 	   status() or null; snap: data.load() */
 	box(p, st, snap) {
-		const node = E('div', {});
+		const node = E('div', { 'data-own': '' });
 		const draw = (now) => {
 			if (!now)
 				return dom.content(node, [ set.info(NO_ANSWER) ]);
@@ -298,10 +298,13 @@ return baseclass.extend({
 		};
 
 		draw(st);
-		shown = { node, draw };
+		/* the box on the page stays the one that is drawn (cortex/renew.js) */
+		if (!shown?.node.isConnected)
+			shown = { node, draw };
 		if (!polling) {
 			polling = true;
-			data.poll(() => shown.node.isConnected ? status().then((now) => shown.draw(now)) : Promise.resolve(), POLL_S);
+			data.follow(() => shown.node.isConnected ? status().then((now) => shown.draw(now)) : Promise.resolve(), POLL_S, { on: null, feed: 'passthrough', rest: 60 });
+			net.onLeave(() => { polling = false; });
 		}
 
 		return set.box(_('Passthrough'), 'cable', [ node ], null, 'internet-passthrough');

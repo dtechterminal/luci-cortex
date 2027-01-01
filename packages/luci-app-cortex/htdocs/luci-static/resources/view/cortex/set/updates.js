@@ -3,6 +3,7 @@
 'require dom';
 'require ui';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.set as set';
 'require cortex.update as upd';
 
@@ -35,6 +36,7 @@ return view.extend({
 		this.model = board?.model || _('This router');
 		this.root = E('div', { 'class': 'u-set u-upds' });
 		this.draw();
+		renew.page(this, { on: 'update', draw: this.draw, rest: 600, every: 300, load: () => upd.status().then((s) => { this.st = s || this.st; }) });
 
 		return this.root;
 	},

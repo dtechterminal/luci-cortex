@@ -4,6 +4,7 @@
 'require fs';
 'require ui';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.ui as cui';
 
 /*
@@ -191,7 +192,9 @@ return view.extend({
 		]);
 
 		this.draw();
-		data.poll(() => this.refresh(), 15);
+		/* new lines as they are logged (cortex-live); the whole log without the stream */
+		net.feed('log', (m) => m.text ? this.append(m.text) : this.refresh());
+		data.poll(() => net.fed('log') ? Promise.resolve() : this.refresh(), 15);
 		this.older();
 
 		return E('div', { 'class': 'u-list u-logs' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot,
@@ -258,12 +261,22 @@ return view.extend({
 		});
 	},
 
+	append(text) {
+		if (this.pending)
+			return this.pending.then(() => this.append(text));
+		this.ok = true;
+		/* the log just read may have these lines already */
+		this.rows = parse(this.text = Date.now() - this.read < 3000 ? cui.joinLog(this.text, text) : this.text + text);
+		this.draw();
+	},
+
 	refresh() {
 		if (this.pending)
 			return this.pending;
 
 		this.pending = L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
 			this.ok = text != null;
+			this.read = Date.now();
 			if (this.ok) {
 				const all = this.kept ? cui.joinLog(this.text, text) : text;
 

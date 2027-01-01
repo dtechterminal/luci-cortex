@@ -5,6 +5,7 @@
 
 import * as fs from 'fs';
 import * as common from 'cortex.common';
+import { news } from 'cortex.news';
 
 let pass = 0, fail = 0;
 
@@ -18,6 +19,14 @@ function eq(a, b, what) {
 }
 
 const tmp = getenv('T');
+
+/* news: a service without an event loop still stops when it is told to */
+const mine = () => null;
+signal('INT', mine);
+news('update');
+eq([ global.NEWS, signal('TERM') ], [ [ [ 'cortex.changed', { what: 'update' } ] ], 'default' ], 'news: told, and the stop signal is as it was');
+ok(signal('INT') !== 'default', 'news: a handler somebody else has is left alone');
+signal('INT', 'default');
 
 /* router_seed over a fixture /sys/class/net */
 const nd = `${tmp}/net`;

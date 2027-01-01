@@ -2,6 +2,7 @@
 'require view';
 'require dom';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.set as set';
 'require cortex.hw as hw';
 'require cortex.voice as voice';
@@ -46,6 +47,14 @@ return view.extend({
 		this.tab = location.hash.slice(1);
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
+		/* the service, the line and the SIP accounts; the phone hardware on its tab */
+		renew.page(this, { on: 'services calls', every: 30, draw: this.list, feed: () => [ 'voice' ].concat(this.tab == 'hardware' ? 'phone' : []),
+			load: () => Promise.all([ voice.status(), this.tab == 'hardware' ? hw.fxs() : this.f ]).then(([ v, f ]) => {
+				if (v && !v.late) { this.vs = v; this.asking = false; }
+				this.f = f ?? this.f;
+			}),
+			/* the call log follows by itself */
+			keep: () => this.tab == 'calls' });
 
 		return this.root;
 	},
@@ -98,7 +107,7 @@ return view.extend({
 	},
 
 	tabBar(tabs, tab) {
-		return cui.cap(tabs, tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.list(); }, 'u-stabs');
+		return cui.cap(tabs, tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.list(); this.refeed?.(); }, 'u-stabs');
 	},
 
 	status(f) {

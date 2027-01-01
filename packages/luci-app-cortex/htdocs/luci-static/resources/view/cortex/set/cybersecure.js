@@ -5,6 +5,7 @@
 'require uci';
 'require cortex.set as set';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.ui as cui';
 
 /*
@@ -56,6 +57,11 @@ return view.extend({
 		this.doh = doh;
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
+		renew.page(this, { on: 'services', feed: 'adblock', draw: this.draw, uci: [ 'adblock-fast', 'firewall', 'https-dns-proxy', 'cortex' ],
+			load: () => Promise.all([ set.quiet(callStatus('adblock-fast'), this.st), set.quiet(callDoh('https-dns-proxy'), this.doh) ]).then(([ s, d ]) => {
+				this.st = s || {};
+				this.doh = d;
+			}) });
 
 		return this.root;
 	},

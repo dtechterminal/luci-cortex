@@ -23,6 +23,7 @@ import { access } from 'fs';
 import { cursor } from 'uci';
 import * as ubusmod from 'ubus';
 import * as rep from 'cortex.report';
+import { news } from 'cortex.news';
 
 const MAX = 900 * 1024;
 /* firmware that keeps the log on the flash */
@@ -49,6 +50,7 @@ function state(st, extra) {
 
 	fs.writefile(`${out_dir}/${rep.STATE_FILE}.tmp`, sprintf('%J\n', s));
 	fs.rename(`${out_dir}/${rep.STATE_FILE}.tmp`, `${out_dir}/${rep.STATE_FILE}`);
+	news('report');
 }
 
 let conn = ubusmod.connect();

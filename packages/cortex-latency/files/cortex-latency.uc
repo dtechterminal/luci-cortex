@@ -22,6 +22,7 @@
 
 import * as fs from 'fs';
 import * as lat from 'cortex.latency';
+import { news } from 'cortex.news';
 
 const CONF = 'cortex-latency';
 
@@ -331,6 +332,7 @@ function icons_cmd() {
 		}
 
 		write_json(`${opt.icons}/${t.id}.json`, meta);
+		news('latency');
 		fs.unlink(`${pend}/${t.id}`);
 		log(`icon ${t.id} (${t.host}): ${r.ok ? `${r.type}, ${length(r.data)} bytes from ${r.url}` : `failed: ${r.error}`}`);
 		n++;
@@ -429,6 +431,7 @@ function daemon() {
 				if (!live[f]) fs.unlink(`${dir}/${f}`);
 
 		write_json(`${opt.run}/status.json`, status_of(cfg, state, true));
+		news('latency');
 
 		/* favicons: new hosts at start, then a daily check for stale ones */
 		if (!opt.no_icons && time() - icon_check > 86400) {

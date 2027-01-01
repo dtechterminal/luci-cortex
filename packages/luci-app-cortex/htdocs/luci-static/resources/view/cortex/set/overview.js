@@ -1,7 +1,9 @@
 'use strict';
 'require view';
+'require dom';
 'require uci';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.set as set';
 'require cortex.vlanui as vlanui';
 'require cortex.ui as cui';
@@ -26,6 +28,18 @@ return view.extend({
 	},
 
 	render([ , , ifaces, leases, wireless ]) {
+		Object.assign(this, { ifaces, leases, wireless, root: E('div', { 'class': 'u-set u-ov' }) });
+		this.draw();
+		renew.page(this, { on: 'net clients', draw: this.draw, uci: [ 'network', 'dhcp', 'firewall', 'wireless', 'system' ],
+			load: () => Promise.all([ set.ifaces(), set.leases(), L.resolveDefault(data.wireless(), null) ]).then(([ i, l, w ]) => {
+				Object.assign(this, { ifaces: i, leases: l, wireless: w ?? this.wireless });
+			}) });
+
+		return this.root;
+	},
+
+	draw() {
+		const { ifaces, leases, wireless } = this;
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
@@ -59,7 +73,7 @@ return view.extend({
 
 		const servers = wg.servers();
 
-		return E('div', { 'class': 'u-set u-ov' }, [
+		dom.content(this.root, [
 			set.box(_('WiFi'), 'wifi', set.table([
 				[ _('Name'), (l) => l[0].ssid || '?' ],
 				[ _('Network'), (l) => L.toArray(l[0].network).map(data.netLabel).join(', ') ],

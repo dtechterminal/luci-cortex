@@ -41,6 +41,8 @@ for path, text in sources():
                     use('package', dep)
         for dep in re.findall(r'[+]([a-zA-Z0-9._-]+)', ' '.join(re.findall(r'^LUCI_DEPENDS:=((?:.*\\\n)*.*)', text, re.M))):
             use('package', dep)
+        # a ucode module in C
+        own['module'] |= {m.replace('/', '.') for m in re.findall(r'/(cortex/[a-z0-9_]+)\.so\b', text)}
     elif path.endswith('.js'):
         for name in re.findall(r"\bobject:\s*'([^']+)'", text):
             use('object', name)

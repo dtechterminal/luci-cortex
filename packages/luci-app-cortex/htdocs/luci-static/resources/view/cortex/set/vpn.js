@@ -4,6 +4,7 @@
 'require uci';
 'require cortex.set as set';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.ui as cui';
 'require cortex.wg as wg';
 'require cortex.tailscale as tailscale';
@@ -26,7 +27,7 @@ return view.extend({
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces() ]);
 	},
 
-	render([ , , live, ifaces ]) {
+	take(live, ifaces) {
 		const wan = ifaces.filter((i) => i.interface == 'wan' && i.up)[0];
 
 		this.live = live || {};
@@ -38,9 +39,18 @@ return view.extend({
 
 		this.wanIp = unreachable && this.pfx6 ? `${this.pfx6}::1` : v4;
 		this.cgnat = unreachable;
+	},
+
+	render([ , , live, ifaces ]) {
+		this.take(live, ifaces);
 		this.tab = [ 'client', 's2s', 'tailscale', 'amnezia' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'server';
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
+		/* the state of the tunnels on the tab that shows: each has its own feed */
+		renew.page(this, { on: 'net', every: 30, feed: () => ({ tailscale: 'tailscaled', amnezia: 'awg' })[this.tab] || 'wg', uci: [ 'network', 'firewall' ],
+			load: () => this.tab == 'tailscale' ? tailscale.refresh() : this.tab == 'amnezia' ? awg.renew() :
+				Promise.all([ wg.instances(), set.ifaces() ]).then((r) => this.take(...r)),
+			draw: this.draw, keep: () => this.tab == 'tailscale' || this.tab == 'amnezia' });
 
 		return this.root;
 	},
@@ -51,7 +61,7 @@ return view.extend({
 		if (this.tab != 'tailscale') tailscale.stop();
 
 		dom.content(this.root, [
-			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs'),
+			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); this.refeed?.(); }, 'u-stabs'),
 			...(this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
 				this.tab == 'amnezia' ? awg.render(this) : this.tunnelTab(this.tab == 'client'))
 		]);
