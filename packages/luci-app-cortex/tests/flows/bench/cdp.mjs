@@ -35,7 +35,7 @@ export async function launch(bin) {
 			const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
 			const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
 			const s = (m, p) => send(m, p, sessionId);
-			const calls = [], errors = [], outside = [];
+			const calls = [], errors = [], outside = [], waits = new Set();
 
 			on.set(sessionId, (m, p) => {
 				if (m == 'Runtime.exceptionThrown') errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text);
@@ -47,9 +47,12 @@ export async function launch(bin) {
 				}
 				if (m == 'Network.requestWillBeSent' && p.request.method == 'POST' && p.request.url.includes('/ubus')) {
 					const b = JSON.parse(p.request.postData || '[]');
+					if ((Array.isArray(b) ? b : [ b ]).some((c) => c.params?.[1] == 'cortex.flows')) waits.add(p.requestId);
 					(Array.isArray(b) ? b : [ b ]).forEach((c) => c.params?.[1] == 'cortex.flows' && calls.push({ method: c.params[2], args: c.params[3], t: Date.now() }));
 				}
 			});
+			const was = on.get(sessionId);
+			on.set(sessionId, (m, p) => { was(m, p); if (m == 'Network.loadingFinished' || m == 'Network.loadingFailed') waits.delete(p.requestId); });
 			for (const d of [ 'Page', 'Runtime', 'Network' ]) await s(d + '.enable');
 			await s('Fetch.enable', { patterns: [ { urlPattern: '*' } ] });
 			await s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone });
@@ -58,7 +61,8 @@ export async function launch(bin) {
 			await s('Page.addScriptToEvaluateOnNewDocument', { source: `if (!sessionStorage.getItem('bench')) { sessionStorage.setItem('bench', '1'); const o = ${JSON.stringify(store)}; for (const k in o) { localStorage.setItem(k, JSON.stringify(o[k])); sessionStorage.setItem(k, JSON.stringify(o[k])); } }` });
 
 			const pg = {
-				calls, errors, outside, send: s,
+				/* waits: the questions to cortex.flows without an answer yet */
+				calls, errors, outside, waits, send: s,
 				async eval(fn, ...args) {
 					const r = await s('Runtime.evaluate', { expression: typeof fn == 'string' ? fn : `(${fn})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true });
 					if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);

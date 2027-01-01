@@ -62,7 +62,11 @@ const rows = (p) => p.eval((t) => [ ...document.querySelectorAll(t) ].map((r) =>
 	for (const c of r.cells) o[c.className.match(/u-fl-c-(\w+)/)[1]] = c.textContent;
 	return o;
 }), TABLE);
-const settled = (p) => p.until(() => !document.querySelector('.u-fl.busy') && document.querySelector('.u-fl-t'), 'an answer');
+const settled = async (p) => {
+	for (const end = Date.now() + 15000; p.waits.size; await sleep(20))
+		if (Date.now() > end) throw new Error('no answer');
+	await p.until(() => !document.querySelector('.u-fl.busy') && document.querySelector('.u-fl-t'), 'an answer');
+};
 /* after(): what a click asks for has come and is drawn */
 async function after(p, act, method) {
 	const n = p.calls.length, found = (c) => method ? c.method == method : c.args.counts;
