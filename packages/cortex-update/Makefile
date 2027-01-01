@@ -1,5 +1,9 @@
 #
-# cortex-update: firmware updates for the Cortex LuCI UI, UniFi style.
+# cortex-update: updates of Cortex and of the firmware, UniFi style.
+#
+# Cortex (the web UI and its services) is a signed bundle of packages from
+# this repository's releases that installs without a restart
+# (files/lib/cortex/bundle.uc). The firmware is an image:
 #
 # A ucode CLI asks GitHub for the project's latest release once a day
 # (cron, cached, within the unauthenticated rate limit), downloads the
@@ -18,7 +22,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-update
 PKG_VERSION:=1.0
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -27,7 +31,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/cortex-update
   SECTION:=utils
   CATEGORY:=Utilities
-  TITLE:=Firmware updates from GitHub releases for Cortex
+  TITLE:=Cortex and firmware updates from GitHub releases
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci \
 	+curl +ca-bundle +fwtool +rpcd +rpcd-mod-ucode +cortex-common +cortex-sigverify
   PKGARCH:=all
@@ -57,6 +61,7 @@ define Package/cortex-update/install
 	$(INSTALL_BIN) ./files/cortex-update.init $(1)/etc/init.d/cortex-update
 	$(INSTALL_CONF) ./files/cortex-update.config $(1)/etc/config/cortex-update
 	$(INSTALL_DATA) ./files/lib/cortex/update.uc $(1)/usr/share/ucode/cortex/update.uc
+	$(INSTALL_DATA) ./files/lib/cortex/bundle.uc $(1)/usr/share/ucode/cortex/bundle.uc
 	$(INSTALL_DATA) ./files/rpcd-cortex-update.uc $(1)/usr/share/rpcd/ucode/cortex-update.uc
 	$(INSTALL_DATA) ./files/acl-cortex-update.json $(1)/usr/share/rpcd/acl.d/cortex-update.json
 	$(INSTALL_BIN) ./files/uci-defaults/50-cortex-update-repo $(1)/etc/uci-defaults/50-cortex-update-repo

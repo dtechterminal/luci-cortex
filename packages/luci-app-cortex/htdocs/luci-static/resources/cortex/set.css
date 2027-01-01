@@ -428,6 +428,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 /* Updates (set/updates.js) and Management (set/management.js) */
 .u-upd-name { display: inline-flex; align-items: center; gap: 8px; }
 .u-upd-name .cx-icon { width: 20px; height: 20px; }
+.u-upd-sub { display: block; color: var(--u-t3, inherit); font-size: 12px; line-height: 16px; }
 .u-upd-auto { display: inline-flex; align-items: center; gap: 8px; }
 .u-upd-hour { width: auto; height: 28px; }
 .u-upd-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 4px; }

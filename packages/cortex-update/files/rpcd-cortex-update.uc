@@ -20,6 +20,17 @@
 //   set_settings { enabled, auto_install, time }
 //                           -> { ok, staged } | { ok: false, error, fields }
 //
+//   status.cortex           -> the same for Cortex (web UI and services; no restart):
+//                              { installed, supported, latest: { version, published, body, html_url } | null,
+//                                compare, available, needs: { firmware } | null, dismissed, error, last_check,
+//                                checking, progress, auto, last, older }
+//                              supported: this firmware can update Cortex by itself
+//                              last: how the last one ended (result, from, to, why)
+//                              older: the newer version this router had before its firmware changed
+//   cortex_install          -> { ok, started, version } | { ok: false, error }
+//   dismiss   { cortex }    -> "Later" for this Cortex version
+//   set_settings { cortex_auto }  Cortex installs by itself (not given: stays as it is)
+//
 // set_settings and dismiss stage uci "cortex-update" in the caller's
 // session; set_settings is applied with LuCI's Save & Apply (the init
 // script then rewrites the crontab line), dismiss is committed at once.
@@ -30,6 +41,7 @@ import { readfile, popen, access } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as up from 'cortex.update';
+import * as cx from 'cortex.bundle';
 
 const ubus = connect();
 /* the config, run directory and CLI: cortex.update's */
@@ -80,6 +92,38 @@ function progress() {
 	return p;
 }
 
+function cortex_status(s) {
+	const i = cx.installed();
+	const st = read_json(`${RUN}/${cx.STATE_FILE}`) ?? {};
+	const r = st.manifest ? st.release : null;
+	const o = cx.offer(st.manifest, i, s.repo);
+	const p = read_json(`${RUN}/${cx.PROGRESS_FILE}`);
+
+	/* a worker that died leaves its last phase behind */
+	if (p && (p.phase in cx.BUSY) && !up.busy(RUN, 'cortex') && time() - (p.updated ?? 0) > 15) {
+		p.phase = 'failed';
+		p.error = 'the update process stopped unexpectedly';
+	}
+
+	return {
+		installed: i.version,
+		supported: i.level > 0 && !!access(cx.UNDO),
+		latest: r ? { version: r.version, published: r.published, body: r.body, html_url: r.html_url } : null,
+		compare: o.compare,
+		available: o.available,
+		/* only a newer one is worth a firmware update */
+		needs: o.compare in [ 'upgrade', 'unknown' ] ? o.needs : null,
+		dismissed: s.dismissed_cortex,
+		error: st.error,
+		last_check: st.last_check,
+		checking: up.busy(RUN, 'cortex-check'),
+		progress: p,
+		auto: s.cortex_auto,
+		last: i.last,
+		older: up.compare('v' + (i.version ?? ''), 'v' + (s.cortex ?? '')) == -1 ? s.cortex : null
+	};
+}
+
 function status() {
 	const c = cursor();
 	const s = settings(c);
@@ -107,7 +151,8 @@ function status() {
 		/* the releases' repository (owner/name), for links to it */
 		repo: s.repo,
 		cron: s.enabled ? { minute: e?.minute, hour: e?.hour } : null,
-		auto_allowed: i.flavour == 'release'
+		auto_allowed: i.flavour == 'release',
+		cortex: cortex_status(s)
 	};
 }
 
@@ -173,10 +218,19 @@ const methods = {
 		}
 	},
 
+	cortex_install: {
+		call: function() {
+			return cli('cortex-install');
+		}
+	},
+
 	dismiss: {
-		args: { tag: '' },
+		args: { tag: '', cortex: '' },
 		call: function(req) {
 			const tag = req.args?.tag;
+
+			if (cx.version_ok(req.args?.cortex))
+				return stage(req, { dismissed_cortex: req.args.cortex }, true);
 
 			if (!up.parse_version(tag))
 				return { ok: false, error: 'tag must be a release tag (vX.Y.Z)' };
@@ -190,13 +244,13 @@ const methods = {
 			const s = settings(cursor());
 			const e = up.cron_entry({ ...s, enabled: true }, up.router_seed());
 
-			return { enabled: s.enabled, auto_install: s.auto_install, time: s.time,
+			return { enabled: s.enabled, auto_install: s.auto_install, cortex_auto: s.cortex_auto, time: s.time,
 				minute: e?.minute, hour: e?.hour, flavour: up.installed().flavour };
 		}
 	},
 
 	set_settings: {
-		args: { enabled: false, auto_install: false, time: '' },
+		args: { enabled: false, auto_install: false, cortex_auto: false, time: '' },
 		call: function(req) {
 			const a = req.args ?? {};
 			const yes = (v) => v === true || v == 1 || v == '1';
@@ -206,10 +260,11 @@ const methods = {
 				return { ok: false, error: v.message, fields: { [v.error]: v.message } };
 
 			/* dev builds never install by themselves */
-			if (v.auto_install && up.installed().flavour != 'release')
+			if ((v.auto_install || yes(a.cortex_auto)) && up.installed().flavour != 'release')
 				return { ok: false, error: 'automatic installation is only for release builds', fields: { auto_install: 'release builds only' } };
 
-			return stage(req, { enabled: v.enabled ? '1' : '0', auto_install: v.auto_install ? '1' : '0', time: v.time }, false);
+			return stage(req, { enabled: v.enabled ? '1' : '0', auto_install: v.auto_install ? '1' : '0', time: v.time,
+				...(a.cortex_auto != null ? { cortex_auto: yes(a.cortex_auto) ? '1' : '0' } : {}) }, false);
 		}
 	}
 };

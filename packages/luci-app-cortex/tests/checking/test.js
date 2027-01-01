@@ -135,7 +135,7 @@ const fresh = () => { polls = []; again = []; asked = 0; old = null; };
 	/* --- the words while an update is installed */
 	const src = fs.readFileSync(`${dir}/cortex/update.js`, 'utf8');
 	const fn = src.slice(src.indexOf('function rebooting('), src.indexOf('\n}\n', src.indexOf('function rebooting(')) + 2);
-	const rebooting = new Function('ui', 'E', '_', `${fn}; return rebooting;`)(ui, E, (s) => s);
+	const rebooting = new Function('ui', 'E', '_', 'olderCortex', `${fn}; return rebooting;`)(ui, E, (s) => s, () => '');
 	rebooting({ latest: { tag: 'v1' } }, S.good);
 	ok(/the router checks the new firmware by itself, which takes about two minutes\. There is nothing to confirm\. If the check fails, it goes back/.test(modal), 'installing: what comes after the restart', modal);
 	rebooting({ latest: { tag: 'v1' } }, null);

@@ -7,11 +7,13 @@
 'require cortex.update as upd';
 
 /*
- * Settings > Updates, as UniFi Network 11.1 lists firmware: one row for
- * this router with Status, Release Channel, Version and Auto-Update
- * (daily, at an hour). Backed by cortex-update (GitHub releases); the
- * popup, the progress dialog and the dev-build safeguards stay in
- * cortex/update.js. Settings are staged and applied with Apply Changes.
+ * Settings > Updates, as UniFi lists its application and its devices: one
+ * row for Cortex (the web UI and its services), which needs no restart, and
+ * one for this router's firmware, which does; each with Status, Version and
+ * Auto-Update (daily, at one hour for both). Backed by cortex-update (GitHub
+ * releases); the popup, the progress dialogs and the dev-build safeguards
+ * stay in cortex/update.js. Settings are staged and applied with Apply
+ * Changes.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -54,62 +56,95 @@ return view.extend({
 
 		if (hours.indexOf(t0) < 0) hours.push(t0);
 
-		const auto = E('input', { 'type': 'checkbox', 'checked': sv.auto_install && !dev ? '' : null, 'disabled': dev ? '' : null, 'aria-label': _('Auto-Update') });
+		const box = (on, label) => E('input', { 'type': 'checkbox', 'checked': on && !dev ? '' : null, 'disabled': dev ? '' : null, 'aria-label': label });
+		/* null on a firmware from before Cortex updates */
+		const cx = st.cortex;
+		const auto = box(sv.auto_install, _('Auto-Update of the firmware'));
+		const cauto = box(cx?.auto, _('Auto-Update of Cortex'));
 		const time = E('select', { 'class': 'u-upd-hour', 'aria-label': _('Time') }, hours.sort().map((h) => E('option', { 'value': h, 'selected': h == t0 ? '' : null }, [ hourLabel(h) ])));
 		const daily = E('input', { 'type': 'checkbox', 'checked': sv.enabled ? '' : null });
-		const init = () => [ daily.checked, auto.checked, time.value ].join('|');
+		const init = () => [ daily.checked, auto.checked, cauto.checked, time.value ].join('|');
+		const any = () => auto.checked || cauto.checked;
 		const was = init();
 		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => this.draw() }, [ _('Cancel') ]);
 		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => {
 			save.disabled = true;
 			/* installing by itself needs the daily check */
-			upd.setSettings(daily.checked || auto.checked, !dev && auto.checked, time.value).then((r) => {
+			upd.setSettings(daily.checked || any(), !dev && auto.checked, time.value, cx ? !dev && cauto.checked : undefined).then((r) => {
 				if (!r?.ok) throw new Error(r?.error || _('The router refused the change.'));
 				return ui.changes.init();
 			}).then(() => {
-				this.st = Object.assign({}, st, { settings: { enabled: daily.checked || auto.checked, auto_install: !dev && auto.checked, time: time.value } });
+				this.st = Object.assign({}, st, { settings: { enabled: daily.checked || any(), auto_install: !dev && auto.checked, time: time.value },
+					cortex: cx ? Object.assign({}, cx, { auto: !dev && cauto.checked }) : cx });
 				this.draw();
 				ui.changes.apply(true);
 			}).catch((e) => { save.disabled = false; dom.content(msg, [ e.message ]); msg.className = 'u-ebar-msg u-bad'; });
 		} }, [ _('Apply Changes') ]);
 		const bar = E('div', { 'class': 'u-ebar', 'hidden': '' }, [ msg, cancel, save ]);
 		const sync = () => {
-			if (auto.checked && !daily.checked) daily.checked = true;
-			daily.disabled = auto.checked;
-			time.disabled = !daily.checked && !auto.checked;
+			if (any() && !daily.checked) daily.checked = true;
+			daily.disabled = any();
+			time.disabled = !daily.checked && !any();
 			bar.hidden = init() == was;
 		};
 
-		[ auto, time, daily ].forEach((n) => n.addEventListener('change', sync));
+		[ auto, cauto, time, daily ].forEach((n) => n.addEventListener('change', sync));
 		sync();
 
-		const busy = upd.isBusy(st);
-		const status = st.checking ? E('span', { 'class': 'u-muted' }, [ _('Checking…') ]) :
-			busy ? E('span', {}, [ _('Installing') ]) :
-			st.available ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => upd.show(st) }, [ st.compare == 'upgrade' ? _('Update Available') : _('Install %s').format(st.latest.tag) ]) :
-			st.error ? E('span', { 'class': 'u-bad', 'data-tip': st.error }, [ _('Check Failed') ]) :
-			st.compare == 'newer' ? E('span', {}, [ _('Newer than Release') ]) :
-			st.latest || st.last_check ? E('span', {}, [ _('Up to Date') ]) : E('span', { 'class': 'u-muted' }, [ _('Not Checked') ]);
-		const version = st.installed?.release || st.installed?.revision || _('Unknown version');
+		const link = (text, fn, tip) => E('button', { 'type': 'button', 'class': 'u-link', 'data-tip': tip || null, 'click': fn }, [ text ]);
+		const text = (t, cls, tip) => E('span', { 'class': cls || null, 'data-tip': tip || null }, [ t ]);
+		const noDev = dev ? _('Not available on a development build: its release image would bring the release defaults (DHCP server on the LAN).') : null;
+		const rows = [ {
+			icon: 'router', name: this.model, sub: [ _('Firmware'), ' · ', _('restarts the router') ],
+			status: st.checking ? text(_('Checking…'), 'u-muted') :
+				upd.isBusy(st) ? text(_('Installing')) :
+				st.available ? link(st.compare == 'upgrade' ? _('Update Available') : _('Install %s').format(st.latest.tag), () => upd.show(st)) :
+				st.error ? text(_('Check Failed'), 'u-bad', st.error) :
+				st.compare == 'newer' ? text(_('Newer than Release')) :
+				st.latest || st.last_check ? text(_('Up to Date')) : text(_('Not Checked'), 'u-muted'),
+			channel: text(dev ? _('Development') : _('Official'), null, dev ? _('A development build: updates install the latest release by hand only.') : _('Releases published on GitHub.')),
+			version: st.installed?.release || st.installed?.revision || _('Unknown version'),
+			notes: st.latest ? link(_('Release Notes'), () => upd.show(st)) : '',
+			auto: auto
+		} ];
+
+		if (cx?.supported)
+			rows.unshift({
+				icon: 'layout-grid', name: _('Cortex'), sub: [ _('Web interface'), ' · ', text(_('no restart'), 'u-ok') ],
+				status: cx.checking ? text(_('Checking…'), 'u-muted') :
+					upd.cortexBusy(st) ? text(_('Installing')) :
+					cx.available && cx.last?.result == 'back' && cx.last.to == cx.latest.version ?
+						link(_('Did Not Work'), () => upd.showCortex(st), _('Cortex %s was installed but did not work here, so the router went back to the version before. You can try it again.').format(cx.latest.version)) :
+					cx.available ? link(_('Update Available'), () => upd.showCortex(st)) :
+					cx.needs ? link(cx.needs.firmware ? _('Needs Firmware %s').format(cx.needs.firmware) : _('Needs Newer Firmware'), () => upd.showCortex(st), upd.needsText(cx)) :
+					cx.error ? text(_('Check Failed'), 'u-bad', cx.error) :
+					cx.compare == 'newer' ? text(_('Newer than Release')) :
+					cx.latest || cx.last_check ? text(_('Up to Date')) : text(_('Not Checked'), 'u-muted'),
+				channel: text(_('Official'), null, _('Releases published on GitHub.')),
+				version: cx.installed || _('Unknown version'),
+				notes: cx.latest ? link(_('Release Notes'), () => upd.showCortex(st)) : '',
+				auto: cauto
+			});
 
 		dom.content(this.root, [
+			cx?.older ? set.info(_('The firmware that runs now came with an older Cortex (%s) than you had before (%s).').format(cx.installed, cx.older) + ' ' +
+				(cx.auto ? _('The newer one is installed again by itself.') : _('You can install the newer one again here.'))) : '',
 			set.table([
-				[ _('Firmware'), () => E('span', { 'class': 'u-upd-name' }, [ data.icon('router'), E('strong', {}, [ this.model ]) ]) ],
-				[ _('Status'), () => status ],
-				[ _('Release Channel'), () => E('span', { 'data-tip': dev ? _('A development build: updates install the latest release by hand only.') : _('Releases published on GitHub.') },
-					[ dev ? _('Development') : _('Official') ]) ],
-				[ _('Version'), () => version ],
-				[ '', () => st.latest ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => upd.show(st) }, [ _('Release Notes') ]) : '' ],
-				[ _('Auto-Update'), () => E('span', { 'class': 'u-upd-auto', 'data-tip': dev ? _('Not available on a development build: its release image would bring the release defaults (DHCP server on the LAN).') : null },
-					[ E('label', { 'class': `u-fcheck${dev ? ' u-fdis' : ''}` }, [ auto, E('span', {}, [ _('Daily') ]) ]), time ]) ]
-			], [ st ]),
+				[ _('Name'), (r) => E('span', { 'class': 'u-upd-name' }, [ data.icon(r.icon), E('span', {}, [ E('strong', {}, [ r.name ]), E('span', { 'class': 'u-upd-sub' }, r.sub) ]) ]) ],
+				[ _('Status'), (r) => r.status ],
+				[ _('Release Channel'), (r) => r.channel ],
+				[ _('Version'), (r) => r.version ],
+				[ '', (r) => r.notes ],
+				[ _('Auto-Update'), (r) => E('label', { 'class': `u-fcheck${dev ? ' u-fdis' : ''}`, 'data-tip': noDev }, [ r.auto, E('span', {}, [ _('Daily') ]) ]) ]
+			], rows),
 			E('div', { 'class': 'u-upd-foot' }, [
-				E('label', { 'class': 'u-fcheck' }, [ daily, E('span', {}, [ _('Check for new releases every day') ]) ]),
+				E('span', { 'class': 'u-upd-auto' }, [ E('label', { 'class': 'u-fcheck' }, [ daily, E('span', {}, [ _('Check for new releases every day at') ]) ]), time ]),
 				E('span', { 'class': 'u-muted' }, [ st.last_check ? _('Last checked %s').format(new Date(st.last_check * 1000).toLocaleString()) : _('Never checked') ]),
 				E('button', { 'type': 'button', 'class': 'u-link', 'click': (ev) => this.check(ev.currentTarget) }, [ _('Check Now') ])
 			]),
-			E('p', { 'class': 'u-fhelp' }, [ dev ? _('Development builds are never updated automatically.') :
-				_('Auto-Update installs only newer releases, a few minutes after the chosen hour. Settings are kept, and a new firmware that does not come up healthy falls back by itself.') ]),
+			cx?.supported ? E('p', { 'class': 'u-fhelp' }, [ _('A Cortex update takes about a minute: Internet, WiFi and VoIP keep working, and only this page loads again. If it does not work, the router goes back to the version before by itself.') ]) : '',
+			E('p', { 'class': 'u-fhelp' }, [ _('A firmware update restarts the router. Everything is offline for a few minutes.'), ' ', dev ? _('Development builds are never updated automatically.') :
+				_('Auto-Update installs only newer releases, a few minutes after the chosen hour. A new firmware that does not come up healthy falls back by itself.') ]),
 			...upd.keepNote(),
 			bar
 		]);

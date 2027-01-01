@@ -17,7 +17,7 @@ Screenshots are in the [firmware README](https://github.com/dtechterminal/g2425g
 | `cortex-latency` | latency monitor |
 | `cortex-clientid` | client identification: names, vendors, device types |
 | `cortex-chanai` | Channel AI: automatic Wi-Fi channel optimisation |
-| `cortex-update` | update notifications and installs from the firmware's GitHub releases |
+| `cortex-update` | updates: Cortex itself from this repository's releases, without a restart, and the firmware from its own |
 | `cortex-report` | "Report an issue": a redacted report for GitHub |
 
 Some of the UI is written for the G-2425G. It reads the box's fibre (GPON),
@@ -30,6 +30,18 @@ there.
 names in `packages/cortex-update/files/lib/cortex/update.uc` (`ASSET`,
 `SUMS`). The firmware's `ci/build.sh lint` checks them against the image it
 builds.
+
+## Releases
+
+Everything here except the kernel module is also released on its own, as an
+update that routers install without a restart. A change on `main` makes a
+pre-release (`.github/workflows/cortex.yml`; the steps are in DTTOS-wrt-main,
+`notes/release-pipeline.md`). Routers are offered it after it is signed and
+promoted.
+
+`packages/cortex-update/needs.tsv` lists what the packages use of the firmware:
+ucode modules, rpcd objects and packages. `tools/needs.py` fails on one that is
+not listed, and works out which firmware an update needs.
 
 ## Using the feed
 

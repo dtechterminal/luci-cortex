@@ -323,6 +323,12 @@ export function installer_release(text) {
 	return tag;
 }
 
+/* the Cortex version a firmware release brings: the installer's CORTEX='...'
+   line (ci/stamp.py), or null for an older release */
+export function installer_cortex(text) {
+	return match(text ?? '', /\nCORTEX='([0-9.]{1,40})'\n/)?.[1];
+}
+
 /*
  * Does the release in state.json `st` publish a signature? true or false;
  * null for a state of an older layout (not known yet: an older
@@ -374,10 +380,15 @@ export function check_settings(s) {
 	const out = {
 		enabled: on(s?.enabled, true),
 		auto_install: on(s?.auto_install, false),
+		/* Cortex itself: as the firmware until someone chooses */
+		cortex_auto: on(s?.cortex_auto, on(s?.auto_install, false)),
+		/* the newest Cortex this router had (cortex-update writes it) */
+		cortex: s?.cortex ?? null,
 		require_signature: on(s?.require_signature, REQUIRE_SIGNATURE),
 		time: s?.time ?? DEFAULT_TIME,
 		repo: s?.repo ?? REPO,
-		dismissed: s?.dismissed ?? null
+		dismissed: s?.dismissed ?? null,
+		dismissed_cortex: s?.dismissed_cortex ?? null
 	};
 
 	if (!parse_time(out.time))

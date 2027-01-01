@@ -1,0 +1,65 @@
+# What Cortex uses of the firmware, checked by tools/needs.py (also in CI):
+# level <TAB> package|module|object <TAB> name. The level is the LEVEL in
+# /lib/cortex/base of the first firmware that has it (DTTOS-wrt-main
+# configs/files/lib/cortex/base; 1: the first one with Cortex updates). A Cortex
+# release needs the highest level in use; a router with less is told which
+# firmware to install first. Something Cortex can do without (an object only
+# other routers have, a feature it hides when missing) keeps the lowest level
+# it works with. cortex.awg and cortex.tailscale are packages people add.
+1	module	digest
+1	module	fs
+1	module	log
+1	module	luci.core
+1	module	nl80211
+1	module	rtnl
+1	module	socket
+1	module	ubus
+1	module	uci
+1	module	uloop
+1	object	cortex.awg
+1	object	cortex.gpon
+1	object	cortex.tailscale
+1	object	cortex.voice
+1	object	file
+1	object	g2425g.reset
+1	object	g2425g.slot
+1	object	iwinfo
+1	object	luci
+1	object	luci-rpc
+1	object	luci.adblock-fast
+1	object	luci.wireguard
+1	object	network.device
+1	object	network.interface
+1	object	network.wireless
+1	object	service
+1	object	session
+1	object	system
+1	object	uci
+1	package	block-mount
+1	package	ca-bundle
+1	package	curl
+1	package	fwtool
+1	package	ip-tiny
+1	package	kmod-nf-conntrack-netlink
+1	package	ksmbd-server
+1	package	libmnl
+1	package	libopenssl
+1	package	libubox
+1	package	libubus
+1	package	luci-base
+1	package	luci-lib-uqr
+1	package	luci-proto-wireguard
+1	package	nftables
+1	package	rpcd
+1	package	rpcd-mod-ucode
+1	package	uclient-fetch
+1	package	ucode
+1	package	ucode-mod-digest
+1	package	ucode-mod-fs
+1	package	ucode-mod-log
+1	package	ucode-mod-nl80211
+1	package	ucode-mod-rtnl
+1	package	ucode-mod-socket
+1	package	ucode-mod-ubus
+1	package	ucode-mod-uci
+1	package	ucode-mod-uloop
