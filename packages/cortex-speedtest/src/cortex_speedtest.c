@@ -27,8 +27,10 @@
  * CST_IOC_TYPE (all payloads are text, so a script can drive them):
  *
  *   nr 1  write  "<fd> <down|up> <size> <depth> <request line>"
- *                add the caller's connected TCP socket <fd> as a stream
- *                (before start). The module holds its own reference, so
+ *                add the caller's connected TCP socket <fd> as a stream.
+ *                Before start it waits for the others; while the session
+ *                runs it starts at once, in the direction the session was
+ *                started with, and stops with it. The module holds its own reference, so
  *                the caller may close <fd> afterwards.
  *   nr 2  write  "<ms>"  start all streams; they stop by themselves after
  *                <ms> (capped by the max_ms parameter). If it fails, the
@@ -329,6 +331,19 @@ static void cst_set_timeo(struct socket *sock)
 	release_sock(sk);
 }
 
+/* created, not woken: kthread_stop() on it never runs cst_thread */
+static int cst_thread_create(struct cst_stream *t)
+{
+	struct task_struct *k;
+
+	k = kthread_create(cst_thread, t, "cst/%d-%s", t->idx, t->kind == CST_DOWN ? "down" : "up");
+	if (IS_ERR(k))
+		return PTR_ERR(k);
+	t->task = k;
+
+	return 0;
+}
+
 static int cst_add(struct cst_session *s, char *arg)
 {
 	struct cst_stream *t;
@@ -338,7 +353,7 @@ static int cst_add(struct cst_session *s, char *arg)
 	u32 size, depth;
 	char *req;
 
-	if (s->state != CST_IDLE)
+	if (s->state == CST_STOPPED)
 		return -EBUSY;
 	if (s->n >= CST_MAX_STREAMS)
 		return -ENOSPC;
@@ -357,6 +372,9 @@ static int cst_add(struct cst_session *s, char *arg)
 	if (strcmp(kind, "down") && strcmp(kind, "up"))
 		return -EINVAL;
 	if (!strcmp(kind, "down") ? (depth < 1 || depth > 4) : depth != 1)
+		return -EINVAL;
+	/* the upload pages are made by START, when a stream needs them */
+	if (s->state == CST_RUNNING && strcmp(kind, s->st[0]->kind == CST_DOWN ? "down" : "up"))
 		return -EINVAL;
 
 	sock = sockfd_lookup(fd, &err);
@@ -388,6 +406,17 @@ static int cst_add(struct cst_session *s, char *arg)
 	t->req_len = scnprintf(t->req, sizeof(t->req), "%s\n", req);
 	t->idx = s->n;
 	atomic64_set(&t->bytes, 0);
+
+	if (s->state == CST_RUNNING) {
+		err = cst_thread_create(t);
+		if (err) {
+			kfree(t);
+			goto put;	/* the socket is untouched */
+		}
+		cst_set_timeo(sock);
+		t->active = true;
+		wake_up_process(t->task);
+	}
 	s->st[s->n++] = t;
 
 	return t->idx;
@@ -441,20 +470,16 @@ static int cst_start(struct cst_session *s, const char *arg)
 		}
 	}
 
-	/* created, not woken: kthread_stop() on them never runs cst_thread */
 	for (i = 0; i < s->n; i++) {
-		struct cst_stream *t = s->st[i];
-		struct task_struct *k;
+		int err = cst_thread_create(s->st[i]);
 
-		k = kthread_create(cst_thread, t, "cst/%d-%s", i, t->kind == CST_DOWN ? "down" : "up");
-		if (IS_ERR(k)) {
+		if (err) {
 			while (--i >= 0) {
 				kthread_stop(s->st[i]->task);
 				s->st[i]->task = NULL;
 			}
-			return PTR_ERR(k);
+			return err;
 		}
-		t->task = k;
 	}
 
 	/* optional NIC view: the route's egress device and its counters */

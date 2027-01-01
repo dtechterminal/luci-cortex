@@ -1,15 +1,23 @@
 #!/usr/bin/ucode -S
 // cortex-speedtest: run and schedule internet speed tests.
 //
-//   cortex-speedtest start [--trigger manual|schedule] [--server ID]
+//   cortex-speedtest start [--trigger manual|schedule] [--server multi|ID]
 //       start a test in the background (nice 10); prints {ok, job} or
 //       {ok: false, error: "running", job}
-//   cortex-speedtest run --job ID [--trigger T] [--server ID] [--host H:P]
-//       [--streams N] [--duration S] [--engine auto|kernel|userspace]
+//   cortex-speedtest run --job ID [--trigger T] [--server multi|ID]
+//       [--host H:P[,H:P...]] [--streams N] [--duration S] [--engine auto|kernel|userspace]
 //       [--state DIR] [--history FILE] [--kdev PATH (tests; no modprobe)]
+//       [--cpu PERCENT (tests: no more streams above it)]
 //       the test itself (what "start" spawns)
 //   cortex-speedtest cron      write the crontab entry from uci (init script)
 //   cortex-speedtest status    print the status file
+//   cortex-speedtest servers   fetch the list of nearby servers (for the web UI)
+//
+// A test loads several nearby servers at once (speedtest.uc MULTI) and adds
+// streams, to the faster ones first, while the line still gets faster: the
+// sum is the result. --server or uci cortex-speedtest.engine.server picks
+// one server instead. Latency and jitter are the nearest server's, measured
+// before the line is loaded.
 //
 // Progress goes to /tmp/cortex-speedtest/status.json (rewritten every 250
 // ms while a test runs; rpcd's cortex.speedtest status only reads it).
@@ -29,8 +37,10 @@ import * as fs from 'fs';
 import * as st from 'cortex.speedtest';
 
 const CONF = 'cortex-speedtest';
-const SERVERS_URL = 'https://www.speedtest.net/api/js/servers?engine=js&limit=10&https_functional=true';
+const SERVERS_URL = 'https://www.speedtest.net/api/js/servers?engine=js&limit=20&https_functional=true';
 const UA = 'cortex-speedtest/1.0';
+
+const CPU_FULL = 90;	/* % of the router's CPUs, or of one by this process; above it no stream is added for speed */
 
 let RUN = st.RUN_DIR;
 let KDEV = null;	/* --kdev: the module's device elsewhere, for tests */
@@ -142,7 +152,7 @@ function cmd_start(o) {
 
 	let args = `run --job ${shq(job)} --trigger ${trigger}`;
 
-	if (o.server && match(o.server, /^[0-9]+$/))
+	if (o.server == st.SERVER_MULTI || match(o.server ?? '', /^[0-9]+$/))
 		args += ` --server ${o.server}`;
 
 	system(`nice -n 10 setsid /usr/sbin/cortex-speedtest ${args} </dev/null >/dev/null 2>&1 &`);
@@ -170,7 +180,47 @@ function fetch_servers() {
 
 	p?.close();
 
-	return st.parse_servers(text);
+	const l = st.parse_servers(text);
+
+	/* the web UI offers these as the one server to test against */
+	if (length(l)) {
+		fs.writefile(`${RUN}/${st.SERVERS}.tmp`, sprintf('%J', l));
+		fs.rename(`${RUN}/${st.SERVERS}.tmp`, `${RUN}/${st.SERVERS}`);
+	}
+
+	return l;
+}
+
+/* what the result says of a server */
+function server_info(s) {
+	return { id: s.id, name: s.name, sponsor: s.sponsor, country: s.country, cc: s.cc, distance: s.distance, rtt: s.rtt };
+}
+
+/*
+ * Open connections of one direction: one to each server in turn, so a
+ * server that does not answer costs one timeout and leaves its share to
+ * the others. Returns stream_pool()'s groups, or null when cancelled.
+ */
+function open_conns(servers, plan, cancelled) {
+	const gs = map(servers, (s) => ({ s: s, conns: [], ok: true }));
+	let n = 0;
+
+	for (let k = 0; k < plan.each; k++)
+		for (let g in gs) {
+			if (!g.ok || n >= st.MULTI.streams) continue;
+
+			if (cancelled()) {
+				for (let x in gs) for (let c in x.conns) c.close();
+				return null;
+			}
+
+			const c = st.open(g.s.host, 1500);
+
+			if (c) { push(g.conns, c); n++; }
+			else g.ok = false;
+		}
+
+	return gs;
 }
 
 function cmd_run(o) {
@@ -184,8 +234,8 @@ function cmd_run(o) {
 	const S = {
 		job: o.job, state: 'running', phase: 'select', progress: 0, trigger: o.trigger ?? 'manual',
 		started: time(), mbps: null, down: null, up: null, latency: null, jitter: null,
-		server: null, iface: null, gateway: null, src: null, live: { down: [], up: [] }, error: null,
-		engine: null, engines: {}, nic: null
+		server: null, servers: [], iface: null, gateway: null, src: null, live: { down: [], up: [] }, error: null,
+		engine: null, engines: {}, nic: null, cpu: {}
 	};
 	let sock = null;
 
@@ -206,8 +256,8 @@ function cmd_run(o) {
 			st.history_append(HISTORY, {
 				id: S.job, time: S.started, trigger: S.trigger,
 				down: S.down, up: S.up, latency: S.latency, jitter: S.jitter,
-				server: S.server, iface: S.iface, gateway: S.gateway, src: S.src,
-				streams: S.streams, bytes: S.bytes, engine: S.engine, engines: S.engines, nic: S.nic, error: err
+				server: S.server, servers: S.servers, iface: S.iface, gateway: S.gateway, src: S.src,
+				streams: S.streams, bytes: S.bytes, engine: S.engine, engines: S.engines, nic: S.nic, cpu: S.cpu, error: err
 			}, st.HISTORY_MAX);
 		}
 
@@ -219,21 +269,39 @@ function cmd_run(o) {
 		return state == 'done' ? 0 : 1;
 	}
 
-	/* 1. server: lowest ping of the first five candidates */
-	let list = o.host ? [ { id: 'local', host: o.host, name: o.host, sponsor: null } ] : fetch_servers();
+	/* 1. servers: those that answer a ping soonest, or the chosen one */
+	const saved = st.chosen_server(cfg.engine);
+	const want = o.server || saved?.id || st.SERVER_MULTI;
+	const one = !o.host && want != st.SERVER_MULTI ? want : null;
+	let list;
 
-	if (o.server && !o.host)
-		list = filter(list, (s) => s.id == o.server) || list;
+	if (o.host)
+		list = map(split(o.host, ','), (h) => ({ id: 'local', host: h, name: h, sponsor: null }));
+	else if (one && one == saved?.id && saved.host)
+		list = [ saved ];
+	else
+		list = fetch_servers();
 
 	if (!length(list))
 		return finish('failed', 'could not get the speedtest.net server list');
 
+	if (one) {
+		list = filter(list, (s) => s.id == one);
+
+		if (!length(list))
+			return finish('failed', `server ${one} is not in speedtest.net's list of nearby servers`);
+	}
+
+	const answered = [];
 	let best = null;
 
-	for (let s in slice(list, 0, 5)) {
-		if (cancelled()) return finish('cancelled');
+	for (let s in st.pick_servers(list, st.MULTI.candidates)) {
+		if (cancelled()) {
+			best?.sock.close();
+			return finish('cancelled');
+		}
 
-		const c = st.open(s.host, 2000);
+		const c = st.open(s.host, 1500);
 
 		if (!c) continue;
 
@@ -245,6 +313,8 @@ function cmd_run(o) {
 			if (r != null && (rtt == null || r < rtt)) rtt = r;
 		}
 
+		if (rtt != null) push(answered, { s: s, rtt: rtt });
+
 		if (rtt != null && (best == null || rtt < best.rtt)) {
 			best?.sock.close();
 			best = { s: s, rtt: rtt, sock: c };
@@ -254,10 +324,14 @@ function cmd_run(o) {
 	}
 
 	if (!best)
-		return finish('failed', 'no speedtest.net server answered');
+		return finish('failed', one ? 'the chosen server did not answer' : 'no speedtest.net server answered');
+
+	const servers = st.choose_servers(answered);
 
 	sock = best.sock;
-	S.server = { id: best.s.id, name: best.s.name, sponsor: best.s.sponsor, country: best.s.country, cc: best.s.cc, distance: best.s.distance };
+	/* server: the nearest, whose latency is shown; servers: all that are used */
+	S.server = server_info(servers[0]);
+	S.servers = map(servers, server_info);
 
 	const peer = sock.peername();
 	const r = peer?.address ? route(peer.address) : {};
@@ -300,17 +374,24 @@ function cmd_run(o) {
 		S.mbps = null;
 		write_status(S);
 
-		const conns = [];
+		const plan = st.stream_plan(length(servers), streams);
+		const groups = open_conns(servers, plan, cancelled);
 
-		for (let i = 0; i < streams; i++) {
-			const c = st.open(best.s.host, 3000);
+		if (!groups)
+			return finish('cancelled');
 
-			if (c) push(conns, c);
-		}
+		const all = [];
 
-		if (!length(conns))
+		for (let g in groups) push(all, ...g.conns);
+
+		if (!length(all))
 			return finish('failed', `could not open ${S.phase} connections`);
 
+		const cpu0 = st.cpu_times();
+		const watch = st.cpu_watch();
+		/* the CPUs are used up: more streams would only cost */
+		const pool = st.stream_pool(groups, plan.start, dur, () => watch(+(o.cpu ?? CPU_FULL)));
+		const conns = pool.first();
 		const base = kind == 'down' ? 0.1 : 0.55;
 		const tick = (samples) => {
 			const t = samples[length(samples) - 1][0];
@@ -328,7 +409,7 @@ function cmd_run(o) {
 			const drv = kernel_driver();
 
 			if (drv) {
-				res = st.transfer_kernel(kind, conns, dur, tick, drv);
+				res = st.transfer_kernel(kind, conns, dur, tick, drv, pool);
 
 				/* refused before it started: the sockets are untouched */
 				if (res.fallback) {
@@ -338,14 +419,16 @@ function cmd_run(o) {
 			}
 
 			if (!res && mode == 'kernel') {
-				for (let c in conns) c.close();
+				for (let c in all) c.close();
 				return finish('failed', S.engine_note ?? 'the kernel engine (kmod-cortex-speedtest) is not available');
 			}
 		}
 
-		res ??= st.transfer(kind, conns, dur, tick);
+		res ??= st.transfer(kind, conns, dur, tick, null, pool);
 
-		for (let c in conns) c.close();
+		for (let c in all) c.close();
+
+		S.cpu[kind] = st.cpu_share(cpu0, st.cpu_times());
 
 		S.engines[kind] = res.engine;
 		S.engine = S.engines.down && S.engines.up && S.engines.down != S.engines.up ? 'mixed' : res.engine;
@@ -360,9 +443,15 @@ function cmd_run(o) {
 		if (res.error)
 			return finish('failed', `${S.phase}: ${res.error}`);
 
-		S[kind] = st.throughput(res.samples);
+		S[kind] = st.throughput(res.samples, pool.ramp(res.ms));
 		S.bytes[kind] = res.bytes;
-		S.streams = length(conns);
+		S.streams = 0;
+
+		for (let i, g in pool.results(res.ms)) {
+			S.servers[i][kind] = g.mbps;
+			if (g.stalled) S.servers[i].stalled = true;
+			S.streams += g.streams;
+		}
 	}
 
 	return finish('done');
@@ -406,7 +495,15 @@ else if (cmd == 'status') {
 	print(sprintf('%J\n', read_status()));
 	exit(0);
 }
+else if (cmd == 'servers') {
+	fs.mkdir(RUN);
+
+	const l = fetch_servers();
+
+	print(sprintf('%J\n', l));
+	exit(length(l) ? 0 : 1);
+}
 else {
-	warn('usage: cortex-speedtest start|run|cron|status [options]\n');
+	warn('usage: cortex-speedtest start|run|cron|status|servers [options]\n');
 	exit(2);
 }

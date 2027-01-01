@@ -3,13 +3,13 @@
 		"description": "Grant access to the internet speed test (run, cancel, history, schedule)",
 		"read": {
 			"ubus": {
-				"cortex.speedtest": [ "status", "history", "get_schedule" ]
+				"cortex.speedtest": [ "status", "history", "get_schedule", "get_servers" ]
 			},
 			"uci": [ "cortex-speedtest" ]
 		},
 		"write": {
 			"ubus": {
-				"cortex.speedtest": [ "start", "cancel", "set_schedule" ]
+				"cortex.speedtest": [ "start", "cancel", "set_schedule", "set_server" ]
 			},
 			"uci": [ "cortex-speedtest" ]
 		}

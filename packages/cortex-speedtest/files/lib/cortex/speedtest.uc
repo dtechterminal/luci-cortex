@@ -1,7 +1,8 @@
 // cortex.speedtest: internet speed test engine for the Cortex UI.
 //
-// Speaks the speedtest.net (Ookla) TCP protocol to one server, with several
-// parallel streams, from ucode: no extra binaries. Only the server list is
+// Speaks the speedtest.net (Ookla) TCP protocol to several servers at once
+// (or to one chosen server), with parallel streams, from ucode: no extra
+// binaries. Only the server list is
 // fetched over HTTPS (curl, by the caller); the test itself is plain TCP, so
 // the router spends its CPU on moving data, not on TLS.
 //
@@ -66,6 +67,9 @@ export function latency_stats(rtts) {
 	};
 }
 
+/* the share of a phase left out as the ramp-up */
+export const RAMP = 0.2, RAMP_MAX = 0.4;
+
 /* bytes at time t on a cumulative [[ms, bytes], ...] curve (linear) */
 function at(samples, t) {
 	let prev = samples[0];
@@ -93,7 +97,7 @@ export function throughput(samples, ramp) {
 	if (n < 2) return null;
 
 	const end = samples[n - 1][0];
-	const t0 = max(SAMPLE_MS, end * (ramp ?? 0.2));
+	const t0 = max(SAMPLE_MS, end * (ramp ?? RAMP));
 
 	if (end - t0 < SAMPLE_MS)
 		return end > 0 ? round1(samples[n - 1][1] * 8 / end / 1000) : null;
@@ -131,12 +135,36 @@ export const INTERVALS = [ 'daily', 'weekly', 'hours' ];
 export const HOURS = [ 1, 2, 3, 4, 6, 8, 12 ];
 export const DEFAULT_TIME = '03:00';
 export const SCHEDULE_DEFAULTS = { enabled: false, interval: 'daily', hours: 6, time: DEFAULT_TIME, weekday: 0 };
+/* engine.server (uci), --server and start { server }: several servers */
+export const SERVER_MULTI = 'multi';
 /* the engine's defaults (uci cortex-speedtest.engine) */
-export const ENGINE_DEFAULTS = { streams: 4, duration: 10, mode: 'auto' };
+export const ENGINE_DEFAULTS = { streams: 4, duration: 10, mode: 'auto', server: SERVER_MULTI };
 export const ENGINE_MODES = [ 'auto', 'kernel', 'userspace' ];
+/*
+ * Several servers at once ("Multi"), as speedtest.net does it: its engine
+ * "dynamically scales the number of connections to multiple servers, in
+ * order to saturate" the line, and tests "to multiple nearby servers
+ * concurrently" (https://www.ookla.com/resources/guides/speedtest-methodology).
+ * Ookla does not publish the numbers; these are ours.
+ *
+ * servers     loaded at the same time, from different sponsors if possible
+ * candidates  asked for a ping, to choose them from
+ * near_ms     a server this much slower to answer than the nearest is left out
+ * streams     the most connections in a direction, over all servers: each
+ *             costs the router a kernel thread (or a turn of the userspace
+ *             loop) and its socket buffers. Not above the module's
+ *             CST_MAX_STREAMS (checked by the tests)
+ * per_server  the most to one server
+ */
+export const MULTI = { servers: 4, candidates: 10, near_ms: 60, streams: 12, per_server: 8 };
+/* adding streams: how often to look (ms), how much faster the line must have
+   become (a share), and how long a server may be silent before it counts as
+   dead (ms) */
+const STEP_MS = 500, GAIN = 1.05, STALL_MS = 2000, ADD = 2;
 /* the state files: the running test in RAM, the results on flash (kept
    over sysupgrade: cortex-speedtest.keep, checked by the tests) */
 export const RUN_DIR = '/tmp/cortex-speedtest';
+export const SERVERS = 'servers.json';	/* in RUN_DIR: the last server list */
 export const HISTORY = '/etc/cortex/speedtest.jsonl';
 export const HISTORY_MAX = 100;
 
@@ -284,6 +312,259 @@ export function parse_servers(text) {
 	return out;
 }
 
+/*
+ * Up to n servers from list, in its order: first one of each sponsor, then
+ * the rest. A host that is listed twice counts once.
+ */
+export function pick_servers(list, n) {
+	const hosts = {}, sponsors = {}, first = [], rest = [];
+
+	for (let s in list) {
+		if (hosts[s.host]) continue;
+
+		const sp = lc(trim(s.sponsor ?? '')) || s.host;
+
+		hosts[s.host] = true;
+		push(sponsors[sp] ? rest : first, s);
+		sponsors[sp] = true;
+	}
+
+	return slice([ ...first, ...rest ], 0, n);
+}
+
+/*
+ * The servers of a test from those that answered ([{ s, rtt }]): the
+ * nearest first. Its ping is the test's latency.
+ */
+export function choose_servers(answered) {
+	const a = sort([ ...answered ], (x, y) => x.rtt - y.rtt);
+	const near = filter(a, (x) => x.rtt <= a[0].rtt + MULTI.near_ms);
+
+	return pick_servers(map(near, (x) => ({ ...x.s, rtt: round1(x.rtt) })), MULTI.servers);
+}
+
+/* the one server uci names, or null: several. { id, host, name, sponsor } */
+export function chosen_server(engine) {
+	const id = engine?.server || ENGINE_DEFAULTS.server;
+
+	return match(id, /^[0-9]+$/) ? { id: id, host: engine.server_host, name: engine.server_name, sponsor: engine.server_sponsor } : null;
+}
+
+/* ---------------------------------------------------------------------
+ * streams over the servers
+ * ------------------------------------------------------------------ */
+
+/* how many connections a direction starts with, and the most to one server */
+export function stream_plan(nservers, streams) {
+	return {
+		start: min(MULTI.streams, max(nservers, int(streams) || ENGINE_DEFAULTS.streams)),
+		each: min(MULTI.per_server, max(1, int((MULTI.streams + nservers - 1) / nservers)))
+	};
+}
+
+/*
+ * Shares the streams of one direction over the servers. groups: [{ s: the
+ * server, conns: its open connections }]; start: how many streams begin;
+ * dur: the phase in ms. Streams are added for more speed only in the part
+ * that is left out of the result anyway.
+ * The connections left over are the reserve, opened before the phase, so
+ * nothing waits for a handshake while the data runs.
+ *
+ *   first()       the connections to begin with, one server after the other
+ *   more(t, per)  at every sample (ms, bytes per stream in the order they
+ *                 were started): the connections to add now. While the line
+ *                 got faster since the last look, ADD more, to the servers
+ *                 whose streams are the fastest; for a server that went
+ *                 silent, as many as it had.
+ *   undo(n)       the last n of them could not be started
+ *   end(t, per)   a sample after which nothing is added
+ *   ramp(ms)      the share of the phase to leave out: until the last streams
+ *                 that were added had STEP_MS to get going
+ *   results(ms)   [{ s, mbps, streams, stalled }], over the same time as the
+ *                 total, so they add up to it
+ *
+ * busy(): true when the router's CPU is used up; then more streams only cost.
+ */
+export function stream_pool(groups, start, dur, busy) {
+	const gs = map(groups, (g) => ({ s: g.s, free: [ ...g.conns ], n: 0, curve: [ [ 0, 0 ] ], moved: 0, lost: false }));
+	const owner = [], total = [ [ 0, 0 ] ];
+	const until = dur * RAMP_MAX;
+	let next = STEP_MS, best = 0, settled = 0;
+
+	function take(i) {
+		const c = shift(gs[i].free);
+
+		if (c) {
+			gs[i].n++;
+			push(owner, i);
+		}
+
+		return c;
+	}
+
+	function sample(t, per) {
+		const sum = map(gs, () => 0);
+		let all = 0;
+
+		for (let i, b in per) {
+			sum[owner[i]] += b;
+			all += b;
+		}
+
+		for (let i, g in gs) {
+			if (sum[i] > g.curve[length(g.curve) - 1][1]) g.moved = t;
+			push(g.curve, [ t, sum[i] ]);
+		}
+
+		push(total, [ t, all ]);
+	}
+
+	/* `want` connections, each to the server that gives most per stream;
+	   none to one whose streams give less than a quarter of the best's */
+	function grow(want) {
+		const out = [];
+		const rate = map(gs, (g) => g.lost ? 0 : live_rate(g.curve, STEP_MS) ?? 0);
+
+		const least = max(...map(gs, (g, i) => rate[i] / (g.n || 1))) / 4;
+
+		for (; want > 0; want--) {
+			let b = null, top = least;
+
+			for (let i, g in gs) {
+				const y = rate[i] / (g.n || 1);
+
+				if (length(g.free) && y > 0 && y >= top) {
+					b = i;
+					top = y;
+				}
+			}
+
+			if (b == null) break;
+			push(out, take(b));
+		}
+
+		return out;
+	}
+
+	return {
+		first: function() {
+			const out = [];
+
+			for (let some = true; some && length(out) < start; ) {
+				some = false;
+
+				for (let i = 0; i < length(gs) && length(out) < start; i++) {
+					const c = take(i);
+
+					if (c) {
+						push(out, c);
+						some = true;
+					}
+				}
+			}
+
+			return out;
+		},
+
+		more: function(t, per) {
+			let want = 0;
+
+			sample(t, per);
+
+			for (let g in gs)
+				if (!g.lost && g.n && t - g.moved > STALL_MS) {
+					g.lost = true;
+					want += g.n;
+				}
+				else if (g.lost && g.moved == t)
+					g.lost = false;
+
+			if (t >= next && t <= until) {
+				const r = live_rate(total, STEP_MS) ?? 0;
+
+				next = t + STEP_MS;
+
+				if (r > best * GAIN) {
+					best = r;
+					if (!(busy && busy())) want += ADD;
+				}
+				/* an upload begins with the socket buffers filling up, which
+				   looks faster than the line: come down from that */
+				else
+					best = (best + r) / 2;
+			}
+
+			const out = want ? grow(want) : [];
+
+			if (length(out)) settled = t + STEP_MS;
+
+			return out;
+		},
+
+		/* the last n connections of more() were not started after all */
+		undo: function(n) {
+			for (; n > 0; n--) gs[pop(owner)].n--;
+		},
+
+		end: sample,
+		ramp: (ms) => ms > 0 ? min(RAMP_MAX, max(RAMP, 1.0 * settled / ms)) : RAMP,
+		results: function(ms) {
+			const ramp = this.ramp(ms);
+
+			return map(gs, (g) => ({ s: g.s, mbps: throughput(g.curve, ramp) ?? 0, streams: g.n, stalled: ms - g.moved > STALL_MS }));
+		}
+	};
+}
+
+const JIFFIES = 100.0;	/* a second in /proc (USER_HZ) */
+
+/* CPU time so far from /proc/stat: [ busy, all ] jiffies */
+export function cpu_times(text) {
+	const f = match(text ?? fs.readfile('/proc/stat') ?? '', /^cpu +([0-9 ]+)/);
+
+	if (!f) return null;
+
+	const v = map(split(trim(f[1]), ' '), (x) => +x);
+	let all = 0;
+
+	/* user nice system idle iowait irq softirq steal; guest is in user */
+	for (let x in slice(v, 0, 8)) all += x;
+
+	return [ all - v[3] - (v[4] ?? 0), all ];
+}
+
+/* CPU time of this process from /proc/self/stat, in jiffies */
+export function own_time(text) {
+	const f = split(replace(text ?? fs.readfile('/proc/self/stat') ?? '', /^.*\) /, ''), ' ');
+
+	return length(f) > 12 ? +f[11] + +f[12] : null;
+}
+
+/* the share of the CPUs in use between two cpu_times(), in % */
+export function cpu_share(a, b) {
+	return a && b && b[1] > a[1] ? int((b[0] - a[0]) * 100 / (b[1] - a[1])) : null;
+}
+
+/*
+ * Is the router the limit? check(pct), each time since the last one: true
+ * when the CPUs together were in use for pct %, or this process for pct % of
+ * the time: the userspace loop runs on one CPU only, and there more streams
+ * cost more for each byte (12 about half as much again as 4).
+ */
+export function cpu_watch() {
+	let all = cpu_times(), own = own_time(), t = now();
+
+	return function(pct) {
+		const a = cpu_times(), o = own_time(), t1 = now();
+		const mine = o != null && own != null && t1 > t ? (o - own) * 1000 / JIFFIES / (t1 - t) * 100 : 0;
+		const share = cpu_share(all, a) ?? 0;
+
+		all = a; own = o; t = t1;
+
+		return share >= pct || mine >= pct;
+	};
+}
+
 /* ---------------------------------------------------------------------
  * protocol
  * ------------------------------------------------------------------ */
@@ -355,10 +636,12 @@ export function ping(s, tmo) {
  * One timed transfer phase over `conns` (open sockets): kind 'down' or
  * 'up', for dur ms (capped at PHASE_MAX_MS). tick(samples) is called every
  * SAMPLE_MS with the cumulative [[ms, bytes]] curve; returning false stops
- * the phase (cancel). Returns { samples, bytes, ms, streams, error }.
+ * the phase (cancel). pool (a stream_pool, optional) says which connections
+ * to add on the way. Returns { samples, bytes, ms, streams (still alive),
+ * error }.
  */
-export function transfer(kind, conns, dur, tick, payload) {
-	const st = map(conns, (s) => ({ s: s, rem: 0, cur: null, left: 0, dead: false }));
+export function transfer(kind, conns, dur, tick, payload, pool) {
+	const st = [];
 	const t0 = now();
 	const stop = t0 + min(dur, PHASE_MAX_MS);
 	const samples = [ [ 0, 0 ] ];
@@ -382,13 +665,23 @@ export function transfer(kind, conns, dur, tick, payload) {
 	/* On the EN7528 (MIPS 1004Kc) a 100 Mbit/s download costs about one
 	 * core in this process, ~60% of it kernel time (TCP receive and copy)
 	 * and ~40% ucode; upload about a third of a core. */
-	/* keep two requests in flight per stream so the line never idles */
-	if (kind == 'down')
-		for (let c in st)
-			if (c.s.send(`DOWNLOAD ${REQ_BYTES}\nDOWNLOAD ${REQ_BYTES}\n`, socket.MSG_NOSIGNAL) != null)
+	function add(s) {
+		const c = { s: s, n: 0, rem: 0, cur: null, left: 0, dead: false };
+
+		/* keep two requests in flight per stream so the line never idles */
+		if (kind == 'down') {
+			if (s.send(`DOWNLOAD ${REQ_BYTES}\nDOWNLOAD ${REQ_BYTES}\n`, socket.MSG_NOSIGNAL) != null)
 				c.rem = 2 * REQ_BYTES;
 			else
 				c.dead = true;
+		}
+
+		push(st, c);
+	}
+
+	const per = () => map(st, (c) => c.n);
+
+	for (let s in conns) add(s);
 
 	while (true) {
 		const t = now();
@@ -401,6 +694,8 @@ export function transfer(kind, conns, dur, tick, payload) {
 				cancelled = true;
 				break;
 			}
+
+			for (let s in pool?.more(t - t0, per()) ?? []) add(s);
 		}
 
 		if (t >= stop) break;
@@ -433,6 +728,7 @@ export function transfer(kind, conns, dur, tick, payload) {
 						const n = length(d);
 
 						total += n;
+						c.n += n;
 						c.rem -= n;
 
 						if (c.rem < REQ_BYTES) {
@@ -464,6 +760,7 @@ export function transfer(kind, conns, dur, tick, payload) {
 					if (n == null || n == 0) break;
 
 					total += n;
+					c.n += n;
 
 					if (n < length(c.cur)) {
 						c.cur = substr(c.cur, n);
@@ -478,8 +775,10 @@ export function transfer(kind, conns, dur, tick, payload) {
 
 	const end = now();
 
-	if (!cancelled && samples[length(samples) - 1][0] < end - t0 - 1)
+	if (!cancelled && samples[length(samples) - 1][0] < end - t0 - 1) {
 		push(samples, [ end - t0, total ]);
+		pool?.end(end - t0, per());
+	}
 
 	return {
 		samples: samples, bytes: total, ms: end - t0, cancelled: cancelled,
@@ -506,7 +805,9 @@ export const KSYS = '/sys/class/misc/' + KNAME + '/dev';	/* MAJOR:MINOR */
 export const KMOD = 'cortex_speedtest';		/* the kernel module */
 export const KIOC = 0xCE;
 export const KNR = { stream: 1, start: 2, stop: 3, stats: 4 };
-const K_STREAM = KNR.stream, K_START = KNR.start, K_STOP = KNR.stop, K_STATS = KNR.stats, K_STATS_LEN = 1024;
+const K_STREAM = KNR.stream, K_START = KNR.start, K_STOP = KNR.stop, K_STATS = KNR.stats;
+/* read size of the stats line: enough for CST_MAX_STREAMS (checked by the tests) */
+export const K_STATS_LEN = 1024;
 
 /*
  * A driver for the module's device, or null (absent, not root, busy).
@@ -556,9 +857,11 @@ export function kernel_request(kind) {
  * 'kernel', plus nic: { dev, bytes } from the egress device's counters).
  * If the module refuses the sockets before the phase starts, the result
  * is { fallback: true, error } and the sockets are untouched, so the
- * caller can run transfer() on them instead.
+ * caller can run transfer() on them instead. A module from before streams
+ * could be added to a running session refuses pool's additions: the phase
+ * goes on with those it has (the result's fixed: true).
  */
-export function transfer_kernel(kind, conns, dur, tick, drv) {
+export function transfer_kernel(kind, conns, dur, tick, drv, pool) {
 	const [ size, depth, req ] = kernel_request(kind);
 
 	dur = min(dur, PHASE_MAX_MS);
@@ -582,7 +885,7 @@ export function transfer_kernel(kind, conns, dur, tick, drv) {
 
 	const t0 = now();
 	const samples = [ [ 0, 0 ] ];
-	let next = t0 + SAMPLE_MS, cancelled = false, s = null, err = null;
+	let next = t0 + SAMPLE_MS, cancelled = false, s = null, err = null, fixed = false;
 
 	while (true) {
 		const wait = next - now();
@@ -604,7 +907,21 @@ export function transfer_kernel(kind, conns, dur, tick, drv) {
 			break;
 		}
 
-		if (s.ns / 1000000.0 >= dur || s.active == 0) break;
+		let added = 0;
+
+		if (fixed)
+			pool.end(s.ns / 1000000.0, s.per);
+		else if (pool) {
+			const more = pool.more(s.ns / 1000000.0, s.per);
+
+			while (added < length(more) && drv.add(more[added], kind, size, depth, req) != null)
+				added++;
+
+			fixed = added < length(more);
+			pool.undo(length(more) - added);
+		}
+
+		if (s.ns / 1000000.0 >= dur || (s.active == 0 && !added)) break;
 	}
 
 	drv.stop();
@@ -613,8 +930,10 @@ export function transfer_kernel(kind, conns, dur, tick, drv) {
 
 	drv.close();
 
-	if (!cancelled && f && f.ns / 1000000.0 > samples[length(samples) - 1][0] + 1)
+	if (!cancelled && f && f.ns / 1000000.0 > samples[length(samples) - 1][0] + 1) {
 		push(samples, [ f.ns / 1000000.0, f.bytes ]);
+		pool?.end(f.ns / 1000000.0, f.per);
+	}
 
 	const total = f?.bytes ?? 0;
 
@@ -622,7 +941,7 @@ export function transfer_kernel(kind, conns, dur, tick, drv) {
 		samples: samples, bytes: total, ms: (f?.ns ?? (now() - t0) * 1000000) / 1000000.0, cancelled: cancelled,
 		streams: f ? f.streams - f.errors : 0,
 		error: err ? `kernel engine: ${err}` : (total == 0 && !cancelled ? (f?.err ? `no data moved (error ${f.err})` : 'no data moved') : null),
-		engine: 'kernel',
+		engine: 'kernel', fixed: fixed,
 		nic: f?.dev ? { dev: f.dev, bytes: kind == 'down' ? f.dev_rx : f.dev_tx } : null
 	};
 }
