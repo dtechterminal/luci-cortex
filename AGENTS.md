@@ -159,8 +159,7 @@ sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, d
 - `main` is protected: a pull request whose `test` check passes, no force
   pushes, no deletion.
 - Commit messages have a short plain-English subject. The body says what
-  changed and why. AI agents end the message with a `Co-Authored-By:`
-  trailer naming the model.
+  changed and why.
 - Any change to a package's shipped files bumps that package's
   `PKG_RELEASE`. For `luci-app-cortex`, one bump per batch of merged
   features is enough.
