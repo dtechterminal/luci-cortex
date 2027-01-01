@@ -44,6 +44,7 @@
 1	package	ksmbd-server
 1	package	libmnl
 1	package	libopenssl
+2	package	libsqlite3
 1	package	libubox
 1	package	libubus
 1	package	libucode

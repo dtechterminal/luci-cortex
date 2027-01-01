@@ -46,7 +46,7 @@ eq('config bad values', nas.parse_config({ access: 'x', username: 'Bad User', en
 
 const pw = nas.ksmbd_uci({ access: 'password', readonly: false }, nas.shares(slice(mounts, 0, 1), info));
 eq('uci password', pw, "# written by cortex-nas: the USB disks shared on the LAN\n\nconfig share 'usb_sdb1'\n\toption name 'movies'\n\toption path '/mnt/sdb1'\n" +
-	"\toption comment 'USB disk sdb1'\n\toption browseable 'yes'\n\toption force_root '1'\n\toption create_mask '0666'\n\toption dir_mask '0777'\n" +
+	"\toption comment 'USB disk sdb1'\n\toption browseable 'yes'\n\toption force_root '1'\n\toption create_mask '0666'\n\toption dir_mask '0777'\n\toption veto_files '/.dttos*/'\n" +
 	"\toption read_only 'no'\n\toption writeable 'yes'\n\toption guest_ok 'no'\n");
 eq('uci guest ro', !!match(nas.ksmbd_uci({ access: 'guest', readonly: true }, nas.shares(mounts, info)), /read_only 'yes'\n\toption guest_ok 'yes'/), true);
 eq('uci quote', !!match(nas.ksmbd_uci({ access: 'guest' }, [ { id: 'x', name: "it's", path: '/mnt/x', device: '/dev/sdx' } ]), /option name 'it'\\''s'/), true);
