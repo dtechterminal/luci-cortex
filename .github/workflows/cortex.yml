@@ -1,0 +1,41 @@
+name: cortex
+
+# Cortex (the web UI and its services) as an update of its own, which routers
+# install without a restart. A change here that reaches a router builds the
+# packages for every processor and publishes a PRE-RELEASE of this repository;
+# no firmware is built. Routers are only offered the latest full release: after
+# it is tested and signed (DTTOS-wrt-main tools/release/sign.sh --cortex TAG),
+#   gh workflow run cortex.yml -f promote=TAG
+# All the steps are in DTTOS-wrt-main, build-cortex.yml.
+
+on:
+  workflow_run:
+    workflows: [test]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: '0 3 * * *'   # a change of the patches in DTTOS-wrt-main alone
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: 'Signed Cortex release tag to offer to routers (skips the build)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cortex${{ inputs.promote && format('-promote-{0}', inputs.promote) || '' }}
+  cancel-in-progress: false
+
+jobs:
+  cortex:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    uses: dtechterminal/DTTOS-wrt-main/.github/workflows/build-cortex.yml@main
+    permissions:
+      contents: write   # the tag and the release
+    with:
+      promote: ${{ inputs.promote || '' }}

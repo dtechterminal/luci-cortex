@@ -24,6 +24,9 @@ srv=
 trap 'kill $srv 2>/dev/null; [ -n "$KEEP" ] || rm -rf "$tmp"' EXIT
 
 UI_CASES=$tmp/ui-cases.json "$UCODE" -S $LIBS "$here/test.uc"
+"$UCODE" -S $LIBS "$here/bundle.uc" "$top"
+# everything Cortex uses of the firmware is in needs.tsv
+python3 "$top/tools/needs.py" >/dev/null && echo "ok   needs.tsv is complete"
 
 # a small "image" with fwtool metadata for the board
 mkdir -p "$tmp/assets"
@@ -97,6 +100,7 @@ S=$tmp/run
 cli() {
 	# the defaults first: a later --option overrides them
 	"$UCODE" -S $LIBS "$pkg/files/cortex-update.uc" --state "$S" --api "$base/repos/o/r/releases/latest" \
+		--cortex-api "$base/no-cortex-release" --cortex-base "$base" \
 		--allow-http --no-log --sysupgrade "$tmp/sysupgrade" --spawn "$tmp/ssd" --fwtool "$FWTOOL" \
 		--meminfo "$tmp/mem" --cacert "$tmp/none" --self "$tmp/self" --spawn-log "$tmp/spawn.log" \
 		--sigverify "$sv" --keys "$tmp/keys" "$@"

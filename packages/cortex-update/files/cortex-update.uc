@@ -25,6 +25,15 @@
 //       (verifying, installing, failed) go to progress.json
 //   cortex-update auto         the daily cron run: check, and install
 //                              only when auto_install allows it
+//   cortex-update boot         the run some minutes after a start: check; a
+//                              firmware that brought an older Cortex gets the
+//                              newer one again when Cortex updates itself
+//   cortex-update cortex-check|cortex-install [--wait]
+//       the same for Cortex itself (web UI and services), which installs
+//       without a restart: see cortex.bundle. Only signed releases
+//   cortex-update cortex-file TAR
+//       install a bundle made by hand, e.g. of a test build: its package key
+//       has to be one this router trusts already (/etc/apk/keys)
 //   cortex-update cron         write the crontab entry from uci (init script)
 //   cortex-update status       print the summary rpcd's status returns
 //
@@ -32,6 +41,7 @@
 // --sysupgrade CMD --spawn CMD --fwtool CMD --cacert F --allow-http
 // --board NAME --meminfo F --self CMD (how to run this script again)
 // --settings JSON (instead of uci) --no-log --sigverify CMD --keys DIR
+// --cortex-api URL --cortex-base URL (the release's files)
 //
 // The run dir decides which image is fetched and the hash it must have:
 // it is made 0700, and every command but cron refuses to run unless it is
@@ -41,6 +51,7 @@
 
 import * as fs from 'fs';
 import * as up from 'cortex.update';
+import * as cx from 'cortex.bundle';
 
 const UA = 'cortex-update/1.0 (OpenWrt)';
 
@@ -156,7 +167,7 @@ function spawn(args) {
 function passthrough() {
 	let a = '';
 
-	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'spawn', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log', 'sigverify', 'keys' ])
+	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'spawn', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log', 'sigverify', 'keys', 'cortex-api', 'cortex-base' ])
 		if (O[k] != null) a += ` --${k} ${shq(O[k])}`;
 	for (let k in [ 'allow-http', 'no-log' ])
 		if (O[k]) a += ` --${k}`;
@@ -458,9 +469,11 @@ function cmd_download(o) {
 		if (sha256(instf) != ish)
 			return fail(`${up.INSTALLER} does not match the signed ${up.SUMS}`);
 
-		const named = up.installer_release(fs.readfile(instf));
+		const text = fs.readfile(instf), named = up.installer_release(text);
 
 		fs.unlink(instf);
+
+		P.cortex = cx.version_ok(up.installer_cortex(text));
 
 		if (named != rel.tag)
 			return fail(`the signed files are release ${named ?? 'unknown'}, not ${rel.tag}: an older release published again is not installed`);
@@ -546,6 +559,8 @@ function cmd_install(o) {
 		return { ok: false, error: 'no verified image: download the update first' };
 	if (busy('download') || busy('install'))
 		return { ok: false, error: 'running' };
+	if (busy('cortex'))
+		return { ok: false, error: 'a Cortex update is running: try again in a minute' };
 	if (i.flavour != 'release' && !o['force-flavour'])
 		return { ok: false, error: 'flavour', flavour: i.flavour,
 			message: `this router runs a ${i.flavour} build; installing the release image needs --force-flavour` };
@@ -607,6 +622,512 @@ function cmd_install(o) {
 	return { ok: true, installing: true, tag: p.tag };
 }
 
+/* ------------------------------------------------------------------
+ * Cortex itself: a bundle of packages, no restart (cortex.bundle)
+ * ------------------------------------------------------------------ */
+
+const CX_STATE = () => `${RUN}/${cx.STATE_FILE}`;
+const CX_WORK = () => `${RUN}/cortex`;
+
+function cortex_progress(p) {
+	p.updated = time();
+	write_json(`${RUN}/${cx.PROGRESS_FILE}`, p);
+}
+
+/* a file of Cortex release `tag` -> an error, or null */
+function cortex_fetch(tag, name, out, max, secs) {
+	const base = O['allow-http'] ? O['cortex-base'] : up.release_base(cx.REPO, tag);
+
+	fs.unlink(out);
+
+	const r = run(`${curl_base()} -fL --max-time ${secs ?? 30} --connect-timeout 15 --max-filesize ${max} -o ${shq(out)} ${shq(base + '/' + name)}`);
+
+	return r.rc == 0 ? null : `could not download ${name}: ${substr(r.out, 0, 160)}`;
+}
+
+/* the sums of release `tag`, once their signature is checked: { text } or { error } */
+function cortex_sums(tag) {
+	const d = CX_WORK(), sums = `${d}/${up.SUMS}`, sig = `${d}/${up.SIG}`;
+
+	fs.mkdir(d, 0700);
+
+	const e = cortex_fetch(tag, up.SUMS, sums, 65536) ?? cortex_fetch(tag, up.SIG, sig, up.SIG_MAX);
+
+	if (e) return { error: e };
+
+	const v = run(`${O.sigverify ?? up.SIGVERIFY} ${shq(O.keys ?? up.KEYS_DIR)} ${shq(sig)} ${shq(sums)}`);
+
+	if (v.rc != 0)
+		return { error: `the signature of this Cortex release is not valid: ${substr(replace(v.out, /^cortex-sigverify: /, ''), 0, 200) || 'the signature check did not run'}` };
+
+	return { text: fs.readfile(sums) };
+}
+
+/* ask for the latest Cortex release; its manifest is fetched and its signature
+   checked right away, as it says which firmware it needs */
+function cmd_cortex_check(o) {
+	const st = read_json(CX_STATE()) ?? {}, now = time();
+
+	if (o['max-age'] != null && st.last_check && now - st.last_check < +o['max-age'] && !st.error)
+		return { ok: true, cached: true, state: st };
+	if (st.rate_reset && now < st.rate_reset)
+		return { ok: false, error: st.error, state: st };
+	if (st.last_attempt && now - st.last_attempt < 30)
+		return { ok: true, cached: true, state: st };
+
+	if (o.background) {
+		if (!busy('cortex-check'))
+			spawn(`cortex-check${passthrough()}`);
+
+		return { ok: true, started: true };
+	}
+
+	if (!lock('cortex-check'))
+		return { ok: true, running: true };
+
+	const hdr = `${RUN}/cortex.hdr`, body = `${RUN}/cortex.body`;
+
+	fs.unlink(hdr);
+	fs.unlink(body);
+
+	const r = run(`${curl_base()} -L --max-redirs 3 --max-time 15 --connect-timeout 10 -H 'Accept: application/vnd.github+json'` +
+		`${st.etag && st.manifest ? ' -H ' + shq('If-None-Match: ' + st.etag) : ''} -D ${shq(hdr)} -o ${shq(body)} ` +
+		shq(O['cortex-api'] ?? `https://api.github.com/repos/${cx.REPO}/releases/latest`));
+	const h = up.parse_headers(fs.readfile(hdr)), text = fs.readfile(body);
+
+	fs.unlink(hdr);
+	fs.unlink(body);
+	st.last_attempt = now;
+	st.error = null;
+	delete st.rate_reset;
+
+	if (h.status == 200) {
+		const rel = cx.parse_release(text);
+
+		if (rel.error)
+			st.error = rel.error;
+		else if (!rel.signed)
+			st.error = `Cortex ${rel.version} is not signed, so it is not installed`;
+		else {
+			const s = cortex_sums(rel.tag), mf = `${CX_WORK()}/${cx.MANIFEST}`;
+			let m = null;
+
+			st.error = s.error ?? cortex_fetch(rel.tag, cx.MANIFEST, mf, cx.MANIFEST_MAX);
+
+			if (!st.error && sha256(mf) != up.parse_sums(s.text, cx.MANIFEST))
+				st.error = `${cx.MANIFEST} does not match the signed ${up.SUMS}`;
+			if (!st.error) {
+				m = cx.parse_manifest(fs.readfile(mf), rel.tag);
+				st.error = m.error;
+			}
+			if (!st.error) {
+				if (st.release?.tag != rel.tag) log(`Cortex ${rel.version} published ${rel.published}`);
+				st.release = rel;
+				st.manifest = m;
+				st.etag = h.etag;
+			}
+			if (!busy('cortex'))
+				system(`rm -rf ${shq(CX_WORK())}`);
+		}
+	}
+	else if (h.status == 404)
+		st.release = st.manifest = st.etag = null;
+	else if ((h.status == 403 || h.status == 429) && (h.remaining == 0 || h.status == 429)) {
+		st.rate_reset = h.reset > now ? h.reset : now + 3600;
+		st.error = 'GitHub rate limit reached; the next check waits until it resets';
+	}
+	else if (h.status != 304)
+		st.error = h.status ? `GitHub answered HTTP ${h.status}` :
+			`could not reach GitHub${r.out ? ': ' + substr(replace(r.out, /^curl: \([0-9]+\) /, ''), 0, 160) : ''}`;
+
+	if (!st.error)
+		st.last_check = now;
+
+	write_json(CX_STATE(), st);
+	unlock('cortex-check');
+
+	return { ok: !st.error, error: st.error, state: st };
+}
+
+function ubus_json(args) {
+	try { return json(run(`ubus -t 5 ${args} 2>/dev/null`).out); } catch (e) { return null; }
+}
+
+const lines = (text) => filter(split(text ?? '', '\n'), length);
+
+/* does the web server hand out the login form? */
+function login_page() {
+	for (let u in [ 'https', 'http' ])
+		if (index(run(`curl -skL --max-time 10 ${u}://127.0.0.1/cgi-bin/luci/`).out, 'luci_password') >= 0)
+			return true;
+
+	return false;
+}
+
+/* the files of list that are not the same under folders a and b (or missing
+   in one). One program for all of them: hundreds of cmp take many seconds. A
+   link is compared by where it goes: the theme has links to a folder, which
+   have no checksum */
+function differ(list, a, b) {
+	const l = `${RUN}/cortex.list`, sums = {};
+
+	fs.writefile(l, join('\n', list) + '\n');
+
+	for (let d in [ a, b ])
+		for (let s in lines(run(`cd ${shq(d)} && xargs sha256sum < ${shq(l)}`).out)) {
+			const m = match(s, /^([0-9a-f]{64}) [ *](.*)$/);
+
+			if (m) (sums[m[2]] ??= {})[d] = m[1];
+		}
+
+	for (let d in [ a, b ])
+		for (let f in list)
+			if (fs.lstat(`${d}/${f}`)?.type == 'link')
+				(sums[f] ??= {})[d] = `-> ${fs.readlink(`${d}/${f}`)}`;
+
+	fs.unlink(l);
+
+	return filter(list, (f) => !sums[f]?.[a] || sums[f][a] != sums[f][b]);
+}
+
+/* the services of these packages' files */
+function cortex_services(files) {
+	const names = map(filter(files, (f) => match(f, /^etc\/init\.d\//)), (f) => fs.basename(f));
+
+	return cx.services(ubus_json('call service list'), names);
+}
+
+/* services whose program changed but still run the old one, and rpcd */
+function cortex_restart(files, before, changed) {
+	for (let n in cx.stale(before, cortex_services(files), changed))
+		run(`/etc/init.d/${n} restart`);
+
+	/* a reload starts rpcd anew and keeps the logins */
+	run('/etc/init.d/rpcd reload');
+}
+
+/* new pages may need new rights: give them to the people who are logged in
+   with all rights, as the next login would */
+function cortex_rights(changed) {
+	const acls = filter(changed, (f) => match(f, /^\/usr\/share\/rpcd\/acl\.d\/[^\/]+\.json$/));
+
+	if (!length(acls)) return;
+
+	/* "session list" prints one object after the other */
+	const out = run('ubus -t 5 call session list').out;
+
+	for (let t in split(out, /\n}\n/)) {
+		const sid = match(t, /"ubus_rpc_session": "([0-9a-f]{32})"/)?.[1];
+
+		if (!sid || !match(t, /"username": "root"/)) continue;
+
+		for (let f in acls) {
+			let a;
+
+			try { a = json(fs.readfile(f)); } catch (e) { continue; }
+
+			for (let g in cx.grants(a))
+				run(`ubus -t 5 call session grant ${shq(sprintf('%J', { ubus_rpc_session: sid, ...g }))}`);
+		}
+	}
+}
+
+/* what is wrong after an update, or null: this program (a broken updater could
+   never be updated), rpcd's objects, services, the
+   login page */
+function cortex_wrong(want) {
+	const me = run(`${up.CLI} status`);
+
+	if (me.rc != 0)
+		return `the new cortex-update does not run: ${substr(me.out, 0, 200)}`;
+
+	const have = lines(run('ubus -t 5 list').out);
+
+	for (let n in want.objects)
+		if (!(n in have))
+			return `rpcd does not offer ${n}`;
+
+	const now = cortex_services(want.services);
+
+	for (let n in want.running)
+		if (!now[n]?.running)
+			return `the service ${n} does not run`;
+
+	if (want.login && !login_page())
+		return 'the login page does not answer';
+
+	return null;
+}
+
+/*
+ * Install a bundle. src: { tag, version, file } of the checked release, or
+ * { path } of a tar made by hand. Until "apk add" nothing on the flash is
+ * changed but the undo. Returns { ok } or { ok: false, error, back }.
+ */
+function cortex_install(src, P) {
+	const d = CX_WORK(), tar = `${d}/bundle.tar`, x = `${d}/x`, tree = `${d}/tree`;
+	const inst = cx.installed();
+
+	system(`rm -rf ${shq(d)}`);
+	fs.mkdir(d, 0700);
+
+	function fail(e) {
+		system(`rm -rf ${shq(d)}`);
+
+		return { ok: false, error: e };
+	}
+
+	if (!fs.access(cx.UNDO))
+		return fail('this firmware cannot update Cortex by itself');
+
+	/* ---- get it */
+	if (src.path) {
+		if (run(`cp ${shq(src.path)} ${shq(tar)}`).rc != 0)
+			return fail(`cannot read ${src.path}`);
+	}
+	else {
+		const sp = room(src.file.size);
+
+		if (!sp.ok) return fail(sp.error);
+
+		const s = cortex_sums(src.tag);
+
+		if (s.error) return fail(s.error);
+
+		const e = cortex_fetch(src.tag, src.file.name, tar, src.file.size + 4096, 600);
+
+		if (e) return fail(e);
+		if (sha256(tar) != up.parse_sums(s.text, src.file.name))
+			return fail(`${src.file.name} does not match the signed ${up.SUMS}`);
+	}
+
+	/* ---- look at it */
+	P.phase = 'checking';
+	cortex_progress(P);
+	fs.mkdir(x);
+	fs.mkdir(tree);
+
+	if (run(`tar -xf ${shq(tar)} -C ${shq(x)}`).rc != 0)
+		return fail('the bundle cannot be unpacked');
+
+	fs.unlink(tar);
+
+	const info = cx.parse_info(fs.readfile(`${x}/${cx.INFO}`), inst.arch, src.version);
+
+	if (info.error) return fail(info.error);
+	if (info.level > inst.level) return fail('this Cortex version needs a newer firmware');
+
+	P.version = info.version;
+
+	const names = keys(info.packages);
+	const apk = `apk --keys-dir ${shq(src.path ? '/etc/apk/keys' : x + '/keys')} --no-network --no-cache --repositories-file /dev/null --repository ${shq(x + '/packages.adb')} --wait 60`;
+	const add = `add --upgrade ${join(' ', names)}`;
+	const sim = run(`${apk} --simulate ${add}`);
+
+	if (sim.rc != 0 || match(sim.out, /UNTRUSTED/))
+		return fail(`the packages do not fit this firmware: ${substr(sim.out, -300)}`);
+
+	const plan = cx.parse_plan(sim.out, names);
+
+	if (plan.error) return fail(plan.error);
+
+	for (let s in plan.steps) {
+		const f = `${x}/${s.name}-${info.packages[s.name]}.apk`;
+
+		if (s.op in [ 'purging', 'deleting', 'downgrading' ])
+			return fail(`it would take ${s.name} away or back`);
+
+		if (run(`${apk} extract --destination ${shq(tree)} ${shq(f)}`).rc != 0)
+			return fail(`${s.name} cannot be unpacked`);
+	}
+
+	const files = map(lines(run(`cd ${shq(tree)} && find . -type f -o -type l`).out), (f) => substr(f, 2));
+	const changed = map(differ(files, tree, '/'), (f) => '/' + f);
+	const vw = fs.statvfs('/www'), vr = fs.statvfs(cx.LIB);
+	const dw = fs.stat('/www').dev, dr = fs.stat(cx.LIB).dev;
+	let store = 0, old = 0;
+
+	for (let f in files)
+		store += cx.weight(f, fs.stat(`${tree}/${f}`)?.size ?? 0);
+	for (let f in differ(map(changed, (f) => substr(f, 1)), '/rom', '/'))
+		old += cx.weight(f, fs.stat('/' + f)?.size ?? 0);
+
+	const need = cx.room(store, old, dw.major == dr.major && dw.minor == dr.minor);
+	const mb = (b) => sprintf('%.1f MB', b / 1000000);
+
+	for (let v in [ [ vw, need.www ], [ vr, need.root ] ])
+		if (v[0].bavail * v[0].frsize < v[1])
+			return fail(`not enough space: ${mb(v[0].bavail * v[0].frsize)} free, ${mb(v[1])} needed. Nothing was changed.`);
+
+	/* ---- how it is before */
+	fs.writefile(`${d}/names`, join('\n', names) + '\n');
+	fs.writefile(`${d}/files`, join('\n', files) + '\n');
+	fs.writefile(`${d}/changed`, join('\n', map(changed, (f) => substr(f, 1))) + '\n');
+
+	const before = cortex_services(files);
+	const objects = lines(run('ubus -t 5 list').out);
+	const own = lines(fs.readfile(cx.LIB + '/own-files'));
+	const want = {
+		tree, services: files,
+		files: filter(files, (f) => !(f in own) && !match(f, /^etc\/(config|uci-defaults)\//)),
+		/* one that was missing before although its plugin was there is not ours to judge */
+		objects: filter(keys(info.objects), (o) => o in objects || !fs.access('/' + info.objects[o])),
+		running: filter(keys(before), (n) => before[n].running),
+		login: login_page()
+	};
+
+	/* ---- the way back, then the update */
+	const sv = run(`${cx.UNDO} save ${shq(d + '/names')} ${shq(d + '/files')} ${shq(inst.version ?? '')} ${shq(info.version)} ${shq(d + '/changed')}`);
+
+	if (sv.rc != 0)
+		return fail(`${sv.out || 'the way back could not be saved'}. Nothing was changed.`);
+
+	P.phase = 'installing';
+	cortex_progress(P);
+	log(`installing Cortex ${info.version} over ${inst.version ?? 'unknown'}: ${join(', ', map(plan.steps, (s) => s.name)) || 'no package is newer'}`);
+
+	const r = length(plan.steps) ? run(`${apk} ${add}`) : { rc: 0 };
+	let bad = r.rc != 0 ? `apk: ${substr(r.out, -300)}` : null, why = 'failed';
+
+	if (!bad) {
+		run(`${cx.UNDO} own`);
+
+		for (let n in names) run(`rm -f /etc/config/${replace(n, /[^a-z0-9-]/g, '')}.apk-new`);
+
+		fs.mkdir('/usr/share/cortex');
+		fs.writefile(cx.PACKAGES_FILE, join('\n', names) + '\n');
+		fs.writefile(cx.VERSION_FILE, info.version + '\n');
+		fs.writefile(cx.TWIN_FILE, info.version + '\n');
+		run(`${cx.UNDO} after`);
+		system('rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache; sync');
+		cortex_restart(files, before, changed);
+
+		/* ---- does it work? Services and rpcd need a moment */
+		P.phase = 'testing';
+		cortex_progress(P);
+		why = 'health';
+
+		const t0 = time();
+
+		const other = differ(want.files, want.tree, '/');
+
+		if (length(other))
+			bad = `/${other[0]} is not as in the update`;
+
+		for (let good = 0; !length(other) && good < 2 && time() - t0 < +(O.patience ?? 45); ) {
+			sleep(1000);
+			bad = cortex_wrong(want);
+			good = bad ? 0 : good + 1;
+		}
+	}
+
+	if (bad) {
+		log(`Cortex ${info.version} does not work: ${bad}. Going back to ${inst.version}`);
+
+		const now = cortex_services(files), b = run(`${cx.UNDO} back ${why}`);
+
+		cortex_restart(files, now, changed);
+		system(`rm -rf ${shq(d)}`);
+
+		return { ok: false, back: b.rc == 0, error: bad };
+	}
+
+	run(`${cx.UNDO} keep`);
+	cortex_rights(changed);
+	/* kept over firmware updates: a firmware that brings an older one is noticed */
+	run(`uci set ${up.CONF}.${up.SECTION}.cortex=${shq(info.version)} && uci commit ${up.CONF}`);
+	system(`rm -rf ${shq(d)}`);
+	log(`Cortex ${info.version} installed, no restart needed`);
+
+	return { ok: true, version: info.version, changed: length(changed) };
+}
+
+/* what the router could install, and why not */
+function cortex_offer(st) {
+	return cx.offer(st?.manifest, cx.installed(), settings().repo);
+}
+
+function cmd_cortex_install(o) {
+	const st = read_json(CX_STATE()), of = cortex_offer(st);
+
+	if (!o.file) {
+		if (!st?.release || !st.manifest)
+			return { ok: false, error: 'no Cortex release known: check for updates first' };
+		if (of.needs)
+			return { ok: false, error: `Cortex ${st.manifest.version} needs firmware ${of.needs.firmware ?? 'of a later release'} or newer` };
+		if (!of.available)
+			return { ok: false, error: of.file ? 'Cortex is up to date' : 'this Cortex release has nothing for this router' };
+	}
+	if (busy('cortex') || busy('download') || busy('install'))
+		return { ok: false, error: 'running' };
+
+	const P = { phase: 'downloading', version: st?.manifest?.version, from: cx.installed().version, started: time() };
+
+	if (!o.wait && !o.file) {
+		cortex_progress(P);
+		spawn(`cortex-install --wait${passthrough()}`);
+
+		return { ok: true, started: true, version: P.version };
+	}
+
+	if (!lock('cortex'))
+		return { ok: false, error: 'running' };
+
+	cortex_progress(P);
+
+	const r = cortex_install(o.file ? { path: o.file } : { tag: st.release.tag, version: st.manifest.version, file: of.file }, P);
+
+	P.phase = r.ok ? 'done' : r.back ? 'back' : 'failed';
+	P.error = r.error;
+	cortex_progress(P);
+	unlock('cortex');
+
+	if (r.error) log(`Cortex update: ${r.error}`);
+
+	return r;
+}
+
+/* may Cortex install by itself now? { ok, reason } */
+function cortex_auto(s, st) {
+	const of = cortex_offer(st), i = inst();
+
+	if (!s.cortex_auto)
+		return { ok: false, reason: 'automatic installation is off' };
+	if (i.flavour != 'release' || !up.parse_version(i.release))
+		return { ok: false, reason: 'this is a test build: updates are installed by hand only' };
+	if (!of.available || of.compare != 'upgrade')
+		return { ok: false, reason: of.needs ? 'it needs a newer firmware' : 'already up to date' };
+	if (cx.failed_before(cx.installed().last, st.manifest.version))
+		return { ok: false, reason: `Cortex ${st.manifest.version} did not work here` };
+
+	return { ok: true };
+}
+
+/* some minutes after a start: a firmware update may have brought a Cortex
+   that is older than the one before */
+function cmd_boot() {
+	const s = settings();
+
+	/* procd started us; an update of this package restarts that service */
+	if (!O.wait) {
+		spawn(`boot --wait${passthrough()}`);
+
+		return { ok: true, started: true };
+	}
+
+	cmd_check({ 'max-age': 3600 });
+
+	const c = cmd_cortex_check({ 'max-age': 3600 });
+	const older = up.compare('v' + (cx.installed().version ?? ''), 'v' + (s.cortex ?? '')) == -1;
+
+	if (!older || !cortex_auto(s, c.state).ok)
+		return { ok: true, install: false };
+
+	log('this firmware has an older Cortex than before: installing the newer one again');
+
+	return cmd_cortex_install({ wait: true });
+}
+
 /* the daily run from cron */
 function cmd_auto() {
 	const s = settings();
@@ -614,12 +1135,19 @@ function cmd_auto() {
 	if (!s.enabled)
 		return { ok: true, skipped: 'checks are off' };
 
+	const cc = cmd_cortex_check({});
 	const c = cmd_check({});
 	const st = c.state ?? read_json(`${RUN}/${up.STATE_FILE}`);
 	const g = up.auto_gate(s, inst(), st?.release?.tag);
 
-	if (!g.ok)
-		return { ok: c.ok, checked: true, install: false, reason: g.reason, error: c.error };
+	/* a firmware update restarts the router and brings its own Cortex; the
+	   newer one follows after the start (cmd_boot) */
+	if (!g.ok) {
+		const a = cortex_auto(s, cc.state ?? read_json(CX_STATE()));
+
+		return { ok: c.ok, checked: true, install: false, reason: g.reason, error: c.error,
+			cortex: a.ok ? cmd_cortex_install({ wait: true }) : a.reason };
+	}
 
 	log(`automatic update: ${g.reason}`);
 
@@ -649,16 +1177,20 @@ if (O.state) RUN = O.state;
 
 const cmd = O._[0];
 const cmds = {
-	check: () => cmd_check(O),
+	check: () => { cmd_cortex_check({ ...O, 'max-age': O['max-age'] ?? (O.force ? null : 3600) }); return cmd_check(O); },
 	download: () => cmd_download(O),
 	install: () => cmd_install(O),
 	auto: () => cmd_auto(),
 	cron: () => cmd_cron(),
+	boot: () => cmd_boot(),
+	'cortex-check': () => cmd_cortex_check(O),
+	'cortex-install': () => cmd_cortex_install(O),
+	'cortex-file': () => O._[1] ? cmd_cortex_install({ file: O._[1] }) : { ok: false, error: 'which file?' },
 	status: () => ({ installed: inst(), settings: settings(), state: read_json(`${RUN}/${up.STATE_FILE}`), progress: read_json(`${RUN}/${up.PROGRESS_FILE}`) })
 };
 
 if (!cmds[cmd]) {
-	warn('usage: cortex-update check|download|install|auto|cron|status [options]\n');
+	warn('usage: cortex-update check|download|install|auto|boot|cron|status|cortex-check|cortex-install|cortex-file [options]\n');
 	exit(2);
 }
 

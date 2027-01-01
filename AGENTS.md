@@ -125,6 +125,11 @@ sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, d
 - JS and CSS are not minified (jsmin breaks nested template literals; see
   the Makefile), so comments ship. Keep them short.
 - A ucode module used by another package needs that package in `DEPENDS`.
+- An update of Cortex runs on older firmware too. Something new of the firmware
+  (a ucode module, an rpcd object, a library) goes into
+  `packages/cortex-update/needs.tsv` with the firmware's `LEVEL` that has it
+  (DTTOS-wrt-main `configs/files/lib/cortex/base`), or the release waits for
+  that firmware. Better: do without it when it is missing, and keep level 1.
   A new rpcd method needs its ACL entry in `root/usr/share/rpcd/acl.d`.
 - ucode notes:
   - Use ES modules.

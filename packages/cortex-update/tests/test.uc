@@ -157,7 +157,9 @@ eq(up.parse_headers('HTTP/2 403\r\netag: "x"\r\nx-ratelimit-remaining: 0\r\nx-ra
 eq(up.parse_headers('HTTP/1.1 302 Found\r\n\r\nHTTP/1.1 200 OK\r\n').status, 200, 'last status wins');
 
 /* settings and cron */
-eq(up.check_settings({}), { enabled: true, auto_install: false, require_signature: up.REQUIRE_SIGNATURE, time: '03:00', repo: up.REPO, dismissed: null }, 'defaults: daily check, no auto-install');
+eq(up.check_settings({}), { enabled: true, auto_install: false, cortex_auto: false, cortex: null, require_signature: up.REQUIRE_SIGNATURE, time: '03:00', repo: up.REPO, dismissed: null, dismissed_cortex: null }, 'defaults: daily check, no auto-install');
+eq([ up.check_settings({ auto_install: '1' }).cortex_auto, up.check_settings({ auto_install: '1', cortex_auto: '0' }).cortex_auto ], [ true, false ], 'Cortex follows auto_install until someone chooses');
+eq([ up.installer_cortex("#!/bin/sh\nRELEASE='v1'\nCORTEX='1.2.3'\nx"), up.installer_cortex("RELEASE='v1'\n") ], [ '1.2.3', null ], 'the Cortex version in the installer');
 eq(up.check_settings({ require_signature: '1' }).require_signature, true, 'require_signature on');
 eq(up.check_settings({ require_signature: '0' }).require_signature, false, 'require_signature off');
 eq(up.check_settings({ time: '25:00' }).error, 'time', 'bad time');

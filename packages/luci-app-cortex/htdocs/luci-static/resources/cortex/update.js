@@ -8,10 +8,12 @@
 'require cortex.slot as slot';
 
 /*
- * Firmware updates, UniFi style: an "Update Available" popup with the
- * release's changelog (once per browser session, until "Later" dismisses
- * that release), the Updates card on Settings › System › Firmware, and the
- * download → verify → install → reboot progress dialog. Backed by the
+ * Updates, UniFi style, of two kinds: Cortex (the web UI and its services;
+ * packages, no restart) and the firmware (an image; restarts the router).
+ * An "Update Available" popup with the release's changelog (once per browser
+ * session, until "Later" dismisses that release), and the progress dialogs:
+ * download → verify → install → reboot for the firmware, and for Cortex the
+ * same without the reboot, after which the page loads again. Backed by the
  * rpcd object cortex.update (package cortex-update); without it nothing
  * is shown.
  *
@@ -30,13 +32,19 @@ const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params
 const callDownload = rpc.declare({ object: 'cortex.update', method: 'download' });
 const callInstall = rpc.declare({ object: 'cortex.update', method: 'install', params: [ 'force_flavour' ] });
 const callDismiss = rpc.declare({ object: 'cortex.update', method: 'dismiss', params: [ 'tag' ] });
-const callSetSettings = rpc.declare({ object: 'cortex.update', method: 'set_settings', params: [ 'enabled', 'auto_install', 'time' ] });
+const callSetSettings = rpc.declare({ object: 'cortex.update', method: 'set_settings', params: [ 'enabled', 'auto_install', 'time', 'cortex_auto' ] });
+const callCortexInstall = rpc.declare({ object: 'cortex.update', method: 'cortex_install' });
+const callCortexDismiss = rpc.declare({ object: 'cortex.update', method: 'dismiss', params: [ 'cortex' ] });
 
 const SEEN = 'cortex.update.popup';
 
 /* progress phases while an update is under way (cortex-update progress.json) */
 const BUSY = [ 'downloading', 'verifying', 'installing' ];
 const isBusy = (st) => !!st?.progress && BUSY.indexOf(st.progress.phase) >= 0;
+
+/* the same for Cortex (cortex.bundle BUSY; cortex-update's tests check it) */
+const CORTEX_BUSY = [ 'downloading', 'checking', 'installing', 'testing' ];
+const cortexBusy = (st) => CORTEX_BUSY.indexOf(st?.cortex?.progress?.phase) >= 0;
 
 /* the release notes' section the popup shows; the firmware CI writes
    this heading (ci/build.sh changelog()) */
@@ -176,15 +184,15 @@ function isDev(st) {
 	return st?.installed?.flavour != 'release';
 }
 
-function changelog(st) {
-	const text = whatsNew(st?.latest?.body);
+function changelog(rel) {
+	const text = whatsNew(rel?.body);
 	const nodes = render(parse(text));
 
 	return E('div', { 'class': 'u-upd-log' }, nodes.length ? nodes : [ E('p', { 'class': 'u-muted' }, [ _('No changelog was published with this release.') ]) ]);
 }
 
-function notesLink(st) {
-	const u = st?.latest?.html_url;
+function notesLink(rel) {
+	const u = rel?.html_url;
 
 	return u && HREF.test(u) ? E('a', { 'href': u, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('Release on GitHub') + ' ›' ]) : '';
 }
@@ -267,11 +275,34 @@ function progressModal(st) {
 	};
 }
 
+/* "1.431.17" against another: -1, 0, 1 */
+function cmpVersion(a, b) {
+	const x = a.split('.').map(Number), y = b.split('.').map(Number);
+
+	for (let i = 0; i < Math.max(x.length, y.length); i++)
+		if ((x[i] || 0) != (y[i] || 0)) return (x[i] || 0) < (y[i] || 0) ? -1 : 1;
+
+	return 0;
+}
+
+/* a firmware that brings an older Cortex than the one installed says so:
+   progress.cortex is known once its signed files are downloaded */
+function olderCortex(st) {
+	const now = st.cortex?.installed, then = st.progress?.cortex;
+
+	return now && then && cmpVersion(then, now) < 0 ? E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [
+		_('This firmware comes with Cortex %s, older than the %s you have.').format(then, now), ' ',
+		st.cortex.auto ? _('The router installs the newer one again by itself a few minutes after the start.') :
+			_('Install the newer one again after the restart, under Settings › Updates.')
+	]) ]) : '';
+}
+
 function rebooting(st, slots) {
 	ui.showModal(_('Installing %s').format(st.latest.tag), [
 		E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
 		/* only a router with a second firmware slot checks and goes back */
 		slots ? E('p', {}, [ _('After the restart the router checks the new firmware by itself, which takes about two minutes. There is nothing to confirm. If the check fails, it goes back to the stock firmware, from where OpenWrt can be installed again.') ]) : '',
+		olderCortex(st),
 		E('p', { 'class': 'u-muted' }, [ _('This page reloads when the router answers again.') ])
 	]);
 }
@@ -316,12 +347,12 @@ async function run(st, force) {
 		/* download + verify run in the background; follow progress.json
 		   (the CLI wrote "downloading" before it answered) */
 		for (let i = 0; ; i++) {
-			const p = (await callStatus())?.progress;
+			const now = await callStatus(), p = now?.progress;
 
 			/* the user went to another page: nothing is installed behind it */
 			if (!here()) return;
 
-			if (p?.tag == st.latest.tag && p.phase == 'ready') break;
+			if (p?.tag == st.latest.tag && p.phase == 'ready') { st = Object.assign({}, st, { progress: p, cortex: now.cortex }); break; }
 			if (p?.phase == 'failed') throw new Error(p.error);
 			if (p?.phase == 'downloading') pm.set(_('Downloading %s… %d%%').format(mb(p.total), p.percent ?? 0), p.percent ?? 0);
 			else if (p?.phase == 'verifying') pm.set(_('Verifying the image…'), 100);
@@ -364,6 +395,113 @@ function start(st) {
 	return isDev(st) ? confirmDev(st) : run(st, false);
 }
 
+/* ------------------------------------------------------------------
+ * Cortex: no restart. The dialog follows the router's progress; rpcd
+ * starts anew in between, so an answer may be missing now and then
+ * ------------------------------------------------------------------ */
+
+const NO_RESTART = () => _('No restart: Internet, WiFi and VoIP keep working. Only this page loads again at the end. Your settings are kept.');
+
+async function runCortex(st) {
+	const v = st.cortex.latest.version, here = net.here();
+	const line = E('p', { 'class': 'spinning' }, [ _('Starting…') ]);
+	const say = {
+		downloading: _('Downloading…'), checking: _('Checking the signature and the packages…'),
+		installing: _('Installing…'), testing: _('Checking that everything works…')
+	};
+	const end = (title, text, detail) => ui.showModal(title, [
+		E('p', {}, [ text ]),
+		detail ? E('pre', { 'class': 'u-slot-out' }, [ detail ]) : '',
+		E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => location.reload() }, [ _('Close') ]) ])
+	]);
+
+	useStyles();
+	ui.showModal(_('Updating Cortex to %s').format(v), [ line, E('p', { 'class': 'u-muted' }, [ NO_RESTART() ]) ]);
+
+	const r = await L.resolveDefault(callCortexInstall(), null);
+
+	if (!r?.ok && r?.error != 'running')
+		return end(_('Update not installed'), _('Nothing was changed.'), r?.error);
+
+	for (let t0 = Date.now(); Date.now() - t0 < 900000; await sleep(1000)) {
+		const p = (await L.resolveDefault(callStatus(), null))?.cortex?.progress;
+
+		if (!here()) return;
+		if (p?.phase == 'done') {
+			dom.content(line, [ _('Done. Loading the new version…') ]);
+			return location.reload();
+		}
+		if (p?.phase == 'back')
+			return end(_('Went back to the previous version'), _('Cortex %s did not work on this router, so the previous version is back. Nothing else was touched.').format(v), p.error);
+		if (p?.phase == 'failed')
+			return end(_('Update not installed'), _('Nothing was changed.'), p.error);
+		if (say[p?.phase]) dom.content(line, [ say[p.phase] ]);
+	}
+
+	end(_('Update not installed'), _('The router did not say how the update ended. Look under Settings › Updates.'));
+}
+
+function showCortex(st, popup) {
+	const c = st.cortex;
+	const later = () => {
+		ui.hideModal();
+		if (popup) L.resolveDefault(callCortexDismiss(c.latest.version), null);
+	};
+
+	useStyles();
+	ui.showModal(c.available ? _('Cortex Update Available') : _('Cortex %s').format(c.latest.version), [
+		E('div', { 'class': 'u-upd-head' }, [
+			E('div', { 'class': 'u-upd-ver' }, [ _('Cortex %s').format(c.latest.version) ]),
+			E('div', { 'class': 'u-muted' }, [ [ date(c.latest.published), c.installed ? _('installed: %s').format(c.installed) : '' ].filter(Boolean).join(' · ') ])
+		]),
+		c.needs ? E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [ needsText(c) ]) ]) : '',
+		changelog(c.latest),
+		c.available ? E('p', { 'class': 'u-fhelp' }, [ NO_RESTART() ]) : '',
+		E('div', { 'class': 'u-upd-links' }, [ notesLink(c.latest) ]),
+		E('div', { 'class': 'button-row' }, [
+			E('button', { 'type': 'button', 'class': 'btn', 'click': later }, [ popup ? _('Later') : _('Close') ]), ' ',
+			c.available ? E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => runCortex(st) }, [ _('Update') ]) : ''
+		])
+	], 'u-upd-modal');
+}
+
+/* what a Cortex version waits for */
+function needsText(c) {
+	return c.needs.firmware ? _('Cortex %s needs firmware %s or newer. Update the firmware first.').format(c.latest.version, c.needs.firmware) :
+		_('Cortex %s needs a newer firmware, which is not released yet.').format(c.latest.version);
+}
+
+/* Cortex was updated (by itself, or from another browser) while this page is
+   open: load it again, unless a dialog is open or something is not saved */
+let shownVersion = null, watching = false;
+
+function watch(st) {
+	shownVersion ??= st?.cortex?.installed;
+
+	if (watching || !shownVersion) return;
+
+	watching = true;
+
+	let asked = Date.now();
+	const look = () => {
+		if (document.hidden || Date.now() - asked < 60000) return;
+
+		asked = Date.now();
+		L.resolveDefault(callStatus(), null).then((s) => {
+			const v = s?.cortex?.installed;
+
+			if (!v || v == shownVersion || cortexBusy(s)) return;
+			if (document.body.classList.contains('modal-overlay-active') || document.querySelector('.u-ebar:not([hidden])') ||
+			    /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
+
+			location.reload();
+		});
+	};
+
+	document.addEventListener('visibilitychange', look);
+	window.setInterval(look, 300000);
+}
+
 /* "Update Available" with the changelog */
 function showRelease(st, popup) {
 	const later = () => {
@@ -380,9 +518,9 @@ function showRelease(st, popup) {
 		]),
 		isDev(st) ? devWarning(st) : '',
 		isUnsigned(st) ? unsignedWarning(st) : '',
-		changelog(st),
+		changelog(st.latest),
 		...(mayInstall(st) ? keepNote() : []),
-		E('div', { 'class': 'u-upd-links' }, [ notesLink(st) ]),
+		E('div', { 'class': 'u-upd-links' }, [ notesLink(st.latest) ]),
 		E('div', { 'class': 'button-row' }, [
 			E('button', { 'type': 'button', 'class': 'btn', 'click': later }, [ popup ? _('Later') : _('Close') ]), ' ',
 			mayInstall(st) ? E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => start(st) }, [ _('Update') ]) : ''
@@ -440,16 +578,21 @@ return baseclass.extend({
 		try { sessionStorage.setItem(`${SEEN}.checked`, '1'); } catch (e) {}
 
 		return L.resolveDefault(q, null).then((st) => {
-			const tag = st?.latest?.tag;
+			watch(st);
 
-			if (!st?.available || !tag || st.dismissed == tag || seen == tag) return;
-			if (isBusy(st)) return;
+			/* the firmware first: it brings a Cortex of its own */
+			const c = st?.cortex, fw = st?.available && st.latest?.tag && st.dismissed != st.latest.tag;
+			const tag = fw ? st.latest.tag : c?.available && c.dismissed != c.latest.version ? `cortex ${c.latest.version}` : null;
+
+			if (!tag || seen == tag) return;
+			if (isBusy(st) || cortexBusy(st)) return;
 			if (document.body.classList.contains('modal-overlay-active')) return;
 
 			try { sessionStorage.setItem(SEEN, tag); } catch (e) {}
 
 			useStyles();
-			showRelease(st, true);
+			if (fw) showRelease(st, true);
+			else showCortex(st, true);
 		});
 	},
 
@@ -540,10 +683,15 @@ return baseclass.extend({
 
 	start: start,
 	show: (st) => showRelease(st, false),
+	showCortex: (st) => showCortex(st, false),
+	cortexBusy: cortexBusy,
+	CORTEX_BUSY: CORTEX_BUSY,
+	needsText: needsText,
+	cmpVersion: cmpVersion,
 	isDev: isDev,
 	isUnsigned: isUnsigned,
 	mayInstall: mayInstall,
 	keepNote: keepNote,
 	/* stage the update settings in this session (the setup wizard) */
-	setSettings: (enabled, auto, time) => callSetSettings(!!enabled, !!auto, time)
+	setSettings: (enabled, auto, time, cortex) => callSetSettings(!!enabled, !!auto, time, cortex)
 });
