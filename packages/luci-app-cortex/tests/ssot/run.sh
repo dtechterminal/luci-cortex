@@ -116,47 +116,84 @@ rules=$tmp/rules base=$top noscope=
 cat "$here/rules.tsv" >"$tmp/rules"
 for f in "$here"/rules.d/*.tsv; do [ -f "$f" ] && cat "$f" >>"$tmp/rules"; done
 
+# share FUNCTION FILE: the lines of FILE dealt out to one worker per core;
+# each runs FUNCTION <line number> <line> with a $tmp of its own. What they
+# print is shown in the order of the workers, and counted ("ok", "FAIL").
+cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+share() {
+	local w=0 main=$tmp k line
+
+	rm -rf "$main/w"
+	while [ "$w" -lt "$cores" ]; do
+		mkdir -p "$main/w/$w"
+		(
+			tmp=$main/w/$w k=0
+			while IFS= read -r line; do
+				k=$((k + 1))
+				[ $((k % cores)) != "$w" ] || "$1" "$k" "$line"
+			done <"$2" >"$tmp/said"
+			echo "$k" >"$tmp/done"
+		) &
+		w=$((w + 1))
+	done
+	wait
+	w=0
+	while [ "$w" -lt "$cores" ]; do
+		cat "$main/w/$w/said"
+		[ -f "$main/w/$w/done" ] || { echo "FAIL a worker of $1 stopped"; fail=$((fail + 1)); }
+		pass=$((pass + $(grep -c '^ok' "$main/w/$w/said" || true)))
+		fail=$((fail + $(grep -c '^FAIL' "$main/w/$w/said" || true)))
+		w=$((w + 1))
+	done
+}
+
 # what ships: htdocs and ucode templates of every package (not the tests);
 # scope "all" rules also see what the packages install (root/, files/)
 ship=$(ls -d "$top"/packages/*/htdocs "$top"/packages/*/ucode "$top"/packages/*/root "$top"/packages/*/files 2>/dev/null)
 [ -n "$ship" ] || { echo "FAIL no htdocs found under $top/packages"; exit 1; }
-# shellcheck disable=SC2086
-if check $ship >"$tmp/out"; then pass=$((pass + 1)); echo "ok   no copies in the shipped UI ($(echo $ship | wc -w) directories)"
-else fail=$((fail + 1)); echo "FAIL the shipped UI has copies"; cat "$tmp/out"; fi
+shipped() {
+	case $2 in ''|'#'*) return 0 ;; esac
+	printf '%s\n' "$2" >"$tmp/one"
+	rules=$tmp/one
+	# shellcheck disable=SC2086
+	check $ship >"$tmp/out" || { echo "FAIL the shipped UI has copies"; cat "$tmp/out"; }
+}
+was=$fail
+share shipped "$rules"
+[ "$fail" != "$was" ] || { pass=$((pass + 1)); echo "ok   no copies in the shipped UI ($(echo $ship | wc -w) directories)"; }
 
 # self-test: each planted copy must be caught (a planted x.js is scanned
-# by every rule, whatever its scope)
+# by every rule, whatever its scope): these, and one per line of every
+# rules.d/<topic>.plant
 noscope=1
-n=0
-for line in "const DEFAULT_CODECS = [ 'evs', 'amrwb' ];" \
-	"help: _('Jio: EVS, AMR-WB, AMR-NB, then G.711')" \
-	"const R = { cz: 'Czechia' };" \
-	"const REGIONS = { in: 'India' };" \
-	"const lbl = (n) => n.length <= 4 ? n.toUpperCase() : n;" \
-	"const m = /^(lan|wan)(\\d+)\$/.exec(d);" \
-	"const IFNAMES = { voip: 'VoIP' };" \
-	"label: w.interface.toUpperCase()" \
-	"iface: (s.interface || '').toUpperCase(),"; do
-	n=$((n + 1))
+{
+	for line in "const DEFAULT_CODECS = [ 'evs', 'amrwb' ];" \
+		"help: _('Jio: EVS, AMR-WB, AMR-NB, then G.711')" \
+		"const R = { cz: 'Czechia' };" \
+		"const REGIONS = { in: 'India' };" \
+		"const lbl = (n) => n.length <= 4 ? n.toUpperCase() : n;" \
+		"const m = /^(lan|wan)(\\d+)\$/.exec(d);" \
+		"const IFNAMES = { voip: 'VoIP' };" \
+		"label: w.interface.toUpperCase()" \
+		"iface: (s.interface || '').toUpperCase(),"; do
+		printf 'this script\t%s\n' "$line"
+	done
+	for f in "$here"/rules.d/*.plant; do
+		[ -f "$f" ] || continue
+		while IFS= read -r line; do
+			[ -z "$line" ] || printf '%s\t%s\n' "$(basename "$f")" "$line"
+		done <"$f"
+	done
+} >"$tmp/plants"
+plant() {
+	local from=${2%%"$TAB"*} line=${2#*"$TAB"}
+
 	rm -rf "$tmp/plant" && mkdir -p "$tmp/plant"
 	printf '%s\n' "$line" >"$tmp/plant/x.js"
-	if check "$tmp/plant" >/dev/null; then fail=$((fail + 1)); echo "FAIL self-test $n not caught: $line"
-	else pass=$((pass + 1)); echo "ok   self-test $n caught"; fi
-done
-
-# rules.d/<topic>.plant: one planted copy per line, each must be caught
-for f in "$here"/rules.d/*.plant; do
-	[ -f "$f" ] || continue
-	while IFS= read -r line; do
-		[ -n "$line" ] || continue
-		n=$((n + 1))
-		rm -rf "$tmp/plant" && mkdir -p "$tmp/plant"
-		printf '%s\n' "$line" >"$tmp/plant/x.js"
-		if check "$tmp/plant" >/dev/null; then fail=$((fail + 1)); echo "FAIL self-test $n ($(basename "$f")) not caught: $line"
-		else pass=$((pass + 1)); echo "ok   self-test $n caught ($(basename "$f"))"; fi
-	done <"$f"
-done
-
+	if check "$tmp/plant" >/dev/null; then echo "FAIL self-test $1 ($from) not caught: $line"
+	else echo "ok   self-test $1 caught ($from)"; fi
+}
+share plant "$tmp/plants"
 noscope=
 
 # column 5: each rule's sample, planted at a path in its scope, is caught
@@ -166,14 +203,15 @@ cp "$tmp/rules" "$tmp/all-rules"
 printf 'ssot-selftest-[0-9]+\tthe self-test\t-\tpackages/*/files/lib/cortex/*.uc\texport const X = "ssot-selftest-42";\n' >>"$tmp/all-rules"
 # and a rule with the old default scope name "ui" (the UI's .js/.ut)
 printf 'ssot-selftest-ui-[0-9]+\tthe self-test\t-\tui\tconst X = "ssot-selftest-ui-7";\n' >>"$tmp/all-rules"
-rules=$tmp/one base=$tmp/plant
-while IFS= read -r line; do
-	case $line in ''|'#'*) continue ;; esac
-	printf '%s\n' "$line" >"$tmp/one"
+sample() {
+	local rules=$tmp/one base=$tmp/plant pat why own scope sample path p g
+
+	case $2 in ''|'#'*) return 0 ;; esac
+	printf '%s\n' "$2" >"$tmp/one"
 	IFS="$TAB" read -r pat why own scope sample <"$tmp/one"
 	[ "$own" != - ] || own=
 	case $scope in -|ui) scope= ;; esac
-	[ -n "$sample" ] || continue
+	[ -n "$sample" ] || return 0
 	case $scope in
 	'') path=packages/x/htdocs/x.js ;;
 	all) path=packages/x/root/x.uc ;;
@@ -186,19 +224,18 @@ while IFS= read -r line; do
 		done
 		set +f ;;
 	esac
-	n=$((n + 1))
-	[ -n "$path" ] || { fail=$((fail + 1)); echo "FAIL self-test $n: no path in the scope of: $pat"; continue; }
+	[ -n "$path" ] || { echo "FAIL rule $1: no path in the scope of: $pat"; return 0; }
 	rm -rf "$tmp/plant" && mkdir -p "$tmp/plant/$(dirname "$path")"
 	printf '%s\n' "$sample" >"$tmp/plant/$path"
-	if check "$tmp/plant" >/dev/null; then fail=$((fail + 1)); echo "FAIL self-test $n (sample at $path) not caught: $sample"
-	else pass=$((pass + 1)); echo "ok   self-test $n caught (sample at $path)"; fi
-	case $scope in ''|all) continue ;; esac
-	n=$((n + 1))
+	if check "$tmp/plant" >/dev/null; then echo "FAIL rule $1 (sample at $path) not caught: $sample"
+	else echo "ok   rule $1 caught (sample at $path)"; fi
+	case $scope in ''|all) return 0 ;; esac
 	rm -rf "$tmp/plant" && mkdir -p "$tmp/plant/packages/out-of-scope"
 	printf '%s\n' "$sample" >"$tmp/plant/packages/out-of-scope/x.js"
-	if check "$tmp/plant" >/dev/null; then pass=$((pass + 1)); echo "ok   self-test $n: out of scope, not caught"
-	else fail=$((fail + 1)); echo "FAIL self-test $n: a scoped rule caught a file outside its scope: $pat"; fi
-done <"$tmp/all-rules"
+	if check "$tmp/plant" >/dev/null; then echo "ok   rule $1: out of scope, not caught"
+	else echo "FAIL rule $1: a scoped rule caught a file outside its scope: $pat"; fi
+}
+share sample "$tmp/all-rules"
 
 # rules.d/<topic>.sh: equality checks of copies that must stay (two
 # runtimes that cannot share a file); each gets the top of the repo and
