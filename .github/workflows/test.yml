@@ -48,6 +48,10 @@ jobs:
             echo "PAGES_BROWSER=1"
           } >> "$GITHUB_ENV"
 
+      # cortex-store is tested with the runner's SQLite (the firmware has its own)
+      - name: SQLite headers
+        run: sudo apt-get update -q && sudo apt-get install -qy libsqlite3-dev
+
       # cortex-common and every other cortex-* package
       - name: cortex-* packages
         run: |

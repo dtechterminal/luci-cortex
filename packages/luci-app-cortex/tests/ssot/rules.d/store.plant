@@ -1,0 +1,4 @@
+db.query("DELETE FROM flows WHERE id = " + id);
+const sql = 'INSERT OR IGNORE INTO names VALUES (' + name + ')';
+print(`UPDATE flows SET app = '${app}'\n`);
+	popen(`sqlite3 ${file} .dump`);

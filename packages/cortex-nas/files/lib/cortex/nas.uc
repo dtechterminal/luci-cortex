@@ -116,6 +116,9 @@ function q(v) {
 	return "'" + replace('' + v, "'", "'\\''") + "'";
 }
 
+/* what nobody sees or opens over the network (the folder of cortex-store's DIR_DRIVE) */
+export const HIDDEN = '/.dttos*/';
+
 /*
  * The runtime uci file for ksmbd (/var/run/config/ksmbd, read by its init
  * script on top of /etc/config/ksmbd): one share section per disk.
@@ -130,6 +133,8 @@ export function ksmbd_uci(cfg, list) {
 		s += `\toption comment ${q('USB disk ' + replace(sh.device, /^.*\//, ''))}\n`;
 		s += "\toption browseable 'yes'\n\toption force_root '1'\n";
 		s += "\toption create_mask '0666'\n\toption dir_mask '0777'\n";
+		/* the router's own data on the disk (cortex.store) is not shared */
+		s += `\toption veto_files ${q(HIDDEN)}\n`;
 		s += cfg.readonly ? "\toption read_only 'yes'\n" : "\toption read_only 'no'\n\toption writeable 'yes'\n";
 		s += cfg.access == 'guest' ? "\toption guest_ok 'yes'\n" : "\toption guest_ok 'no'\n";
 	}
