@@ -480,7 +480,7 @@ return baseclass.extend({
 				if (!r?.ok) return dom.content(mres, E('span', { 'class': 'u-bad' }, [ r?.error || _('The router did not answer.') ]));
 				mtu.set(String(r.mtu));
 				f.changed();
-				dom.content(mres, _('%d bytes reach %s unfragmented through %s (its MTU is %d). Set; Apply Changes to keep it.').format(r.mtu, r.target, r.device, r.device_mtu));
+				dom.content(mres, _('%d bytes reach %s unfragmented through %s (its MTU is %d). Set; Apply Changes to keep it.').format(r.mtu, r.target, data.wayName(r.device), r.device_mtu));
 			}).finally(() => { mbtn.disabled = false; });
 		} }, [ _('Detect MTU') ]);
 		f.add({ key: 'mtudet', ctl: E('div', { 'class': 'u-mtudet' }, [ mbtn, ' ', mres ]), show: (v) => man(v) && !!n, get: () => undefined,

@@ -561,7 +561,7 @@ return view.extend({
 			const mac = c.mac.toLowerCase();
 			const lines = String(text || '').split('\n').filter((l) => l.toLowerCase().indexOf(mac) >= 0).slice(-20).reverse();
 
-			dom.content(logs, lines.length ? E('ul', { 'class': 'u-plog' }, lines.map((l) => E('li', {}, [ l.replace(/^\w{3} \w{3} +\d+ /, '') ])))
+			dom.content(logs, lines.length ? E('ul', { 'class': 'u-plog' }, lines.map((l) => E('li', {}, [ data.plainText(l.replace(/^\w{3} \w{3} +\d+ /, '')) ])))
 				: cui.note(_('No logs for this client in the current system log.')));
 		});
 
@@ -753,7 +753,7 @@ return view.extend({
 		]);
 
 		const kick = () => ui.showModal(_('Disconnect %s?').format(c.display), [
-			E('p', {}, [ _('The device is disconnected from %s now. It may reconnect straight away.').format(c.wireless.iface.ssid || c.wireless.iface.ifname) ]),
+			E('p', {}, [ _('The device is disconnected from %s now. It may reconnect straight away.').format(c.wireless.iface.ssid || data.devName(c.wireless.iface.ifname)) ]),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {

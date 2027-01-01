@@ -1,0 +1,2 @@
+if (/^usbwan/.test(d)) return _('USB tethering');
+return _('LAN %s').format(d.slice(3));

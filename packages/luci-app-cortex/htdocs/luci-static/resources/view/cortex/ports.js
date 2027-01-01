@@ -421,7 +421,7 @@ return view.extend({
 			cui.section(null, [
 				cui.ident({
 					glyph: E('i', { 'class': `u-port big ${data.portTone(p)}` }, [ String(p.idx) ]),
-					off: !p.up, sub: p.device, title: p.label, when: link
+					off: !p.up, title: p.label, when: link
 				}),
 				...cui.kv([
 					[ _('Download'), r && p.up ? E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(r[0]) ]) : '-' ],

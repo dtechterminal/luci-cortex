@@ -127,7 +127,7 @@ return baseclass.extend({
 		const vpn = this.all().filter((s) => s['.name'] != skip && L.toArray(s.addresses).some((a) => overlap(r, range(a))))[0];
 
 		if (lan) return _('This subnet overlaps the network %s.').format(data.netLabel(lan['.name']));
-		if (vpn) return _('This subnet overlaps the VPN %s.').format(vpn['.name']);
+		if (vpn) return _('This subnet overlaps the VPN %s.').format(data.netLabel(vpn['.name']));
 
 		return null;
 	},

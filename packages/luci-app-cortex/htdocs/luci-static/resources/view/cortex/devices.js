@@ -352,7 +352,7 @@ return view.extend({
 			}
 			else {
 				node = this.wcharts[w.ifname] = chart.card({
-					title: w.ssid || w.ifname, sub: [ r.band, w.ifname ].filter(Boolean).join(' · '), key: 'wifi', poll: 60, height: 140, hideEmpty: true,
+					title: w.ssid || data.devName(w.ifname), sub: r.band, key: 'wifi', poll: 60, height: 140, hideEmpty: true,
 					series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
 					fmt: (v) => data.fmtRate(v),
 					/* an access point transmits what its clients download */

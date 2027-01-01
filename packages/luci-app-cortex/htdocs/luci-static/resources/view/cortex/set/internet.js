@@ -230,7 +230,7 @@ return view.extend({
 	},
 
 	portName(dev) {
-		return dev ? `${wanform.portLabel(dev)} (${dev})` : '-';
+		return dev ? wanform.portLabel(dev) : '-';
 	},
 
 	/*
@@ -322,7 +322,7 @@ return view.extend({
 				const [ dev, vid ] = wan.baseDev(s.device).split('.');
 				const u = wifiwan.uplink(s['.name']);
 
-				return u ? `${_('WiFi')} · ${data.BAND[data.bandOf(uci.get('wireless', u.radio))] || u.radio}` :
+				return u ? `${_('WiFi')} · ${data.BAND[data.bandOf(uci.get('wireless', u.radio))] || ''}` :
 					dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null;
 			} ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],

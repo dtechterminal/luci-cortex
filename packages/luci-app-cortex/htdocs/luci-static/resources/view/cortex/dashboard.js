@@ -78,13 +78,13 @@ function uplinkDev(s) {
 	const up = s.ports.filter((p) => p.up);
 
 	if (u?.kind == 'fibre')
-		return { name: u.device, label: _('Fibre (GPON)'), facing: false };
+		return { name: u.device, label: data.wayName(u.device), facing: false };
 	if (w)
-		return { name: w.device || w.l3_device, label: data.netLabel(w.interface), facing: false };
+		return { name: w.device || w.l3_device, label: data.wayName(w.l3_device || w.device), facing: false };
 	if (s.lan && up.length == 1)
 		return { name: up[0].device, label: _('LAN uplink'), facing: false };
 	if (s.lan)
-		return { name: s.lan.l3_device || s.lan.device, label: _('Local LAN bridge'), facing: true };
+		return { name: s.lan.l3_device || s.lan.device, label: _('Home network'), facing: true };
 
 	return null;
 }
@@ -532,10 +532,10 @@ return view.extend({
 
 	updateSources() {
 		const up = this.dev && !this.dev.facing ? [ this.dev ] : [];
-		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: data.netLabel(w.interface), facing: false }));
-		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('Local LAN bridge'), facing: true };
+		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: data.wayName(w.l3_device || w.device), facing: false }));
+		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('Home network'), facing: true };
 		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
-			name: w.ifname, label: w.ssid || w.ifname, facing: w.mode != 'sta'
+			name: w.ifname, label: data.devName(w.ifname), facing: w.mode != 'sta'
 		})) : up.concat(wired, lan ? [ lan ] : []);
 		this.sources = new Map();
 		sources.forEach((s) => { if (s.name && !this.sources.has(s.name)) this.sources.set(s.name, s); });
@@ -544,7 +544,7 @@ return view.extend({
 		if (catalog === this.sourceCatalog)
 			return false;
 		this.sourceCatalog = catalog;
-		const options = Array.from(this.sources.values(), ({ name, label }) => E('option', { 'value': name }, [ `${label} · ${name}` ]));
+		const options = Array.from(this.sources.values(), ({ name, label }) => E('option', { 'value': name }, [ label ]));
 		this.sourceMenu.disabled = !options.length;
 		dom.content(this.sourceMenu, options.length ? options : E('option', { 'value': '' }, [ _('No source available') ]));
 		if (this.sources.has(preferred))
@@ -900,7 +900,7 @@ return view.extend({
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : s.late ? WAIT : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
-						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the hardware counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
+						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the counters of: %s').format(this.dev.label) : null }, [ this.liveEl ]) ]
 				])),
 				this.dev || this.testing ? this.sparkEl : '',
 				this.testing ? this.speed.info : '',
@@ -995,7 +995,7 @@ return view.extend({
 					[ _('Connection Status'), ui.up ? ok(_('Online')) : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('Service Provider'), isp ? this.ispTag(isp) : '-' ],
 					[ _('Interface'), data.netLabel(ui.interface) ],
-					[ sta ? _('WiFi Network') : _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : sta ? `${sta.ssid || '-'} · ${sta.radio?.band || ''}` : (lower.name || ui.device || '-') ]) ],
+					[ sta ? _('WiFi Network') : _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : sta ? `${sta.ssid || '-'} · ${sta.radio?.band || ''}` : data.portLabel(ui.device) || '-' ]) ],
 					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
 					[ _('IPv4 Address'), this.addr((ui['ipv4-address'] || [])[0]?.address, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ]
@@ -1052,7 +1052,7 @@ return view.extend({
 				E('span', {}, [ q ? _('Active') : _('Off'), cui.icon('chevron-right') ]) ]),
 			E('div', { 'class': 'u-dqos' }, kinds.map(([ i, t ]) => E('span', { 'class': `u-dqos-i${q ? '' : ' off'}`, 'data-tip': t, 'aria-label': t }, [ cui.icon(i) ]))),
 			E('div', { 'class': 'u-wspeed-l' }, [ q
-				? _('Smart Queues on %s: ↓ %s, ↑ %s Mbit/s. Calls and games go first when the line is busy.').format(q.interface || '?', mbit(q.download), mbit(q.upload))
+				? _('Smart Queues on %s: ↓ %s, ↑ %s Mbit/s. Calls and games go first when the line is busy.').format(data.wayName(q.interface) || '?', mbit(q.download), mbit(q.upload))
 				: _('Turn on Smart Queues so calls and games stay smooth when the line is busy.') ])
 		]);
 	},

@@ -62,7 +62,8 @@ function parse(text) {
 			level: LEVEL[m.prio] || 1,
 			prog: program,
 			event: eventType(program, m.msg),
-			msg: m.msg
+			/* the plain System Log (Advanced) keeps the line as it is */
+			msg: data.plainText(m.msg)
 		});
 	});
 
@@ -96,7 +97,9 @@ return view.extend({
 	load() {
 		return Promise.all([
 			data.useStyles(),
-			L.resolveDefault(fs.exec_direct('/sbin/logread'), null)
+			L.resolveDefault(fs.exec_direct('/sbin/logread'), null),
+			/* the WiFi and network names, for the lines that name a device */
+			data.learnNames()
 		]).then((r) => r[1]);
 	},
 

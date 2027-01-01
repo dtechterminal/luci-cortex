@@ -20,6 +20,7 @@ const callEject = rpc.declare({ object: 'cortex.nas', method: 'eject', params: [
 
 const FS = { ext4: 'ext4', ext3: 'ext3', ext2: 'ext2', vfat: 'FAT32', exfat: 'exFAT', ntfs3: 'NTFS', ntfs: 'NTFS', fuseblk: 'NTFS' };
 
+const diskName = (d) => d.label || _('USB disk');
 const bytes = (n) => n == null ? '-' : data.fmtBytes(n);
 
 /* The access modes and password length are the router's (cortex-nas
@@ -63,7 +64,7 @@ return view.extend({
 				if (!r?.ok)
 					ui.addNotification(null, E('p', {}, [ _('Could not eject %s: %s').format(d.label || d.device, r?.error || _('unknown error')) ]), 'warning');
 				else
-					ui.addNotification(null, E('p', {}, [ _('%s can be unplugged now.').format(d.label || d.device) ]), 'info');
+					ui.addNotification(null, E('p', {}, [ _('%s can be unplugged now.').format(diskName(d)) ]), 'info');
 				return this.reload();
 			});
 		} }, [ data.icon('unplug'), ' ', _('Eject') ]);
@@ -81,8 +82,7 @@ return view.extend({
 
 		return [
 			set.table([
-				[ _('Disk'), (d) => E('span', {}, [ E('strong', {}, [ d.label || d.device.replace(/^\/dev\//, '') ]), ' ',
-					E('span', { 'class': 'u-muted' }, [ d.device.replace(/^\/dev\//, '') ]) ]) ],
+				[ _('Disk'), (d) => E('strong', {}, [ diskName(d) ]) ],
 				[ _('Format'), (d) => (FS[d.type] || d.type) + (d.ro ? ` · ${_('read-only')}` : '') ],
 				[ _('Space'), use ],
 				[ _('Share'), (d) => st.enabled && d.share ? d.share : '-' ],

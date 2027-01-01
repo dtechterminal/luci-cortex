@@ -1,0 +1,2 @@
+# What a port or device is called on the pages: one table. tests/pages/names.mjs reads every page for the kernel's own names.
+(LAN|WAN) %s'\)|'USB tethering'|\^\(?wlan|phy\[0-9\]	names of ports and devices: cortex/data.js DEVICES (devName, portLabel, wayName, plainText)	cortex/data.js	ui	const name = (d) => d.replace(/^wlan[0-9]+/, 'WiFi');
