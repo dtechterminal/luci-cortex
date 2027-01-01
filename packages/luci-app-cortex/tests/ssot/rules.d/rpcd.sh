@@ -9,7 +9,7 @@
 # $1: the top of the luci-cortex checkout; the firmware's ci/ssot.d/rpcd.sh
 # does the same for its plugins.
 top=${1:?usage: rpcd.sh TOP}
-OTHERS='network\.[a-zA-Z0-9_.]+|network|service|system|hostapd(\.[a-zA-Z0-9_.-]+)?|dhcp|cortex-flowd|cortex-clientid'
+OTHERS='network\.[a-zA-Z0-9_.]+|network|service|system|hostapd(\.[a-zA-Z0-9_.-]+)?|dhcp|cortex-flowd|cortex-flow-history|cortex-clientid'
 
 # waits FILE...: the calls that are not to one of them
 waits() {

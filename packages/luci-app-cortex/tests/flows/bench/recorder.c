@@ -17,6 +17,7 @@
  * older than the recorder).
  */
 #include <time.h>
+#include <unistd.h>
 #include <stdlib.h>
 
 static long fake_now;		/* s, and the ms within it */
@@ -53,6 +54,7 @@ static time_t fake_time(void) { return fake_day ? fake_day + fake_now : time(NUL
 
 #define clock_gettime fake_clock
 #define time(p) fake_time()
+#define getpid() 1	/* each call is a new process here, and one recorder on a router */
 #define mnl_socket_open fake_open
 #define mnl_socket_close fake_close
 #define mnl_socket_bind(s, g, p) fake_bind(s, g)
@@ -66,6 +68,7 @@ static time_t fake_time(void) { return fake_day ? fake_day + fake_now : time(NUL
 #undef main
 #undef clock_gettime
 #undef time
+#undef getpid
 
 #include "tls_hello.h"
 

@@ -1,7 +1,7 @@
 // rpcd ucode plugin: object "cortex.nas".
 //
 //   status -> { enabled, access, username, password, readonly, running,
-//               hostname, address, disks: [{ device, label, type, mount, ro,
+//               hostname, address, disks: [{ device, label, uuid, type, mount, ro,
 //               size, used, avail, share }] }
 //   set { enabled?, access?, password?, readonly? } -> { ok } | { ok: false, error }
 //   eject { device } -> { ok } | { ok: false, error }

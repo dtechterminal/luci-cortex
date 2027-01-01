@@ -15,4 +15,6 @@ for (let k, v in args) {
 		exit(2);
 	}
 }
-printf('%J\n', m.call({ args }));
+let late;
+const r = m.call({ args, reply: (x) => { late = x; } });
+printf('%J\n', r == 'deferred' ? late : r);

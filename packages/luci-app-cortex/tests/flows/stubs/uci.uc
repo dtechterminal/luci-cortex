@@ -14,6 +14,7 @@ export function cursor() {
 				return store()[config]?.[section]?.[option] ?? null;
 			return store()[config]?.[section] ? section : null;
 		},
+		get_all: function(config, section) { return store()[config]?.[section] ?? null; },
 		set: function(...args) {
 			let config = args[0];
 			store()[config] ??= {};

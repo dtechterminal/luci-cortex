@@ -9,7 +9,8 @@
 
 import { connect } from 'ubus';
 import * as uci from 'uci';
-import { dhcp_hosts, interfaces, parse_cidr, passthrough_client, surroundings } from 'cortex.flows';
+import { dhcp_hosts, interfaces, merge, parse_cidr, passthrough_client, surroundings } from 'cortex.flows';
+import * as history from 'cortex.flowhistory';
 
 function daemon_call(method, args) {
 	const c = connect();
@@ -209,7 +210,35 @@ function status() {
 		out[k] = r?.[k] ?? 0;
 	for (let k in [ 'ct_ok', 'kmsg_ok', 'dns_ok', 'tls_ok', 'following' ])
 		out[k] = r?.[k] ?? false;
+
+	/* the history on a drive: whether this router can have one, and how it is */
+	const cfg = history.settings(), h = cfg.drive ? on_bus((c) => c.call('cortex-flow-history', 'status', {})) : null;
+
+	out.history = { usable: history.usable(), on: cfg.on, drive: cfg.drive, name: cfg.name, size: cfg.size, sizes: history.SIZES,
+		state: !cfg.on ? 'off' : h ? h.state : 'start', oldest: h?.oldest, rows: h?.rows ?? 0, bytes: h?.bytes ?? 0,
+		written: h?.written, missed: h?.missed ?? 0, restarted: h?.restarted ?? false };
+	/* in the router's memory alone */
+	out.oldest_memory = out.oldest;
+	if (cfg.on && h?.oldest && (!out.oldest || h.oldest < out.oldest)) out.oldest = h.oldest;
 	return out;
+}
+
+const TOP_MAX = 500;	/* values of a list, at most */
+
+/* the part of a question that only the drive can answer: what was recorded
+ * before r.first. null: nothing of it is asked for, or there is no drive */
+function drive_part(p, r, limit) {
+	const cfg = history.settings();
+
+	if (!cfg.on || !r.first) return null;
+	const h = on_bus((c) => c.call('cortex-flow-history', 'status', {})), rows = r.has_more ? 0 : max(0, limit - length(r.flows));
+
+	if (!h?.oldest || (p.before && p.before <= h.oldest) || (!rows && !p.counts)) return null;
+	return {
+		p, first: r.first, below: min(p.from || r.first, r.first), limit: rows,
+		cols: p.cols ? words(p.cols) : filter(keys(history.COLS), (c) => c != 'destination'),
+		top: p.counts ? min(p.counts, TOP_MAX) : 0
+	};
 }
 
 /* counts: so many values of each filter list with the flows, and the
@@ -226,13 +255,24 @@ function flow_list(method) {
 		if (p && watch) p.watch = watch;
 		if (p && a.counts > 0) p.counts = a.counts;
 
+		const limit = min(p?.limit || 200, 200), on = method == 'query' && p && history.settings().on;
+		/* what leaves the recorder's memory goes on on the drive: no news of that */
+		if (on) p.keep = true;
 		const r = (p ? daemon_call(method, p) : null) ?? { flows: [], total: 0, has_more: false };
-		const around = length(r.flows) || r.counts ? here() : null;
+		const finish = (r) => {
+			const around = length(r.flows) || r.counts ? here() : null;
 
-		around?.enrich(r.flows);
-		if (r.counts) add_names(r.counts, around);
-		if (a.counts > 0) r.status = status();
-		return r;
+			around?.enrich(r.flows);
+			if (r.counts) add_names(r.counts, around);
+			if (a.counts > 0) r.status = status();
+			return r;
+		};
+		const part = on ? drive_part(p, r, limit) : null;
+		if (!part) return finish(r);
+
+		/* a drive can be slow: rpcd answers others meanwhile */
+		const c = connect();
+		return c.defer('cortex-flow-history', 'ask', part, (rc, d) => req.reply(finish(rc || !d || d.error ? { ...r, part: d?.error ?? 'slow' } : merge(r, d, part.top))));
 	};
 }
 
@@ -261,6 +301,38 @@ const methods = {
 	},
 
 	status: { call: status },
+
+	/* on: the person has chosen this drive, and nothing is written to one before */
+	set_history: {
+		args: { on: false, drive: '', name: '', size: 0 },
+		call: function(req) {
+			const a = req.args ?? {}, cur = uci.cursor();
+
+			if (a.on && !match(a.drive ?? '', history.UUID_RE)) return { ok: false, error: 'drive' };
+			if (a.on && !history.usable()) return { ok: false, error: 'missing' };
+			if (a.on && !(a.size in history.SIZES)) return { ok: false, error: 'size' };
+
+			cur.load('cortex');
+			if (!cur.get('cortex', 'flows')) cur.set('cortex', 'flows', 'flows');
+			cur.set('cortex', 'flows', 'history', a.on ? '1' : '0');
+			if (a.on) {
+				cur.set('cortex', 'flows', 'history_drive', a.drive);
+				cur.set('cortex', 'flows', 'history_name', substr(replace(a.name ?? '', /[[:cntrl:]]/g, ''), 0, 64));
+				cur.set('cortex', 'flows', 'history_size', '' + a.size);
+			}
+			cur.commit('cortex');
+			system('/etc/init.d/cortex-flow-history restart');
+			return { ok: true };
+		}
+	},
+
+	clear_history: {
+		call: function(req) {
+			const c = connect();
+
+			return c.defer('cortex-flow-history', 'clear', {}, (rc, d) => req.reply(rc || !d || d.error ? { ok: false, error: d?.error ?? 'slow' } : { ok: true }));
+		}
+	},
 
 	set_mode: {
 		args: { mode: '' },
@@ -292,6 +364,9 @@ const methods = {
 				if (!daemon_call('set_mode', { mode: m }))
 					system('/etc/init.d/cortex-flowd restart');
 			}
+
+			/* off means off for the drive as well */
+			if (history.settings().drive) system('/etc/init.d/cortex-flow-history restart');
 
 			return { mode: m };
 		}

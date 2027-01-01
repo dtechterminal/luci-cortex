@@ -1,0 +1,74 @@
+#!/usr/bin/ucode -S
+// cortex-flow-history: keeps the connections of Insights > Flows on a USB
+// drive, when somebody has chosen one (Settings > Storage). Asks the recorder
+// (ubus cortex-flowd) for its new records every few minutes, writes them, and
+// answers for the time that is no longer in the router's memory. What it does
+// with the drive, and when: cortex/flowhistory.uc.
+//
+// The ubus object cortex-flow-history is for the router's own programs (rpcd
+// cortex.flows, cortex-nas): status, ask, clear, release.
+//
+// Licensed to the public under the Apache License 2.0.
+
+'use strict';
+
+import * as ubus from 'ubus';
+import * as uloop from 'uloop';
+import * as fs from 'fs';
+import { JOBS, service, settings } from 'cortex.flowhistory';
+
+const AT = '/var/run/cortex-flow-history.json';	// where the last write ended; in memory
+const TICK = 30000;	// ms
+
+const cfg = settings();
+const now = () => clock(true)[0];
+
+uloop.init();
+
+const bus = ubus.connect();
+if (!bus) exit(1);
+
+const history = service(cfg, {
+	now, call: (o, m, a) => bus.call(o, m, a),
+	mounts: () => fs.readfile('/proc/mounts'),
+	load: () => { try { return json(fs.readfile(AT)); } catch (e) { return null; } },
+	save: (o) => fs.writefile(AT, sprintf('%J', o)),
+	run: (job, args, done) => {
+		let out = null;
+		const end = () => {
+			const fn = done;
+			done = null;
+			if (fn) fn(out);
+		};
+		const task = uloop.task((pipe) => JOBS[job](args), (r) => {
+			out = r;
+			end();
+		});
+		/* one that ends without an answer */
+		const look = () => {
+			if (!done) return;
+			if (!task || task.finished()) end();
+			else uloop.timer(500, look);
+		};
+
+		uloop.timer(500, look);
+		return task;
+	}
+});
+
+const later = (fn) => (req) => {
+	req.defer();
+	fn(req.args ?? {}, (r) => req.reply(r, 0));
+};
+
+bus.publish('cortex-flow-history', {
+	status: { call: () => history.status() },
+	ask: { args: { p: {}, first: 0, below: 0, limit: 0, cols: [], top: 0 }, call: later((a, done) => history.ask(a, done)) },
+	clear: { call: later((a, done) => history.clear(done)) },
+	release: { call: later((a, done) => history.release(done)) }
+});
+
+/* the clock and the drives need a moment after the start */
+uloop.interval(TICK, () => history.tick());
+uloop.timer(5000, () => history.tick());
+uloop.run();

@@ -14,6 +14,9 @@ export function connect() {
 		call: function(obj, method, args) {
 			/* rpcd answers one call at a time: asking it for what it serves
 			 * itself never ends. Only what other processes serve is here */
+			/* the history on a drive: global.HISTORY is its service, or there is none */
+			if (obj == 'cortex-flow-history')
+				return global.HISTORY ? global.HISTORY(method, args) : null;
 			if (obj != 'cortex-flowd' && obj != 'network.interface')
 				die(`the plugin calls ${obj}, which rpcd serves\n`);
 			if (obj == 'network.interface')
@@ -22,6 +25,11 @@ export function connect() {
 			push(global.FLOWS_CALLS, { method: method, args: args ?? {} });
 
 			return responses[method] ?? null;
+		},
+		defer: function(obj, method, args, done) {
+			const r = this.call(obj, method, args);
+			done(r ? 0 : 4, r);
+			return 'deferred';
 		},
 		disconnect: function() {},
 		error: function() { return null; }

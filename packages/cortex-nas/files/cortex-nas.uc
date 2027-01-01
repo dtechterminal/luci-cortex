@@ -58,7 +58,7 @@ function disks() {
 
 	return map(mounts, (m) => ({
 		device: m.device, mount: m.mount, type: m.type, ro: m.ro,
-		label: info[m.device]?.label ?? null,
+		label: info[m.device]?.label ?? null, uuid: info[m.device]?.uuid ?? null,
 		size: df[m.mount]?.size ?? null, used: df[m.mount]?.used ?? null, avail: df[m.mount]?.avail ?? null,
 		share: by[m.device]?.name ?? null
 	}));
@@ -106,6 +106,13 @@ function eject(dev) {
 
 	if (!m)
 		return { ok: false, error: 'not mounted' };
+
+	/* the history of Insights > Flows is on it: what waits is written, then it lets go */
+	const c = cursor(), uuid = nas.parse_block_info(run('block info').out)[dev]?.uuid;
+
+	c.load('cortex');
+	if (uuid && c.get('cortex', 'flows', 'history_drive') == uuid)
+		run(`ubus -t 25 call cortex-flow-history release`);
 
 	/* stop sharing it first, so ksmbd holds no file open on it */
 	const keep = filter(nas.parse_mounts(fs.readfile('/proc/mounts')), (x) => x.device != dev);

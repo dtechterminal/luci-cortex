@@ -126,7 +126,7 @@ async function run({ name, view, what, o }) {
 		const s = await serve(name.replace(/\W+/g, '-'));
 		if (o.bench) await s.set(o.bench);
 		p = await browser.page({ ...o.page, store: { 'cortex.ins.view': 'flows', 'cortex.ins.fview': view, ...o.store } });
-		await p.goto(`${s.url}/cgi-bin/luci/admin/insights`);
+		await p.goto(`${s.url}/cgi-bin/luci/admin/${o.path || 'insights'}`);
 		if (!o.raw) { await p.until((t) => document.querySelectorAll(t).length, 'rows', 15000, TABLE); await settled(p); await sleep(150); }
 		await what(p, is, s);
 		if (!o.fails) is(!p.errors.length, 'no error or warning in the console', p.errors);
@@ -267,6 +267,71 @@ test('filters of both sides', 'history', async (p, is) => {
 	is(!(await at('<img src=x>')).length, 'anything else not');
 	await p.eval(() => scrollTo(0, 0));
 });
+
+test('a drive keeps more', 'history', async (p, is, s) => {
+	const reach = () => p.eval(() => { const e = document.querySelector('.u-fl-reach'); return [ e.hidden ? '' : e.textContent, e.querySelector('a')?.getAttribute('href') || '' ]; });
+	let r = await reach();
+	is(/^Goes back 1h \d+m so far\. Plug in a USB drive to keep more\.$/.test(r[0]) && r[1].endsWith('/admin/settings/storage'), 'a router with a USB port says so, with the way to the setting', r);
+
+	const set = (on) => p.eval(async (on) => (await L.require('cortex.flowdrive')).set(on, '1234-ABCD', 'Stick', 1024), on);
+	is((await set(true)).ok, 'it is turned on');
+	await after(p, () => p.click('.u-fl-refresh'));
+	r = await reach();
+	is(r[0] == '', 'a day back: all of it is there', r);
+	const day = Object.fromEntries((await cards(p))['Flow Summary']);
+	is(+day.Total == PAST.length && /^1d/.test(day['Time Covered']), 'the whole day is covered', day);
+	await after(p, () => p.click('.u-fl-seg button', '1M'));
+	const all = 22 * PAST.length, total = all.toLocaleString('en');
+	is(await more(p) == `1-100 of ${total} Flows`, 'a month', await more(p));
+	r = await reach();
+	is(/^Keeps about the last 21d \d+h\.$/.test(r[0]), 'how long it really is', r);
+	const seen = new Set((await rows(p)).map((x) => x.key));
+	for (let n = 1; n < 4; n++) {
+		await p.click('.u-fl-foot [aria-label="Next"]');
+		await p.until((t) => document.querySelector('.u-fl-more').textContent.startsWith(t) && document.querySelectorAll('.u-fl-t tbody tr').length == 100, `page ${n + 1}`, 8000, `${n * 100 + 1}-`);
+		(await rows(p)).forEach((x) => seen.add(x.key));
+	}
+	is(seen.size == 400, 'from memory to the drive, page by page, no row twice', seen.size);
+	await p.click('.u-fl-foot [aria-label="Previous"]'); await p.click('.u-fl-foot [aria-label="Previous"]');
+	await after(p, () => p.click('.u-fl-foot [aria-label="Previous"]')).catch(() => {});
+	await pick(p, 'Application', 'YouTube');
+	is((await more(p)).endsWith(` of ${22 * PAST.filter((f) => f.dst == '198.51.100.17').length} Flows`), 'a filter looks there too', await more(p));
+	await clear(p);
+
+	/* pulled out, hanging, full: the memory goes on */
+	for (const [ state, text ] of [ [ 'gone', 'Stick is not plugged in.' ], [ 'slow', 'Stick does not answer.' ], [ 'full', 'Stick has no room left.' ], [ 'readonly', 'Stick can only be read, not written to.' ] ]) {
+		await s.set({ trouble: state });
+		await after(p, () => p.click('.u-fl-refresh'));
+		r = await reach();
+		is(r[0].startsWith(`${text} The newest connections are kept in the router's memory meanwhile.`) && await count(p) == 100, `${state}: said, and the list is there`, r);
+	}
+	is(await more(p) == `1-100 of ${PAST.length} Flows`, 'with what is in memory', await more(p));
+}, { bench: { drive: true } });
+
+test('no USB port', 'history', async (p, is) => {
+	is(/^Goes back 1h \d+m so far\.$/.test(await p.eval(() => document.querySelector('.u-fl-reach').textContent)), 'no word of a drive');
+});
+
+test('the setting', 'history', async (p, is, s) => {
+	const text = () => p.eval(() => [ ...document.querySelectorAll('.u-set > *') ].find((b) => b.textContent.startsWith('Flow History')).innerText);
+	const inBox = (fn) => p.eval(new Function(`return (${fn})([ ...document.querySelectorAll('.u-set > *') ].find((b) => b.textContent.startsWith('Flow History')))`));
+	await p.until(() => [ ...document.querySelectorAll('.u-set > *') ].some((b) => b.textContent.startsWith('Flow History')), 'the section');
+	let t = await text();
+	is(/Off\. Insights > Flows keeps connections in the router's memory only/.test(t) && /Whoever takes the drive can read it/.test(t), 'off at first, and it says what the history tells', t);
+	is(!p.calls.some((c) => c.method == 'set_history'), 'nobody turned it on');
+	await inBox((box) => box.querySelector('input[type=checkbox]').click());
+	is(/Stick · 29\.0 GB free of 31\.0 GB/.test(await inBox((box) => box.querySelector('select').textContent)), 'the drives to choose from', await inBox((box) => box.innerText));
+	await inBox((box) => [ ...box.querySelectorAll('button') ].find((b) => b.textContent == 'Save').click());
+	await p.until(() => /Goes back to/.test(document.querySelector('.u-set').textContent), 'on', 9000).catch(async () => is(false, 'on', await text()));
+	const c = p.calls.find((c) => c.method == 'set_history');
+	is(same(Object.entries(c.args).filter(([ k ]) => k != 'ubus_rpc_session').map(String), [ 'on,true', 'drive,1234-ABCD', 'name,Stick', 'size,1024' ]), 'this drive, this size', c.args);
+	is(/more than 2 years at the rate so far/.test(await inBox((box) => box.querySelectorAll('select')[1].textContent)), 'how long each size lasts', await inBox((box) => box.querySelectorAll('select')[1].textContent));
+	await inBox((box) => [ ...box.querySelectorAll('button') ].find((b) => b.textContent == 'Delete History').click());
+	is(/Other files on the drive stay/.test(await p.until(() => document.querySelector('.modal')?.textContent, 'the question')) && !p.calls.some((c) => c.method == 'clear_history'), 'Delete History asks first');
+	await p.eval(() => [ ...document.querySelectorAll('.modal button') ].find((b) => b.textContent == 'Delete History').click());
+	await p.until(() => /Nothing is written yet/.test(document.querySelector('.u-set').textContent), 'deleted', 9000);
+	is(p.calls.some((c) => c.method == 'clear_history'), 'and then it is gone');
+}, { bench: { drive: true }, raw: true, path: 'settings/storage' });
 
 test('time ranges', 'history', async (p, is) => {
 	const asked = (c) => c.find((x) => x.method == 'query').args, near = (t, s) => Math.abs(Date.now() / 1000 - s - t) < 30;
