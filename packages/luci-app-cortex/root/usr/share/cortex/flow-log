@@ -1,0 +1,190 @@
+#!/bin/sh
+# flow-log — sync firewall rule and zone logging for cortex-flowd.
+#
+# "sync": reads cortex.flows.mode and the firewall config.
+# - Mode not off: every enabled rule with target DROP or REJECT that
+#   has no log option (or has ours) gets log="flows drop <name>: " (or
+#   "flows reject <name>: ") and log_limit=10/minute.  Zones with a
+#   DROP or REJECT input or forward policy get log=1 and log_limit.
+# - Mode off: removes all of ours, only ours.
+# - An owner's own log value is never touched.
+# - Commits and reloads only if something actually changed.
+#
+# "flows " at the start of a log string marks it as ours.
+# Managed zone names are kept in a UCI list (cortex.flows.managed_zone)
+# so that zone names with dashes (e.g. guest-net) work.
+#
+# Runs from uci-defaults (--no-reload), from set_mode, and from a
+# procd trigger on "firewall" config changes.  When sync changes
+# something it reloads the firewall; the trigger's second run finds
+# nothing to change, so there is no loop.
+
+. "${CORTEX_FUNCTIONS:-/lib/functions.sh}"
+
+MARKER='flows '
+LIMIT='10/minute'
+
+changed=0
+
+safe_prefix() {
+	local name="$1" target="$2" buf
+	target=$(echo "$target" | tr 'A-Z' 'a-z')
+	buf=$(printf '%s' "$name" | tr -d '\n\r"' | cut -c1-90)
+	printf 'flows %s %s: ' "$target" "$buf"
+}
+
+is_ours() {
+	case "$1" in
+		"$MARKER"*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+is_managed_zone() {
+	local target="$1" z
+	local zones
+	zones=$(uci -q get cortex.flows.managed_zone) || return 1
+	for z in $zones; do
+		[ "$z" = "$target" ] && return 0
+	done
+	return 1
+}
+
+sync_rules() {
+	local mode="$1" log target enabled name limit prefix
+
+	config_load firewall
+	config_foreach _sync_rule rule "$mode"
+}
+
+_sync_rule() {
+	local sid="$1" mode="$2"
+	local enabled target name log log_limit
+
+	config_get enabled "$sid" enabled
+	config_get target  "$sid" target
+	config_get name    "$sid" name
+	config_get log     "$sid" log
+	config_get log_limit "$sid" log_limit
+
+	if [ "$mode" = "off" ]; then
+		if is_ours "$log"; then
+			uci -q delete "firewall.$sid.log"
+			uci -q delete "firewall.$sid.log_limit"
+			changed=1
+		fi
+		return
+	fi
+
+	case "$target" in
+		DROP|REJECT) ;;
+		*) # not a drop/reject rule
+			if is_ours "$log"; then
+				uci -q delete "firewall.$sid.log"
+				uci -q delete "firewall.$sid.log_limit"
+				changed=1
+			fi
+			return ;;
+	esac
+
+	if [ "$enabled" = "0" ]; then
+		if is_ours "$log"; then
+			uci -q delete "firewall.$sid.log"
+			uci -q delete "firewall.$sid.log_limit"
+			changed=1
+		fi
+		return
+	fi
+
+	# owner's own log — never touch
+	if [ -n "$log" ] && ! is_ours "$log"; then
+		return
+	fi
+
+	local want
+	want=$(safe_prefix "${name:-$sid}" "$target")
+
+	if [ "$log" = "$want" ] && [ "$log_limit" = "$LIMIT" ]; then
+		return
+	fi
+
+	uci set "firewall.$sid.log=$want"
+	uci set "firewall.$sid.log_limit=$LIMIT"
+	changed=1
+}
+
+sync_zones() {
+	local mode="$1"
+	config_foreach _sync_zone zone "$mode"
+}
+
+_sync_zone() {
+	local sid="$1" mode="$2"
+	local name input forward log log_limit managed
+
+	config_get name    "$sid" name
+	config_get input   "$sid" input
+	config_get forward "$sid" forward
+	config_get log     "$sid" log
+	config_get log_limit "$sid" log_limit
+	is_managed_zone "$name" && managed=1 || managed=0
+
+	if [ "$mode" = "off" ]; then
+		[ "$managed" = "1" ] || return
+		uci -q delete "firewall.$sid.log"
+		uci -q delete "firewall.$sid.log_limit"
+		uci del_list "cortex.flows.managed_zone=$name"
+		changed=1
+		return
+	fi
+
+	local need=0
+	case "$input"   in DROP|REJECT) need=1 ;; esac
+	case "$forward" in DROP|REJECT) need=1 ;; esac
+
+	if [ "$need" = "0" ]; then
+		if [ "$managed" = "1" ]; then
+			uci -q delete "firewall.$sid.log"
+			uci -q delete "firewall.$sid.log_limit"
+			uci del_list "cortex.flows.managed_zone=$name"
+			changed=1
+		fi
+		return
+	fi
+
+	if [ -n "$log" ] && [ "$log" != "0" ]; then
+		[ "$managed" = "1" ] || return
+	fi
+
+	if [ "$log" = "1" ] && [ "$log_limit" = "$LIMIT" ]; then
+		[ "$managed" = "1" ] && return
+	fi
+
+	uci set "firewall.$sid.log=1"
+	uci set "firewall.$sid.log_limit=$LIMIT"
+	[ "$managed" = "1" ] || uci add_list "cortex.flows.managed_zone=$name"
+	changed=1
+}
+
+case "$1" in
+	sync)
+		mode=$(uci -q get cortex.flows.mode)
+		[ -n "$mode" ] || mode=blocked
+
+		changed=0
+		sync_rules "$mode"
+		sync_zones "$mode"
+
+		if [ "$changed" = "1" ]; then
+			uci commit firewall
+			uci commit cortex
+			if [ "$2" != "--no-reload" ]; then
+				/etc/init.d/firewall reload 2>/dev/null || :
+			fi
+		fi
+		;;
+	*)
+		echo "Usage: $0 sync [--no-reload]" >&2
+		exit 1
+		;;
+esac

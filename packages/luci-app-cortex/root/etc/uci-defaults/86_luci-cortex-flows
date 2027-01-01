@@ -1,0 +1,16 @@
+#!/bin/sh
+# Enable flow recording (blocked-only by default).
+# If the owner already chose a mode, keep it.  An upgrade never
+# re-enables logging after the owner turned it off.
+
+[ -n "$(uci -q get cortex.flows.mode)" ] && exit 0
+
+uci -q batch <<-EOT
+	set cortex.flows=flows
+	set cortex.flows.mode=blocked
+	commit cortex
+EOT
+
+/usr/share/cortex/flow-log sync --no-reload
+
+exit 0
