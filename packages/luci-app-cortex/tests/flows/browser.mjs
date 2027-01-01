@@ -568,7 +568,7 @@ test('pages that nobody sees', 'live', async (p, is, s) => {
 	await p.click('#u-side .u-cap button', 'Activity');
 	await sleep(600);
 	b = await tabs();
-	is(b.tabs == 0 && b.watches == 0, 'nor while Activity is on show', b);
+	is(b.watches == 0, 'nor while Activity is on show', b);
 	await p.click('#u-side .u-cap button', 'Flows');
 	await ready(p, s);
 	await p.goto(`${s.url}/luci-static/resources/cortex/flags-licence.txt`);

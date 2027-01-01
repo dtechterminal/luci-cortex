@@ -139,7 +139,7 @@ function status() {
 
 /* counts: so many values of each filter list with the flows, and the
  * recorder's state: all that the page shows, of one moment. watch: the page's
- * event stream (ubus cortex.live, flows); the changes after this answer come
+ * event stream (the feed "flows" of cortex-live); the changes after this answer come
  * there, from the number "ver" on. */
 function flow_list(method) {
 	return function(req) {
