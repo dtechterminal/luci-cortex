@@ -243,7 +243,7 @@ function write(a) {
 
 			const rows = [];
 			for (let j = 0; j < length(r.flows); j += 2) {
-				push(rows, to_row(r.flows[j], r.flows[j + 1], at.shift));
+				if (r.flows[j].start) push(rows, to_row(r.flows[j], r.flows[j + 1], at.shift));
 				if (r.flows[j].end == null) open[r.flows[j].i] = true;
 				at.upto = r.flows[j].i;
 			}
