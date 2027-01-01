@@ -1,0 +1,372 @@
+{
+ "_comment": "What the bench's router answers, by ubus object and method; made up, documentation addresses",
+ "_files": {
+  "/var/run/g2425g-passthrough/state.json": "{\"up\": true, \"x\": \"198.51.100.77\", \"prefix\": \"2001:db8:7b:1e::/64\", \"ppp\": \"pppoe-wan\", \"downstream\": \"lan1.4051\"}",
+  "/var/run/g2425g-passthrough/leases.198.51.100.77": "40000 02:00:5e:00:4e:12 198.51.100.77 gateway *\n"
+ },
+ "system.board": {
+  "hostname": "Router",
+  "model": "Nokia G-2425G",
+  "board_name": "nokia,g-2425g",
+  "kernel": "6.18",
+  "release": {
+   "distribution": "OpenWrt",
+   "version": "SNAPSHOT"
+  }
+ },
+ "system.info": {
+  "uptime": 86400,
+  "memory": {
+   "total": 243269632,
+   "free": 100000000
+  }
+ },
+ "network.interface.dump": {
+  "interface": [
+   {
+    "interface": "loopback",
+    "up": true,
+    "device": "lo",
+    "proto": "static",
+    "ipv4-address": [
+     {
+      "address": "127.0.0.1",
+      "mask": 8
+     }
+    ]
+   },
+   {
+    "interface": "lan",
+    "up": true,
+    "device": "br-lan",
+    "l3_device": "br-lan",
+    "proto": "static",
+    "ipv4-address": [
+     {
+      "address": "192.0.2.1",
+      "mask": 24
+     }
+    ],
+    "ipv6-prefix-assignment": [
+     {
+      "address": "2001:db8:1::",
+      "mask": 64,
+      "local-address": {
+       "address": "2001:db8:1::1",
+       "mask": 64
+      }
+     }
+    ]
+   },
+   {
+    "interface": "ptlan",
+    "up": true,
+    "device": "lan1.4051",
+    "l3_device": "lan1.4051",
+    "proto": "none"
+   },
+   {
+    "interface": "wan",
+    "up": true,
+    "device": "eth1",
+    "l3_device": "pppoe-wan",
+    "proto": "pppoe",
+    "ipv4-address": [
+     {
+      "address": "203.0.113.254",
+      "mask": 32
+     }
+    ],
+    "route": [
+     {
+      "target": "0.0.0.0",
+      "mask": 0,
+      "nexthop": "203.0.113.253"
+     }
+    ]
+   },
+   {
+    "interface": "wan6",
+    "up": true,
+    "device": "pppoe-wan",
+    "l3_device": "pppoe-wan",
+    "proto": "dhcpv6",
+    "route": [
+     {
+      "target": "::",
+      "mask": 0,
+      "nexthop": "fe80::1"
+     }
+    ]
+   }
+  ]
+ },
+ "luci-rpc.getNetworkDevices": {
+  "br-lan": {
+   "name": "br-lan",
+   "devtype": "bridge",
+   "bridge": true,
+   "up": true,
+   "mac": "02:00:5E:00:00:01",
+   "ports": [
+    "lan1",
+    "lan2"
+   ],
+   "stats": {},
+   "link": {
+    "carrier": true
+   }
+  },
+  "lan1": {
+   "name": "lan1",
+   "devtype": "dsa",
+   "up": true,
+   "mac": "02:00:5E:00:00:01",
+   "stats": {},
+   "link": {
+    "carrier": true,
+    "speed": 1000
+   }
+  },
+  "eth1": {
+   "name": "eth1",
+   "devtype": "ethernet",
+   "up": true,
+   "mac": "02:00:5E:00:00:02",
+   "stats": {},
+   "link": {
+    "carrier": true,
+    "speed": 1000
+   }
+  }
+ },
+ "luci-rpc.getHostHints": {
+  "02:00:5E:00:00:10": {
+   "name": "WorkLaptop",
+   "ipaddrs": [
+    "192.0.2.10"
+   ],
+   "ip6addrs": [
+    "2001:db8:1::10"
+   ]
+  },
+  "02:00:5E:00:00:11": {
+   "name": "Android Device",
+   "ipaddrs": [
+    "192.0.2.11"
+   ],
+   "ip6addrs": []
+  },
+  "02:00:5E:00:00:12": {
+   "name": "homeassistant",
+   "ipaddrs": [
+    "192.0.2.12"
+   ],
+   "ip6addrs": []
+  },
+  "02:00:5E:00:00:13": {
+   "name": "Guest-Phone-With-A-Long-Name",
+   "ipaddrs": [
+    "192.0.2.13"
+   ],
+   "ip6addrs": []
+  },
+  "02:00:5E:00:00:14": {
+   "name": "Living Room TV",
+   "ipaddrs": [
+    "192.0.2.14"
+   ],
+   "ip6addrs": []
+  },
+  "02:00:5E:00:00:15": {
+   "name": "Printer",
+   "ipaddrs": [
+    "192.0.2.15"
+   ],
+   "ip6addrs": []
+  },
+  "02:00:5E:00:00:16": {
+   "name": "NAS <script>window.hacked=1</script>",
+   "ipaddrs": [
+    "192.0.2.16"
+   ],
+   "ip6addrs": []
+  },
+  "02:00:5E:00:00:1B": {
+   "ipaddrs": [
+    "192.0.2.27"
+   ],
+   "ip6addrs": []
+  }
+ },
+ "luci-rpc.getDHCPLeases": {
+  "dhcp_leases": [
+   {
+    "expires": 40000,
+    "macaddr": "02:00:5E:00:00:10",
+    "ipaddr": "192.0.2.10",
+    "hostname": "WorkLaptop"
+   },
+   {
+    "expires": 40000,
+    "macaddr": "02:00:5E:00:00:11",
+    "ipaddr": "192.0.2.11",
+    "hostname": "Android-Device"
+   },
+   {
+    "expires": 40000,
+    "macaddr": "02:00:5E:00:00:12",
+    "ipaddr": "192.0.2.12",
+    "hostname": "homeassistant"
+   },
+   {
+    "expires": 40000,
+    "macaddr": "02:00:5E:00:00:13",
+    "ipaddr": "192.0.2.13",
+    "hostname": "Guest-Phone-With-A-Long-Name"
+   },
+   {
+    "expires": 40000,
+    "macaddr": "02:00:5E:00:00:14",
+    "ipaddr": "192.0.2.14",
+    "hostname": "Living-Room-TV"
+   },
+   {
+    "expires": 40000,
+    "macaddr": "02:00:5E:00:00:16",
+    "ipaddr": "192.0.2.16",
+    "hostname": "nas"
+   }
+  ],
+  "dhcp6_leases": []
+ },
+ "luci-rpc.getWirelessDevices": {},
+ "luci.getBuiltinEthernetPorts": {
+  "result": [
+   {
+    "device": "lan1",
+    "role": "lan"
+   },
+   {
+    "device": "lan2",
+    "role": "lan"
+   }
+  ]
+ },
+ "luci.getFeatures": {
+  "firewall": true,
+  "firewall4": true,
+  "ipv6": true
+ },
+ "cortex.clientid.list": {
+  "clients": {
+   "02:00:5E:00:00:10": {
+    "name": "WorkLaptop",
+    "class": "laptop",
+    "vendor": "Lenovo",
+    "os": "Windows",
+    "model": "ThinkPad X1"
+   },
+   "02:00:5E:00:00:11": {
+    "name": "Android Device",
+    "class": "phone",
+    "vendor": "Samsung",
+    "os": "Android",
+    "model": null
+   },
+   "02:00:5E:00:00:12": {
+    "name": "homeassistant",
+    "class": "iot",
+    "vendor": "Raspberry Pi",
+    "os": "Linux",
+    "model": null
+   },
+   "02:00:5E:00:00:13": {
+    "name": "Guest-Phone-With-A-Long-Name",
+    "class": "phone",
+    "vendor": "Google",
+    "os": "Android",
+    "model": null
+   },
+   "02:00:5E:00:00:14": {
+    "name": "Living Room TV",
+    "class": "tv",
+    "vendor": "LG Electronics",
+    "os": null,
+    "model": null
+   },
+   "02:00:5E:00:00:15": {
+    "name": "Printer",
+    "class": "printer",
+    "vendor": "HP",
+    "os": null,
+    "model": null
+   },
+   "02:00:5E:00:00:16": {
+    "name": "NAS <script>window.hacked=1</script>",
+    "class": "nas",
+    "vendor": "Synology",
+    "os": null,
+    "model": null
+   }
+  }
+ },
+ "cortex.clientid.get_settings": {
+  "device_icons": false
+ },
+ "cortex.setup.status": {
+  "done": true,
+  "needed": false
+ },
+ "session.access": {
+  "access": true
+ },
+ "uci.changes": {
+  "changes": {}
+ },
+ "uci.get": {
+  "network": {
+   "values": {
+    "lan": {
+     ".type": "interface",
+     ".name": "lan",
+     "proto": "static",
+     "device": "br-lan"
+    },
+    "wan": {
+     ".type": "interface",
+     ".name": "wan",
+     "proto": "pppoe",
+     "device": "eth1"
+    },
+    "wan6": {
+     ".type": "interface",
+     ".name": "wan6",
+     "proto": "dhcpv6",
+     "device": "@wan"
+    }
+   }
+  },
+  "firewall": {
+   "values": {
+    "cfg1": {
+     ".type": "zone",
+     ".name": "cfg1",
+     "name": "lan",
+     "network": [
+      "lan"
+     ]
+    },
+    "cfg2": {
+     ".type": "zone",
+     ".name": "cfg2",
+     "name": "wan",
+     "network": [
+      "wan",
+      "wan6"
+     ]
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,6 @@
+
+config flows 'flows'
+	option mode 'blocked'
+	list managed_zone 'wan'
+	list managed_zone 'ptwan'
+	list managed_zone 'ptlan'

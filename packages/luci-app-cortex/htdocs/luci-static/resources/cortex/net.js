@@ -58,7 +58,7 @@ const ONE = 40;
 const KEEP_PATH = /^\/(sys\/class\/net|usr\/share\/nlbwmon)\//;
 /* other reads, by their method; any other call may change something: the last
    answers are not used after it (tests/net knows them all) */
-const READ = /\.(get\w*|status|list|info|board|dump|histor(y|ies)|read|stat|changes|access|call_log|fxs|logo|wans|scan|temperature|txpowerlist|countrylist)$/;
+const READ = /\.(get\w*|status|list|info|board|dump|histor(y|ies)|read|stat|changes|access|call_log|fxs|logo|wans|scan|temperature|txpowerlist|countrylist|query|live|counts)$/;
 /* not reads, but nothing a page shows changes with them */
 const ASIDE = new Set([ 'cortex.live.watch', 'cortex.live.page', 'cortex.live.sample', 'cortex.update.check', 'cortex.voice.call_log_seen' ]);
 const COUNTERS = 'network.device.status';	/* asked for each time */

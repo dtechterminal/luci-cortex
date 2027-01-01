@@ -1,0 +1,227 @@
+
+config defaults
+	option syn_flood '1'
+	option input 'REJECT'
+	option output 'ACCEPT'
+	option forward 'REJECT'
+
+config zone
+	option name 'lan'
+	list network 'lan'
+	option input 'ACCEPT'
+	option output 'ACCEPT'
+	option forward 'ACCEPT'
+
+config zone
+	option name 'wan'
+	list network 'wan'
+	list network 'wan6'
+	option input 'REJECT'
+	option output 'ACCEPT'
+	option forward 'DROP'
+	option masq '1'
+	option mtu_fix '1'
+	option log '1'
+	option log_limit '10/minute'
+
+config forwarding
+	option src 'lan'
+	option dest 'wan'
+
+config rule
+	option name 'Allow-DHCP-Renew'
+	option src 'wan'
+	option proto 'udp'
+	option dest_port '68'
+	option target 'ACCEPT'
+	option family 'ipv4'
+
+config rule
+	option name 'Allow-Ping'
+	option src 'wan'
+	option proto 'icmp'
+	option icmp_type 'echo-request'
+	option family 'ipv4'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Allow-IGMP'
+	option src 'wan'
+	option proto 'igmp'
+	option dest_ip '224.0.0.0/4'
+	option family 'ipv4'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Allow-DHCPv6'
+	option src 'wan'
+	option proto 'udp'
+	option dest_ip 'fe80::/10'
+	option dest_port '546'
+	option family 'ipv6'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Allow-MLD'
+	option src 'wan'
+	option proto 'icmp'
+	option src_ip 'fe80::/10'
+	list icmp_type '130/0'
+	list icmp_type '131/0'
+	list icmp_type '132/0'
+	list icmp_type '143/0'
+	option family 'ipv6'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Allow-ICMPv6-Input'
+	option src 'wan'
+	option proto 'icmp'
+	list icmp_type 'echo-request'
+	list icmp_type 'destination-unreachable'
+	list icmp_type 'packet-too-big'
+	list icmp_type 'time-exceeded'
+	list icmp_type 'bad-header'
+	list icmp_type 'unknown-header-type'
+	option limit '1000/sec'
+	option family 'ipv6'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Drop-ICMPv6-Ping-Input'
+	option src 'wan'
+	option proto 'icmp'
+	list icmp_type 'echo-request'
+	option family 'ipv6'
+	option target 'DROP'
+	option log 'flows drop Drop-ICMPv6-Ping-Input: '
+	option log_limit '10/minute'
+
+config rule
+	option name 'Allow-ICMPv6-ND'
+	option src 'wan'
+	option proto 'icmp'
+	list icmp_type 'router-solicitation'
+	list icmp_type 'neighbour-solicitation'
+	list icmp_type 'neighbour-advertisement'
+	option family 'ipv6'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Allow-ICMPv6-RA'
+	option src 'wan'
+	option proto 'icmp'
+	option src_ip 'fe80::/10'
+	list icmp_type 'router-advertisement'
+	option family 'ipv6'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Allow-ICMPv6-Forward'
+	option src 'wan'
+	option dest '*'
+	option proto 'icmp'
+	list icmp_type 'echo-request'
+	option limit '1000/sec'
+	option family 'ipv6'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Drop-ICMPv6-Ping-Forward'
+	option src 'wan'
+	option dest '*'
+	option proto 'icmp'
+	list icmp_type 'echo-request'
+	option family 'ipv6'
+	option target 'DROP'
+	option log 'flows drop Drop-ICMPv6-Ping-Forward: '
+	option log_limit '10/minute'
+
+config rule
+	option name 'Allow-IPSec-ESP'
+	option src 'wan'
+	option dest 'lan'
+	option proto 'esp'
+	option family 'ipv6'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Allow-ISAKMP'
+	option src 'wan'
+	option dest 'lan'
+	option dest_port '500'
+	option proto 'udp'
+	option family 'ipv6'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Block Guest TV'
+	option src '*'
+	option src_mac '02:00:00:00:00:55'
+	option dest '*'
+	option proto 'all'
+	option target 'REJECT'
+	option log 'flows reject Block Guest TV: '
+	option log_limit '10/minute'
+
+config rule
+	option name 'No telnet'
+	option src 'lan'
+	option dest 'wan'
+	option proto 'tcp'
+	option dest_port '23'
+	option target 'DROP'
+	option log 'flows drop No telnet: '
+	option log_limit '10/minute'
+
+config rule
+	option name 'Router SSH from wan'
+	option src 'wan'
+	option proto 'tcp'
+	option dest_port '22'
+	option target 'DROP'
+	option log 'flows drop Router SSH from wan: '
+	option log_limit '10/minute'
+
+config rule
+	option name 'Allow web'
+	option src 'wan'
+	option proto 'tcp'
+	option dest_port '8443'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Off rule'
+	option src 'lan'
+	option dest 'wan'
+	option proto 'udp'
+	option enabled '0'
+	option target 'DROP'
+
+config rule
+	option name 'Owner log'
+	option src 'lan'
+	option dest 'wan'
+	option proto 'udp'
+	option dest_port '99'
+	option log '1'
+	option target 'DROP'
+
+config rule
+	option name 'Küche "TV" + Oma'\''s: box'
+	option src 'lan'
+	option dest 'wan'
+	option proto 'tcp'
+	option dest_port '24'
+	option target 'REJECT'
+	option log 'flows reject Küche TV + Oma'\''s: box: '
+	option log_limit '10/minute'
+
+config zone
+	option name 'guest-net'
+	option network 'guest'
+	option input 'REJECT'
+	option output 'ACCEPT'
+	option forward 'REJECT'
+	option log '1'
+	option log_limit '10/minute'

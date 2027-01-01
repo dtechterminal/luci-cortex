@@ -1,0 +1,98 @@
+#!/usr/bin/python3 -I
+import sys,os,re,shlex,json
+D=os.environ['UCIDIR']
+def load(p):
+    out=[];n=0
+    try: t=open(f'{D}/{p}').read()
+    except FileNotFoundError: return None
+    for l in t.splitlines():
+        a=shlex.split(l,comments=True)
+        if not a: continue
+        if a[0]=='config':
+            out.append([a[2] if len(a)>2 else 'cfg%02x'%len(out),a[1],[],len(a)>2])
+        elif a[0]=='option': out[-1][2].append([a[1],a[2]])
+        elif a[0]=='list':
+            o=[x for x in out[-1][2] if x[0]==a[1] and isinstance(x[1],list)]
+            (o[0][1].append(a[2]) if o else out[-1][2].append([a[1],[a[2]]]))
+    return out
+q=lambda s:"'"+s.replace("'","'\\''")+"'"
+def dump(c):
+    r=''
+    for n,t,o,named in c:
+        r+=f"\nconfig {t}"+(f" {q(n)}" if named else '')+'\n'
+        for k,v in o:
+            for x in (v if isinstance(v,list) else [v]): r+=f"\t{'list' if isinstance(v,list) else 'option'} {k} {q(x)}\n"
+    return r
+def save(p,c): open(f'{D}/{p}','w').write(dump(c))
+a=[x for x in sys.argv[1:]];
+while a and a[0].startswith('-'):
+    f=a.pop(0)
+    if f in('-P','-c','-p'): a.pop(0)
+cmd=a.pop(0) if a else ''
+if cmd=='': sys.exit(1)
+def fail(): sys.exit(1)
+if cmd=='commit': sys.exit(0)
+if cmd=='show':
+    c=load(a[0].split('.')[0])
+    if c is None: fail()
+    pkg=a[0].split('.')[0]
+    for n,t,o,_ in c:
+        for k,v in o:
+            for x in (v if isinstance(v,list) else [v]): print(f"{pkg}.{n}.{k}={x}")
+    sys.exit(0)
+if cmd=='export':
+    c=load(a[0])
+    if c is None: fail()
+    print(f'package {a[0]}')
+    for n,t,o,_ in c:
+        print(f"\nconfig {t} {q(n)}")
+        for k,v in o:
+            for x in (v if isinstance(v,list) else [v]): print(f"\t{'list' if isinstance(v,list) else 'option'} {k} {q(x)}")
+    sys.exit(0)
+if cmd=='json':
+    d={}
+    for n,t,o,_ in load(a[0]): d.setdefault(t,[]).append(dict([(k,v) for k,v in o]))
+    print(json.dumps(d)); sys.exit(0)
+key,_,val=a[0].partition('='); ks=key.split('.')
+if not all(re.fullmatch(r'[A-Za-z0-9_]+',k) for k in ks): print('uci: Invalid argument',file=sys.stderr); fail()
+c=load(ks[0]) or []
+s=next((x for x in c if x[0]==ks[1]),None)
+if cmd=='get':
+    if not s: fail()
+    if len(ks)==2: print(s[1]); sys.exit(0)
+    v=[x[1] for x in s[2] if x[0]==ks[2]]
+    if not v: fail()
+    print(v[0] if isinstance(v[0],str) else ' '.join(v[0]))
+elif cmd=='set':
+    if len(ks)==2:
+        if s: s[1]=val
+        else: c.append([ks[1],val,[],True])
+    else:
+        if not s: fail()
+        o=[x for x in s[2] if x[0]==ks[2]]
+        (o[0].__setitem__(1,val) if o else s[2].append([ks[2],val]))
+    save(ks[0],c)
+elif cmd=='delete':
+    if not s: fail()
+    if len(ks)==2: c.remove(s)
+    else:
+        o=[x for x in s[2] if x[0]==ks[2]]
+        if not o: fail()
+        s[2].remove(o[0])
+    save(ks[0],c)
+elif cmd=='add_list':
+    if not s: fail()
+    o=[x for x in s[2] if x[0]==ks[2] and isinstance(x[1],list)]
+    if o: o[0][1].append(val)
+    else:
+        ov=[x for x in s[2] if x[0]==ks[2]]
+        if ov: ov[0][1]=[ov[0][1],val]
+        else: s[2].append([ks[2],[val]])
+    save(ks[0],c)
+elif cmd=='del_list':
+    if not s: fail()
+    o=[x for x in s[2] if x[0]==ks[2] and isinstance(x[1],list)]
+    if not o: fail()
+    if val in o[0][1]: o[0][1].remove(val)
+    if not o[0][1]: s[2].remove(o[0])
+    save(ks[0],c)
