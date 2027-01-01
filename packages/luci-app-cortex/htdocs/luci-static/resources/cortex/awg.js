@@ -86,7 +86,7 @@ return baseclass.extend({
 			E('p', { 'class': 'u-muted' }, [ _('WireGuard with traffic obfuscation, for networks that block VPNs. Import the configuration from your Amnezia server or provider.') ]),
 			!st.installed ? set.info(_('AmneziaWG is not installed in this firmware.')) : '',
 			set.table([
-				[ _('Name'), (s) => set.status(s.disabled != '1' && !!live[s['.name']], s['.name']) ],
+				[ _('Name'), (s) => set.status(s.disabled != '1' && !!live[s['.name']], data.netLabel(s['.name'])) ],
 				[ _('Server'), (s) => peer(s['.name'])?.endpoint || '-' ],
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => wg.handshake(peer(s['.name'])?.latest_handshake) ],

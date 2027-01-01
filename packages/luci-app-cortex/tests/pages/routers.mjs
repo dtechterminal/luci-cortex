@@ -125,7 +125,18 @@ export function router(id) {
 		onu: { state: 'O5', onu_id: 3, armed: true, laser: 'on', omci: { rx: 100, tx: 100 }, data: { rx: 1e6, tx: 1e6, tx_drop: 0 }, errors: { fec_down: true, fec_up: false, fec_codewords: 1e6, fec_corrected: 3, fec_uncorrectable: 0, lof: 0, bip: 0 } },
 		provider_wan: { provisioned: true, vid: 4052, proto: 'pppoe' }, modules: {}, fibre_service: true, service: { phase: 'up', last: 'registered' } };
 
+	const codecs = [ { id: 'alaw', name: 'G.711', label: 'G.711 A-law', installed: true }, { id: 'g722', name: 'G.722', label: 'G.722', installed: true } ];
+	const voice = { voice: { installed: true, enabled: true, region: 'in', wan_interface: 'voip', interfaces: [ { name: 'voip', up: true, device: 'pon0.830', address: '198.51.100.200' }, { name: 'wan', up: true, device: l3, address: '203.0.113.20' } ], codecs: [ 'alaw' ], config_source: 'manual' },
+		service: { enabled: true, running: true }, webphone: { enabled: true, srtp: true, extension: '101', line_extension: '200', port: '8089' }, lines: [ { id: 'line0', device: 'EN75xx/1', callerid_name: '', callerid_number: '' } ],
+		accounts: [ { id: 'a1', enabled: true, user: 'user', registrar: 'sip.example.net', registration: 'registered', status: 'registered', password_set: true, line: 'line0', transport: 'udp', offer: {} } ],
+		call_log: { enabled: true, keep: false, missed: 1, seen: 0 }, cwmp: { mode: 'off', installed: true, acs: { periodic_min: 300, periodic_max: 604800 }, connreq: {}, identity: {}, wan_bridge: null, wan_passthrough: null, interfaces: [ { name: 'wan', device: l3 } ] },
+		catalog: { codecs, default: [ 'alaw' ], auto: [ 'alaw' ], providers: [ { id: 'example', label: 'Example', codecs: [ 'alaw' ] } ], transports: [ 'udp', 'tcp', 'tls' ], ip_versions: [ 'auto', '4', '6' ], dtmf_modes: [ 'rfc4733' ], regions: [ { id: 'in', iso: 'IN', alias: null } ], max_accounts: 4,
+			tone_default: 'in', webphone: { defaults: { extension: '101', line_extension: '200', port: '8089' }, port_reserved: [ '80' ], test_extensions: [ '600' ], user: 'webphone', ws_path: '/ws' }, number_re: '^[0-9]{1,32}$', callerid_re: '^[0-9]{1,32}$', line_re: '^line[0-9]$',
+			sip_port: { udp: '5060', tcp: '5060', tls: '5061' }, expiry: { min: 60, max: 86400, default: '3600' }, call_log_max: 200, default_line: 'line0', account_fields: [] } };
+	const calls = { ok: true, enabled: true, keep: false, available: true, seen: 0, missed: 1, calls: [ { id: '1', time: NOW() - 600, direction: 'in', answered: false, status: 'missed', number: '100', name: 'Desk', duration: 0, account: 'a1', device: 'line0' } ] };
 	const answers = {
+		'cortex.voice.status': R.phone ? voice : { ...voice, voice: { installed: false }, lines: [], accounts: [] }, 'cortex.voice.call_log': calls, 'cortex.voice.webphone_login': { ok: false },
+		'cortex.passthrough.status': R.uplink == 'passthrough' ? { configured: true, up: true, session: true, device: wanDev, downstream: 'lan1.4051', address: '203.0.113.20', prefix: '2001:db8:2::/56', prefix_client: 'fe80::1', lease: { mac: '02:00:5e:00:00:50', hostname: 'gateway' }, uptime: 80000, offloaded: true } : { configured: false, candidate: R.uplink == 'fibre' ? { iface: 'wan', device: wanDev } : null },
 		'system.board': { hostname: 'Router', model: R.model, board_name: R.board, kernel: '6.18.1', system: 'MIPS', release: { distribution: 'OpenWrt', version: 'SNAPSHOT', revision: 'r1', target: 'econet/en7528', description: 'OpenWrt SNAPSHOT' } },
 		'system.info': { uptime: 90000, localtime: NOW(), load: [ 20000, 18000, 15000 ], memory: { total: 243269632, free: 9e7, available: 12e7, buffered: 1e6, cached: 3e7, shared: 1e6 }, root: { total: 30000, free: 20000, used: 10000, avail: 20000 }, tmp: { total: 120000, free: 100000, used: 20000, avail: 100000 } },
 		'network.interface.dump': { interface: dump },
@@ -154,7 +165,8 @@ export function router(id) {
 		'cortex.multiwan.status': { running: true, mode: 'failover', targets: [ '192.0.2.200' ], interval: 5, down: 3, up: 3, steering: true, active: wans[0]?.interface, updated: NOW(), wans: wans.map((w, i) => ({ name: w.interface, priority: i + 1, weight: 1, enabled: true, up: true, device: w.l3_device, healthy: true, rtt: 12, share: i ? 0 : 100 })), candidates: [], limits: { intervals: [ 5, 10 ], max_targets: 4, default_targets: [ '192.0.2.200' ], weight_default: 1, weight_min: 1, weight_max: 10 } },
 		'cortex.speedtest.status': { job: null, state: 'idle' }, 'cortex.speedtest.get_schedule': { enabled: false, interval: 'daily', hours: 6, time: '03:00', weekday: 0, choices: { intervals: [ 'daily', 'weekly', 'hours' ], hours: [ 3, 6, 12 ], defaults: { interval: 'daily', hours: 6, time: '03:00', weekday: 0 } } },
 		'cortex.speedtest.history': { results: [ l3, 'usbwan', wanDev, 'wwan0', 'eth1', 'ppp0' ].map((iface, i) => ({ job: `j${i}`, time: NOW() - i * 86400, finished: NOW() - i * 86400, state: 'done', down: 480 + i, up: 410 + i, latency: 6, jitter: 1, iface, gateway: '203.0.113.1', server: { name: 'Example', city: 'Mumbai', country: 'IN', host: 'example.net' }, live: { down: [ 400, 480 ], up: [ 390, 410 ] } })) },
-		'cortex.update.status': { installed: { release: 'v2026.12.1', flavour: 'release' }, latest: { tag: 'v2026.12.2', name: 'v2026.12.2', published: '2026-12-20T00:00:00Z', body: '- better WiFi', html_url: 'https://example.net', size: 20 * MIB, signed: true }, compare: 'upgrade', available: true, dismissed: null, last_check: NOW(), checking: false, progress: null, settings: { enabled: true, auto_install: false, require_signature: true, time: '04:00' }, repo: 'dtechterminal/g2425g-openwrt', auto_allowed: true },
+		'cortex.update.status': { installed: { release: 'v2026.12.1', flavour: 'release' }, latest: { tag: 'v2026.12.1', name: 'v2026.12.1', published: '2026-12-20T00:00:00Z', body: '- better WiFi', html_url: 'https://example.net', size: 20 * MIB, signed: true }, compare: 'current', available: false, dismissed: null, last_check: NOW(), checking: false, progress: null, settings: { enabled: true, auto_install: false, require_signature: true, time: '04:00' }, repo: 'dtechterminal/g2425g-openwrt', auto_allowed: true },
+		'cortex.update.check': null,
 		'cortex.chanai.status': { running: true, enabled: true, radios: { radio0: { name: 'radio0', ifname: 'phy0-ap0', band: '2g', channel: 6, state: 'idle', supported: true }, radio1: { name: 'radio1', ifname: 'phy1-ap0', band: '5g', channel: 36, state: 'idle', supported: true } } },
 		'cortex.chanai.get_settings': { enabled: true, nightly: true, nightly_apply: false, window_start: '03:00', window_end: '05:00', radios: { radio0: true, radio1: true }, limits: {} },
 		'cortex.chanai.history': { events: [ { t: NOW() - 4000, radio: 'radio1', type: 'applied', from: 36, to: 44, gain: 0.3 }, { t: NOW() - 9000, radio: 'radio0', type: 'scan' } ] },
@@ -188,6 +200,8 @@ export function router(id) {
 			sqm: conf(sec('queue', 'q1', { enabled: '1', interface: l3, download: '400000', upload: '380000', qdisc: 'cake' })), cortex: conf(sec('setup', 'setup', { done: '1' })), ddns: conf(), upnpd: conf(sec('upnpd', 'config', { enabled: '1' })),
 			dropbear: conf(sec('dropbear', 'main', { Port: '22', Interface: 'lan' })), 'adblock-fast': conf(sec('adblock-fast', 'config', { enabled: '1' })), 'g2425g-voice': conf(), acme: conf(), 'cortex-latency': conf() })[a.config] ?? null
 	};
+
+	answers['cortex.update.check'] = answers['cortex.update.status'];
 
 	return { id, ...R, answers, nlbw, macs: { PC, TV, NAS, PHONE, TAB }, l3, wanDev };
 }

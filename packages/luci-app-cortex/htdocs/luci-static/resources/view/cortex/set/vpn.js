@@ -71,7 +71,7 @@ return view.extend({
 			set.box(_('VPN Server'), 'monitor-check', [
 				E('p', { 'class': 'u-muted' }, [ _('Accept connections from remote clients.') ]),
 				set.table([
-					[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
+					[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], data.netLabel(s['.name'])) ],
 					[ _('VPN Type'), () => 'WireGuard' ],
 					[ _('Subnet'), (s) => wg.net(wg.v4(s)) || '-' ],
 					[ _('IPv6 Subnet'), (s) => s.cortex_ip6share == '1' ? (this.pfx6 ? `${this.pfx6}::/64 (${_('LAN')})` : _('LAN /64 (no prefix now)')) : (wg.v6(s) || '-') ],
@@ -82,7 +82,7 @@ return view.extend({
 			servers.length ? set.box(_('Clients'), 'users', [
 				set.table([
 					[ _('Name'), (r) => set.status(r.p.disabled != '1', r.p.description || _('Unnamed')) ],
-					[ _('VPN Server'), (r) => r.srv ],
+					[ _('VPN Server'), (r) => data.netLabel(r.srv) ],
 					[ _('Address'), (r) => L.toArray(r.p.allowed_ips).join(', ') || '-' ],
 					[ _('Preshared Key'), (r) => r.p.preshared_key ? _('On') : _('Off') ],
 					[ _('Last Handshake'), (r) => this.handshake(r.srv, r.p.public_key) ]
@@ -99,7 +99,7 @@ return view.extend({
 		return [ set.box(client ? _('VPN Client') : _('Site-to-Site VPN'), client ? 'globe' : 'waypoints', [
 			E('p', { 'class': 'u-muted' }, [ client ? _('Route traffic through an external provider.') : _('Exchange network access with a 3rd party gateway.') ]),
 			set.table([
-				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
+				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], data.netLabel(s['.name'])) ],
 				[ _('VPN Type'), () => 'WireGuard' ],
 				[ _('Server'), (s) => peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || wg.PORT}` : '-' ],
 				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ]
@@ -174,7 +174,7 @@ return view.extend({
 
 		f.input('name', _('Name'), p?.description || '', { validate: (v) => v ? null : _('Enter a name.') });
 		if (!p)
-			f.select('server', _('VPN Server'), srvName, servers.map((s) => [ s['.name'], s['.name'] ]));
+			f.select('server', _('VPN Server'), srvName, servers.map((s) => [ s['.name'], data.netLabel(s['.name']) ]));
 		f.check('enabled', _('Enabled'), p ? p.disabled != '1' : true);
 		f.input('addr', _('Address'), cur.replace(/\/32$/, ''), { placeholder: _('Automatic'),
 			help: _('The client\'s address in the VPN subnet.'),

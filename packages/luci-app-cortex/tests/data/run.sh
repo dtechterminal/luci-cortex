@@ -16,3 +16,5 @@ node "$here/dashboard.js" "$res/../view/cortex/dashboard.js"
 node "$here/latency.js" "$res/latency.js"
 # the Logs page: the log kept on the flash and logread's as one, without a line twice or lost
 node "$here/logs.js" "$res/ui.js" "$res/../view/cortex/logs.js"
+# names of ports and devices, for every router's kernel names
+node "$here/names.js" "$res/data.js"

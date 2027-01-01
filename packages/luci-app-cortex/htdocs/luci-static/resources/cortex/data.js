@@ -133,13 +133,137 @@ function quiet(p, fallback) {
  * their usual spelling, longer names as they are. The one place for it:
  * tests/ssot fails on another "length <= 4 ? ... toUpperCase" rule. */
 /* wwan: a WiFi uplink (cortex/wifiwan.js NET, as LuCI's Join Network names it) */
-const NETNAMES = { voip: 'VoIP', iot: 'IoT', wwan: 'WiFi WAN' };
+const NETNAMES = { voip: 'VoIP', iot: 'IoT', wwan: 'WiFi WAN', usb: _('USB tethering') };
 
 function netLabel(n) {
 	const s = String(n ?? '');
 
-	return NETNAMES[s.toLowerCase()] || (s.length <= 4 || /^(wan|lan)/i.test(s) ? s.toUpperCase() : s);
+	/* a VPN that only has the name of its device (wg0) */
+	return NETNAMES[s.toLowerCase()] || (/\d$/.test(s) && VPN_DEV.test(s) && plainDev(s)) || (s.length <= 4 || /^(wan|lan)/i.test(s) ? s.toUpperCase() : s);
 }
+
+/*
+ * How a port or device of the kernel is shown. Nobody should have to read
+ * pon0.4052 or phy1-ap0: every page, tooltip, chart and message takes the name
+ * from here, in one of four ways (tests/pages/names.mjs reads all pages):
+ *   portLabel(dev)  a socket:                       "LAN 1", "Fibre"
+ *   devName(dev)    any device:                     "Fibre, VLAN 4052", "Home (WiFi 5 GHz)"
+ *   wayName(dev)    what Internet traffic takes:    "Internet over LAN 1"
+ *   plainText(text) a log line or message with names in it
+ * What the router saves and is asked for keeps the kernel's name.
+ *
+ * DEVICES: the names the routers' kernels use -> what it is, n: the number in
+ * the name. A router with other names gets a line here.
+ */
+const VPN_DEV = /^(wg|awg|tailscale|tun|tap|zt|vpn)[0-9]*$/i;
+const numbered = (name) => (n) => +n > 0 ? `${name} ${+n + 1}` : name;
+const DEVICES = [
+	[ /^lan([0-9]+)$/i, (n) => _('LAN %s').format(n) ],
+	[ /^wan([0-9]+)$/i, (n) => _('WAN %s').format(n) ],
+	[ /^wan$/i, () => _('WAN') ],
+	[ /^pon[0-9]*$/, () => _('Fibre') ],
+	[ /^(?:usb[0-9]*|usbwan)$/, () => _('USB tethering') ],
+	[ /^(?:wwan|wwp|mbim|qmimux)[0-9]*[a-z0-9]*$/, () => _('Mobile modem') ],
+	[ /^(?:eth|enp|end)([0-9]*)[a-z0-9]*$/, numbered(_('Ethernet')) ],
+	[ /^(?:phy[0-9]+(?:\.[0-9]+)?-(?:ap|mesh)[0-9]+|wlan[0-9]+(?:-[0-9]+)?|ra[0-9]+|rai[0-9]+|wl[0-9]+)$/, () => _('WiFi') ],
+	[ /^(?:phy[0-9]+(?:\.[0-9]+)?-sta[0-9]+|apcli[0-9a-z]*)$/, () => _('WiFi uplink') ],
+	[ /^wg([0-9]*)$/, numbered(_('WireGuard VPN')) ],
+	[ /^awg([0-9]*)$/, numbered(_('AmneziaWG VPN')) ],
+	[ /^tailscale[0-9]*$/, () => 'Tailscale' ],
+	[ /^(?:tun|tap|zt|vpn)([0-9]*)[a-z0-9]*$/, numbered(_('VPN')) ],
+	[ /^ppp[0-9]+$/, () => _('Internet (PPPoE)') ],
+	[ /^ifb/, () => _('Smart Queues') ],
+	[ /^(?:sit|gre|gretap|ip6tnl|6in4|6rd|ip6gre|erspan|teql)/, () => _('Tunnel') ],
+	[ /^lo$/, () => _('This router') ],
+	[ /^br-lan$/, () => _('Home network') ]
+];
+/* such names inside a text; "wan" and "lan" alone are words */
+const IN_TEXT = /(?<![\w-])(?:pppoe(?:pt)?-[\w-]+|br-[\w-]+(?:\.\d+)?|phy\d+(?:\.\d+)?-\w+|(?:lan|wan|pon|eth|usb|wlan|rai?|wg|awg|tailscale|wwan|ppp|tun|tap)\d+(?:\.\d+)?|usbwan|ifb4?[\w-]*|apcli\w+)(?![\w-])/g;
+
+/* what the pages have read: the network configuration, the interfaces, the WiFi networks */
+const known = { net: null, ifaces: [], wifi: {} };
+const netSections = () => known.net ? Object.values(known.net) : uci.sections?.('network') || [];
+const plainDev = (dev) => {
+	for (const [ re, name ] of DEVICES) {
+		const m = re.exec(dev);
+
+		if (m) return name(m[1] || 0);
+	}
+
+	return null;
+};
+
+/* the port or VLAN below a device: a second PPPoE session sits on a macvlan */
+function below(dev) {
+	const d = netSections().find((s) => s?.['.type'] == 'device' && s.type == 'macvlan' && s.name == dev);
+
+	return String(d?.ifname || dev || '');
+}
+
+/* the network that uses a device, as its own or as the one it makes */
+function netOfDev(dev) {
+	return netSections().find((s) => s?.['.type'] == 'interface' && s.device == dev)?.['.name'] ||
+		known.ifaces.find((i) => i.l3_device == dev || i.device == dev)?.interface || null;
+}
+
+function devName(name) {
+	const dev = below(name);
+
+	if (!dev)
+		return '';
+
+	const plain = plainDev(dev), wifi = known.wifi[dev], session = /^(pppoe|pppoept|pppoa|l2tp|pptp|6in4|6rd)-(.+)$/.exec(dev);
+
+	if (wifi)
+		return [ wifi.sta ? _('WiFi uplink') : null, wifi.ssid, wifi.ssid ? `(${_('WiFi')} ${wifi.band})` : `${_('WiFi')} ${wifi.band}` ].filter(Boolean).join(' ');
+
+	if (session) {
+		const [ , how, net ] = session;
+		const under = below(netSections().find((s) => s?.['.name'] == net)?.device || known.ifaces.find((i) => i.interface == net)?.device || '');
+		const port = under && under[0] != '@' ? vlanDev(under, netSections().filter((s) => s?.['.type'] == 'device')).port : '';
+		const over = isPon(port) ? _('fibre') : port ? portLabel(port) : '';
+		const proto = /^pppoe/.test(how) ? 'PPPoE' : how.toUpperCase();
+
+		return _('%s (%s)').format(net == 'wan' ? _('Internet') : netLabel(net), over ? _('%s over %s').format(proto, over) : proto);
+	}
+
+	if (plain)
+		return plain;
+
+	const { port, vid } = vlanDev(dev, netSections().filter((s) => s?.['.type'] == 'device')), net = netOfDev(dev);
+
+	/* the port of a passthrough or a bridge mode goes to one router */
+	if (vid) {
+		const through = netSections().some((s) => s?.downstream == dev) || (bridgedWan(netSections())?.members || []).some((x) => x.dev == dev);
+
+		return through ? _('%s to the router behind it, VLAN %s').format(devName(port), vid) :
+			/^br-/.test(port) && net ? _('%s network').format(netLabel(net)) : _('%s, VLAN %s').format(devName(port), vid);
+	}
+
+	if (net)
+		return net == 'lan' ? _('Home network') : _('%s network').format(netLabel(net));
+
+	return /^br-/.test(dev) ? _('%s network').format(netLabel(dev.slice(3))) : _('Another device');
+}
+
+/* a socket: as on the router's back panel */
+function portLabel(dev, role) {
+	const d = String(dev || ''), plain = plainDev(d);
+
+	if (role == 'wan' && !/^(lan|wan|pon)[0-9]/i.test(d) && !/^usb/.test(d))
+		return _('WAN');
+
+	return plain || (d ? devName(d) : '');
+}
+
+/* the way of Internet traffic: a LAN socket that carries it says so */
+function wayName(dev) {
+	const { port } = vlanDev(below(dev), netSections().filter((s) => s?.['.type'] == 'device')), name = devName(dev);
+
+	return /^(lan|wan|eth)[0-9]*$/i.test(port) ? _('Internet over %s').format(name) : name;
+}
+
+const plainText = (text) => String(text ?? '').replace(IN_TEXT, (dev) => devName(dev));
 
 /* A WiFi repeater (cortex/repeater.js): relayd's pseudo-bridge, a network
  * of this protocol whose "network" list joins the LAN and the station's
@@ -1025,6 +1149,8 @@ return baseclass.extend({
 					if (fb && fb != '2g' && w.radio.bandId == '2g') { w.radio.bandId = fb; w.radio.band = BAND[fb]; }
 				});
 
+				wifaces.forEach((w) => { if (w.ifname) known.wifi[w.ifname] = { ssid: w.ssid, band: w.radio.band, sta: w.sta }; });
+
 				return { radios, wifaces };
 			});
 		});
@@ -1077,6 +1203,9 @@ return baseclass.extend({
 	build(d) {
 		const own = {};
 		const clients = {};
+
+		if (Object.keys(d.netcfg || {}).length) known.net = d.netcfg;
+		if (d.ifaces?.length) known.ifaces = d.ifaces;
 
 		Object.keys(d.devices).forEach((n) => {
 			const mac = upper(d.devices[n].mac);
@@ -1529,19 +1658,14 @@ return baseclass.extend({
 
 	netLabel: netLabel,
 
-	/* How a port's device is shown: lan1 -> LAN 1 (as on the router's back
-	 * panel), the fibre (pon0), the USB internet backup (cortex-multiwan's
-	 * usbwan), the WAN port; anything else as it is. The one place for it. */
-	portLabel(dev, role) {
-		const d = String(dev || '');
-		const m = d.match(/^(lan|wan)(\d+)$/i);
+	portLabel, devName, wayName, plainText,
 
-		if (m) return `${m[1].toUpperCase()} ${m[2]}`;
-		if (/^pon\d*$/.test(d)) return _('Fibre');
-		if (/^usbwan/.test(d)) return _('USB');
-		if (/^wan/i.test(d) || role == 'wan') return _('WAN');
-
-		return d;
+	/* what the names need, for a page that does not load a snapshot */
+	learnNames() {
+		return Promise.all([ this.ifaces(), this.wireless(), quiet(callUci('network'), null) ]).then(([ ifaces, , net ]) => {
+			if (ifaces.length) known.ifaces = ifaces;
+			if (net) known.net = net;
+		});
 	},
 
 	/* bridge mode b (bridgedWan(), snap.bridge) in words: "LAN 4 ↔ Fibre (VLAN 100)",
@@ -1568,7 +1692,7 @@ return baseclass.extend({
 			return { name: w.l3_device || w.device, label: netLabel(w.interface) };
 
 		if (snap.lan)
-			return { name: snap.lan.l3_device || snap.lan.device, label: 'LAN' };
+			return { name: snap.lan.l3_device || snap.lan.device, label: _('Home network') };
 
 		return null;
 	},

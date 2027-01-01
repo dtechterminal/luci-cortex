@@ -556,8 +556,8 @@ return baseclass.extend({
 			ifs.unshift({ name: vo.wan_interface, missing: true });
 		if (ifs.length)
 			f.select('wan_interface', _('SIP Interface'), vo.wan_interface || 'wan', ifs.map((i) => [ i.name,
-				i.missing ? _('%s (missing)').format(i.name) :
-				`${i.name} (${[ i.proto, i.up ? null : _('down'), i.ipv4 ? 'IPv4' : null, i.ipv6 ? 'IPv6' : null ].filter(Boolean).join(', ')})` ]),
+				i.missing ? _('%s (missing)').format(data.netLabel(i.name)) :
+				`${data.netLabel(i.name)} (${[ i.proto, i.up ? null : _('down'), i.ipv4 ? 'IPv4' : null, i.ipv6 ? 'IPv6' : null ].filter(Boolean).join(', ')})` ]),
 				{ help: _('Accounts register through this interface: the internet connection, or your provider\'s separate voice connection (for example its VoIP VLAN). IPv6 accounts use its IPv6 address.') });
 
 		const init = f.values();
@@ -647,10 +647,9 @@ return baseclass.extend({
 		const f = new set.Form();
 		const num = numberCheck(cat.callerid_re);
 
-		/* the Asterisk channel (ln.device) as the router names it */
-		f.text(_('Port'), ln.device ? `${_('Phone port')} 1 · ${ln.device}` : `${_('Phone port')} 1`);
 		const before = tones.regionSet(st);
 
+		f.text(_('Port'), `${_('Phone port')} 1`);
 		tones.field(f, st, _('Tone Region'), { help: _('Dial tone, ringback and busy tones of this country.') });
 		f.input('callerid_name', _('Caller ID Name'), ln.callerid_name || '', { help: _('Sent with outgoing calls where the provider allows it.') });
 		f.input('callerid_number', _('Caller ID Number'), ln.callerid_number || '', { validate: (v) => v ? num(v) : null });

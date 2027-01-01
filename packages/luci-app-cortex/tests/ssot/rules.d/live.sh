@@ -37,4 +37,12 @@ for t in $(grep -rhoE "net\.(feed|fed)\('[a-z]+'" "$app/htdocs" | sed "s/.*'\([a
 	echo "$feeds" | grep -qx "$t" || { echo "a page asks for the feed '$t', which cortex-live has not"; fail=1; }
 done
 
+# the right a feed asks for is one the pages have (their ACL)
+acl=$app/root/usr/share/rpcd/acl.d/luci-app-cortex.json
+sed -n "s/.*right: \[ '[a-z]*', '\([^']*\)'.*/\1/p" "$app/root/usr/sbin/cortex-live" >"${TMPDIR:-/tmp}/rights.$$"
+while IFS= read -r t; do
+	grep -qF "\"$t\"" "$acl" || { echo "cortex-live: no page has the right '$t'"; fail=1; }
+done <"${TMPDIR:-/tmp}/rights.$$"
+rm -f "${TMPDIR:-/tmp}/rights.$$"
+
 exit $fail

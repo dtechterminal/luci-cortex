@@ -287,7 +287,7 @@ return view.extend({
 		f.node.addEventListener('cortex-form-change', drawSummary);
 		f.node.addEventListener('input', drawSummary);
 
-		const vlanHelp = !vm ? _('Device br-lan.ID. Leave empty for a WiFi-only network.') : allow.length
+		const vlanHelp = !vm ? _('Leave empty for a WiFi-only network.') : allow.length
 			? _('Carried tagged on the ports set to Allow All (%s); change ports under Port Profiles. Leave empty for a WiFi-only network.').format(allow.join(', '))
 			: _('No port is set to Allow All; add it to ports under Port Profiles. Leave empty for a WiFi-only network.');
 

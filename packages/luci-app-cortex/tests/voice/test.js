@@ -109,7 +109,7 @@ const NEW = Object.assign({}, base, {
 	good(l.f.callerid_number.o.validate, '+1*#', 'old cid'); good(l.f.callerid_number.o.validate, '', 'old cid empty');
 	bad(l.f.callerid_number.o.validate, 'abc', 'old cid');
 	l = grab(Object.assign({}, NEW, { lines: [ { id: 'line0', device: 'X/0' } ] }));
-	eq(l.texts.Port, 'Phone port 1 · X/0', 'new: device as sent');
+	eq(l.texts.Port, 'Phone port 1', 'the channel is not shown');
 	eq(l.f.region.val, 'gb', 'new: tone default');
 	eq(l.f.outgoing_account.choices.slice(1), [ [ 'a1', '+1-555' ] ], 'new: number as sent');
 	bad(l.f.callerid_number.o.validate, '123456', 'new cid');

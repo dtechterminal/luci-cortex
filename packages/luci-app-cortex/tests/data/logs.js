@@ -21,7 +21,7 @@ assert.equal(joinLog(lines(0, 3), ''), lines(0, 3));
 const view = new Function('view', 'dom', 'fs', 'ui', 'data', 'cui', '_', 'L', 'E', read(3));
 const page = (answer) => {
 	const asked = [];
-	const v = view({ extend: (o) => o }, {}, { exec_direct: (c, a) => { asked.push([ c, ...(a || []) ].join(' ')); return answer(c, a); } }, {}, {}, { parseLog, joinLog }, (s) => s,
+	const v = view({ extend: (o) => o }, {}, { exec_direct: (c, a) => { asked.push([ c, ...(a || []) ].join(' ')); return answer(c, a); } }, {}, { plainText: String }, { parseLog, joinLog }, (s) => s,
 		{ resolveDefault: (p, d) => Promise.resolve(p).catch(() => d) }, () => ({}));
 
 	return Object.assign(v, { asked, draw() { this.drawn = (this.drawn || 0) + 1; }, text: '', rows: [], days: 1, kept: 0 });

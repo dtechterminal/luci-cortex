@@ -117,7 +117,7 @@ return view.extend({
 			/* a route in a table of its own: policy based */
 			const pbr = !data.isMainTable(r.table);
 
-			return { dest: r.dest, via: r.via || '', iface: ifc ? data.netLabel(ifc.interface) : r.dev, metric: r.metric || '', s: st, installed: true,
+			return { dest: r.dest, via: r.via || '', iface: ifc ? data.netLabel(ifc.interface) : data.devName(r.dev), metric: r.metric || '', s: st, installed: true,
 				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : pbr ? 'pbr' : 'connected',
 				desc: st?.name || (pbr ? _('Table %s').format(r.table) : '') };
 		});

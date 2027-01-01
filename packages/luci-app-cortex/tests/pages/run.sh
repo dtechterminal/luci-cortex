@@ -2,7 +2,8 @@
 # The pages in a real browser, with the packages' own files and made-up
 # routers (routers.mjs), on free ports of 127.0.0.1; every other host is blocked.
 #   live.mjs   what changes on a page by itself
-# PAGES="live ..." runs some of them. About half a minute.
+#   names.mjs  every page of every router model: nobody reads pon0 or phy1-ap0
+# PAGES="live ..." runs some of them. About two minutes.
 #
 # Needs node 22 or newer (NODE, PATH), Chromium or Chrome (CHROMIUM), the host
 # ucode and LuCI's web files (LUCI_WWW, or the openwrt checkout). Without them
@@ -33,5 +34,5 @@ for c in chromium chromium-browser google-chrome google-chrome-stable; do
 done
 [ -n "$chromium" ] || skip "no Chromium"
 fail=0
-for t in ${PAGES:-live}; do "$node" "$here/$t.mjs" "$chromium" || fail=1; done
+for t in ${PAGES:-live names}; do "$node" "$here/$t.mjs" "$chromium" || fail=1; done
 exit $fail

@@ -92,9 +92,9 @@ function serversCell(r) {
 		E('ul', {}, l.map((s) => E('li', {}, [ serverLine(s) ]))) ]) : server(l[0]);
 }
 
-/* "br-lan via 192.168.1.1" */
+/* "Internet over LAN 1 via 192.0.2.1" */
 function path(r) {
-	return r?.iface ? (r.gateway ? _('%s via %s').format(r.iface, r.gateway) : r.iface) : null;
+	return r?.iface ? (r.gateway ? _('%s via %s').format(data.wayName(r.iface), r.gateway) : data.wayName(r.iface)) : null;
 }
 
 const Widget = baseclass.extend({

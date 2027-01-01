@@ -69,7 +69,7 @@ return view.extend({
 				 * (as the WiFi page does, wifi.js) */
 				[ _('Broadcasting APs'), (l) => wireless?.late ? '…' : wireless?.wifaces ? ((l[0].mode || 'ap') == 'ap' &&
 					wireless.wifaces.some((w) => w.up && l.some((s) => s['.name'] == w.section)) ? 1 : 0) : null ],
-				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(data.BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
+				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(data.BAND[radios[s.device]?.band] || _('WiFi'), s.disabled == '1' ? 'off' : ''))) ],
 				[ _('Clients'), (l) => wireless?.late ? '…' : (wireless?.wifaces || []).filter((w) => l.some((s) => s['.name'] == w.section)).reduce((sum, w) => sum + w.clients.length, 0) ],
 				[ _('Security'), (l) => Array.from(new Set(l.map((s) => set.SEC_NAME[s.encryption || 'none'] || s.encryption))).filter(Boolean).join(', ') ]
 			], Object.values(ssids), () => location.href = S('wifi'),
@@ -92,13 +92,13 @@ return view.extend({
 
 			/* B01: the VPN table keeps its header when there is no server, as 10.6 */
 			set.box(_('VPN Server'), 'lock', [ set.table([
-				[ _('Name'), (s) => set.status(live[s['.name']]?.up, s['.name']) ],
+				[ _('Name'), (s) => set.status(live[s['.name']]?.up, lname(s['.name'])) ],
 				[ _('VPN Type'), () => 'WireGuard' ],
 				[ _('Subnet'), (s) => L.toArray(s.addresses).filter((a) => a.indexOf(':') < 0).join(', ') ],
 				[ _('IPv6 Subnet'), (s) => L.toArray(s.addresses).filter((a) => a.indexOf(':') >= 0).join(', ') ],
 				[ _('Address'), (s) => (live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 				[ _('Port'), (s) => s.listen_port ],
-				[ _('Interface'), (s) => s['.name'] ],
+				[ _('Interface'), (s) => lname(s['.name']) ],
 				[ _('Active Clients'), (s) => String(wg.peers(s['.name']).filter((p) => p.disabled != '1').length) ]
 			], servers, () => location.href = L.url('admin/network/network')), servers.length ? '' : E('div', { 'class': 'u-sempty' }, [ _('No VPN servers.') ]) ],
 			[ [ _('Create New'), () => cui.drawer(_('Create New VPN Server'), (close) => this.vpnForm(close)) ], [ _('Manage'), L.url('admin/status/wireguard') ] ], 'ov-vpn')

@@ -201,7 +201,7 @@ return view.extend({
 	list() {
 		const devs = this.devices();
 		const dev = (s) => devs.find((d) => d['.name'] == s.device);
-		const band = (s) => BAND[dev(s)?.band] || s.device;
+		const band = (s) => BAND[dev(s)?.band] || _('WiFi');
 		const groups = this.groups();
 
 		history.replaceState(null, '', location.pathname);
@@ -459,7 +459,7 @@ return view.extend({
 				E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width (MHz)') ]), speeds,
 				...dfs.map(([ d, c ]) => E('div', {}, [
 					/* the DFS and 160 MHz explanation is in the Channel Plan notes above */
-					check(c.dfs.available, `${c.dfs.text} ${c.w160.text}`, dfs.length > 1 ? `${_('Extended 5 GHz Spectrum (DFS)')} · ${d['.name']}` : _('Extended 5 GHz Spectrum (DFS)'))
+					check(c.dfs.available, `${c.dfs.text} ${c.w160.text}`, dfs.length > 1 ? `${_('Extended 5 GHz Spectrum (DFS)')} · ${BAND[d.band] || d.band}` : _('Extended 5 GHz Spectrum (DFS)'))
 				]))
 			]))
 		]);
@@ -720,7 +720,7 @@ return view.extend({
 			if (d.channel && d.channel != 'auto' && !chans.some((c) => c[0] == String(d.channel)))
 				chans.push([ String(d.channel), String(d.channel) ]);
 
-			f.text(_('Radio'), `${BAND[d.band] || d.band} · ${info.hardware?.name || name} (${info.hwmodes_text || ''})`);
+			f.text(_('Radio'), [ BAND[d.band] || d.band, info.hardware?.name, info.hwmodes_text ].filter(Boolean).join(' · '));
 			if (this.uplinkNote(name))
 				f.text('', set.info(this.uplinkNote(name)));
 			f.check('enabled', _('Enabled'), !on(d.disabled), _('Radio on'),
