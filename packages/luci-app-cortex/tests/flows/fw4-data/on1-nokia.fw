@@ -1,0 +1,104 @@
+
+config defaults
+	option syn_flood '1'
+	option input 'REJECT'
+	option output 'ACCEPT'
+	option forward 'REJECT'
+
+config zone
+	option name 'lan'
+	list network 'lan'
+	option input 'ACCEPT'
+	option output 'ACCEPT'
+	option forward 'ACCEPT'
+
+config zone
+	option name 'wan'
+	list network 'wan'
+	list network 'wan6'
+	list network 'voip'
+	list network 'usb'
+	list network 'usb6'
+	option input 'REJECT'
+	option output 'ACCEPT'
+	option forward 'DROP'
+	option masq '1'
+	option mtu_fix '1'
+	option log '1'
+	option log_limit '10/minute'
+
+config zone 'pt_zone_wan'
+	option name 'ptwan'
+	list network 'ptwan'
+	option input 'DROP'
+	option output 'ACCEPT'
+	option forward 'DROP'
+	option log '1'
+	option log_limit '10/minute'
+
+config zone 'pt_zone_lan'
+	option name 'ptlan'
+	list network 'ptlan'
+	option input 'DROP'
+	option output 'ACCEPT'
+	option forward 'DROP'
+	option log '1'
+	option log_limit '10/minute'
+
+config forwarding
+	option src 'lan'
+	option dest 'wan'
+
+config forwarding
+	option src 'ptlan'
+	option dest 'ptwan'
+
+config rule
+	option name 'Allow-DHCP-Renew'
+	option src 'wan'
+	option proto 'udp'
+	option dest_port '68'
+	option target 'ACCEPT'
+	option family 'ipv4'
+
+config rule
+	option name 'Allow-Ping'
+	option src 'wan'
+	option proto 'icmp'
+	option icmp_type 'echo-request'
+	option family 'ipv4'
+	option target 'ACCEPT'
+
+config rule
+	option name 'No telnet'
+	option src 'lan'
+	option dest 'wan'
+	option proto 'tcp'
+	option dest_port '23'
+	option target 'DROP'
+	option log 'flows drop No telnet: '
+	option log_limit '10/minute'
+
+config rule
+	option name 'VoIP SIP allow'
+	option src 'wan'
+	option proto 'udp'
+	option dest_port '5060'
+	option target 'ACCEPT'
+
+config rule
+	option name 'VoIP RTP allow'
+	option src 'wan'
+	option proto 'udp'
+	option dest_port '10000-20000'
+	option target 'ACCEPT'
+
+config rule
+	option name 'PT block stray'
+	option src 'ptwan'
+	option dest 'ptlan'
+	option proto 'tcp'
+	option dest_port '445'
+	option target 'DROP'
+	option log 'flows drop PT block stray: '
+	option log_limit '10/minute'

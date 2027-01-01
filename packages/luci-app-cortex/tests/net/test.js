@@ -137,6 +137,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			cortex.report.generate cortex.setup.set_done cortex.setup.set_ppe cortex.speedtest.cancel cortex.speedtest.set_schedule cortex.speedtest.set_server cortex.speedtest.start
 			cortex.tailscale.api_key cortex.tailscale.check cortex.tailscale.connect cortex.tailscale.job cortex.tailscale.keep cortex.tailscale.login cortex.tailscale.logout
 			cortex.tailscale.service cortex.tailscale.set cortex.tailscale.set_ip
+			cortex.flows.set_mode
 			cortex.update.dismiss cortex.update.download cortex.update.install cortex.update.cortex_install cortex.update.set_settings
 			cortex.voice.clear_call_log cortex.voice.copy_firmware_from_stock cortex.voice.del_account cortex.voice.inform cortex.voice.install_addon cortex.voice.set_account
 			cortex.voice.set_acs cortex.voice.set_acs_preset cortex.voice.set_line cortex.voice.set_mode cortex.voice.set_service cortex.voice.set_voice cortex.voice.set_webphone

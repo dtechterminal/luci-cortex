@@ -4,22 +4,20 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
+'require cortex.flows as flows';
 'require cortex.nlbw as nlbw';
 'require cortex.net as net';
 'require cortex.e as E';
 
 /*
- * Cortex insights: traffic activity from the bandwidth monitor (nlbwmon),
- * per client and per application (protocol/port), for the current or a
- * stored accounting period. Licensed to the public under the Apache
- * License 2.0.
+ * Cortex insights: Flows (cortex/flows.js) and Activity (traffic from
+ * nlbwmon).
+ * Licensed to the public under the Apache License 2.0.
  */
 
-
 function share(n, total) {
-	const pct = total ? n / total * 100 : 0;
-
-	return E('span', { 'class': 'u-share' }, [ E('span', { 'class': 'u-bar' }, [ E('i', { 'style': `width:${pct.toFixed(1)}%` }) ]), `${pct.toFixed(pct < 10 ? 1 : 0)} %` ]);
+	var pct = total ? n / total * 100 : 0;
+	return E('span', { 'class': 'u-share' }, [ E('span', { 'class': 'u-bar' }, [ E('i', { 'style': 'width:' + pct.toFixed(1) + '%' }) ]), pct.toFixed(pct < 10 ? 1 : 0) + ' %' ]);
 }
 
 return view.extend({
@@ -48,85 +46,40 @@ return view.extend({
 		this.sideBox = E('div', { 'class': 'u-ins-side' });
 		this.search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
-		/* IN01: Flows | Activity is the main switch */
 		const phonebar = cui.side([
 			cui.cap([ { id: 'flows', label: _('Flows'), icon: 'arrow-down-up' }, { id: 'activity', label: _('Activity'), icon: 'chart-column' } ], this.view, (v) => {
+				if (v == this.view) return;
 				this.view = v;
 				cui.store('cortex.ins.view', v);
-				this.follow();
-				this.drawSide();
-				this.draw();
+				this.show();
 			}),
 			this.sideBox
 		]);
 
 		this.table = new cui.Table([], { id: 'ins' });
 		this.chartBox = E('div', { 'class': 'u-ins-chart' });
-		this.flows = E('div', { 'class': 'u-ins-flows' });
 		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('p', { 'class': 'u-muted u-ins-src' }, [ data.countNote(snap) ]), E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
-
-		this.drawSide();
-		this.follow();
-		this.fetch();
+		this.flows = new flows.Page(snap, this.sideBox);
+		this.show();
 		/* the stored totals every 30 s; what moves between two bookings comes with the stream */
-		data.poll(() => this.period || net.fed('usage') ? Promise.resolve() : this.fetch(), 30);
+		data.poll(() => this.view == 'flows' || this.period || net.fed('usage') ? Promise.resolve() : this.fetch(), 30);
 
-		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.flows, this.body ]);
+		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.flows.node, this.body ]);
 	},
 
-	/*
-	 * The side column of the selected view. Activity (10.6): Stats with the
-	 * Internet Activity metric, the 30m..1M range, Anchor by, the anchor's
-	 * filter list and Clear Filters; the nlbwmon accounting period is a
-	 * separate, labelled choice because it is not a sliding window. Flows:
-	 * the flow filters, disabled because fw4 keeps no flow log.
-	 */
+	/* one of the two; the other one asks the router nothing */
+	show() {
+		const on = this.view == 'flows';
+
+		this.body.hidden = on;
+		this.follow();
+		if (on) return this.flows.start();
+		this.flows.hide();
+		this.drawSide();
+		this.fetch();
+	},
+
 	drawSide() {
-		const flows = this.view == 'flows';
-
-		this.flows.hidden = !flows;
-		this.body.hidden = flows;
-
-		if (flows) {
-			const noFlows = _('The firewall does not log flows on this router.');
-			const off = (id, title, keys) => cui.group(`ins.f.${id}`, title, keys.map((k) => {
-				const box = cui.check(k, null, false, () => {});
-
-				box.classList.add('u-fdis');
-				box.setAttribute('data-tip', noFlows);
-				box.querySelector('input').disabled = true;
-
-				return box;
-			}));
-
-			/* IN02: the per-field source and destination filters, folded
-			   and disabled like the rest of this view */
-			const field = (title) => E('section', { 'class': 'u-fgrp shut u-fdis', 'data-tip': noFlows }, [
-				E('button', { 'type': 'button', 'class': 'u-fgrp-head', 'disabled': '', 'aria-expanded': 'false' }, [ E('span', {}, [ title ]), data.icon('chevron-up') ]) ]);
-			/* G07: Flows opens on Blocked, as in 10.6 */
-			const kind = cui.group('ins.f.kind', _('Flows'), [ E('div', { 'class': 'u-fradios', 'data-tip': noFlows }, [ [ _('Blocked'), true ], [ _('Threats'), false ] ].map(([ label, on ]) =>
-				E('label', { 'class': 'u-fcheck u-fdis' }, [ E('input', { 'type': 'radio', 'name': 'ins-fkind', 'disabled': '', 'checked': on ? '' : null }), E('span', {}, [ label ]) ]))) ]);
-
-			dom.content(this.sideBox, [
-				this.search,
-				E('div', { 'class': 'u-ins-ranges', 'data-tip': noFlows }, [ cui.cap([ '1h', '1D', '1W', '1M' ].map((id) => ({ id, label: id })), '1D', () => {}, 'u-cap-sm u-cap-off') ]),
-				off('risk', _('Risk'), [ _('Low'), _('Suspicious'), _('Concerning'), _('High') ]),
-				kind,
-				off('dir', _('Direction'), [ _('Incoming'), _('Outgoing'), _('Internal') ]),
-				off('src', _('Source'), [ _('Clients'), _('Zones'), _('IP Address') ]),
-				...[ _('Source Zone'), _('Source Network'), _('Source MAC'), _('Source IP'), _('Source Port'), _('Source Region') ].map(field),
-				off('dst', _('Destination'), [ _('Applications'), _('Regions'), _('Domains') ]),
-				...[ _('Destination Zone'), _('Destination Network'), _('Destination MAC'), _('Destination IP'), _('Destination Port'), _('Destination Region') ].map(field),
-				/* IN05: the list actions, disabled while there is no flow list */
-				cui.links([ [ _('Clear Filters'), null, true ], [ _('Download'), null, true, noFlows ], [ _('Customize Columns'), null, true, noFlows ] ])
-			]);
-			dom.content(this.flows, E('div', { 'class': 'u-ins-fempty' }, [
-				E('strong', {}, [ _('No Blocked Flows') ]),
-				E('span', {}, [ _('This router does not log firewall flows, so blocked connections are not recorded here. Traffic totals are under Activity.') ])
-			]));
-			return;
-		}
-
 		const sel = E('select', { 'aria-label': _('Accounting period'), 'change': (ev) => { this.period = ev.target.value; this.follow(); this.fetch(); } },
 			[ E('option', { 'value': '' }, [ _('Current period') ]) ].concat(this.periods.map((p) => E('option', { 'value': p, 'selected': p == this.period ? '' : null }, [ `${_('Period from')} ${p}` ]))));
 		this.metric = E('span', { 'class': 'u-ins-metric-v' });
@@ -163,14 +116,13 @@ return view.extend({
 		this.drawChart();
 	},
 
-	/* Internet Activity chart: the uplink's collectd history (WAN when there
-	   is one, else the LAN bridge, labelled), the reference empty state
-	   when there is too little. */
+	/* -- Activity -------------------------------------------------------- */
+
 	drawChart(half) {
-		const host = this.snap.board?.hostname;
-		const wan = this.snap.wans.filter((w) => w.up)[0];
-		const dev = wan ? (wan.l3_device || wan.device) : (this.snap.lan?.l3_device || this.snap.lan?.device);
-		const R = chart.RANGES[this.range];
+		var host = this.snap.board?.hostname;
+		var wan = this.snap.wans.filter((w) => w.up)[0];
+		var dev = wan ? (wan.l3_device || wan.device) : (this.snap.lan?.l3_device || this.snap.lan?.device);
+		var R = chart.RANGES[this.range];
 
 		if (!this.stats) {
 			dom.content(this.chartBox, '');
@@ -180,7 +132,7 @@ return view.extend({
 		this.chart ??= chart.create({ title: _('Internet Activity'), height: 280, fmt: (v) => data.fmtRate(v),
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ] });
 
-		const req = this.chartReq = (this.chartReq || 0) + 1;
+		var req = this.chartReq = (this.chartReq || 0) + 1;
 
 		if (!host || !dev) {
 			dom.content(this.chartBox, cui.empty('chart-no-axes-column', _('Needs More Data'), _('The router has no interface with traffic counters.')));
@@ -191,19 +143,18 @@ return view.extend({
 			if (req != this.chartReq)
 				return;
 
-			let times = d?.times || [];
-			let cols = d?.cols || [];
+			var times = d?.times || [];
+			var cols = d?.cols || [];
 
 			if (half && times.length) {
-				const cut = times.findIndex((t) => t >= Date.now() - 1800000);
-
+				var cut = times.findIndex((t) => t >= Date.now() - 1800000);
 				times = times.slice(Math.max(0, cut));
 				cols = cols.map((c) => c.slice(Math.max(0, cut)));
 			}
 
-			const bits = (a) => (a || []).map((v) => v == null ? null : v * 8);
-			const values = wan ? [ bits(cols[0]), bits(cols[1]) ] : [ bits(cols[1]), bits(cols[0]) ];
-			const total = (a) => a.reduce((n, v, i) => n + (v || 0) / 8 * (i ? (times[i] - times[i - 1]) / 1000 : 0), 0);
+			var bits = (a) => (a || []).map((v) => v == null ? null : v * 8);
+			var values = wan ? [ bits(cols[0]), bits(cols[1]) ] : [ bits(cols[1]), bits(cols[0]) ];
+			var total = (a) => a.reduce((n, v, i) => n + (v || 0) / 8 * (i ? (times[i] - times[i - 1]) / 1000 : 0), 0);
 
 			if (this.metric)
 				this.metric.textContent = data.fmtBytes(total(values[0]) + total(values[1]));
@@ -242,11 +193,10 @@ return view.extend({
 			args.push('-t', this.period);
 
 		return nlbw.run(args).then((j) => {
-			const rows = [];
+			var rows = [];
 
 			if (j && Array.isArray(j.columns)) {
-				const col = {};
-
+				var col = {};
 				j.columns.forEach((c, i) => col[c] = i);
 				(j.data || []).forEach((r) => rows.push({
 					mac: String(r[col.mac] || '').toUpperCase(), proto: r[col.proto], port: r[col.port],
@@ -264,27 +214,24 @@ return view.extend({
 	},
 
 	appName(proto, port) {
-		const service = [ proto || _('Protocol'), port || null ].filter(Boolean).join('/');
-
+		var service = [ proto || _('Protocol'), port || null ].filter(Boolean).join('/');
 		return this.names[nlbw.key(proto, port)] || _('Unknown (%s)').format(service);
 	},
 
 	download() {
-		const period = this.period || _('Current period');
-		const subject = this.mode == 'clients' ? _('Client') : _('Application');
-		const columns = [ subject, _('Period'), _('Download bytes'), _('Upload bytes'), _('Connections') ];
-		const rows = (this.table.rows || []).map((row) => [ row.name, period, row.rx, row.tx, row.conns ]);
+		var period = this.period || _('Current period');
+		var subject = this.mode == 'clients' ? _('Client') : _('Application');
+		var columns = [ subject, _('Period'), _('Download bytes'), _('Upload bytes'), _('Connections') ];
+		var rows = (this.table.rows || []).map((row) => [ row.name, period, row.rx, row.tx, row.conns ]);
 		cui.downloadCSV('cortex-activity.csv', [ columns, ...rows ]);
 	},
 
-	/* Raw (mac, proto, port) rows -> client or application rows. */
 	rows() {
-		const by = Object.create(null);
-		const clients = {};
+		var by = Object.create(null);
+		var clients = {};
 
 		this.snap.clients.forEach((c) => clients[c.mac] = c);
 
-		/* The router's own addresses: shown as the router, not as a MAC. */
 		Object.values(this.snap.devices || {}).forEach((d) => {
 			if (d.mac) clients[String(d.mac).toUpperCase()] ??= { display: this.snap.board?.hostname || _('This router'), kind: 'gateway', vendor: _('This router') };
 		});
@@ -310,13 +257,9 @@ return view.extend({
 		return Object.values(by).map((e) => Object.assign(e, { total: e.rx + e.tx, n: Object.keys(e.apps).length }));
 	},
 
-	/* IN03: the 10.6 Activity columns. Anchored by applications: Application,
-	   Total Data (Traffic %), Download, Upload, Top Client, Clients;
-	   anchored by clients the roles swap. Protocol, port and connection
-	   counts stay available through Customize Columns. */
 	columns(total) {
-		const apps = this.mode != 'clients';
-		const pct = (r) => total ? r.total / total * 100 : 0;
+		var apps = this.mode != 'clients';
+		var pct = (r) => total ? r.total / total * 100 : 0;
 
 		return [
 			apps ? { key: 'name', title: _('Application'), fixed: true, phone: true, cls: 'u-c-name' } :
@@ -334,13 +277,9 @@ return view.extend({
 		];
 	},
 
-	/* The biggest member (client for an application, application for a client). */
 	top(r) {
-		const keys = Object.keys(r.apps).sort((a, b) => r.apps[b] - r.apps[a]);
-
-		if (!keys.length)
-			return null;
-
+		var keys = Object.keys(r.apps).sort((a, b) => r.apps[b] - r.apps[a]);
+		if (!keys.length) return null;
 		return this.mode == 'clients' ? keys[0] : (this.known?.[keys[0]]?.display || (keys[0] == '00:00:00:00:00:00' ? _('Unattributed') : keys[0]));
 	},
 
@@ -349,16 +288,15 @@ return view.extend({
 		if (this.view == 'flows')
 			return;
 
-		/* the anchor's own filter list (Clients or Applications), as in 10.6 */
-		const groups = this.mode == 'clients' ?
+		var groups = this.mode == 'clients' ?
 			[ [ 'client', _('Clients'), (r) => r.name ], [ 'vendor', _('Vendor'), (r) => r.vendor ] ] :
 			[ [ 'app', _('Applications'), (r) => r.name ], [ 'proto', _('Protocol'), (r) => r.proto ] ];
-		const q = this.query;
-		const all = this.rows();
-		const searched = all.filter((r) => !q || [ r.name, r.ip, r.mac, r.proto, r.port ].some((v) => v != null && String(v).toLowerCase().indexOf(q) >= 0));
-		const rows = searched.filter((r) => groups.every(([ id, , fn ]) => !this.filters[id] || this.filters[id].indexOf(fn(r)) >= 0));
-		const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
-		const total = sum('total');
+		var q = this.query;
+		var all = this.rows();
+		var searched = all.filter((r) => !q || [ r.name, r.ip, r.mac, r.proto, r.port ].some((v) => v != null && String(v).toLowerCase().indexOf(q) >= 0));
+		var rows = searched.filter((r) => groups.every(([ id, , fn ]) => !this.filters[id] || this.filters[id].indexOf(fn(r)) >= 0));
+		var sum = (k) => rows.reduce((n, r) => n + r[k], 0);
+		var total = sum('total');
 
 		if (live && this.table.rows) {
 			this.table.cols = this.columns(total);
@@ -367,37 +305,33 @@ return view.extend({
 		}
 
 		dom.content(this.groupsBox, groups.map(([ id, title, fn ]) => {
-			const counts = {};
+			var counts = {};
+			searched.forEach((r) => { var v = fn(r); if (v != null) counts[v] = (counts[v] || 0) + 1; });
+			var keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b)).slice(0, 12);
 
-			searched.forEach((r) => { const v = fn(r); if (v != null) counts[v] = (counts[v] || 0) + 1; });
-
-			const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b)).slice(0, 12);
-
-			return keys.length ? cui.group(`ins.${id}`, title, keys.map((k) => cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
-				const f = (this.filters[id] || []).filter((x) => x != k);
-
+			return keys.length ? cui.group('ins.' + id, title, keys.map((k) => cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
+				var f = (this.filters[id] || []).filter((x) => x != k);
 				if (on) f.push(k);
 				if (f.length) this.filters[id] = f; else delete this.filters[id];
-
 				this.draw();
 			}))) : '';
 		}));
 
 		this.table.cols = this.columns(total);
 		this.table.opts = {
-			id: `ins-${this.mode}`, rowKey: 'id', noun: this.mode == 'clients' ? _('Clients') : _('Applications'),
-			onclick: this.mode == 'clients' ? (r) => { location.href = L.url('admin/clients') + `#client=${r.mac}`; } : null,
+			id: 'ins-' + this.mode, rowKey: 'id', noun: this.mode == 'clients' ? _('Clients') : _('Applications'),
+			onclick: this.mode == 'clients' ? (r) => { location.href = L.url('admin/clients') + '#client=' + r.mac; } : null,
 			canOpen: (r) => r.mac != '00:00:00:00:00:00',
 			noData: [ _('There is no traffic on this network.'), '' ],
 			unavailable: () => this.raw == null ? [ _('Activity unavailable'),
 				_('The bandwidth monitor (nlbwmon) is not running or returned no data.') ] : null
 		};
-		this.table.sort = cui.store(`cortex.sort.ins-${this.mode}`) || { key: 'total', dir: -1 };
+		this.table.sort = cui.store('cortex.sort.ins-' + this.mode) || { key: 'total', dir: -1 };
 
 		if (!this.table.cols.some((c) => c.key == this.table.sort.key))
 			this.table.sort = { key: 'total', dir: -1 };
 
-		this.table.shown = cui.store(`cortex.cols.ins-${this.mode}`);
+		this.table.shown = cui.store('cortex.cols.ins-' + this.mode);
 		this.table.update(rows, q || Object.keys(this.filters).length);
 	},
 

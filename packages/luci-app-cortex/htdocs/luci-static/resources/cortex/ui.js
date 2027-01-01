@@ -163,13 +163,14 @@ const Table = baseclass.extend({
 		const start = this.page * this.pageSize;
 		const end = Math.min(start + this.pageSize, list.length);
 
+		const sortable = s.key !== null;
 		const head = E('tr', {}, cols.map((c) => E('th', {
-			'class': [ c.cls, c.phone ? 'u-ph' : '', s.key == c.key ? 'sorted' : '' ].join(' '),
+			'class': [ c.cls, c.phone ? 'u-ph' : '', s.key == c.key ? 'sorted' : '', !sortable && c.title ? 'u-nosort' : '' ].join(' '),
 			'scope': 'col',
 			'data-tip': c.tip || null,
 			'style': c.w ? `width:${c.w}px;min-width:${c.w}px` : null,
 			'aria-sort': s.key == c.key ? (s.dir > 0 ? 'ascending' : 'descending') : null,
-			'click': c.title ? () => {
+			'click': c.title && sortable ? () => {
 				this.sort = { key: c.key, dir: (s.key == c.key) ? -s.dir : 1 };
 				store(`cortex.sort.${this.opts.id}`, this.sort);
 				this.page = 0;
@@ -177,7 +178,8 @@ const Table = baseclass.extend({
 				this.content.scrollTop = 0;
 			} : null
 		}, c.title ? E('button', {
-			'type': 'button', 'class': 'u-tbl-sort', 'data-table-focus': `sort:${c.key}`
+			'type': 'button', 'class': 'u-tbl-sort', 'disabled': !sortable || null,
+			'data-table-focus': `sort:${c.key}`
 		}, [ c.title, s.key == c.key ? data.icon(s.dir > 0 ? 'arrow-up' : 'arrow-down') : '' ]) : '')));
 
 		const key = this.opts.rowKey || 'id';

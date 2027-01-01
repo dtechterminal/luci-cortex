@@ -1,0 +1,5 @@
+
+config flows 'flows'
+	option mode 'blocked'
+	list managed_zone 'wan'
+	list managed_zone 'guest-net'
