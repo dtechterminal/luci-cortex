@@ -17,7 +17,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-speedtest
 PKG_VERSION:=1.1
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -49,8 +49,9 @@ define Package/cortex-speedtest
 endef
 
 define Package/cortex-speedtest/description
- Measures latency, jitter, download and upload to the nearest
- speedtest.net server over parallel TCP streams, from ucode. Tests run at
+ Measures latency, jitter, download and upload to several nearby
+ speedtest.net servers at once (or one chosen server) over parallel TCP
+ streams, from ucode. Tests run at
  nice 10, one at a time, at most 60 s per phase. Results and the schedule
  are served by the rpcd object cortex.speedtest.
 endef

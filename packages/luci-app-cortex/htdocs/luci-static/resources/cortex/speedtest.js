@@ -28,13 +28,15 @@ const callStatus = rpc.declare({ object: 'cortex.speedtest', method: 'status', e
 const callCancel = rpc.declare({ object: 'cortex.speedtest', method: 'cancel', expect: { '': {} } });
 const callHistory = rpc.declare({ object: 'cortex.speedtest', method: 'history', params: [ 'limit' ], expect: { 'results': [] } });
 const callGetSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'get_schedule', expect: { '': {} } });
+const callServers = rpc.declare({ object: 'cortex.speedtest', method: 'get_servers', expect: { '': {} } });
+const callSetServer = rpc.declare({ object: 'cortex.speedtest', method: 'set_server', params: [ 'server' ], expect: { '': {} } });
 const callSetSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'set_schedule',
 	params: [ 'enabled', 'interval', 'hours', 'time', 'weekday' ], expect: { '': {} } });
 
 const POLL_MS = 400;
 const PHASE = {
 	start: _('Starting'),
-	select: _('Finding a server'),
+	select: _('Finding servers'),
 	latency: _('Measuring latency'),
 	download: _('Download'),
 	upload: _('Upload')
@@ -55,12 +57,39 @@ const when = (t) => data.fmtDateTime(t);
  * check they are the same. */
 const FALLBACK = { intervals: [ 'daily', 'weekly', 'hours' ], hours: [ 1, 2, 3, 4, 6, 8, 12 ],
 	defaults: { enabled: false, interval: 'daily', hours: 6, time: '03:00', weekday: 0 } };
+/* set_server: several servers (speedtest.uc SERVER_MULTI, test-checked) */
+const MULTI = 'multi';
 const REPEAT = { daily: _('Every day'), weekly: _('Every week'), hours: _('Every few hours') };
 
 function server(s) {
 	if (!s) return null;
 
 	return [ s.sponsor, s.name ].filter(Boolean).join(' · ') || s.id;
+}
+
+/* the servers a test used: a result from before tests used several has only `server` */
+const used = (r) => r?.servers?.length ? r.servers : r?.server ? [ r.server ] : [];
+
+/* "4 servers", or the one server's name */
+function serversText(r) {
+	const l = used(r);
+
+	return l.length > 1 ? _('%d servers').format(l.length) : server(l[0]);
+}
+
+/* one server's share of the result: "Example Networks · Frankfurt: ↓ 94.1 ↑ 90.3 Mbps" */
+function serverLine(s) {
+	const v = [ s.down != null ? `↓ ${short(s.down)}` : '', s.up != null ? `↑ ${short(s.up)}` : '' ].filter(Boolean).join(' ');
+
+	return `${server(s)}${v ? `: ${v} Mbps` : ''}${s.stalled ? ` (${_('stopped answering')})` : ''}`;
+}
+
+/* the history's cell: the number opens the list */
+function serversCell(r) {
+	const l = used(r);
+
+	return l.length > 1 ? E('details', { 'class': 'u-st-srv' }, [ E('summary', {}, [ serversText(r) ]),
+		E('ul', {}, l.map((s) => E('li', {}, [ serverLine(s) ]))) ]) : server(l[0]);
 }
 
 /* "br-lan via 192.168.1.1" */
@@ -198,11 +227,16 @@ const Widget = baseclass.extend({
 			this.say(`${PHASE[st.phase] || ''} ${mbps(st.mbps)}`);
 
 		if (this.testing) {
-			const prov = st.server ? (st.server.sponsor && st.server.name ? _('%s to %s').format(st.server.sponsor, st.server.name) : server(st.server)) : null;
+			const many = used(st).length > 1;
+			const prov = many ? serversText(st) : st.server ? (st.server.sponsor && st.server.name ? _('%s to %s').format(st.server.sponsor, st.server.name) : server(st.server)) : null;
 
 			this.o.onLive?.(st);
+			this.info.toggleAttribute('data-tip', many);
+			if (many)
+				this.info.dataset.tip = used(st).map(serverLine).join('\n');
 			dom.content(this.info, st.state == 'failed' ? [ E('span', { 'class': 'u-bad' }, [ _('Speed Test Failed') ]), st.error ? ` · ${st.error}` : '' ] :
 				st.state == 'cancelled' ? [ _('Cancelled') ] :
+				many ? [ _('Speed Test: %s at once').format(prov) ] :
 				prov ? [ _('Speed Test Provider: %s').format(prov) ] : [ `${PHASE[st.phase] || PHASE.start}…` ]);
 		}
 
@@ -212,7 +246,7 @@ const Widget = baseclass.extend({
 		const l = this.last;
 
 		const what = !l ? _('No speed test yet') : l.error ? _('Last test %s failed').format(ago(l.time)) :
-			`${_('Last tested %s').format(ago(l.time))} (${when(l.time)}) · ↓ ${short(l.down)} ↑ ${short(l.up)} Mbps`;
+			`${_('Last tested %s').format(ago(l.time))} (${when(l.time)}) · ↓ ${short(l.down)} ↑ ${short(l.up)} Mbps${used(l).length > 1 ? ` · ${serversText(l)}` : ''}`;
 
 		dom.content(this.lastLine, what);
 		this.button.toggleAttribute('data-tip', !this.testing);
@@ -230,7 +264,7 @@ return baseclass.extend({
 	/* stage a schedule in this session (Save & Apply applies it); the setup wizard uses it too */
 	setSchedule: (o) => callSetSchedule(!!o.enabled, o.interval, +o.hours, o.time, +o.weekday),
 	DAYS: DAYS,
-	fmt: { mbps, ago, when, server, path, engine },
+	fmt: { mbps, ago, when, server, serversText, serverLine, path, engine },
 
 	/*
 	 * Settings › Internet: schedule form and history table.
@@ -258,7 +292,29 @@ return baseclass.extend({
 			{ show: (v) => v.enabled && v.interval == 'hours',
 				help: sched.minute != null && sched.interval == 'hours' ? _('At %s minutes past the hour.').format(sched.minute) : null });
 
-		const init = JSON.stringify(f.values());
+		/* several servers, or one from the router's list of nearby ones (it
+		   fetches that in the background); not on a router from before this choice */
+		const eng = sched.engine;
+		const one = eng?.server;
+
+		if (eng) {
+			const row = f.select('server', _('Servers'), one?.id ?? MULTI, [ [ MULTI, _('Multi: %d at once').format(eng.servers) ] ]
+				.concat(one ? [ [ one.id, server(one) ] ] : []),
+				{ help: _('Multi shows the most your line can do: it loads several nearby servers and adds up their speeds. With one server, that server can be the limit.') });
+			const fill = (left) => callServers().then((r) => {
+				for (const s of r?.servers || [])
+					if (s.id != one?.id)
+						row.ctl.append(E('option', { 'value': s.id }, [ server(s) ]));
+
+				if (r?.loading && left)
+					window.setTimeout(() => fill(left - 1), 2000);
+			}).catch((e) => console.warn('speed test servers', e));
+
+			fill(6);
+		}
+
+		const init = f.values();
+		const same = (v, keys) => keys.every((k) => v[k] === init[k]);
 
 		btn.addEventListener('click', () => {
 			msg.className = 'u-ebar-msg';
@@ -267,15 +323,20 @@ return baseclass.extend({
 
 			const v = f.values();
 
-			if (JSON.stringify(v) == init) {
+			const newServer = eng && !same(v, [ 'server' ]);
+			const newSchedule = !same(v, Object.keys(v).filter((k) => k != 'server'));
+
+			if (!newServer && !newSchedule) {
 				dom.content(msg, _('Nothing changed.'));
 				return;
 			}
 
 			btn.disabled = true;
-			callSetSchedule(!!v.enabled, v.interval, +v.hours, v.time, +v.weekday).then((r) => {
-				if (!r?.ok) throw new Error(r?.error || _('The router refused the change.'));
+			const check = (r) => { if (!r?.ok) throw new Error(r?.error || _('The router refused the change.')); };
 
+			Promise.resolve(newSchedule ? callSetSchedule(!!v.enabled, v.interval, +v.hours, v.time, +v.weekday).then(check) : null)
+				.then(() => newServer ? callSetServer(v.server).then(check) : null).then(() => {
+				Object.assign(init, v);
 				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
 				msg.className = 'u-ebar-msg u-ok';
 				onStaged?.();
@@ -292,7 +353,7 @@ return baseclass.extend({
 		return [
 			set.info(via ?
 				_('Tests run on this router and measure its own path to the internet: last time out through %s. A slower link on that path (for example a 100 Mbit/s port) caps the result.').format(via) :
-				_('Tests run on this router and measure its own path to the internet, to the nearest speedtest.net server. A slower link on that path caps the result.')),
+				_('Tests run on this router and measure its own path to the internet, to nearby speedtest.net servers. A slower link on that path caps the result.')),
 			f.node,
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ]),
 			E('div', { 'class': 'u-fhead' }, [ _('History') ]),
@@ -302,7 +363,8 @@ return baseclass.extend({
 				[ _('Upload'), (r) => r.error ? E('span', { 'class': 'u-muted' }, [ r.error ]) : E('span', { 'class': 'u-up' }, [ '↑ ', mbps(r.up) ]) ],
 				[ _('Latency'), (r) => r.latency != null ? `${r.latency} ms` : '-' ],
 				[ _('Jitter'), (r) => r.jitter != null ? `${r.jitter} ms` : '-', 'hide-sm' ],
-				[ _('Server'), (r) => server(r.server), 'hide-sm' ],
+				[ _('Servers'), (r) => serversCell(r) ],
+				[ _('Data'), (r) => r.bytes?.down ? data.fmtBytes(r.bytes.down + (r.bytes.up || 0)) : '-', 'hide-sm' ],
 				[ _('Path'), (r) => path(r), 'hide-sm' ],
 				[ _('Engine'), (r) => engine(r.engine) || '-', 'hide-sm' ],
 				[ _('Started By'), (r) => r.trigger == 'schedule' ? _('Schedule') : _('Manual'), 'hide-sm' ]

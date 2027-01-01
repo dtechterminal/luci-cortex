@@ -663,6 +663,9 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	background: var(--u-blue-tint) !important; color: var(--u-blue) !important; font-weight: 400; }
 .u-st-btn:hover { filter: brightness(.96); }
 .u-st-btn .cx-icon { width: 16px; height: 16px; }
+.u-st-line[data-tip]:hover::after { white-space: pre-line; }
+.u-st-srv > summary { cursor: pointer; white-space: nowrap; }
+.u-st-srv ul { margin: 4px 0 2px; padding: 0; list-style: none; font-size: 12px; line-height: 18px; color: var(--u-t2); }
 .u-st-val { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* internet latency (cortex/latency.js): UniFi's Google / Microsoft / Cloudflare strip under the throughput chart */
