@@ -27,6 +27,10 @@ jobs:
           fwtool: true
           openssl: true
 
+      # cortex-flowd's and the Flows page's tests
+      - name: libmnl, socat, nftables
+        run: sudo apt-get install -y -qq libmnl-dev socat nftables
+
       # LuCI's own web files, for the pages' browser test, at the revision the
       # firmware pins (DTTOS_MAIN: host-tools)
       - name: LuCI web files
@@ -37,6 +41,7 @@ jobs:
           git -C "$RUNNER_TEMP/luci" checkout -q FETCH_HEAD
           {
             echo "LUCI_WWW=$RUNNER_TEMP/luci/modules/luci-base/htdocs"
+            echo "FLOWS_BROWSER=1"
             echo "PAGES_BROWSER=1"
           } >> "$GITHUB_ENV"
 
@@ -47,9 +52,10 @@ jobs:
             echo "::group::$t"; sh "$t"; echo "::endgroup::"
           done
 
+      # flows includes fw4.sh which skips here (no fw4 build tree); run it locally
       - name: luci-app-cortex (every test but the theme and the setup wizard)
         run: |
-          for t in block brand checking country reset vlan wan ssot data net voice vpn health hw relay live pages text; do
+          for t in block brand checking country reset vlan wan ssot data flows net voice vpn health hw relay live pages text; do
             echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
           done
 

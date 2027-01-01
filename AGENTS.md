@@ -30,8 +30,9 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | A service's choices, defaults and limits | that service's ucode module, e.g. `cortex-multiwan/files/lib/cortex/multiwan.uc` or `cortex-latency/.../latency.uc`, sent to the UI in its rpcd `status` |
 | Helpers several ucode packages share: `router_seed`, `spread`, `parse_time`, crontab helpers, public resolvers, probe targets | `packages/cortex-common/files/lib/cortex/common.uc` (`import * as common from 'cortex.common'`, plus `+cortex-common` in `DEPENDS`) |
 | Facts the router owns: voice codecs, providers, regions, phone number rules, TR-069 modes and limits, fibre status | the firmware (`g2425g-voice` `voice.uc`, `cortex.gpon`), sent in `cortex.voice status` (`catalog`, `cwmp`) and `cortex.gpon status` |
-| News of the open pages: the ubus object `cortex.live`, its topics (`TOPICS`) and the event `cortex.changed` that daemons send | `packages/luci-app-cortex/root/usr/sbin/cortex-live`; `tests/ssot/rules.d/live.sh` checks the senders and `cortex/net.js` |
-| What changes all the time (live rates, totals), sent only to the pages that show it: the feeds | `cortex-live` (`FEEDS`), which opens an object per page (`cortex.live.page.<id>`); a page asks with `net.feed(name, fn)` |
+| Flows: a connection's direction, the country and name of its far side, the filters and their counts | the recorder, `packages/cortex-flowd/src/cortex-flowd.c`, sent through `cortex.flows`; the page (`cortex/flows.js`) only shows them. Names, networks and zones of both sides: `root/usr/share/ucode/cortex/flows.uc`, for the lists and the news alike |
+| News of the open pages: the ubus object `cortex.live`, its topics (`TOPICS`) and the event `cortex.changed` that daemons send | `packages/luci-app-cortex/root/usr/sbin/cortex-live`; `tests/ssot/rules.d/live.sh` checks the senders and `cortex/net.js`. A tab has one stream |
+| What changes all the time (live rates, totals), sent only to the pages that show it: the feeds | `cortex-live` (`FEEDS`), which opens an object per page (`cortex.live.page.<id>`); a page asks with `net.feed(name, fn)`. What only some may read comes here and never on `cortex.live`, whose news everybody hears: each feed names the right it needs. Flows is one of them: the recorder itself says what is new |
 | A service that tells the open pages that something changed | `cortex-common` `cortex.news` (`news('<topic>')`), from a shell script `ubus send cortex.changed`; the topic stands in `cortex-live` `TOPICS` |
 | How a page stays new: on news and feeds, with a timer only for a router without the stream | `data.follow()`, `net.next()` for a job's steps, and `cortex/renew.js` `page()` for a settings page (it draws the state again and leaves forms alone); every other timer stands with its reason in `tests/ssot/rules.d/timers.list` |
 | Live traffic per device: which counter counts what, and how sure it is | `packages/luci-app-cortex/root/usr/share/ucode/cortex/activity.uc`; what hardware NAT counts per router: `cortex-common` `cortex.hwnat` |
@@ -74,6 +75,9 @@ not send it yet:
   the same file. Planted copies go in `rules.d/<topic>.plant`, one per line;
   each must be caught.
 - Equality checks for copies that must stay go in `rules.d/<topic>.sh`.
+- `rules.d/rpcd.sh`: an rpcd plugin never waits for an object that rpcd itself
+  serves (`uci`, `luci-rpc`, every `cortex.*` of a plugin): rpcd answers one
+  call at a time, so it would wait for itself. `ubus.defer()`, or the file.
 - CI runs the guard on every push and pull request.
 
 ### Copies that are still duplicated on purpose
@@ -98,7 +102,7 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand checking country reset vlan wan ssot data theme net voice vpn health hw relay live pages; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in brand checking country reset vlan wan ssot data flows theme net voice vpn health hw relay live pages; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
 ```
@@ -109,6 +113,9 @@ sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, d
   `node tests/pages/look.mjs mt41p admin/clients out.png`.
 - `cortex-update` also needs `FWTOOL`. The setup and some data tests need
   `node`.
+- `flows` also opens the Flows page in Chromium (`tests/flows/browser.sh` says
+  what that needs; without it, it is skipped and says so). With
+  `CORTEX_ROOT=<unpacked packages>` it tests the built packages.
 - Syntax-check every changed view or module. LuCI JS files are not plain
   modules, so use:
 
