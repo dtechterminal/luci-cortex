@@ -1262,10 +1262,11 @@ return baseclass.extend({
 			 * not in the bridge table and moves no traffic has left: only its
 			 * lease (or an old neighbour entry) is still there. The same for
 			 * the unused network card of a computer that is here under the
-			 * same name with its other card. Other wired devices can be
-			 * silent for long, so they stay online. */
+			 * same name with its other card. Any other wired device can be
+			 * quiet for long: it has left when it does not answer the router
+			 * any more (silent, from cortex-clientid; older ones do not say). */
 			if (fdbKnown && !c.wireless && !c.gateway && !port && !(c.activity > 0) &&
-			    (isPrivateMac(mac) || [ 'handheld', 'watch' ].includes(CLASS_GROUP[id?.class]) || present.has(ownName(mac)))) {
+			    (isPrivateMac(mac) || [ 'handheld', 'watch' ].includes(CLASS_GROUP[id?.class]) || present.has(ownName(mac)) || id?.silent === true)) {
 				c.online = false;
 				c.via = '';
 			}

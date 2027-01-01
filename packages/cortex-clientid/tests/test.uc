@@ -12,6 +12,7 @@ import * as oui from 'cortex.clientid.oui';
 import * as cls from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
+import * as presence from 'cortex.clientid.presence';
 import * as st from 'cortex.clientid.state';
 import * as choice from 'cortex.clientid.override';
 import { be16, ip4bytes, normmac, is_private_mac, clean } from 'cortex.clientid.wire';
@@ -769,6 +770,43 @@ section('single sources');
 }
 
 /* ------------------------------------------------------------ done */
+
+/* ------------------------------------------------------------ presence */
+
+section('presence');
+{
+	const own = '00:00:5E:00:53:01', q = presence.request(own, '192.0.2.1', '192.0.2.20');
+
+	eq(length(q), 28, 'request: length');
+	eq(hexenc(q), '0001080006040001' + '00005e005301' + 'c0000201' + '000000000000' + 'c0000214', 'request: bytes');
+	eq(presence.request(null, '192.0.2.1', '192.0.2.20'), null, 'request: no own MAC');
+	eq(presence.request(own, null, '192.0.2.20'), null, 'request: no own address');
+	eq(presence.answer(q), null, 'a request is no answer');
+
+	const a = hexdec('0001080006040002' + '00005e005314' + 'c0000214' + '00005e005301' + 'c0000201');
+
+	eq(presence.answer(a), '192.0.2.20', 'answer: the sender\'s address');
+	eq(presence.answer(a + '\x00\x00\x00\x00'), '192.0.2.20', 'answer: padded frame');
+	eq(presence.answer(substr(a, 0, 16)), null, 'answer: cut off');
+	eq(presence.answer(''), null, 'answer: empty');
+
+	const r = { };
+
+	presence.heard(r, 1000);
+	eq(presence.round(r, 1000 + presence.HEARD_S - 1), null, 'heard of lately: not asked');
+	for (let i = 0; i < presence.ASKS; i++)
+		eq(presence.round(r, 2000 + 60 * i), 'ask', 'quiet: asked');
+	eq(r.silent, false, 'not silent while the last answer may come');
+	eq(presence.round(r, 2300), 'silent', 'no answer: silent');
+	eq(presence.round(r, 2400), null, 'silent: not asked again');
+	eq([ presence.heard(r, 2500), r.silent ], [ true, false ], 'heard again: back');
+	eq(presence.round(r, 2600), null, 'back: not asked');
+	eq(presence.round(r, 2800), 'ask', 'quiet again: asked');
+	eq([ presence.heard(r, 2801), r.asked ], [ false, 0 ], 'an answer starts the count again');
+	presence.heard(r, 100);
+	eq(r.heard, 2801, 'an older sighting does not count back');
+	eq(presence.round({}, 5), 'ask', 'a device restored from the cache is asked');
+}
 
 printf('%d passed, %d failed\n', passed, failed);
 exit(failed ? 1 : 0);

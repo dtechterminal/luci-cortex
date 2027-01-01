@@ -4,6 +4,8 @@
 //             rates: { "AA:BB:..": { conns, rx, tx, down, up } } from
 //             nlbwmon (bytes this period, bit/s), null while the
 //             collector is not sampling it
+//             silent: the device no longer answers on the LAN
+//             (cortex.clientid.presence)
 //   refresh   { mac? }                 -> { ok }
 //   set_alias { mac, name?, icon?, class?, note?, vendor?, model? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
@@ -96,7 +98,7 @@ function blank(mac) {
 		name: null, name_source: null, fqdn: null, vendor: null,
 		vendor_source: is_private_mac(mac) ? 'private' : null, private_mac: is_private_mac(mac), class: 'unknown', os: null,
 		model: null, icon: 'generic', confidence: 0, services: [], evidence: [],
-		ipaddr: null, first_seen: null, last_seen: null
+		ipaddr: null, first_seen: null, last_seen: null, silent: false
 	};
 }
 
