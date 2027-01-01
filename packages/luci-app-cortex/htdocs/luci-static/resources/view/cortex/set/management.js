@@ -12,6 +12,7 @@
 'require cortex.brand as brand';
 'require cortex.voice as voice';
 'require cortex.report as report';
+'require cortex.reset as reset';
 'require cortex.ui as cui';
 
 /*
@@ -19,7 +20,8 @@
  * zone, country, language, NTP, SSH), Backup and Restart, Advanced, TR-069 (the
  * provider's management server: what the router takes from it and the
  * record of what it pushed, cortex/voice.js) and, next to the backups, slots, setup
- * wizard, a redacted issue report (cortex/report.js), restart. Firmware
+ * wizard, a redacted issue report (cortex/report.js), restart, factory reset
+ * (cortex/reset.js). Firmware
  * updates: Settings › Updates.
  * Old System links (#password, #backups, ...) land on their tab and section.
  * Licensed to the public under the Apache License 2.0.
@@ -43,10 +45,10 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
 			null, set.countries(), null, data.info(), data.board(), voice.status(),
-			data.isp({}), report.available(), L.resolveDefault(callMounts(), []) ]);
+			data.isp({}), report.available(), L.resolveDefault(callMounts(), []), reset.status() ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts ]) {
+	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts, canReset ]) {
 		/* System › Firmware moved to Updates; a trial boot or a check keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isOpen(st)) {
 			location.replace(L.url('admin/settings/updates'));
@@ -55,6 +57,7 @@ return view.extend({
 
 		this.zones = zones || {};
 		this.canReport = canReport;
+		this.canReset = canReset;
 		this.devIcons = devIcons;
 		this.ispOn = isp?.enabled !== false;
 		this.slot = st;
@@ -83,7 +86,7 @@ return view.extend({
 
 	/* #section -> its tab, and scroll there (and open the password form) */
 	jump() {
-		const id = { '#password': 'password', '#backups': 'backups', '#maintenance': 'controls', '#firmware': 'controls', '#branding': 'advanced',
+		const id = { '#password': 'password', '#backups': 'backups', '#maintenance': 'controls', '#reset': 'controls', '#firmware': 'controls', '#branding': 'advanced',
 			'#cwmp': 'cwmp', '#tr069': 'cwmp' }[location.hash];
 		const tab = { password: 'advanced', backups: 'controls' }[id] || id || (TABS.some((t) => `#${t.id}` == location.hash) ? location.hash.slice(1) : null);
 
@@ -388,7 +391,9 @@ return view.extend({
 			this.row(_('Setup'), this.link('list-checks', _('Run setup again'), { href: L.url('admin/setup') })),
 			this.canReport ? this.row(_('Support'), E('div', { 'class': 'u-bk-col' }, [ report.button(),
 				E('p', { 'class': 'u-fhelp' }, [ _('Makes a report of the router\'s status and logs with private details hidden, and opens a GitHub issue for it.') ]) ])) : '',
-			this.row(_('Restart'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reboot }, [ data.icon('power'), ' ', _('Restart') ]))
+			this.row(_('Restart'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reboot }, [ data.icon('power'), ' ', _('Restart') ])),
+			this.canReset ? this.row(_('Factory Reset'), E('div', { 'class': 'u-bk-col' }, [ reset.button(),
+				E('p', { 'class': 'u-fhelp' }, [ _('Erases all settings and restarts, like holding the RESET button for 5 seconds.') ]) ])) : ''
 		];
 	},
 
