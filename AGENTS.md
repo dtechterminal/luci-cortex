@@ -69,6 +69,9 @@ not send it yet:
 
 ### The guard: `tests/ssot/run.sh`
 
+The guard itself is `ci/ssot.sh` in DTTOS-wrt-main, shared by all DTTOS
+repositories. Set `DTTOS_MAIN` to a checkout of it (default: beside this one).
+
 - Each rule is one line, separated by TABs:
   1. the pattern (ERE)
   2. where the fact lives
