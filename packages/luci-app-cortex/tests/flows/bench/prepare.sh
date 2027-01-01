@@ -31,4 +31,5 @@ printf '#include <libmnl/libmnl.h>\n#include <json-c/json.h>\n' | ${CC:-gcc} -fs
 python3 "$packages/../tools/geoip-convert.py" "$bench/countries.csv" "$work/geo" >/dev/null
 ${CC:-gcc} -O1 -w -std=gnu11 -I"$bench/json" -I"$packages/cortex-flowd/tests" -DFLOWD="\"$packages/cortex-flowd/src/cortex-flowd.c\"" \
 	-DGEOIP_V4_PATH="\"$work/geo/geoip-v4.bin\"" -DGEOIP_V6_PATH="\"$work/geo/geoip-v6.bin\"" \
+	-DAPPS_PATH="\"$work/www/luci-static/resources/cortex/applications.json\"" \
 	-o "$work/recorder" "$bench/recorder.c" -lmnl -ljson-c

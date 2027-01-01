@@ -6,7 +6,8 @@ rpcd plugin and the real recorder (recorder.c) on made-up connections.
 
 prepare.sh fills the work dir, browser.mjs starts this. 127.0.0.1 only. POST /bench
 changes the bench: {"mode": "off"}, {"hide": "40001,40002"}, {"reverse": true},
-{"down": true}, {"extra": 600}, {"nostart": true}, {"slow": {"query": 800}}, {"fail": ["live"]}.
+{"down": true}, {"extra": 600}, {"nostart": true}, {"slow": {"query": 800}}, {"fail": ["live"]},
+{"names": {"Printer": "<b>"}}: what the router's answers say instead of a word.
 
 {"stream": true}: one recorder goes on, and the page gets a stream of its own, as
 from cortex-live. Then {"do": [commands of recorder.c serve()]}, {"cut": true} ends
@@ -158,6 +159,15 @@ def menu():
     return tree
 
 
+def renamed(x):
+    names = state.get('names', {})
+    if isinstance(x, dict):
+        return {names.get(k, k): renamed(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [renamed(v) for v in x]
+    return names.get(x, x) if isinstance(x, str) else x
+
+
 def call(obj, method, args):
     if live and obj == 'cortex.live':
         if method == 'watch':
@@ -173,11 +183,11 @@ def call(obj, method, args):
         with lock:
             out = ucode(str(BENCH / 'call.uc'), str(ROOT / 'usr/share/rpcd/ucode/cortex-flows.uc'), method, json.dumps(args),
                         mods=('-L', str(BENCH / 'rpcd/*.uc'), '-L', str(ROOT / 'usr/share/ucode/*.uc'), '-L', str(WORK / 'real/*.so')))
-        return [0, json.loads(out)] if out else [2]
+        return [0, renamed(json.loads(out))] if out else [2]
     a = ANSWERS.get(f'{obj}.{method}')
     if obj == 'uci' and method == 'get':
         a = a.get(args.get('config'))
-    return [0, a] if a is not None else [4]
+    return [0, renamed(a)] if a is not None else [4]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
