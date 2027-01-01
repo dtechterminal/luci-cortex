@@ -7,6 +7,10 @@
 // browsing, reverse DNS against the upstream resolver, NetBIOS node status,
 // and the offline OUI table. Everything stays on the box.
 //
+// A device that is quiet for five minutes is asked by ARP whether it is still
+// there; "silent" in the output means that it did not answer
+// (cortex.clientid.presence).
+//
 // Output: /tmp/cortex-clientid/clients.json (rewritten when something
 // changes), persisted facts in /etc/cortex-clientid/cache.json (at most
 // every 10 minutes, only when facts changed).
@@ -39,6 +43,7 @@ import * as oui from 'cortex.clientid.oui';
 import { identify } from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
+import * as presence from 'cortex.clientid.presence';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
 import { RUNDIR, CLIENTS as OUT, RATES, PERSIST_DIR, PERSIST, icons_on } from 'cortex.clientid.state';
 
@@ -148,13 +153,13 @@ let pending = {};          // DNS/NetBIOS transaction id -> { kind, mac, ip, t }
 let rev_asked = {};        // IPv4 -> mono() of the last reverse mDNS question
 let to_resolve = {};       // instance key -> labels (PTR without SRV/TXT)
 let own_macs = {};
-let net = { dev: null, ifindex: 0, ip: null, net: 0, mask: 0, bits: 0, gw: null, dns: [] };
+let net = { dev: null, mac: null, ifindex: 0, ip: null, net: 0, mask: 0, bits: 0, gw: null, dns: [] };
 let oui_stamp = null;      // the vendor tables' stamp, null without them
 let txid = 1 + (time() % 30000);
-let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0 };
+let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0, arp_sent: 0, arp_ok: 0 };
 let out_dirty = false, news = false, out_timer = null, persist_dirty = false, persist_last = 0;
 let last_mdns = -MDNS_MIN_GAP, last_browse = -MDNS_BROWSE, last_sweep = 0, last_refresh = -60;
-let ps = null, us = null, ds = null, ms = null, ubus = null;
+let ps = null, us = null, ds = null, ms = null, as = null, ubus = null;
 let sock_handles = [], sock_bound = null, net_checked = 0;
 
 function next_id() {
@@ -264,6 +269,7 @@ function touch(mac, ip, seen) {
 
 		r.ip = ip;
 		ip2mac[ip] = mac;
+		r.asked = 0;          // the questions so far went to its old address
 		news = true;
 		r.t.rdns = null;      // new address: look it up again soon
 		changed(r);
@@ -316,6 +322,7 @@ function read_net() {
 
 	net.dev = dev;
 	net.ifindex = int(trim(fs.readfile(sprintf('/sys/class/net/%s/ifindex', dev)) ?? '0'));
+	net.mac = normmac(trim(fs.readfile(sprintf('/sys/class/net/%s/address', dev)) ?? ''));
 	net.ip = null;
 	net.bits = net.mask = net.net = 0;
 
@@ -347,6 +354,58 @@ function read_net() {
 	}
 }
 
+// the device is there: a page that shows it as gone has to know
+function heard(r, at) {
+	if (r && presence.heard(r, at)) {
+		news = true;
+		mark_out(true);
+	}
+}
+
+// Ask the quiet devices whether they are still there
+function ask_quiet() {
+	const now = mono();
+
+	if (!as || !net.ip)
+		return;
+
+	for (let mac, r in clients) {
+		if (!r.ip || !in_subnet(r.ip))
+			continue;
+
+		const what = presence.round(r, now);
+
+		if (what == 'silent') {
+			news = true;
+			mark_out(true);
+		}
+		else if (what == 'ask') {
+			const q = presence.request(net.mac, net.ip, r.ip);
+
+			if (q && as.send(q, 0, { family: socket.AF_PACKET, protocol: presence.ETH_P_ARP, interface: net.dev, address: 'ff:ff:ff:ff:ff:ff' }))
+				stats.arp_sent++;
+			else
+				r.asked--;       // not asked, so its silence says nothing
+		}
+	}
+}
+
+function on_arp() {
+	for (let i = 0; i < 64; i++) {
+		const p = as?.recv(64);
+
+		if (!length(p ?? ''))
+			break;
+
+		const ip = presence.answer(p), mac = ip ? ip2mac[ip] : null;
+
+		if (mac) {
+			stats.arp_ok++;
+			heard(clients[mac], mono());
+		}
+	}
+}
+
 function poll_neigh() {
 	// /proc/net/arp rather than an rtnl dump: after a sweep the table holds
 	// hundreds of failed entries, and skipping them by the flags column
@@ -375,8 +434,8 @@ function poll_neigh() {
 		const age = ord(fdb, off + 8) | (ord(fdb, off + 9) << 8) | (ord(fdb, off + 10) << 16);
 
 		if (age < 30000)         // seen within the last 300 s (USER_HZ 100)
-			touch(sprintf('%02X:%02X:%02X:%02X:%02X:%02X', ord(fdb, off), ord(fdb, off + 1), ord(fdb, off + 2),
-				ord(fdb, off + 3), ord(fdb, off + 4), ord(fdb, off + 5)), null, true);
+			heard(touch(sprintf('%02X:%02X:%02X:%02X:%02X:%02X', ord(fdb, off), ord(fdb, off + 1), ord(fdb, off + 2),
+				ord(fdb, off + 3), ord(fdb, off + 4), ord(fdb, off + 5)), null, true), mono() - age / 100);
 	}
 }
 
@@ -993,7 +1052,8 @@ function public_view(r) {
 		...fp_view(r),
 		ipaddr: r.ip,
 		first_seen: r.first,
-		last_seen: r.last
+		last_seen: r.last,
+		silent: !!r.silent
 	};
 }
 
@@ -1214,6 +1274,18 @@ function open_sockets() {
 		ps = null;
 	}
 
+	// answers to ask_quiet()
+	as = socket.create(socket.AF_PACKET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
+
+	if (as && as.setopt(socket.SOL_SOCKET, socket.SO_ATTACH_FILTER, { filter: presence.BPF }) &&
+	    as.bind({ family: socket.AF_PACKET, protocol: presence.ETH_P_ARP, interface: net.dev, address: '' }))
+		push(sock_handles, uloop.handle(as, timed('arp', on_arp), uloop.ULOOP_READ));
+	else {
+		log('arp socket:', socket.error());
+		as?.close();
+		as = null;
+	}
+
 	// Listen on the LAN only: both UDP sockets are tied to the LAN device,
 	// so nothing on a WAN or VLAN zone can reach them.
 	us = socket.create(socket.AF_INET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
@@ -1286,11 +1358,11 @@ function close_sockets() {
 	for (let h in sock_handles)
 		h?.delete();
 
-	for (let s in [ ps, us, ds, ms ])
+	for (let s in [ ps, us, ds, ms, as ])
 		s?.close();
 
 	sock_handles = [];
-	ps = us = ds = ms = null;
+	ps = us = ds = ms = as = null;
 	pending = {};
 	sweep_queue = [];
 }
@@ -1369,7 +1441,7 @@ if (fs.access(NLBW, 'x')) {
 	uloop.interval(hist.SAMPLE_S * 1000, timed('traffic', sample_traffic));   // nlbwmon's refresh
 }
 
-uloop.interval(60000, timed('neigh', poll_neigh));
+uloop.interval(60000, timed('neigh', () => { poll_neigh(); ask_quiet(); }));
 uloop.interval(60000, check_net);
 uloop.interval(60000, () => { prune_services(); persist(false); });
 

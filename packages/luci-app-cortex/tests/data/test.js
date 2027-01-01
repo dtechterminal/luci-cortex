@@ -75,23 +75,26 @@ eq(mod.fmtKbit(50000), '50.0 Mbps', 'kbit'); eq(mod.fmtMbit(null), '-', 'mbit0')
 	eq(mod.netLabel('wwan'), 'WiFi WAN', 'wwan label');
 }
 
-/* a phone's old private addresses, and a computer's unused network card, keep their lease: offline, not "Wired" */
+/* a phone's old private addresses, a computer's unused network card, and a computer that left keep their lease: offline, not "Wired" */
 {
 	const radio = { name: 'radio0', band: '2.4 GHz', bandId: '2g', ifaces: [] };
 	const ap = { radio, ifname: 'phy0-ap0', ssid: 'Home', mode: 'ap', sta: false, network: 'lan', up: true, clients: [ { mac: '02:00:00:00:00:01', signal: -40 } ] };
 	const macs = { '02:00:00:00:00:01': 'on WiFi', '02:00:00:00:00:02': 'old address', '02:00:00:00:00:03': 'behind an access point on LAN 1',
 		'02:00:00:00:00:04': 'traffic', '00:00:5E:00:53:05': 'phone', '00:00:5E:00:53:06': 'quiet printer',
 		'00:00:5E:00:53:07': 'computer on LAN 1', '00:00:5E:00:53:08': 'its WiFi card, name on the lease', '00:00:5E:00:53:09': 'its WiFi card, name from its DHCP request',
-		'00:00:5E:00:53:0A': 'quiet computer with another name', '00:00:5E:00:53:0B': 'device the user gave the same name' };
+		'00:00:5E:00:53:0A': 'quiet computer with another name', '00:00:5E:00:53:0B': 'device the user gave the same name',
+		'00:00:5E:00:53:0C': 'computer that no longer answers', '00:00:5E:00:53:0D': 'computer that answers', '00:00:5E:00:53:0E': 'silent, but it moves traffic' };
 	const names = { '00:00:5E:00:53:07': 'Desk', '00:00:5E:00:53:08': 'DESK', '00:00:5E:00:53:0A': 'Office' };
 	const all = Object.keys(macs);
 	const state = (fdb, late) => {
 		const snap = mod.build({ late, board: {}, info: {}, devices: {}, radios: [ radio ], wifaces: [ ap ], ports: [], fdb, netcfg: { lan: { proto: 'static' } },
 			hints: Object.fromEntries(all.map((m, i) => [ m, { ipaddrs: [ `192.0.2.${i + 10}` ] } ])),
 			leases: { dhcp_leases: all.map((m, i) => ({ macaddr: m, ipaddr: `192.0.2.${i + 10}`, hostname: names[m], expires: 3600 })) },
-			nlbw: { '02:00:00:00:00:04': { rx: 1, tx: 1, down: 800, up: 0, conns: 1 }, '02:00:00:00:00:02': { rx: 1, tx: 1, down: 0, up: 0, conns: 0 } },
+			nlbw: { '02:00:00:00:00:04': { rx: 1, tx: 1, down: 800, up: 0, conns: 1 }, '02:00:00:00:00:02': { rx: 1, tx: 1, down: 0, up: 0, conns: 0 },
+				'00:00:5E:00:53:0E': { rx: 1, tx: 1, down: 0, up: 80, conns: 1 } },
 			ident: { clients: { '00:00:5E:00:53:05': { class: 'phone' }, '00:00:5E:00:53:06': { class: 'printer' },
-				'00:00:5E:00:53:09': { name: 'Desk', name_source: 'dhcp' }, '00:00:5E:00:53:0B': { name: 'Desk', name_source: 'alias' } } },
+				'00:00:5E:00:53:09': { name: 'Desk', name_source: 'dhcp' }, '00:00:5E:00:53:0B': { name: 'Desk', name_source: 'alias' },
+				'00:00:5E:00:53:0C': { class: 'computer', silent: true }, '00:00:5E:00:53:0D': { class: 'computer', silent: false }, '00:00:5E:00:53:0E': { silent: true } } },
 			ifaces: [ { interface: 'lan', up: true, device: 'br-lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '192.0.2.1', mask: 24 } ], route: [] } ] });
 
 		return all.map((m) => snap.clients.find((c) => c.mac == m)).map((c) => [ c.online, c.via != '' ]);
@@ -100,8 +103,9 @@ eq(mod.fmtKbit(50000), '50.0 Mbps', 'kbit'); eq(mod.fmtMbit(null), '-', 'mbit0')
 
 	const lan1 = { port: 'lan1', bridge: 'br-lan', age: 5 };
 
-	eq(state({ '02:00:00:00:00:03': lan1, '00:00:5E:00:53:07': lan1 }), [ on, off, on, on, off, on, on, off, off, on, on ], 'devices that left are offline');
-	eq(state({ '02:00:00:00:00:03': lan1 }), [ on, off, on, on, off, on, on, on, on, on, on ], 'none of a computer\'s cards seen: not called offline');
+	eq(state({ '02:00:00:00:00:03': lan1, '00:00:5E:00:53:07': lan1 }), [ on, off, on, on, off, on, on, off, off, on, on, off, on, on ], 'devices that left are offline');
+	eq(state({ '02:00:00:00:00:03': lan1 }), [ on, off, on, on, off, on, on, on, on, on, on, off, on, on ], 'none of a computer\'s cards seen: not called offline');
+	eq(state({ '00:00:5E:00:53:0C': lan1 })[11], on, 'on a port again: online, before the router has noted it');
 	eq(state({}), all.map(() => on), 'no bridge table: nobody is called offline');
 	eq(state({ '02:00:00:00:00:03': lan1, '00:00:5E:00:53:07': lan1 }, true), all.map(() => on), 'before every answer is there (cortex/net.js): nobody is called offline');
 }
