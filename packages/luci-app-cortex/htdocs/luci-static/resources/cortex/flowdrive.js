@@ -18,6 +18,9 @@ const WRONG = {
 	damaged: _('The history on %s is damaged.'),
 	io: _('%s could not be read or written. It may be failing.'),
 	slow: _('%s does not answer.'),
+	late: _('%s is very slow.'),
+	busy: _('%s is very slow.'),
+	memory: _('The router has too little memory free to write to %s.'),
 	clock: _('The router does not know the time of day yet, so nothing is written to %s.'),
 	missing: _('This router\'s software cannot write to %s.')
 };

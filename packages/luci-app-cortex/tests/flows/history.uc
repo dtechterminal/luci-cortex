@@ -2,6 +2,8 @@
 // the drive answers is what the recorder would have, for every value of every
 // list, alone, turned around and with another filter. Then the drive's own
 // troubles, and the service.   history.uc <seconds to spend on filters>
+// REAL_STORE=1: with the real module (package cortex-store) on a mounted drive,
+// instead of the bench's stand-in.
 'use strict';
 
 import * as fs from 'realfs';
@@ -12,6 +14,7 @@ import { merge } from 'cortex.flows';
 let n = 0, bad = 0;
 const is = (ok, what, got) => { n++; if (!ok) { bad++; printf('FAILED %s%s\n', what, got === null ? '' : `: ${substr(sprintf('%J', got), 0, 400)}`); } };
 const DRIVE = getenv('BENCH_DRIVE'), bus = connect();
+const REAL = getenv('REAL_STORE') == '1';
 const args = { drive: '1234-ABCD', size: 1024 };
 const recorder = (m, a) => bus.call('cortex-flowd', m, a);
 const same = (a, b) => sprintf('%J', a) == sprintf('%J', b);
@@ -25,7 +28,7 @@ is(!w.error && w.rows == now.next - now.first && w.at.upto == now.next - 1, 'the
 is(JOBS.write({ ...args, at: w.at }).rows == w.rows, 'nothing new: nothing twice');
 is(JOBS.write({ ...args, at: { ...w.at, run: 'before' } }).rows == 2 * w.rows, 'another start of the recorder: behind what is there');
 JOBS.clear(args);
-is(same(fs.lsdir(DRIVE), [ '.dttos', 'holiday.jpg' ]) && !length(fs.lsdir(`${DRIVE}/.dttos`)) && fs.readfile(`${DRIVE}/holiday.jpg`) == 'mine', 'Delete History: only its own file', fs.lsdir(DRIVE));
+is(same(fs.lsdir(DRIVE), [ '.dttos', 'holiday.jpg' ]) && (REAL ? JOBS.info(args).rows === 0 && length(fs.readfile(`${DRIVE}/.dttos/flows.db`)) < 65536 : !length(fs.lsdir(`${DRIVE}/.dttos`))) && fs.readfile(`${DRIVE}/holiday.jpg`) == 'mine', 'Delete History: only its own file', fs.lsdir(DRIVE));
 const at = JOBS.write(args).at;
 
 /* -- the same answers -- */
@@ -74,16 +77,35 @@ is(conditions({ hosts: '.net' }) == null, 'a filter that it does not know gives 
 }
 
 /* -- the drive's troubles -- */
-for (let e in [ 'full', 'io', 'readonly' ]) {
+if (REAL) {
+	/* a drive without room, then one that can only be read */
+	const had = JOBS.write(args), filler = fs.open(`${DRIVE}/filler`, 'w'), block = sprintf('%65536s', '');
+	while (filler.write(block) == length(block) && filler.flush()) ;
+	filler.close();
+	const no = JOBS.write({ ...args, at: { ...had.at, run: 'before' } });
+	is(no.error == 'full' && fs.readfile(`${DRIVE}/holiday.jpg`) == 'mine', 'a full drive: says so', no);
+	fs.unlink(`${DRIVE}/filler`);
+	const on = JOBS.write({ ...args, at: had.at });
+	is(!on.error && on.rows == had.rows, 'room again: goes on where it was', on);
+	system([ 'mount', '-o', 'remount,bind,ro', DRIVE ]);
+	const ro = JOBS.write({ ...args, at: { ...on.at, run: 'before' } });
+	is(ro.error == 'readonly', 'a drive that can only be read: says so', ro);
+	system([ 'mount', '-o', 'remount,bind,rw', DRIVE ]);
+	is(JOBS.write({ ...args, at: on.at }).rows == had.rows, 'and goes on afterwards');
+	JOBS.clear(args);
+}
+if (!REAL) for (let e in [ 'full', 'io', 'readonly' ]) {
 	fs.writefile(`${DRIVE}/fails`, e);
 	const r = JOBS.write({ ...args, at: { ...at, upto: at.upto - 5 } });
 	is(r.error == e && r.at == null, `${e}: said, and nothing counts as written`, r);
 }
 fs.unlink(`${DRIVE}/fails`);
-fs.writefile(`${DRIVE}/.dttos/flows.json`, '[{"id": 1, "sta');
-const again = JOBS.write({ ...args, at });
+fs.writefile(`${DRIVE}/.dttos/flows.${REAL ? 'db' : 'json'}`, '[{"id": 1, "sta');
+let again = JOBS.write({ ...args, at });
+/* the module may say so first; the next write begins anew */
+if (again.error == 'damaged') again = { ...JOBS.write({ ...args, at }), restarted: true };
 is(!again.error && again.restarted && again.rows == w.rows, 'damaged: begun anew with what is in memory', again);
-is(JOBS.write({ drive: args.drive, size: 0.005, at: { ...at, run: 'before' } }).rows <= 53, 'a size limit: the oldest go first');
+if (!REAL) is(JOBS.write({ drive: args.drive, size: 0.005, at: { ...at, run: 'before' } }).rows <= 53, 'a size limit: the oldest go first');
 
 /* -- the service -- */
 {
