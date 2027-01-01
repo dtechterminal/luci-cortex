@@ -249,8 +249,12 @@ function changed() {
 	fly.clear();
 	fresh.clear();
 	last.clear();
+	brought.clear();
 }
 
+/* what a service answered, as the stream brought it (cortex-live calls()): the
+   page's own question gets it while it comes */
+const brought = new Map();	/* call -> { feed, text } */
 const late = () => Object.assign(new Error('not answered yet'), { late: true });
 
 function ask(msg, opt) {
@@ -261,6 +265,8 @@ function ask(msg, opt) {
 		if (name != COUNTERS && !ASIDE.has(name)) changed();
 		return send(msg, opt, name, null);
 	}
+	if (brought.has(key) && line?.up && line.fed.has(brought.get(key).feed))
+		return Promise.resolve(reply(brought.get(key).text));
 	if (keep && holds(name, last.get(key)))
 		return Promise.resolve(reply(last.get(key).text));
 	/* one page's opening asks the same thing once */
@@ -461,6 +467,9 @@ function learn({ epoch, ver }) {
 	const hit = old ? Object.keys(said.ver).filter((n) => !same || said.ver[n] != old.ver[n]) : [];
 	const of = (list) => list.some((n) => hit.includes(n));
 
+	/* a service says so itself: what its feed brought is older */
+	if (hit.some((n) => n != 'net' && n != 'clients')) brought.clear();
+
 	/* an answer on its way may be from before the change */
 	[ fly, fresh ].forEach((m) => m.forEach((p, k) => { if (of(topics(k.split(' ')[0]))) m.delete(k); }));
 	hear.forEach(([ t, fn ]) => { if (of(t)) run(fn); });
@@ -557,8 +566,16 @@ async function listen() {
 				if (m?.[1] == 'rates') run(() => rate?.fn(JSON.parse(m[2])));
 				else if (m?.[1] == 'changed') learn(JSON.parse(m[2]));
 				else if (feeds.has(m?.[1])) {
+					const d = JSON.parse(m[2]), key = d.of ? `${d.of[0]} ${JSON.stringify(d.of[1])}` : null;
+
 					l.fed.add(m[1]);
-					run(() => feeds.get(m[1])(JSON.parse(m[2])));
+					if (key) {
+						/* a question on its way may get an older answer */
+						fly.delete(key); fresh.delete(key); last.delete(key);
+						d.r ? brought.set(key, { feed: m[1], text: JSON.stringify({ jsonrpc: '2.0', id: 0, result: [ 0, d.r ] }) }) : brought.delete(key);
+					}
+					run(() => feeds.get(m[1])(d));
+					hear.forEach(([ t, fn ]) => { if (t.includes(m[1])) run(fn); });
 				}
 			}
 		}
@@ -664,6 +681,21 @@ return baseclass.extend({
 		if (had != !!fn)
 			page?.idle ? page.idle.push(nudge) : nudge();
 	},
+	/* resolves when one of these topics or feeds has news, or after ms
+	   without a stream; rest: after this long all the same. For a page that
+	   follows a job step by step */
+	next: (names, ms, rest = 15000) => new Promise((ok) => {
+		const t0 = Date.now();
+		let off = null;
+		const end = () => { window.clearInterval(t); off?.(); ok(); };
+		const t = window.setInterval(() => { if (!line?.up || Date.now() - t0 >= rest) end(); }, ms);
+		const h = [ names.split(' '), end ];
+
+		hear.push(h);
+		used = true;
+		if (!line) listen();
+		off = () => { hear = hear.filter((x) => x !== h); };
+	}),
 	/* this feed is coming: what it says is newer than any answer */
 	fed: (name) => !!line?.up && line.fed.has(name),
 
@@ -697,6 +729,7 @@ return baseclass.extend({
 		/* the next view may want the same ones: told when it shows */
 		if (feeds.size) first.push(nudge);
 		feeds.clear();
+		brought.clear();
 		line?.fed.clear();
 		p?.leave.forEach((fn) => { try { fn(); } catch (e) { console.warn(e); } });
 		poll.queue.slice().forEach((e) => poll.remove(e.fn));

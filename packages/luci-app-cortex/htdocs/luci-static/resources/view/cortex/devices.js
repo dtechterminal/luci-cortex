@@ -142,7 +142,7 @@ return view.extend({
 			const st = dev ? s.devices[dev.name]?.stats : null;
 			const now = Date.now();
 
-			if (st && this.last && now > this.last.t)
+			if (st && this.last && now > this.last.t && !(now - this.counted < 3000))
 				this.rates = [ (st.rx_bytes - this.last.rx) * 8000 / (now - this.last.t), (st.tx_bytes - this.last.tx) * 8000 / (now - this.last.t) ];
 
 			if (st)
@@ -155,9 +155,33 @@ return view.extend({
 			   under the user (it would lose what they typed, and reload) */
 			if (this.panel.isOpen && this.panel.active != 'settings')
 				this.open(true);
-		}), 5, 5);
+			this.counters();
+		}), 5, { rest: 30 });
+		this.counters();
 
 		return root;
+	},
+
+	/* the live rate of the Internet connection */
+	counters() {
+		const dev = data.trafficDevice(this.snap)?.name;
+
+		if (!dev || dev == this.counting)
+			return;
+		this.counting = dev;
+
+		let shown = 0;
+
+		data.liveCounters([ dev ], (d, rates) => {
+			if (!rates?.[dev])
+				return;
+			this.counted = Date.now();
+			this.rates = rates[dev];
+			if (Date.now() - shown > 1900 && this.panel.isOpen && this.panel.active != 'settings') {
+				shown = Date.now();
+				this.open(true);
+			}
+		});
 	},
 
 	row() {

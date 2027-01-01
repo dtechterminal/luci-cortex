@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-nas
 PKG_VERSION:=1.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -19,7 +19,7 @@ define Package/cortex-nas
   CATEGORY:=Network
   TITLE:=USB disk sharing (SMB) for Cortex
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +block-mount \
-	+ksmbd-server +rpcd +rpcd-mod-ucode
+	+ksmbd-server +rpcd +rpcd-mod-ucode +cortex-common
   PKGARCH:=all
 endef
 

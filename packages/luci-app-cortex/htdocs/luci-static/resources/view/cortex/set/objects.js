@@ -3,6 +3,7 @@
 'require dom';
 'require uci';
 'require cortex.set as set';
+'require cortex.renew as renew';
 'require cortex.data as data';
 'require cortex.ui as cui';
 
@@ -33,9 +34,12 @@ return view.extend({
 	},
 
 	render([ , , leases ]) {
-		this.leases = (leases?.dhcp_leases || []).filter((l) => l.macaddr);
+		const take = (r) => { this.leases = (r?.dhcp_leases || []).filter((l) => l.macaddr); };
+
+		take(leases);
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
+		renew.page(this, { on: 'clients', draw: this.list, uci: [ 'firewall', 'network' ], load: () => set.leases().then(take) });
 
 		return this.root;
 	},

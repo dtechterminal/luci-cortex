@@ -3,6 +3,7 @@
 'require dom';
 'require uci';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.set as set';
 'require cortex.vlanui as vui';
 'require cortex.wan as wan';
@@ -90,6 +91,9 @@ return view.extend({
 		this.gidConf = !!gid;
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
+		renew.page(this, { on: 'net wans speed latency', draw: this.list, every: 30,
+			feed: () => ({ wan: this.mwan && 'multiwan', fibre: this.gst && 'gpon' })[this.tab] || [],
+			uci: [ 'network', 'firewall', 'system', 'dhcp', 'sqm', 'wireless', 'cortex-multiwan' ], load: this.ask });
 		this.ports = ports.map((p) => p.device).filter(Boolean);
 		this.snap = snap;
 		net.again(() => data.load().then((s) => { this.snap = s; }));
@@ -102,6 +106,19 @@ return view.extend({
 			requestAnimationFrame(() => document.getElementById(box)?.scrollIntoView());
 
 		return this.root;
+	},
+
+	/* what the tab on show tells of the router, asked again */
+	ask() {
+		const t = this.tab, wan = t == 'wan';
+		const or = (p, old) => L.resolveDefault(p, null).then((r) => r ?? old);
+
+		return Promise.all([ set.ifaces(), or(data.load(true, { bandwidth: false }), this.snap), t == 'fibre' ? or(hw.gponStatus(), this.gst) : this.gst,
+			wan || t == 'speed' ? or(latency.status(), this.lat) : this.lat, t == 'speed' ? or(speedtest.history(20), this.hist) : this.hist,
+			t == 'speed' ? or(hw.offload(), this.off) : this.off, wan && this.mwan ? or(multiwan.status(), this.mwan) : this.mwan, wan ? or(ptui.status(), this.pts) : this.pts
+		]).then(([ ifaces, snap, gst, lat, hist, off, mwan, pts ]) => {
+			Object.assign(this, { snap, gst, lat, hist, off, mwan, pts, live: Object.fromEntries(ifaces.map((i) => [ i.interface, i ])) });
+		});
 	},
 
 	/* WAN staging lives in cortex/wan.js (shared with the setup wizard) */
@@ -132,9 +149,12 @@ return view.extend({
 		/* Mbit/s */
 		const cap = q && +q.download && +q.upload ? { down: +q.download / 1000, up: +q.upload / 1000, src: _('Smart Queues rates') }
 			: t ? { down: +t.down, up: +t.up, src: _('speed test of %s').format(new Date(t.time * 1000).toLocaleString()) } : null;
-		const cell = E('span', {}, [ '-' ]);
+		const cell = E('span', {}, [ '-' ]), old = (this.peaks ??= {})[dev];
 
-		chart.rrd(data.rrdPath(host, dev), '1d', 'MAX').then((r) => {
+		/* a day's peaks: read again every five minutes, however often the page is drawn */
+		if (!old || Date.now() - old.at > 300000)
+			this.peaks[dev] = { at: Date.now(), rrd: chart.rrd(data.rrdPath(host, dev), '1d', 'MAX') };
+		this.peaks[dev].rrd.then((r) => {
 			/* if_octets: rx, tx bytes/s; the WAN's rx is the download */
 			const peak = (k) => Math.max(0, ...((r?.cols?.[k] || []).filter((v) => v != null))) * 8 / 1e6;
 			const d = peak(0), u = peak(1);
@@ -245,7 +265,7 @@ return view.extend({
 
 		history.replaceState(null, '', location.pathname + (tab == 'wan' ? '' : `#${tab}`));
 		dom.content(this.root, [
-			cui.cap(TABS, tab, (t) => { this.tab = t; this.list(); }, 'u-stabs'),
+			cui.cap(TABS, tab, (t) => { this.tab = t; this.list(); this.refeed?.(); }, 'u-stabs'),
 			...(tab == 'fibre' ? [ this.fibre(), this.ponIdentity() ] : tab == 'speed' ? this.speedTab() : tab == 'access' ? this.accessTab() : this.wanTab())
 		]);
 	},
@@ -333,10 +353,12 @@ return view.extend({
 			.concat(br && (br.lan || []).indexOf(dev) >= 0 ? [ _('Bridge mode (%s)').format(data.netLabel(br.iface)) ] : [])
 			.concat(pt && (dev == pt.port || dev == pt.device.split('.')[0]) ? [ _('Passthrough (%s)').format(data.netLabel(pt.iface)) ] : []);
 		const portRows = (this.snap?.ports || []);
-		const fc = E('span', { 'class': 'u-it-fc' }, [ '…' ]);
+		const fc = E('span', { 'class': 'u-it-fc', 'data-own': '' }, [ '…' ]);
+
+		this.ispFills = [];
 
 		/* Flow Control: Ethernet pause-frame negotiation, read from the WAN-capable ports */
-		Promise.all(portRows.map((p) => data.devStatus(p.device))).then((all) => {
+		(this.pauses ??= Promise.all(portRows.map((p) => data.devStatus(p.device)))).then((all) => {
 			const known = all.filter((d) => d?.['flow-control']);
 			const on = known.filter((d) => d['flow-control'].autoneg).length;
 

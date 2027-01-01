@@ -5,6 +5,7 @@
 'require uci';
 'require cortex.set as set';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
 
@@ -48,19 +49,29 @@ function target(s) {
 
 return view.extend({
 	load() {
-		const ip = (f) => L.resolveDefault(fs.exec('/sbin/ip', [ f, 'route', 'show', 'table', 'all' ]), null).then((r) => r?.code === 0 && r.stdout ? r.stdout : null);
-
-		return Promise.all([ set.useStyles(), uci.load('network'), set.ifaces(), ip('-4'), ip('-6') ]);
+		return Promise.all([ set.useStyles(), uci.load('network'), ...this.ask() ]);
 	},
 
-	render([ , , ifaces, r4, r6 ]) {
+	/* the interfaces, and the kernel's routes */
+	ask() {
+		const ip = (f) => L.resolveDefault(fs.exec('/sbin/ip', [ f, 'route', 'show', 'table', 'all' ]), null).then((r) => r?.code === 0 && r.stdout ? r.stdout : null);
+
+		return [ set.ifaces(), ip('-4'), ip('-6') ];
+	},
+
+	take([ ifaces, r4, r6 ]) {
 		this.ifaces = ifaces || [];
 		this.live = r4 != null || r6 != null ? this.parse(r4 || '', false).concat(this.parse(r6 || '', true)) : this.fromDump();
+	},
+
+	render([ , , ...routes ]) {
+		this.take(routes);
 		this.type = 'all';
 		this.sel = { fam: new Set(), iface: new Set(), state: new Set() };
 		this.pg = {};
 		this.root = E('div', { 'class': 'u-set u-pt' });
 		this.list();
+		renew.page(this, { on: 'net wans', draw: this.list, uci: [ 'network' ], load: () => Promise.all(this.ask()).then((r) => this.take(r)) });
 
 		const h = location.hash;
 		const sid = /^#route=(.+)$/.exec(h);

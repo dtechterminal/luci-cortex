@@ -56,7 +56,8 @@ eq(W.nl_asked, null, 'nor is the WiFi listened to');
 const w0 = watch([]);
 
 ok(match(w0.epoch, /^[0-9a-f]{8}$/), 'epoch');
-eq([ w0.ver, w0.lease, w0.rates ], [ { net: 0, clients: 0 }, 30, [] ], 'watch before any change');
+const ver = (v) => ({ ...w0.ver, ...v });
+eq([ length(filter(values(w0.ver), (v) => v)), w0.lease, w0.rates ], [ 0, 30, [] ], 'watch before any change');
 
 viewers(1);
 pass(10);
@@ -71,7 +72,7 @@ let t0 = W.ms;
 event('cortex.changed', { what: 'clients' });
 pass(60);
 let n = took('changed');
-eq([ length(n), n[0]?.at - t0, n[0]?.data ], [ 1, 50, { epoch: w0.epoch, ver: { net: 0, clients: 1 } } ], 'a change is told after 50 ms');
+eq([ length(n), n[0]?.at - t0, n[0]?.data ], [ 1, 50, { epoch: w0.epoch, ver: ver({ clients: 1 }) } ], 'a change is told after 50 ms');
 pass(3000);
 eq(took('changed'), [], 'once');
 
@@ -98,7 +99,7 @@ for (let bad in [ null, {}, { what: null }, { what: 'evil' }, { what: [ 'clients
 	event('cortex.changed', bad);
 pass(100);
 eq(took('changed'), [], 'unknown topics are ignored');
-eq(watch([]).ver, { net: 2, clients: 601 }, 'and count nowhere');
+eq(watch([]).ver, ver({ net: 2, clients: 601 }), 'and count nowhere');
 
 /* counters */
 pass(20000);

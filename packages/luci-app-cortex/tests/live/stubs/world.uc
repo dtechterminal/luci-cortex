@@ -5,7 +5,7 @@
 // kept in the global scope: each daemon's program loads this module anew
 const W = global.WORLD ??= {
 	ms: 1000000, timers: [], files: {}, objs: {}, sent: [], notes: [], subs: [], lists: [],
-	here: {}, asked: [], denied: {}, rt: {}, wifi: {}, uci: {}, reads: 0, slow: 0,
+	here: {}, asked: [], answers: {}, denied: {}, rt: {}, wifi: {}, uci: {}, reads: 0, slow: 0,
 	viewers: 0, bus: true, rpcd: true, nl: null, nl_cmds: null, nl_missing: false, signals: {}
 };
 

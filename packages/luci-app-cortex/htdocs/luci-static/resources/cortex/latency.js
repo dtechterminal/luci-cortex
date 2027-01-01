@@ -2,9 +2,9 @@
 'require baseclass';
 'require dom';
 'require rpc';
-'require poll';
 'require ui';
 'require cortex.data as data';
+'require cortex.net as net';
 'require cortex.chart as chart';
 
 /*
@@ -406,7 +406,7 @@ const Widget = baseclass.extend({
 	load() {
 		return this.refresh().then((ok) => {
 			if (ok)
-				poll.add(() => (this.node.isConnected || this.bar.isConnected) ? this.refresh() : Promise.resolve(), 30);
+				data.follow(() => (this.node.isConnected || this.bar.isConnected) ? this.refresh() : Promise.resolve(), 30, { on: 'latency', rest: 60 });
 
 			return ok;
 		});
@@ -424,10 +424,10 @@ const Widget = baseclass.extend({
 				this.draw();
 
 				/* favicons being fetched: look again soon */
-				window.clearTimeout(this.timer);
+				const turn = this.turn = (this.turn || 0) + 1;
 
 				if (st.targets.some((t) => t.icon?.state == 'pending') && this.fast++ < ICON_POLL.tries)
-					this.timer = window.setTimeout(() => this.refresh(), ICON_POLL.ms);
+					net.next('latency', ICON_POLL.ms).then(() => turn == this.turn && this.node.isConnected ? this.refresh() : null);
 				else
 					this.fast = 0;
 
@@ -646,22 +646,23 @@ return baseclass.extend({
 	 * set: the cortex.set module (info, box helpers).
 	 */
 	settings(set, st) {
-		const wrap = E('div', {});
-		let timer = null, tries = 0;
+		const wrap = E('div', { 'data-own': '' });
+		let turn = 0, tries = 0;
 		const ed = new Editor(st, {
 			interval: true,
 			onSaved: () => { tries = 0; watch(); }
 		});
 		/* follow the icon fetch, then redraw the rows with the new favicons */
 		const watch = () => {
-			window.clearTimeout(timer);
+			const mine = ++turn;
+
 			callStatus().then(learn).then((s) => syncIcons(s.targets || []).then(() => {
 				ed.st = s;
 				ed.rows.forEach((r) => { r.saved = (s.targets || []).filter((t) => t.id == r.id)[0] || r.saved; });
 				ed.draw();
 
 				if ((s.targets || []).some((t) => t.icon?.state == 'pending') && tries++ < ICON_POLL.tries)
-					timer = window.setTimeout(watch, ICON_POLL.ms);
+					net.next('latency', ICON_POLL.ms).then(() => mine == turn && wrap.isConnected ? watch() : null);
 				else {
 					const bad = (s.targets || []).filter((t) => t.icon?.state == 'failed');
 

@@ -5,6 +5,7 @@
 'require ui';
 'require cortex.set as set';
 'require cortex.data as data';
+'require cortex.net as net';
 
 /*
  * Settings > VPN > Tailscale. Talks to rpcd object cortex.tailscale
@@ -93,7 +94,8 @@ return baseclass.extend({
 				this.draw();
 			/* poll while something moves: an install, a login, starting up */
 			const busy = s?.job?.state == 'running' || (s?.running && s?.backend?.state != 'Running');
-			if ((this.root.isConnected || !this.drawn) && !s.missing)
+			/* the router's stream says so itself (cortex-live; view set/vpn) */
+			if ((this.root.isConnected || !this.drawn) && !s.missing && !net.fed('tailscaled'))
 				this.timer = setTimeout(() => this.refresh(), busy ? 2000 : 10000);
 		});
 	},

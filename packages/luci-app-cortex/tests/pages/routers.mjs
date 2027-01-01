@@ -179,6 +179,7 @@ export function router(id) {
 		'cortex.hw.offload': { software: true, hardware: true, hardware_driver: true, flows: { total: 300, software: 20, hardware: 180 } },
 		'cortex.hw.fxs': R.phone ? { installed: true, enabled: true, boot: true, mode: 'fxs', dt: {}, firmware: [], firmware_missing: [], modules: {}, devices: [], bound: {}, last: null, asterisk: true } : { installed: false, enabled: false },
 		'cortex.gpon.status': R.pon ? gpon : null,
+		'g2425g.reset.status': { possible: true, dhcp: true, wifi: true, address: '192.0.2.1' },
 		'g2425g.slot.status': { slot: 'A', active: 'A', other: 'B', trial: false, healthy: true },
 		'service.list': (a) => a?.name ? { [a.name]: { instances: { i: { running: true } } } } : {},
 		'session.access': { access: true }, 'uci.changes': { changes: {} },

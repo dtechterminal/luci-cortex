@@ -16,7 +16,7 @@ mv "$tmp/cortex/conntrack.so" "$tmp/real_conntrack.so"
 cp "${UCODE_HOST:-$top/openwrt/staging_dir/hostpkg}/lib/ucode/fs.so" "$tmp/real_fs.so"
 
 fail=0
-for t in test activity; do
+for t in test activity services; do
 	"$UCODE" -S -L "$here/stubs/*.uc" -L "$tmp/*.so" -L "$top/packages/cortex-clientid/files/lib/*.uc" -L "$top/packages/cortex-common/files/lib/*.uc" \
 		-L "$pkg/root/usr/share/ucode/*.uc" -D PKG="$pkg" -D PKGS="$top/packages" -D TMP="$tmp" "$here/$t.uc" || fail=1
 done

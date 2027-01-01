@@ -52,6 +52,7 @@
 import * as fs from 'fs';
 import * as up from 'cortex.update';
 import * as cx from 'cortex.bundle';
+import { news } from 'cortex.news';
 
 const UA = 'cortex-update/1.0 (OpenWrt)';
 
@@ -146,6 +147,7 @@ function lock(name) {
 	}
 
 	fs.writefile(`${d}/pid`, '' + self_pid());
+	news('update');
 
 	return true;
 }
@@ -153,6 +155,7 @@ function lock(name) {
 function unlock(name) {
 	fs.unlink(`${RUN}/${name}.lock/pid`);
 	fs.rmdir(`${RUN}/${name}.lock`);
+	news('update');
 }
 
 function busy(name) {
@@ -294,6 +297,7 @@ function cmd_check(o) {
 function progress(p) {
 	p.updated = time();
 	write_json(`${RUN}/${up.PROGRESS_FILE}`, p);
+	news('update');
 }
 
 function image_path() {
@@ -632,6 +636,7 @@ const CX_WORK = () => `${RUN}/cortex`;
 function cortex_progress(p) {
 	p.updated = time();
 	write_json(`${RUN}/${cx.PROGRESS_FILE}`, p);
+	news('update');
 }
 
 /* a file of Cortex release `tag` -> an error, or null */

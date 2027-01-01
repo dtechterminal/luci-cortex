@@ -53,7 +53,12 @@ export function connect() {
 		// answered a moment later, as rpcd does
 		defer: (object, method, args, cb) => {
 			push(W.asked, [ object, method, args ]);
-			timer(20, () => cb(0, { access: !(args.object in W.denied) }));
+			// W.answers: 'object method' -> what a service says (null: it is not there)
+			const k = `${object} ${method}`;
+
+			if (k in W.answers && W.answers[k] == null)
+				return null;
+			timer(W.slow_bus ?? 20, () => k in W.answers ? cb(0, json(sprintf('%J', W.answers[k]))) : cb(0, { access: !(args.object in W.denied) }));
 			return {};
 		},
 		call: () => null

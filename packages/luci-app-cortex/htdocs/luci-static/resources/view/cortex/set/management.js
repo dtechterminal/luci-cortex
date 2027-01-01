@@ -15,6 +15,7 @@
 'require cortex.report as report';
 'require cortex.reset as reset';
 'require cortex.ui as cui';
+'require cortex.renew as renew';
 
 /*
  * Settings > Management, in tabs: General (memory, one staged form: name, time
@@ -70,8 +71,11 @@ return view.extend({
 		this.slotBox = E('div', {});
 		this.draw();
 		/* once: this page may be drawn again from the new answers */
-		if (!this.follows)
+		if (!this.follows) {
 			slot.follow(st, (s) => this.slotDraw(s));
+			/* memory, and what the provider's management server did; a form stays as it is */
+			this.refeed = data.follow(() => this.state(), 60, { on: 'services', rest: 60, feed: () => this.tab == 'cwmp' && this.voice?.cwmp?.installed ? 'voice' : [] });
+		}
 		this.follows = true;
 		const jump = () => this.jump();
 
@@ -84,6 +88,21 @@ return view.extend({
 		return this.root;
 	},
 
+	/* the boxes of the tab on show that tell of the router */
+	state() {
+		const fill = (shown, now) => shown.forEach((n, i) => { if (n?.isConnected && now[i]) renew.children(n, now[i]); });
+
+		if (this.tab == 'general')
+			return data.info().then((i) => { if (i?.memory) { this.info = i; fill([ this.mem ], [ this.memory() ]); } });
+		if (this.tab != 'cwmp' || !this.voice?.cwmp?.installed)
+			return Promise.resolve();
+		return voice.status().then((v) => {
+			if (!v?.cwmp?.installed) return;
+			this.voice = v;
+			fill(this.told || [], this.tells(v));
+		});
+	},
+
 	/* #section -> its tab, and scroll there (and open the password form) */
 	jump() {
 		const id = { '#password': 'password', '#backups': 'backups', '#maintenance': 'controls', '#reset': 'controls', '#firmware': 'controls', '#branding': 'advanced',
@@ -93,6 +112,7 @@ return view.extend({
 		if (tab && tab != this.tab) {
 			this.tab = tab;
 			this.draw();
+			this.refeed?.();
 		}
 
 		const node = id && this.root.querySelector(`[data-sec="${id}"]`);
@@ -209,11 +229,11 @@ return view.extend({
 		const tab = this.tab ||= 'general';
 
 		dom.content(this.root, [
-			cui.cap(TABS, tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs'),
+			cui.cap(TABS, tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); this.refeed?.(); }, 'u-stabs'),
 			...(tab == 'advanced' ? [ this.section('advanced', null, this.advanced()) ] :
 				tab == 'cwmp' ? [ this.section('cwmp', null, this.cwmp()) ] :
 				tab == 'controls' ? [ this.section('backups', null, this.backups()), this.section('controls', null, this.controls()) ] :
-				[ this.memory(), general ])
+				[ this.mem = this.memory(), general ])
 		]);
 	},
 
@@ -322,6 +342,11 @@ return view.extend({
 		];
 	},
 
+	tells(st) {
+		return [ set.box(_('TR-069 Status'), 'server-cog', voice.session(st), null, 'mgmt-cwmp-status'),
+			set.box(_('Settings Pushed by the Provider'), 'list-checks', voice.record(st), null, 'mgmt-cwmp-record') ];
+	},
+
 	/* TR-069 (g2425g-cwmp through cortex.voice): settings, status, record */
 	cwmp() {
 		const st = this.voice;
@@ -334,8 +359,7 @@ return view.extend({
 		return [
 			voice.bar(),
 			...voice.management(st),
-			set.box(_('TR-069 Status'), 'server-cog', voice.session(st), null, 'mgmt-cwmp-status'),
-			set.box(_('Settings Pushed by the Provider'), 'list-checks', voice.record(st), null, 'mgmt-cwmp-record')
+			...(this.told = this.tells(st))
 		];
 	},
 

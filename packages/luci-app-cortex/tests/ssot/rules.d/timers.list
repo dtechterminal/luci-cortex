@@ -1,0 +1,52 @@
+# The timers of the web interface's pages (timers.sh). What a page shows of the
+# router comes with its event stream (cortex-live): data.follow(), net.feed(),
+# net.onNews(), net.next(), renew.page(). These have their own timer for a
+# router without the stream. Any other timer needs a line here:
+#   file	a piece of its line	why
+# -- asks the router on purpose, also with the stream
+cortex/chart.js	poll.add(fn, opts.poll)	charts: the router itself writes a new point about once a minute
+view/cortex/dashboard.js	this.history(), 120	the hour's history: the router itself writes a new point about once a minute
+view/cortex/dashboard.js	this.loadApps()	a day's stored totals per application: nothing to see between two minutes, and the bandwidth monitor is expensive to ask
+view/cortex/dashboard.js	this.uptime(), 300	uptime over a day: one value an hour
+cortex/net.js	callAccess('ubus', 'session', 'access')	keeps the session of an open page alive, every few minutes
+cortex/net.js	watch().catch(renewal)	the counters' lease of the stream itself
+# -- asks only without the stream or without the feed
+view/cortex/insights.js	net.fed('usage')	the feed brings the totals
+view/cortex/logs.js	net.fed('log')	the feed brings the lines
+view/cortex/dashboard.js	this.runPoll	the traffic chart, from the stream's counters
+cortex/slot.js	data.poll(() => ask()	a router without the feed of the slots
+cortex/speedtest.js	window.setTimeout(() => this.poll()	a running test; ten times as slow with the feed
+cortex/tailscale.js	this.timer = setTimeout	a router without the feed of Tailscale
+# -- asks once more, a moment later
+cortex/tailscale.js	this.refresh(), 1500	after a login was asked for
+cortex/tailscale.js	wait(n - 1)	the address of a login that is being made
+cortex/tailscale.js	this.refresh(), 4000	after the service was turned on or off
+cortex/update.js	window.setTimeout(r, ms)	waits for a router that restarts: it has no stream then
+cortex/passthroughui.js	setTimeout(ok, s * 1000)	waits for the WAN that a click restarts
+cortex/update.js	window.setInterval(look, 300000)	the page itself, after Cortex was updated: asked of the web server, five minutes apart
+cortex/reset.js	window.setTimeout(look, ASK * 1000)	a router that erases its settings and restarts: its stream ends
+cortex/speedtest.js	fill(left - 1), 2000	the list of servers, which the router fetches from the Internet: six times at most
+cortex/voice.js	window.setTimeout(poll, 4000)	the add-on's job, after an answer that failed
+view/cortex/dashboard.js	data.isp(this.isp)	the provider's name, looked up in the Internet: one question after it
+view/cortex/set/internet.js	setTimeout(ok, 12000)	the provider's name, looked up in the Internet: one question after it
+view/cortex/setup.js	ui.awaitReconnect()	a router that restarts has no stream
+view/cortex/set/management.js	ui.awaitReconnect()	a router that restarts has no stream
+# -- the stream's own, and timers of the page that ask nothing
+cortex/data.js	return poll.add(	data.poll() itself
+cortex/data.js	poll.add(() => Date.now() - t0 < 2000 || net.live()	data.follow() itself
+cortex/net.js	window.set	the stream: joins questions, opens it again, notices that it ended
+cortex/latency.js	window.setTimeout(res, 0)	joins questions
+view/cortex/topology.js	this.size_()	draws
+view/cortex/devices.js	this.open()	draws
+view/cortex/clients.js	resolve(false), 2500	a limit
+view/cortex/clients.js	syncPanel	draws
+view/cortex/clients.js	setTimeout(query, 200)	the end of typing
+view/cortex/ports.js	syncPanel	draws
+view/cortex/dashboard.js	this.testFeed(), 300	the speed test's drawing
+cortex/slot.js	node._tick	a clock that counts down
+cortex/speedtest.js	this.leave()	hides a result
+cortex/chart.js	this.sr =	says the values to a screen reader
+menu-cortex.js	window.setTimeout(	draws
+header.ut	setTimeout(mods, 100, N)	loads the modules of the other pages
+view/cortex/webphone.js	set	the phone in the browser talks SIP with the phone service
+cortex/sipua.js	setTimeout(	the phone in the browser talks SIP with the phone service

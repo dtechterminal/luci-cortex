@@ -5,6 +5,7 @@
 'require cortex.set as set';
 'require cortex.repeater as repeater';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
 'require cortex.ui as cui';
@@ -43,13 +44,19 @@ return view.extend({
 		});
 	},
 
-	render([ , , ifaces, leases, devs ]) {
+	take(ifaces, leases, devs) {
 		this.devs = devs || {};
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.leases = leases.dhcp_leases || [];
+	},
+
+	render([ , , ...state ]) {
+		this.take(...state);
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
+		renew.page(this, { on: 'net clients', draw: this.list, uci: [ 'network', 'dhcp', 'firewall', 'system' ],
+			load: () => Promise.all([ set.ifaces(), set.leases(), data.netDevices() ]).then((r) => this.take(...r)) });
 		if (location.hash == '#new') this.edit(null);
 
 		return this.root;

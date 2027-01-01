@@ -3,6 +3,7 @@
 'require dom';
 'require ui';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.set as set';
 'require cortex.fw as fw';
 
@@ -27,6 +28,8 @@ return view.extend({
 		this.order = null;
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
+		/* not while the policies are put in order */
+		renew.page(this, { draw: this.list, keep: () => !!this.order, uci: [ 'firewall', 'network' ], load: () => fw.load().then((m) => { this.m = m; }) });
 
 		return this.root;
 	},

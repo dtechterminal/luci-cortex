@@ -72,7 +72,7 @@ async function fromVpnKey(key) {
 return baseclass.extend({
 	render(host) {
 		this.host = host;
-		this.root = E('div', {}, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
+		this.root = E('div', { 'data-own': '' }, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
 		L.resolveDefault(callStatus(), {}).then((s) => { this.st = s || {}; this.draw(); });
 		return [ this.root ];
 	},
@@ -187,6 +187,11 @@ return baseclass.extend({
 			removeLabel: _('Remove Tunnel'),
 			removeText: _('Remove this AmneziaWG tunnel?')
 		}));
+	},
+
+	/* the tunnels' state, for the page's tab that shows it (view set/vpn) */
+	renew() {
+		return callStatus().then((s) => { this.st = s || {}; if (this.root?.isConnected) this.draw(); });
 	},
 
 	refresh() {

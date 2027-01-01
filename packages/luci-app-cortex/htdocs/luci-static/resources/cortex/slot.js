@@ -110,11 +110,12 @@ return baseclass.extend({
 		if (!st && !old) return;
 
 		let known = !old, at = Date.now(), missed = 0, over = false;
-
-		data.poll(() => {
+		/* the router's stream brings the state while it is open (cortex-live) */
+		const feed = () => { net.feed('slot', this.isOpen(st) ? () => ask(true) : null); };
+		const ask = (told) => {
 			const every = this.isChecking(st) ? ASK_CHECKING : ASK_TRIAL;
 
-			if (over || known && (st && !this.isOpen(st) || Date.now() - at < every * 1000 - 500))
+			if (over || !told && known && (net.fed('slot') || st && !this.isOpen(st) || Date.now() - at < every * 1000 - 500))
 				return Promise.resolve();
 			at = Date.now();
 
@@ -125,6 +126,7 @@ return baseclass.extend({
 				missed = 0;
 				st = s?.available ? Object.assign(s, { _at: Date.now() }) : null;
 				over = !st;
+				feed();
 				/* a check has nothing that counts down: no new nodes for the same words */
 				if (!this.isChecking(st) || !this.isChecking(was) || was.silent)
 					draw(st);
@@ -136,7 +138,10 @@ return baseclass.extend({
 				if (this.isChecking(st) && !st.silent)
 					draw(st = Object.assign({}, st, { silent: true }));
 			});
-		}, ASK_CHECKING);
+		};
+
+		feed();
+		data.poll(() => ask(), ASK_CHECKING);
 	},
 
 	checkingText: (s) => s.silent ?

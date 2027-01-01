@@ -18,7 +18,9 @@
 
 WORK=/root/.cache/cortex-tailscale
 
-state() { printf 'state=%s\nmessage=%s\ntime=%s\n' "$1" "$2" "$(date +%s)" > "$TS_JOB"; echo "$(date '+%F %T') $1: $2" >> "$TS_LOG"; }
+state() { printf 'state=%s\nmessage=%s\ntime=%s\n' "$1" "$2" "$(date +%s)" > "$TS_JOB"; echo "$(date '+%F %T') $1: $2" >> "$TS_LOG"
+	# tells the open pages (cortex-live)
+	ubus send cortex.changed '{"what":"tailscale"}' 2>/dev/null || :; }
 arch() {
 	case "$(uname -m)" in
 		aarch64) echo arm64 ;; armv7*|armv8l) echo arm ;; x86_64) echo amd64 ;;

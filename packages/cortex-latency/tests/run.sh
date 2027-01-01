@@ -8,7 +8,7 @@ pkg=$(dirname "$here")
 top=$(cd "$pkg/../.." && pwd)
 UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
 [ -x "$UCODE" ] || UCODE=$(command -v ucode)
-LIBS="-L $pkg/files/lib/*.uc -L $top/openwrt/staging_dir/hostpkg/lib/ucode/*.so"
+LIBS="-L $pkg/files/lib/*.uc -L $top/packages/cortex-common/files/lib/*.uc -L $top/openwrt/staging_dir/hostpkg/lib/ucode/*.so"
 
 tmp=$(mktemp -d)
 srv=

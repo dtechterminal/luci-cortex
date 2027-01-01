@@ -89,7 +89,7 @@ return view.extend({
 		this.drawLive();
 		this.drawHistory();
 		this.sig = this.signature();
-		data.poll(() => this.refresh(), 5);
+		data.follow(() => this.refresh(), 5, { on: 'chanai', rest: 60 });
 
 		return this.root;
 	},

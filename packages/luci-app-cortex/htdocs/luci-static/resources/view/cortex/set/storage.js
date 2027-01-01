@@ -4,6 +4,7 @@
 'require ui';
 'require rpc';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.set as set';
 
 /*
@@ -37,6 +38,9 @@ return view.extend({
 	render([ , st ]) {
 		this.root = E('div', { 'class': 'u-set' });
 		this.show(st);
+		/* a disk that comes or goes; the space on it now and then */
+		renew.page(this, { on: 'disks services', draw: () => this.show(this.st), load: () => set.quiet(callStatus(), null).then((s) => { this.st = s?.disks ? s : this.st; }) });
+
 		return this.root;
 	},
 

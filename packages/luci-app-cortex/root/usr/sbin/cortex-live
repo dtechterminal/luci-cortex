@@ -30,7 +30,7 @@
 
 import * as ubus from 'ubus';
 import * as uloop from 'uloop';
-import { lsdir, open, readfile } from 'fs';
+import { lsdir, open, readfile, stat, unlink } from 'fs';
 
 const PERIOD = 250;	// ms between two sets of counters
 const LEASE = 30;	// s that one "watch" keeps the counters coming
@@ -42,12 +42,31 @@ const BUS_CHECK = 30;	// s between two looks whether ubusd still knows us
 const PAGES = 5;	// streams with feeds at a time; uhttpd has as many streams at most
 const PAGE_WAIT = 10000;	// ms that a page may take to open its stream
 const SHARE = 20;	// a feed rests so many times as long as it worked: 5 % of one processor at most
+const ANSWER = 30000;	// ms until a question to a service counts as lost
+const TELL_MAX = 32768;	// longer news is not sent: uhttpd ends a stream with 64 kB waiting. The page asks
+const LOG = '/tmp/cortex-live.log';	// the new log lines, while a page shows the log
 const NET = '/sys/class/net';
 const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspan[0-9]*|ip6gre[0-9]*|teql[0-9]*)$/;
 
 // The topics, and the ubus objects whose notifications mean "changed". Other
-// daemons send the ubus event cortex.changed { what: <topic> }.
-const TOPICS = { net: [ 'network.interface', 'network.device' ], clients: [] };
+// daemons send the ubus event cortex.changed { what: <topic> } (cortex.news).
+const TOPICS = {
+	net: [ 'network.interface', 'network.device' ],	// networks, ports, WiFi settings
+	clients: [],		// somebody came or went
+	services: [ 'service' ],	// procd started or stopped something
+	config: [],		// saved settings took effect (procd says so, too)
+	update: [],		// firmware: a check, a step of a download or of an install
+	tailscale: [],		// a step of installing it
+	report: [],		// a step of a problem report
+	speed: [],		// a speed test began, went on or ended
+	latency: [],		// a round of measurements
+	chanai: [],		// what Channel AI does or found
+	wans: [],		// a WAN failed or works again
+	disks: [],		// a USB disk came or went
+	calls: []		// a phone call (the phone service does not say so yet)
+};
+// s between two news of a topic whose steps somebody waits for
+const STEPS = { update: 1, tailscale: 1, report: 1, speed: 1, disks: 1 };
 
 /*
  * Feeds: what changes all the time, sent only while a page shows it. What is
@@ -62,9 +81,27 @@ const TOPICS = { net: [ 'network.interface', 'network.device' ], clients: [] };
  *             how it is known (cortex.activity OWN, NET, LEAST, NONE)
  *   usage     { all, zeros, c: { "MAC protocol port": [ down, up, booked down,
  *             booked up ] } }, bytes (cortex.activity usage())
+ *   log       { text }: new log lines; { more: true }: too many, read the log
+ *   the rest  { of: [ call, arguments ], r }: the answer of a service to the
+ *             question of the pages (calls()), when it is another one; r is
+ *             missing when it is long or there is none: the page asks itself.
+ *             It is asked once, however many pages show it
  */
-let lan;
+let lan, log;
+const calls = (every, object, method, args) => ({ every, right: [ 'ubus', object, method ], call: [ object, method, args ?? {} ] });
 const FEEDS = {
+	gpon: calls(3000, 'cortex.gpon', 'status'),
+	wg: calls(5000, 'luci.wireguard', 'getWgInstances'),
+	awg: calls(5000, 'cortex.awg', 'status'),
+	tailscaled: calls(3000, 'cortex.tailscale', 'status'),
+	passthrough: calls(5000, 'cortex.passthrough', 'status'),
+	multiwan: calls(5000, 'cortex.multiwan', 'status'),
+	speedtest: calls(500, 'cortex.speedtest', 'status'),
+	voice: calls(10000, 'cortex.voice', 'status'),
+	phone: calls(5000, 'cortex.hw', 'fxs'),
+	slot: calls(5000, 'g2425g.slot', 'status'),
+	adblock: calls(5000, 'luci.adblock-fast', 'getInitStatus', { name: 'adblock-fast' }),
+	log: { every: 500, right: [ 'file', '/sbin/logread', 'exec' ], ask: () => log.ask(), end: () => log.end() },
 	activity: { every: 2000, right: [ 'ubus', 'cortex.clientid', 'list' ], ask: (now, last) => {
 		const c = lan().rates(now), d = { c: {}, gone: filter(keys(last?.c ?? {}), (k) => !(k in c)) };
 
@@ -133,7 +170,7 @@ function hit(name) {
 			}
 
 			w.more = false;
-			w.gap = min(w.gap * 2, GAP_MAX);
+			w.gap = min(w.gap * 2, STEPS[name] ?? GAP_MAX);
 			send('changed', { epoch, ver });
 			w.t.set(w.gap * 1000);
 		});
@@ -160,6 +197,10 @@ function listen_wifi() {
 
 function listen(name, objects) {
 	src[name] = conn.subscriber((m) => {
+		// procd tells of services, and of settings that took effect
+		if (name == 'services')
+			return m.type == 'config.change' ? hit('config') : match(m.type, /^(service|instance)\./) ? hit(name) : null;
+
 		// not news: a longer life of the IPv6 prefix, with every router advertisement
 		if (join(' ', m.data?.updated ?? []) != 'prefixes')
 			hit(name);
@@ -266,6 +307,58 @@ lan = () => {
 	return activity;
 };
 
+/*
+ * The new log lines. logread follows the log and writes them to a file in
+ * memory, which is read here: a pipe would make this process wait.
+ */
+function log_kill() {
+	const pid = trim(readfile(`${LOG}.pid`) ?? '');
+
+	if (match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', LOG) >= 0)
+		system(`kill ${pid}`);
+	for (let x in [ '', '.old', '.pid' ])
+		unlink(LOG + x);
+}
+
+log = {
+	ask: () => {
+		if (log.at == null) {
+			log_kill();
+			system(`/sbin/logread -f -F ${LOG} -S 64 -p ${LOG}.pid </dev/null >/dev/null 2>&1 &`);
+			log.at = 0;
+			return [ {}, null ];
+		}
+
+		const size = stat(LOG)?.size ?? 0;
+		let text = '';
+		const part = (path, from) => {
+			const f = open(path, 'r');
+
+			if (f) {
+				f.seek(from);
+				text += f.read(TELL_MAX) ?? '';
+				f.close();
+			}
+		};
+
+		// a new file: the end of the old one first
+		if (size < log.at) {
+			part(`${LOG}.old`, log.at);
+			log.at = 0;
+		}
+		if (size > log.at)
+			part(LOG, log.at);
+		log.at = size;
+
+		return [ {}, !length(text) ? null : length(text) < TELL_MAX ? { text } : { more: true } ];
+	},
+	end: () => {
+		if (log.at != null)
+			log_kill();
+		log.at = null;
+	}
+};
+
 function feed_tell(name, p, d) {
 	// nothing known yet: all of it
 	if (!p.feeds[name])
@@ -283,10 +376,44 @@ function feed_round(name) {
 	if (!length(filter(values(pages), (p) => name in p.feeds))) {
 		f.t.cancel();
 		delete feeds[name];
-		if (!length(feeds)) {
+		FEEDS[name].end?.();
+		if (!feeds.activity && !feeds.usage) {
 			activity?.end();
 			activity = null;
 		}
+		return;
+	}
+
+	// a service answers later
+	if (length(who) && FEEDS[name].call) {
+		const q = FEEDS[name].call;
+		const answer = (rc, a) => {
+			if (feeds[name] !== f || f.asked != t0)
+				return;
+
+			const r = rc == 0 ? sprintf('%J', a) : null;
+
+			f.asked = null;
+			// without the service there is nothing to tell, the page knows
+			if (r != f.r) {
+				f.r = r;
+				f.last = { of: [ `${q[0]}.${q[1]}`, q[2] ], ...(r != null && length(r) < TELL_MAX ? { r: a } : {}) };
+				for (let id, p in pages)
+					if (p.here && (name in p.feeds))
+						feed_tell(name, p, f.last);
+			}
+			else if (f.last)
+				for (let id, p in pages)
+					if (p.here && (name in p.feeds) && !p.feeds[name])
+						feed_tell(name, p);
+			f.t.set(max(FEEDS[name].every, (now() - t0) * SHARE));
+		};
+
+		f.asked = t0;
+		// before the question: a stub or a dead service may answer at once
+		f.t.set(ANSWER);
+		if (!conn.defer(q[0], q[1], q[2], answer))
+			answer(-1);
 		return;
 	}
 
@@ -434,6 +561,7 @@ kick_t = uloop.timer(-1, () => {
 	publish();
 });
 
+log_kill();
 publish();
 
 for (let name, objects in TOPICS) {
@@ -458,8 +586,16 @@ follow();
 uloop.interval(BUS_CHECK * 1000, () => {
 	if (!conn.list('cortex.live')) {
 		warn('cortex-live: ubusd was restarted\n');
+		log.end();
 		exit(1);
 	}
 });
+
+// logread would stay
+for (let s in [ 'TERM', 'INT' ])
+	uloop.signal(s, () => {
+		log.end();
+		uloop.end();
+	});
 
 uloop.run();

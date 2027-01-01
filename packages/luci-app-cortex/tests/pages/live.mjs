@@ -4,12 +4,10 @@
  * the page. What the router itself counts is tested in tests/live.
  *   node live.mjs <chromium>
  */
-import { launch, sleep } from './cdp.mjs';
-import { serve } from './serve.mjs';
+import { sleep } from './cdp.mjs';
+import { suite } from './suite.mjs';
 
-let checks = 0, failed = 0;
-const browser = await launch(process.argv[2]);
-const tests = [], test = (name, id, path, what, o = {}) => tests.push({ name, id, path, what, o });
+const { test, run } = await suite('live pages');
 const M = 1e6;
 
 /* the text of a client's or an application's cell, by the column's title */
@@ -155,24 +153,4 @@ test('a page without traffic asks for none', 'g2425g', 'admin/settings/overview'
 	is(!s.wants('activity') && !s.wants('usage'), 'no feed');
 });
 
-async function run({ name, id, path, what, o }) {
-	const t0 = Date.now(), say = [], is = (ok, text, got) => { checks++; if (ok !== true && !(ok && typeof ok != 'string')) { failed++; say.push(`    FAILED ${text}${typeof ok == 'string' ? `: ${ok}` : got === undefined ? '' : `: ${JSON.stringify(got)}`}`); } };
-	const s = await serve(id, o.change), p = await browser.page({ width: 1900, height: 900 });
-	try {
-		o.before?.(s);
-		await p.goto(s.at(path));
-		await what(p, is, s);
-		is(!p.errors.length, 'no error or warning in the console', p.errors);
-		is(!p.outside.length, 'nothing asked outside this computer', p.outside);
-	}
-	catch (e) { checks++; failed++; say.push(`    FAILED ${e.stack}`, `    console: ${JSON.stringify(p.errors)}`); }
-	await p.close().catch(() => {});
-	s.close();
-	console.log([ `  ${say.length ? 'FAILED' : 'ok'} ${name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`, ...say ].join('\n'));
-}
-
-const list = tests.filter((t) => !process.argv[3] || t.name.includes(process.argv[3]));
-await Promise.all([ 1, 2, 3 ].map(async () => { for (let t; (t = list.shift()); ) await run(t); }));
-await browser.close();
-console.log(`live pages: ${checks - failed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+await run();

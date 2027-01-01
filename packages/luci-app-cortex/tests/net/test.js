@@ -22,7 +22,7 @@ function tab(store, sid, answer, live) {
 	const el = () => ({ classList: { toggle() {} }, prepend() {}, remove() {}, querySelector: () => null });
 	const document = Object.assign(el(), { body: el(), getElementById: () => null, hidden: false, addEventListener: (t, fn) => { if (t == 'visibilitychange') seen.push(fn); } });
 	const timers = new Set();
-	const window = { setTimeout: (fn, ms, ...a) => { const t = setTimeout(fn, ms, ...a); timers.add(t); return t; }, clearTimeout, setInterval() {}, addEventListener: (t, fn) => { on[t] = fn; }, ReadableStream: live && ReadableStream };
+	const window = { setTimeout: (fn, ms, ...a) => { const t = setTimeout(fn, ms, ...a); timers.add(t); return t; }, clearTimeout, clearInterval, setInterval: (fn, ms) => { const t = setInterval(fn, ms); timers.add(t); return t; }, addEventListener: (t, fn) => { on[t] = fn; }, ReadableStream: live && ReadableStream };
 	const fetch = (url, { headers, signal }) => {
 		const l = { url, headers, open: true };
 
@@ -310,6 +310,38 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			await t.open(null, () => 1, true).done;
 			await wait(30);
 			ok(asked(t, 'cortex.live.watch') == 2, 'and the router is told that nobody wants them');
+			t.stop();
+
+			/* what a service answers comes with its feed: the page's own question gets it */
+			const srv = {};
+			t = tab({}, 's1', (o, m) => m == 'page' ? { id: 'ab', stream: 'cortex.live.page.ab' } : o == 'cortex.gpon' ? { rx: 1 } : say(o, m), srv);
+			let heard = 0;
+			t.net.feed('gpon', () => {});
+			t.net.onNews('gpon', () => heard++);
+			await wait(40);
+			const l = t.lines[t.lines.length - 1], gpon = () => t.call('cortex.gpon', 'status');
+			l.say('gpon', { all: true, of: [ 'cortex.gpon.status', {} ], r: { rx: 2 } });
+			await wait(10);
+			t.sent.length = 0;
+			ok((await gpon()).rx == 2 && !t.sent.length && heard == 1, 'the answer from the stream, without a question');
+			l.say('gpon', { of: [ 'cortex.gpon.status', {} ] });
+			await wait(10);
+			ok((await gpon()).rx == 1 && asked(t, 'cortex.gpon.status') == 1, 'too long for the stream: the page asks');
+			l.say('gpon', { of: [ 'cortex.gpon.status', {} ], r: { rx: 3 } });
+			await wait(10);
+			await t.call('uci', 'set');
+			ok((await gpon()).rx == 1, 'nothing from before a write');
+
+			/* a page that follows a job: the next step, or the clock without one */
+			const t0 = Date.now();
+			setTimeout(() => l.say('changed', { epoch: 'e1', ver: { net: 1, clients: 1, update: 7 } }), 30);
+			await t.net.next('update', 5000);
+			ok(Date.now() - t0 < 1000, 'the next step ends the wait');
+			srv.refuse = true;
+			l.end();
+			await wait(20);
+			await t.net.next('update', 20);
+			ok(Date.now() - t0 < 2000, 'and without a stream the clock does');
 			t.stop();
 
 			/* a router that has no stream of its own to give */

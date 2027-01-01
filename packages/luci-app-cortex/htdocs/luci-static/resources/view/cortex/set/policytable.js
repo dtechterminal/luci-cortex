@@ -5,6 +5,7 @@
 'require ui';
 'require cortex.set as set';
 'require cortex.data as data';
+'require cortex.renew as renew';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
 
@@ -44,6 +45,7 @@ return view.extend({
 		this.pg = {};
 		this.root = E('div', { 'class': 'u-set u-pt' });
 		this.list();
+		renew.page(this, { draw: this.list, uci: [ 'firewall', 'network', 'dhcp' ], load: () => fw.load().then((m) => { this.m = m; }) });
 
 		return this.root;
 	},

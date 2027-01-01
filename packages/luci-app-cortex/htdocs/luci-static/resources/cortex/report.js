@@ -5,6 +5,7 @@
 'require rpc';
 'require ui';
 'require cortex.data as data';
+'require cortex.net as net';
 
 /*
  * "Report an issue": the router makes a redacted report of its status and
@@ -157,14 +158,14 @@ return baseclass.extend({
 				if (this.stop) return;
 				if (st.busy && Date.now() - t0 < 300000) {
 					dom.content(phase, phaseLabel(st) || st.phase || '…');
-					return window.setTimeout(poll, 2000);
+					return net.next('report', 2000).then(poll);
 				}
 				if (st.ready) return this.done(body, close, st, true);
 				this.fail(body, close, st.detail || _('The report did not finish.'));
 			});
 		};
 
-		window.setTimeout(poll, 1500);
+		net.next('report', 1500).then(poll);
 	},
 
 	download(st) {

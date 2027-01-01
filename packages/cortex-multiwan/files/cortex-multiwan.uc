@@ -24,6 +24,7 @@ import * as uloop from 'uloop';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as mw from 'cortex.multiwan';
+import { news } from 'cortex.news';
 
 const RUN = mw.RUN_DIR;
 const CMD = ARGV[0] ?? 'once';
@@ -318,10 +319,17 @@ if (CMD != 'daemon') {
 teardown();
 uloop.init();
 
-let timer;
+let timer, told;
 
 function tick() {
 	const st = round_once();
+	/* which WANs work and carry traffic; the round trip times are asked for (cortex-live) */
+	const now = sprintf('%J', [ st.mode, st.steering, st.active, map(st.wans, (w) => [ w.name, w.up, w.healthy, w.share ]) ]);
+
+	if (now != told) {
+		told = now;
+		news('wans');
+	}
 
 	timer.set((st.interval ?? mw.DEFAULT_INTERVAL) * 1000);
 }

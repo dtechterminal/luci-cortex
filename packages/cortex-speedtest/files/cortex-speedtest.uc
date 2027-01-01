@@ -35,6 +35,7 @@
 
 import * as fs from 'fs';
 import * as st from 'cortex.speedtest';
+import { news } from 'cortex.news';
 
 const CONF = 'cortex-speedtest';
 const SERVERS_URL = 'https://www.speedtest.net/api/js/servers?engine=js&limit=20&https_functional=true';
@@ -89,10 +90,18 @@ function read_status() {
 	return type(s) == 'object' ? s : null;
 }
 
+let told;
+
 function write_status(s) {
 	s.updated = time();
 	fs.writefile(`${RUN}/status.json.tmp`, sprintf('%J', s));
 	fs.rename(`${RUN}/status.json.tmp`, `${RUN}/status.json`);
+
+	/* a step; the live speed is asked for by the pages that show it (cortex-live) */
+	if (`${s.job} ${s.state} ${s.phase}` != told) {
+		told = `${s.job} ${s.state} ${s.phase}`;
+		news('speed');
+	}
 }
 
 /* the kernel engine's driver, loading the module on demand; null without it */

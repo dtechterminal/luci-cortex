@@ -95,10 +95,10 @@ return view.extend({
 			/* VLAN port profile (cortex/vlanui.js) */
 			{ key: 'native', title: _('Native VLAN'), value: (p) => p.vlan?.native },
 			{ key: 'tagged', title: _('Tagged VLANs'), value: (p) => p.vlan?.tagged },
-			{ key: 'down', title: _('Download'), phone: true, value: (p) => this.rates[p.device]?.[0], render: (p) => this.rate(p, 0, 'u-down', '↓') },
-			{ key: 'up', title: _('Upload'), value: (p) => this.rates[p.device]?.[1], render: (p) => this.rate(p, 1, 'u-up', '↑') },
-			{ key: 'tx', title: _('Total ↓'), hidden: true, value: (p) => p.stats.tx_bytes, render: (p) => data.fmtBytes(p.stats.tx_bytes) },
-			{ key: 'rx', title: _('Total ↑'), hidden: true, value: (p) => p.stats.rx_bytes, render: (p) => data.fmtBytes(p.stats.rx_bytes) },
+			{ key: 'down', live: true, title: _('Download'), phone: true, value: (p) => this.rates[p.device]?.[0], render: (p) => this.rate(p, 0, 'u-down', '↓') },
+			{ key: 'up', live: true, title: _('Upload'), value: (p) => this.rates[p.device]?.[1], render: (p) => this.rate(p, 1, 'u-up', '↑') },
+			{ key: 'tx', live: true, title: _('Total ↓'), hidden: true, value: (p) => p.stats.tx_bytes, render: (p) => data.fmtBytes(p.stats.tx_bytes) },
+			{ key: 'rx', live: true, title: _('Total ↑'), hidden: true, value: (p) => p.stats.rx_bytes, render: (p) => data.fmtBytes(p.stats.rx_bytes) },
 			{ key: 'err', title: _('Errors'), hidden: true, value: (p) => (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0),
 				render: (p) => { const n = (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0); return E('span', { 'class': n ? 'u-bad' : '' }, [ String(n) ]); } },
 			{ key: 'drops', title: _('Drops'), hidden: true, value: (p) => (p.stats.rx_dropped || 0) + (p.stats.tx_dropped || 0) }
@@ -185,9 +185,36 @@ return view.extend({
 
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
 				this.open(this.table.selected, true);
-		}), 5, 5);
+			this.counters();
+		}), 5, { rest: 30 });
+		this.counters();
 
 		return root;
+	},
+
+	/* the live rates and counters of the ports */
+	counters() {
+		const names = this.ports.map((p) => p.device);
+
+		if (String(names) == this.counting)
+			return;
+		this.counting = String(names);
+
+		let shown = 0;
+
+		data.liveCounters(names, (d, rates) => {
+			this.ports.forEach((p) => { if (d[p.device] && p.stats) [ p.stats.rx_bytes, p.stats.tx_bytes ] = d[p.device]; });
+			if (!rates)
+				return;
+			this.counted = Date.now();
+			/* what the port sends is the device's download */
+			Object.entries(rates).forEach(([ n, r ]) => { this.rates[n] = [ r[1], r[0] ]; });
+			this.table.live();
+			if (Date.now() - shown > 3000 && this.panel.isOpen && this.table.selected && this.panel.active != 'settings') {
+				shown = Date.now();
+				this.open(this.table.selected, true);
+			}
+		});
 	},
 
 	updateSelection() {
@@ -207,7 +234,7 @@ return view.extend({
 			const prev = this.prev[p.device];
 			const st = p.stats || {};
 
-			if (prev && now > prev.t)
+			if (prev && now > prev.t && !(now - this.counted < 3000))
 				this.rates[p.device] = [ (st.tx_bytes - prev.tx) * 8000 / (now - prev.t), (st.rx_bytes - prev.rx) * 8000 / (now - prev.t) ].map((v) => Math.max(0, v));
 
 			this.prev[p.device] = { t: now, tx: st.tx_bytes, rx: st.rx_bytes };

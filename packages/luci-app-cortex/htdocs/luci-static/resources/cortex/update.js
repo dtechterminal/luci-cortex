@@ -316,7 +316,8 @@ async function awaitDown(st, pm, slots) {
 	let shown = false;
 
 	while (Date.now() - t0 < 600000) {
-		await sleep(2000);
+		/* without the stream the router may be down already */
+		await net.next('update', 2000, 6000);
 
 		let s;
 
@@ -358,7 +359,7 @@ async function run(st, force) {
 			else if (p?.phase == 'verifying') pm.set(_('Verifying the image…'), 100);
 			if (i > 1800) throw new Error(_('The download did not finish in time.'));
 
-			await sleep(1000);
+			await net.next('update', 1000);
 		}
 
 		pm.set(_('Verified. Starting the installation…'), null);
@@ -551,7 +552,7 @@ return baseclass.extend({
 	   done -> the new status (null without the backend) */
 	checkNow() {
 		const t0 = Date.now();
-		const poll = () => this.status().then((s) => s?.checking && Date.now() - t0 < 25000 ? sleep(1000).then(poll) : s);
+		const poll = () => this.status().then((s) => s?.checking && Date.now() - t0 < 25000 ? net.next('update', 1000, 5000).then(poll) : s);
 
 		return callCheck(true).then(() => sleep(800)).then(poll);
 	},
