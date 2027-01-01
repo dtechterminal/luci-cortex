@@ -97,13 +97,17 @@ class Live:
     def open(self):
         tab = secrets.token_hex(8)
         self.tabs[tab] = queue.Queue()
-        self.call('watch', {'id': tab, 'on': True})
-        return {'id': tab, 'stream': f'cortex.live.flows.{tab}'}
+        return {'id': tab, 'stream': f'cortex.live.page.{tab}'}
+
+    def feeds(self, tab, want):
+        on = tab in self.tabs and 'flows' in want and (WORK / 'mode').read_text() != 'off'
+        self.call('watch', {'id': tab, 'on': on})
+        return ['flows'] if on else []
 
     def stream(self, name, sock, out):
         """until the browser goes, or {"cut": true}"""
         tab = name.rpartition('.')[2]
-        q = self.tabs.get(tab) if name.startswith('cortex.live.flows.') else queue.Queue()
+        q = self.tabs.get(tab) if name.startswith('cortex.live.page.') else queue.Queue()
         self.opened += 1
         self.now += 1
         end, beat = state.get('ends', 0), 0
@@ -157,8 +161,11 @@ def menu():
 def call(obj, method, args):
     if live and obj == 'cortex.live':
         if method == 'watch':
-            return [0, {'epoch': EPOCH, 'ver': {'net': 1, 'clients': 1}, 'lease': 30, 'rates': []}]
-        return [0, live.open() if method == 'flows' and (WORK / 'mode').read_text() != 'off' else {}]
+            news = {'epoch': EPOCH, 'ver': {'net': 1, 'clients': 1}, 'lease': 30, 'rates': []}
+            if args.get('page'):
+                news['feeds'] = live.feeds(args['page'], args.get('feeds', []))
+            return [0, news]
+        return [0, live.open() if method == 'page' else {}]
     if obj == 'cortex.flows':
         time.sleep(state.get('slow', {}).get(method, 0) / 1000)
         if method in state.get('fail', []):

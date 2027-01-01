@@ -16,7 +16,7 @@
  *
  * One question brings the picture (the list, the counts, the recorder's
  * state), then the router tells what changes, filtered by the recorder as the
- * list was, on the page's event stream (cortex/net.js, stream()). Each
+ * list was, on the page's event stream (cortex/net.js, feed()). Each
  * message goes from one number to the next; after a gap the page asks once
  * more. Without the stream Live asks again at the chosen interval.
  * Licensed to the public under the Apache License 2.0.
@@ -28,9 +28,7 @@ const declare = (method, params) => rpc.declare({ object: 'cortex.flows', method
 const CALL = {
 	history: declare('query', FILTERS.concat('offset', 'limit', 'counts', 'watch')),
 	live: declare('live', FILTERS.concat('offset', 'limit', 'counts', 'watch')),
-	setMode: declare('set_mode', [ 'mode' ]),
-	/* a stream of this page's own: { id, stream } */
-	open: rpc.declare({ object: 'cortex.live', method: 'flows', expect: { '': {} }, reject: true })
+	setMode: declare('set_mode', [ 'mode' ])
 };
 const ask = (method, f, ...more) => CALL[method](...FILTERS.map((k) => f[k]), ...more);
 
@@ -249,7 +247,7 @@ const Flows = baseclass.extend({
 		this.bar = E('div', { 'class': 'u-fl-bar' });
 		this.flood = E('div', { 'class': 'u-fl-flood', 'role': 'status', 'hidden': '' }, [ _('Too many changes to show each one. The newest are here, and the list is complete again every %d seconds.').format(AGAIN.flood / 1000) ]);
 		this.node = E('div', { 'class': 'u-fl' }, [ this.bar, this.flood, this.table.node, this.end ]);
-		this.news = { event: 'flows', open: () => this.opened(), take: (ev) => this.take(ev), lost: () => this.lost() };
+		this.news = { open: (id) => this.opened(id), take: (ev) => this.take(ev), lost: () => this.lost() };
 		this.search = cui.search(_('Search'), (q) => {
 			window.clearTimeout(this.typing);
 			this.typing = window.setTimeout(() => { this.query = q; this.changed(); }, 250);
@@ -287,13 +285,13 @@ const Flows = baseclass.extend({
 		document.body.classList.add('u-flows');
 		dom.content(this.side, this.parts);
 		/* there was none before: it is asked for again, but nobody waits for that */
-		if (!net.stream(this.news) || this.alone) this.goAlone();
+		if (!net.feed('flows', this.news) || this.alone) this.goAlone();
 	},
 
 	hide() {
 		this.on = false;
 		this.node.hidden = true;
-		net.stream(null);
+		net.feed('flows', null);
 		[ this.timer, this.soon ].forEach((t) => window.clearTimeout(t));
 		this.keep();
 		this.closeMenu();
@@ -302,19 +300,15 @@ const Flows = baseclass.extend({
 		document.body.classList.remove('u-flows');
 	},
 
-	/* the stream opens: what it will tell goes on from the answer asked for now */
-	opened() {
-		return CALL.open().then((r) => {
-			if (!r.stream || !this.on) return null;
-			this.keep();
-			this.watch = r.id;
-			if (this.alone) {
-				this.alone = false;
-				this.buildTop();
-			}
-			this.refresh(!!this.seen && !this.moved);
-			return r.stream;
-		});
+	/* the stream is there: what it will tell goes on from the answer asked for now */
+	opened(id) {
+		this.keep();
+		this.watch = id;
+		if (this.alone) {
+			this.alone = false;
+			this.buildTop();
+		}
+		this.refresh(!!this.seen && !this.moved);
 	},
 
 	/* it ended, or there is none. It comes back by itself (net.js) */
@@ -865,7 +859,7 @@ const Flows = baseclass.extend({
 					ui.addNotification(null, E('p', {}, [ _('The recording mode could not be changed.') ]), 'danger');
 				}).then(() => this.refresh()).then(() => {
 					/* the recorder starts: so can the stream */
-					if (this.alone) window.setTimeout(() => { if (this.on && this.alone) { net.stream(null); net.stream(this.news); } }, 2000);
+					if (this.alone) window.setTimeout(() => { if (this.on && this.alone) { net.feed('flows', null); net.feed('flows', this.news); } }, 2000);
 				});
 			} }), E('span', {}, [ MODE[m] ]) ])).concat(E('div', { 'class': 'u-fl-note' }, [
 				_('Kept in the router\'s memory only, until it restarts or the space is used up. Name lookups (DNS), address requests (DHCP) and traffic between devices on the same network are not recorded.') ]));
