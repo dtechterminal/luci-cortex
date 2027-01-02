@@ -20,8 +20,10 @@ const HOUR = 3600, HOURS = 24, PORTS = 16;
 const NET = '/sys/class/net';
 
 const FEW = 10;			// damaged packets in a day that say nothing yet
-const USUAL = 10;		// times a link goes down in a day, for a computer that sleeps
-const EACH = 4;			// what each time more than that adds to the score
+// A link that went down so often in a day has at least this score, and each time
+// more adds the third number. The page's words begin at 20, 40 and 60: up to 4
+// times is what a computer does that sleeps, from 20 on it is poor.
+const DOWNS = [ [ 20, 60, 2 ], [ 10, 40, 2 ], [ 5, 20, 4 ] ];
 
 // The switch of these routers counts damaged packets as rx_crc_errors only,
 // other drivers put them into rx_errors, too.
@@ -96,6 +98,14 @@ function cable(errors, packets) {
 	return min(100, int(n + 20 * (m - 1) / 9 + 0.5));
 }
 
+function stability(downs) {
+	for (let d in DOWNS)
+		if (downs >= d[0])
+			return min(100, d[1] + (downs - d[0]) * d[2]);
+
+	return 0;
+}
+
 export function query(l) {
 	const out = {};
 
@@ -106,7 +116,7 @@ export function query(l) {
 			for (let k in [ 'packets', 'errors', 'downs' ])
 				s[k] += h[k];
 		s.cable = cable(s.errors, s.packets);
-		s.link = max(0, min(100, (s.downs - USUAL) * EACH));
+		s.link = stability(s.downs);
 		s.score = max(s.cable, s.link);
 		out[dev] = s;
 	}

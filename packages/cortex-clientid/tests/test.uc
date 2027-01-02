@@ -608,13 +608,13 @@ section('history');
 		eq(links.query(l), {}, 'links: nothing yet');
 		go(0, 5000000, 700, 30);
 		eq(q(), { since: H0, packets: 0, errors: 0, downs: 0, total: 700, up: null, cable: 0, link: 0, score: 0 }, 'links: what was before does not count');
-		go(60, 5999991, 709, 40);
-		eq([ q().errors, q().downs, q().score, q().up ], [ 9, 10, 0, H0 + 60 ], 'links: a few say nothing, nor a computer that sleeps');
-		go(120, 5999991, 709, 40);
+		go(60, 5999991, 709, 34);
+		eq([ q().errors, q().downs, q().score, q().up ], [ 9, 4, 0, H0 + 60 ], 'links: a few say nothing, nor a computer that sleeps');
+		go(120, 5999991, 709, 34);
 		eq(q().up, H0 + 60, 'links: up since then');
-		go(180, 6999900, 800, 45);
+		go(180, 6999900, 800, 35);
 		eq([ q().cable, q().link, q().score ], [ 29, 20, 29 ], 'links: a cable with errors, the worse of both counts');
-		go(240, 100, 0, 45);
+		go(240, 100, 0, 35);
 		eq([ q().packets, q().errors, q().total ], [ 2000000, 100, 0 ], 'links: counters that begin anew');
 		go(300, 200, 5000, 200);
 		eq([ q().cable, q().link ], [ 63, 100 ], 'links: no more than 100');
@@ -624,6 +624,10 @@ section('history');
 		eq(q().since, H0 + 3600, 'links: a clock set back begins anew');
 		links.sample(l, H0 + 3700, {});
 		eq(links.query(l), {}, 'links: a port that is gone');
+
+		// the words of the page (LEVELS in view/cortex/ports.js) begin at 20, 40 and 60
+		const word = (n) => { const x = links.create(); links.sample(x, H0, { a: { packets: 0, errors: 0, downs: 0, ups: 0 } }); links.sample(x, H0 + 60, { a: { packets: 0, errors: 0, downs: n, ups: n } }); const s = links.query(x).a.link; return s < 20 ? 'Excellent' : s < 40 ? 'Good' : s < 60 ? 'Fair' : 'Poor'; };
+		eq(map([ 0, 4, 5, 9, 10, 14, 19, 20, 200 ], word), [ 'Excellent', 'Excellent', 'Good', 'Good', 'Fair', 'Fair', 'Fair', 'Poor', 'Poor' ], 'links: a link that went down often is not excellent');
 
 		const root = fs.mkdtemp('/tmp/cortex-links-test-XXXXXX'), put = (f, v) => { let d = root; for (let x in slice(split(f, '/'), 0, -1)) fs.mkdir(d += '/' + x); fs.writefile(`${root}/${f}`, v); };
 
