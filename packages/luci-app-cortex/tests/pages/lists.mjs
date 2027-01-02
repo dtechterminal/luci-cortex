@@ -171,4 +171,55 @@ test('topology: a phone', 'g2425g', 'admin/topology', async (p, is) => {
 	is(await p.eval(() => document.documentElement.scrollWidth <= innerWidth) && await inView(p), 'nothing sticks out, the router in the middle');
 }, { ...home, page: { width: 390, height: 844, phone: true } });
 
+/* -- Devices -- */
+
+const ours = (p) => p.eval(() => document.querySelector('#view tr[data-key="self"]').click());
+const asked = (p, name) => p.eval((n) => performance.getEntriesByType('resource').some((r) => r.name.includes(n)), name);
+
+test('devices: this router and its panel', 'g2425g', 'admin/devices', async (p, is) => {
+	await some(p);
+	await p.until(() => document.querySelector('#view tr[data-key="self"]').textContent.includes('36 (80 MHz)'), 'its radios');
+	is(await cell(p, 'self', 'Type') == 'Gateway' && await cell(p, 'self', 'Uplink') == 'Fibre' && await cell(p, 'self', 'Parent Device') == 'Example Net', 'what it is and where it hangs', [ await cell(p, 'self', 'Uplink'), await cell(p, 'self', 'Parent Device') ]);
+	is(!await asked(p, 'devicepanel'), 'the panel is not loaded before somebody asks');
+	await ours(p);
+	await p.until(() => document.querySelector('.u-ptbl tbody tr'), 'the panel');
+	is(await p.eval(() => document.querySelectorAll('.u-pmap .u-port').length) == 5 && await p.eval(() => [ ...document.querySelectorAll('.u-pmap .u-port') ].every((t) => t.ariaLabel && !/lan\d|pon/.test(t.ariaLabel))), 'its ports and the fibre, each with a name');
+	is(await p.eval(() => document.querySelectorAll('.u-ptbl tbody tr').length) == 10 && await p.eval(() => document.querySelector('.u-ptbl tbody tr').textContent) == 'Desk PCLANLAN 1', 'the first ten that are connected');
+	await press(p, '.u-pshown button', 'Show All');
+	is(await p.eval(() => document.querySelectorAll('.u-ptbl tbody tr').length) > 10 && !await p.eval(() => document.querySelector('.u-pshown')), 'and all of them');
+	is(await press(p, '.u-pnl .u-cap-line button', 'Example Mobile') && (await facts(p))['IP Address'] && await p.eval(() => document.querySelector('.u-pnl .u-cap-line [aria-pressed=true], .u-pnl .u-cap-line .on')?.textContent) == 'Example Mobile', 'the other Internet connection');
+	is(!await asked(p, 'deviceset'), 'nor its settings');
+	await p.eval(() => document.querySelectorAll('.u-pnl [role=tab]')[1].click());
+	is(await p.until(() => /LAN 3: Disconnected/.test(document.querySelector('.u-plines')?.textContent), 'the log', 5000).then(() => true, () => false), 'the history in words', await p.eval(() => document.querySelector('.u-plist')?.textContent));
+	await p.eval(() => document.querySelectorAll('.u-pnl [role=tab]')[2].click());
+	is(await p.until(() => document.querySelector('.u-pnl input[type=text]')?.value == 'Router' && /Restart/.test(document.querySelector('.u-pnl').textContent), 'the settings', 5000).then(() => true, () => false), 'its settings');
+}, home);
+
+test('devices: the first day, a router behind this one', 'rh821', 'admin/devices', async (p, is) => {
+	await some(p);
+	await p.until(() => document.querySelectorAll('#view tr[data-key]').length == 2, 'both');
+	const l = await rows(p);
+
+	is(l[0] == 'self' && await cell(p, l[1], 'Type') == 'Router' && await cell(p, l[1], 'Parent Device') == 'RouterLAN 1' && await cell(p, 'self', 'Parent Device') == 'Example Fibre', 'this one first, the other on LAN 1', [ l, await cell(p, l[1], 'Parent Device') ]);
+	await p.eval((k) => document.querySelector(`#view tr[data-key="${k}"]`).click(), l[1]);
+	await p.until(() => document.querySelector('.u-pnl .u-kv'), 'the panel');
+	is((await facts(p)).Connection == 'LAN 1', 'its own panel, that of a client');
+	await ours(p);
+	is(await p.until(() => document.querySelectorAll('.u-pnl').length && [ ...document.querySelectorAll('.u-pnl') ].filter((n) => n.ariaHidden != 'true').length == 1 && document.querySelector('.u-ptbl'), 'one panel', 5000).then(() => true, () => false), 'one panel at a time');
+}, first);
+
+test('devices: a phone', 'g2425g', 'admin/devices', async (p, is) => {
+	await some(p);
+	await ours(p);
+	await p.until(() => document.querySelector('.u-ptbl tbody tr'), 'the panel');
+	await sleep(400);
+	is(await p.eval(() => document.documentElement.scrollWidth <= innerWidth && [ ...document.querySelectorAll('.u-pnl .u-kv, .u-ptbl, .u-pmap') ].every((e) => e.getBoundingClientRect().right <= innerWidth)), 'nothing sticks out');
+}, { ...home, page: { width: 390, height: 844, phone: true } });
+
+test('topology: this router opens its panel', 'g2425g', 'admin/topology', async (p, is) => {
+	await drawn(p);
+	await p.eval(() => document.querySelector('.u-tnode[href*="device=self"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+	is(await p.until(() => document.querySelector('.u-ptbl tbody tr'), 'the panel', 8000).then(() => true, () => false) && await p.eval(() => location.pathname.endsWith('/topology')), 'here, not on another page');
+}, home);
+
 await run();

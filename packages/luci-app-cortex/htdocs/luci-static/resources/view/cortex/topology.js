@@ -53,8 +53,7 @@ const picture = (img, name, x, y, size) => {
 
 const byId = (id) => cl.GROUPS.main.find((g) => g.id == id);
 const WIRED = _('Wired'), onBand = (c) => c.wireless?.iface.radio?.band;
-/* what connects others: a card of its own in Infrastructure */
-const NETWORK = [ 'router', 'switch', 'ap' ];
+const NETWORK = cl.NETWORK;
 
 return view.extend({
 	/* the first picture does without the WiFi details (cortex/net.js) */
@@ -95,7 +94,7 @@ return view.extend({
 			changed: (s) => this.snap = s,
 			draw: () => this.draw(),
 			find: (mac) => this.snap.clients.find((c) => c.mac == mac),
-			picked: (mac) => { this.chosen = mac; this.mark(); },
+			picked: (mac) => { if (mac) this.router?.close(); this.chosen = mac; this.mark(); },
 			observe: (mac) => { location.href = `${L.url('admin/clients')}#view=observability&of=${mac}`; },
 			base: () => ''
 		});
@@ -141,6 +140,7 @@ return view.extend({
 			this.draw();
 			if (late && !this.door.isOpen) this.door.sync();
 			this.door.refresh();
+			this.router?.refresh();
 			if (this.opts.events) this.timeline.load();
 		}), 15);
 		data.liveRates(() => this.door.rates());
@@ -312,7 +312,7 @@ return view.extend({
 			kids = shown.map((c) => this.clientNode(c));
 
 		const lan = s.lan?.['ipv4-address']?.[0]?.address;
-		const self = { id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: [ o.ip ? lan : '', this.passed() ].filter(Boolean).join(' · '), size: SIZE.self, href: `${L.url('admin/devices')}#device=self`, kids };
+		const self = { id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: [ o.ip ? lan : '', this.passed() ].filter(Boolean).join(' · '), size: SIZE.self, href: `${L.url('admin/devices')}#device=self`, self: true, kids };
 		const up = above ? { ...this.clientNode(above), kids: [ self ] } : null;
 		const w = this.top(), isp = w && wans.isp(w, this), many = !passed && wans.connections(s).filter((x) => x.up).length > 1;
 
@@ -374,11 +374,17 @@ return view.extend({
 		this.apply();
 	},
 
+	/* this router's panel, which comes when somebody opens it */
+	openRouter() {
+		return (this.coming ??= L.require('cortex.devicepanel').then((m) => this.router = new m.DevicePanel({ know: () => this, online: () => true, closed: () => {} })))
+			.then((p) => { this.door.close(); p.open(); });
+	},
+
 	link(ev, n) {
-		if (!n.mac || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button)
+		if (!n.mac && !n.self || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button)
 			return;
 		ev.preventDefault();
-		this.door.select(n.mac);
+		n.self ? this.openRouter() : this.door.select(n.mac);
 	},
 
 	drawTree(root) {
@@ -543,7 +549,7 @@ return view.extend({
 		const ups = row(m.up, 0), from = chips(m.up, Y);
 
 		ups.forEach((x, i) => curve(x, C.h, from[i], Y, m.up[i].wifi ? 'wifi' : ''));
-		card(mid - C.w / 2, top, { ...m.self, kind: 'gateway', href: `${L.url('admin/devices')}#device=self` }, [ [ m.self.load, 'i-cpu', 19 ], [ m.self.mem, 'i-memory-stick', 37 ] ].flatMap(([ v, icon, y ]) =>
+		card(mid - C.w / 2, top, { ...m.self, kind: 'gateway', self: true, href: `${L.url('admin/devices')}#device=self` }, [ [ m.self.load, 'i-cpu', 19 ], [ m.self.mem, 'i-memory-stick', 37 ] ].flatMap(([ v, icon, y ]) =>
 			v ? [ text(mid + C.w / 2 - 25, top + y, 'u-tcard-r', v), glyph(icon, mid + C.w / 2 - 16, top + y - 4, 12, 'u-tcard-g') ] : []));
 		if (m.down.length) {
 			const at = chips(m.down, low + 4, true), y = low + 4 + C.chip + C.link;

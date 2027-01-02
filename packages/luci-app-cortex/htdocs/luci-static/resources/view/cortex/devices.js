@@ -4,63 +4,31 @@
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.ui as cui';
-'require cortex.chart as chart';
-'require uci';
-'require cortex.set as set';
-'require cortex.radio as radio';
-'require cortex.chanai as chanai';
-'require cortex.vlanui as vui';
+'require cortex.clientlist as cl';
+'require cortex.wans as wans';
 'require cortex.e as E';
 
 /*
- * Cortex device list. OpenWrt manages exactly one device, this router, so
- * the list has one row; its panel shows the port map, radios and system
- * state. Licensed to the public under the Apache License 2.0.
+ * Cortex device list: this router, and the routers, switches and access
+ * points it sees on its network. Its panel is cortex/devicepanel.js, that of
+ * the others the client's. Licensed to the public under the Apache License 2.0.
  */
 
-function portState(p) {
-	return p.up ? data.linkSpeed(p.speed) || _('Connected') : _('Disconnected');
-}
-
-/* Port map: one square per port plus a greyed WAN/PON placeholder. */
-function portMap(snap) {
-	const ports = snap.ports.filter((p) => p.role != 'wan');
-	const wan = snap.ports.filter((p) => p.role == 'wan')[0];
-	const fibre = snap.uplink?.kind == 'fibre';
-
-	return E('div', {}, [
-		E('div', { 'class': 'u-pmap', 'role': 'group', 'aria-label': _('Port map') }, ports.map((p) => E('a', {
-			'class': `u-port ${data.portTone(p)}`,
-			'href': L.url('admin/ports') + `#port=${encodeURIComponent(p.device)}`,
-			'aria-label': `${p.label}: ${portState(p)}`,
-			'data-tip': `${p.label}: ${portState(p)}${p.up && p.duplex ? ` ${p.duplex}` : ''}`
-		}, [ String(p.label).replace(/\D+/g, '') || p.label ])).concat([
-			E('span', { 'class': `u-port ${wan ? data.portTone(wan) : fibre ? 'ge' : 'na'}`, 'role': 'img',
-				'aria-label': wan ? `${_('WAN port')}: ${portState(wan)}` : fibre ? _('Fibre uplink (GPON)') : _('Fibre uplink unavailable'),
-				'data-tip': wan ? `WAN: ${portState(wan)}` :
-					fibre ? _('Fibre (GPON): Internet uplink, %s').format(snap.uplink.proto == 'pppoe' ? 'PPPoE' : snap.uplink.proto || '') :
-					_('PON / WAN: not available yet') }, [ wan ? 'W' : 'P' ])
-		])),
-		E('div', { 'class': 'u-legend' }, [
-			E('span', {}, [ E('i', { 'class': 'u-port fe' }), data.linkSpeed(100) ]),
-			E('span', {}, [ E('i', { 'class': 'u-port ge' }), data.linkSpeed(1000) ]),
-			ports.some((p) => p.up && p.speed > 1000) ? E('span', {}, [ E('i', { 'class': 'u-port mg' }), _('Multi-gigabit') ]) : '',
-			snap.ports.some((p) => data.portTone(p) == 'connected') ? E('span', {}, [ E('i', { 'class': 'u-port connected' }), _('Connected') ]) : '',
-			E('span', {}, [ E('i', { 'class': 'u-port down' }), _('Disconnected') ]),
-			E('span', {}, [ E('i', { 'class': 'u-port na' }), _('Not available') ])
-		])
-	]);
-}
+const SELF = 'self';
+const ONLINE = _('Online'), OFFLINE = _('Offline');
 
 /* Uptime filter steps in seconds: Min, 1D, 3D, 1W, 1M, All. */
 const UPTIME = [ 0, 86400, 259200, 604800, 2592000, Infinity ];
+
+/* "6 (20 MHz)" */
+const channel = (r) => !r ? null : r.disabled ? _('Off') : data.chanText(r.channel, null, data.widthOf(r.htmode));
 
 return view.extend({
 	/* the first picture does without the WiFi and client details (cortex/net.js) */
 	late: [ 'luci-rpc.getWirelessDevices', 'cortex.clientid.list' ],
 
 	load() {
-		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
+		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), data.isp(null) ]).then((r) => { this.isp = r[2]; return r[1]; });
 	},
 
 	render(snap) {
@@ -68,412 +36,186 @@ return view.extend({
 		this.query = '';
 		this.rates = null;
 
+		const bands = Object.entries(data.BAND).filter(([ id, b ]) => id == '2g' || id == '5g' || snap.radios.some((r) => r.band == b)).map(([ , b ]) => b);
+
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (d) => cui.dot(d.online ? 'ok' : '') },
-			{ key: 'type', title: _('Type'), w: 70, cls: 'u-c-type', render: () => cui.glyph('gateway') },
-			{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
-				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ])
-			]) },
-			{ key: 'app', title: _('Application') },
-			{ key: 'status', title: _('Status'), phone: true, render: (d) => d.online ? E('span', { 'class': 'u-ok' }, [ _('Online') ]) : _('Offline') },
-			{ key: 'ip', title: _('IP Address') },
-			{ key: 'uplink', title: _('Uplink'), render: (d) => d.uplink ? E('span', { 'class': 'u-ok' }, [ d.uplink ]) : null },
-			{ key: 'parent', title: _('Parent Device') },
-			{ key: 'ch2', title: _('Ch. 2.4 GHz') },
-			{ key: 'ch5', title: _('Ch. 5 GHz') },
-			{ key: 'ch6', title: _('Ch. 6 GHz') },
-			{ key: 'clients', title: _('Connected') },
+			{ key: 'name', w: 190, title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-dname' }, [
+				d.client ? cui.client(d.client, 20) : cui.glyph('gateway'),
+				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ]) ]) },
+			{ key: 'type', w: 125, title: _('Type'), value: (d) => d.client ? d.type : '0', render: (d) => d.type },
+			{ key: 'app', w: 125, title: _('Application') },
+			{ key: 'status', w: 110, title: _('Status'), phone: true },
+			{ key: 'ip', w: 115, title: _('IP Address'), value: (d) => data.ip2n(d.ip) ?? d.ip, render: (d) => d.ip },
+			{ key: 'uplink', w: 113, title: _('Uplink') },
+			{ key: 'parent', w: 164, title: _('Parent Device'), value: (d) => d.client ? `${d.parent?.name ?? '-'} ${data.portLabel(d.parent?.port) ?? ''}` : '0', render: (d) => this.parentCell(d.parent) },
+			...bands.map((b) => ({ key: `ch${parseInt(b)}`, w: 105, title: _('Ch. %s').format(b) })),
+			{ key: 'clients', w: 99, title: _('Connected') },
+			{ key: 'experience', w: 99, title: _('Experience'), render: (d) => d.experience ? E('span', { 'class': 'u-ok' }, [ d.experience ]) : null },
+			{ key: 'usage', w: 113, title: _('24h Usage'), value: (d) => d.usage?.bytes, render: (d) => d.usage ? E('span', { 'data-tip': d.usage.tip }, [ data.fmtBytes(d.usage.bytes) ]) : null },
+			{ key: 'down', w: 109, title: _('Download'), live: true, render: (d) => data.clientRate(d, 'down', 'u-down', '↓') },
+			{ key: 'up', w: 109, title: _('Upload'), live: true, render: (d) => data.clientRate(d, 'up', 'u-up', '↑') },
 			{ key: 'model', title: _('Model'), hidden: true },
 			{ key: 'version', title: _('Firmware'), hidden: true },
-			{ key: 'uptime', title: _('Uptime'), hidden: true, render: (d) => data.fmtDuration(d.uptime) }
-		], { id: 'devices', rowKey: 'id', noun: _('Devices'), onclick: (d) => this.open() });
+			{ key: 'uptime', title: _('Uptime'), hidden: true, render: (d) => d.uptime ? data.fmtDuration(d.uptime) : null }
+		], { id: 'devices', rowKey: 'id', noun: _('Devices'), sort: { key: 'type', dir: 1 }, onclick: (d) => d.client ? this.door.select(d.id) : this.openRouter() });
 
-		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
+		this.door = new cl.Door({
+			snap: () => this.snap,
+			changed: (s) => this.snap = s,
+			draw: () => this.draw(),
+			find: (mac) => this.snap.clients.find((c) => c.mac == mac),
+			picked: (mac) => { if (mac) this.router?.close(); this.table.select(mac); },
+			observe: (mac) => { location.href = `${L.url('admin/clients')}#view=observability&of=${mac}`; },
+			base: () => ''
+		});
+		this.filters = new cl.Filters('devices', [
+			{ id: 'status', title: _('Status'), of: (d) => d.status },
+			{ id: 'type', title: _('Type'), of: (d) => d.type },
+			{ id: 'model', title: _('Models'), of: (d) => d.model }
+		], {}, () => this.draw());
 		this.groupsBox = E('div');
-		this.filters = {};
-		/* The range groups are built once (and on Clear Filters), so a
-		   redraw never detaches a handle that is being dragged. */
+		this.linkBox = E('div', { 'class': 'u-contents' });
+
+		/* The range is built once (and on Clear Filters), so a redraw never
+		   detaches a handle that is being dragged. */
 		this.rangeBox = E('div');
 		const ranges = () => {
 			this.uptime = [ 0, UPTIME.length - 1 ];
-			dom.content(this.rangeBox, [
-				cui.group('devices.uptime', _('Uptime'), [ cui.ticks([ _('Min'), '1D', '3D', '1W', '1M', _('All') ], this.uptime,
-					(v) => { this.uptime = v; this.draw(); }, null, _('Uptime')) ]),
-				cui.group('devices.install', _('Install Date'), [ cui.ticks([ _('Min'), '3D', '1W', '1M', '6M', '1Y', _('All') ], [ 0, 6 ], null,
-					_('The router does not record an install date.'), _('Install Date')) ])
-			]);
+			dom.content(this.rangeBox, cui.group('devices.uptime', _('Uptime'), [ cui.ticks([ _('Min'), '1D', '3D', '1W', '1M', _('All') ], this.uptime, (v) => { this.uptime = v; this.draw(); }, null, _('Uptime')) ]));
 		};
 		ranges();
+
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
+		const clear = () => { search.querySelector('input').value = ''; this.query = ''; this.filters.picked = {}; ranges(); this.draw(); };
 
-		/* DV02: the 10.6 management column. Sort by Topology orders the
-		   list from the gateway down; Bulk Update Management belongs to
-		   UniFi's device management service and is shown unavailable. */
-		const phonebar = cui.side([
-			search,
-			E('div', { 'class': 'u-snote' }, [ data.icon('info'),
-				E('span', {}, [ _('Firmware for this router is managed under Settings › Updates.'), ' ',
-					E('a', { 'href': L.url('admin/settings/updates') }, [ _('Open') ]) ]) ]),
-			cui.toggle(_('Sort by Topology'), false, (on) => { this.topo = on; this.draw(); }),
-			cui.toggle(_('Bulk Update Management'), false, null, _('UniFi update management is not available on OpenWrt.')),
-			this.groupsBox,
-			this.rangeBox,
-			cui.links([
-				[ _('Clear Filters'), () => { search.querySelector('input').value = ''; this.query = ''; this.filters = {}; ranges(); this.draw(); }, false ],
-				[ _('Device Updates & Settings'), () => location.href = L.url('admin/settings/updates') ],
-				[ _('Customize Columns'), () => this.table.customize() ]
-			])
-		]);
+		this.narrow = () => !!this.query || this.filters.any || this.uptime[0] > 0 || this.uptime[1] < UPTIME.length - 1;
+		this.links = () => [
+			[ _('Clear Filters'), clear, !this.narrow() ],
+			[ _('Device Updates & Settings'), () => location.href = L.url('admin/settings/updates') ],
+			[ _('Customize Columns'), () => this.table.customize() ]
+		];
 
+		const phonebar = cui.side([ search, cui.toggle(_('Sort by Topology'), false, (on) => this.table.sortBy(on ? 'parent' : 'type')), this.groupsBox, this.rangeBox, this.linkBox ]);
 		const root = E('div', { 'class': 'u-list' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 
 		this.draw();
-
 		if (/device=/.test(location.hash))
-			window.setTimeout(() => this.open(), 0);
+			window.setTimeout(() => this.openRouter(), 0);
 
-		data.follow(() => data.load(true, { bandwidth: false, counters: true }).catch((e) => {
-			/* DV06: unreachable -> the row greys out until the next answer */
+		data.follow(() => data.load(true, { bandwidth: false }).catch((e) => {
+			/* unreachable: the row greys out until the next answer */
 			this.stale = true;
 			this.draw();
 			throw e;
 		}).then((s) => {
+			const late = this.snap.late;
+
 			this.stale = false;
-			const dev = data.trafficDevice(s);
-			const st = dev ? s.devices[dev.name]?.stats : null;
-			const now = Date.now();
-
-			if (st && this.last && now > this.last.t && !(now - this.counted < 3000))
-				this.rates = [ (st.rx_bytes - this.last.rx) * 8000 / (now - this.last.t), (st.tx_bytes - this.last.tx) * 8000 / (now - this.last.t) ];
-
-			if (st)
-				this.last = { t: now, rx: st.rx_bytes, tx: st.tx_bytes };
-
 			this.snap = s;
 			this.draw();
-
-			/* live tabs follow the poll; the Settings form is never rebuilt
-			   under the user (it would lose what they typed, and reload) */
-			if (this.panel.isOpen && this.panel.active != 'settings')
-				this.open(true);
+			if (late && !this.door.isOpen) this.door.sync();
+			this.door.refresh();
+			this.router?.refresh();
 			this.counters();
 		}), 5, { rest: 30 });
 		this.counters();
+		data.liveRates(() => { data.setRates(this.snap.clients); this.live(); this.door.rates(); });
+		wans.ask(snap)?.then((r) => { this.isps = r; this.draw(); this.router?.refresh(); });
+		data.poll(() => this.usage(), 300);
 
 		return root;
+	},
+
+	/* this router's panel, which comes when somebody opens it */
+	openRouter() {
+		return (this.coming ??= L.require('cortex.devicepanel').then((m) => this.router = new m.DevicePanel({
+			know: () => this, online: () => !this.stale,
+			closed: () => { this.table.select(null); if (/device=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); }
+		}))).then((p) => {
+			this.door.close();
+			this.table.select(SELF);
+			history.replaceState(null, '', `#device=${SELF}`);
+			p.open();
+		});
 	},
 
 	/* the live rate of the Internet connection */
 	counters() {
 		const dev = data.trafficDevice(this.snap)?.name;
 
-		if (!dev || dev == this.counting)
+		if (!dev || this.counting)
 			return;
-		this.counting = dev;
-
-		let shown = 0;
-
+		this.counting = true;
 		data.liveCounters([ dev ], (d, rates) => {
-			if (!rates?.[dev])
-				return;
-			this.counted = Date.now();
-			this.rates = rates[dev];
-			if (Date.now() - shown > 1900 && this.panel.isOpen && this.panel.active != 'settings') {
-				shown = Date.now();
-				this.open(true);
-			}
+			if (rates?.[dev]) { this.rates = rates[dev]; this.live(); }
 		});
 	},
 
-	row() {
-		const s = this.snap;
-		const b = s.board || {};
-		const lan = s.lan;
-		const gw = s.clients.filter((c) => c.gateway)[0];
-		const band = (bd) => s.radios.filter((r) => r.band == bd)[0];
-		const ch = (r) => r ? (r.disabled ? _('Off') : String(r.channel ?? '-')) : null;
-
-		return {
-			id: 'self',
-			/* the page is served by this router, so it is reachable; a failed
-			   poll marks it offline (greyed row, as in 10.6) */
-			online: !this.stale,
-			type: _('Gateway'),
-			name: b.hostname || '?',
-			model: b.model,
-			app: b.release ? `${b.release.distribution} ${b.release.version}` : 'OpenWrt',
-			version: b.release ? b.release.description : null,
-			ip: lan ? (lan['ipv4-address'] || [])[0]?.address : null,
-			uplink: gw ? [ gw.via, gw.tech ].filter(Boolean).join(' ') :
-				s.uplink?.kind == 'fibre' ? [ _('Fibre (GPON)'), s.uplink.proto == 'pppoe' ? 'PPPoE' : '' ].filter(Boolean).join(' · ') :
-				s.uplink?.kind == 'wifi' ? [ _('WiFi'), s.uplink.wifi?.ssid ].filter(Boolean).join(' · ') :
-				s.uplink?.kind == 'repeater' ? [ _('WiFi Repeater'), s.uplink.wifi?.ssid ].filter(Boolean).join(' · ') :
-				s.uplink?.kind == 'wan' ? _('WAN') : null,
-			parent: gw ? gw.display : null,
-			ch2: ch(band(data.BAND['2g'])),
-			ch5: ch(band(data.BAND['5g'])),
-			clients: s.late ? '…' : String(s.clients.filter((c) => c.online).length),
-			uptime: (s.info || {}).uptime
-		};
+	/* new rates into the rows that are there */
+	live() {
+		(this.rows || []).forEach((r) => {
+			if (r.client) { r.down = r.client.down; r.up = r.client.up; r.how = r.client.how; }
+			else [ r.down, r.up ] = this.rates || [ null, null ];
+		});
+		this.table.live();
 	},
 
-	/* DV02: real filters over the device list (one row on this hardware). */
-	draw() {
-		const d = this.row();
-		const q = this.query;
-		const status = (x) => x.online ? _('Online') : _('Offline');
-		const groups = [
-			[ 'status', _('Status'), status, [ _('Pending Adoption'), _('Online'), _('Offline') ] ],
-			[ 'type', _('Devices'), (x) => x.type, [ _('Gateway'), _('Switch'), _('Access Point') ] ],
-			[ 'model', _('Models'), (x) => x.model, null ]
-		];
-		const searched = (!q || [ d.name, d.model, d.ip, d.app ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0)) ? [ d ] : [];
-		const [ lo, hi ] = this.uptime;
-		const depth = (x) => [ _('Gateway'), _('Switch'), _('Access Point') ].indexOf(x.type);
-		const rows = searched.filter((x) => groups.every(([ id, , fn ]) => !this.filters[id]?.length || this.filters[id].indexOf(fn(x)) >= 0) &&
-			(x.uptime ?? 0) >= UPTIME[lo] && (hi == UPTIME.length - 1 || (x.uptime ?? 0) <= UPTIME[hi]));
+	/* what went through the Internet connection in 24 hours (collectd) */
+	usage() {
+		const dev = data.trafficDevice(this.snap)?.name, host = this.snap.board?.hostname, from = Date.now() - 86400000;
 
-		dom.content(this.groupsBox, [
-			...groups.map(([ id, title, fn, fixed ]) => {
-				const counts = {};
+		if (!dev || !host)
+			return Promise.resolve();
 
-				(fixed || []).forEach((k) => counts[k] = 0);
-				searched.forEach((x) => { const v = fn(x); if (v != null) counts[v] = (counts[v] || 0) + 1; });
+		return L.require('cortex.chart').then((chart) => Promise.all([ '1h', '1d' ].map((r) => L.resolveDefault(chart.rrd(data.rrdPath(host, dev), r), null))).then((l) => {
+			const t = chart.total(l, from);
 
-				return Object.keys(counts).length ? cui.group(`devices.${id}`, title, Object.keys(counts).map((k) =>
-					cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
-						const f = (this.filters[id] || []).filter((x) => x != k);
-
-						if (on) f.push(k);
-						if (f.length) this.filters[id] = f; else delete this.filters[id];
-						this.draw();
-					}))) : '';
-			}),
-			cui.group('devices.recovery', _('Device Auto-Recovery'), [ E('label', { 'class': 'u-check u-fdis', 'data-tip': _('This router has no PoE ports.') }, [
-				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('PoE Recovery') ]), E('span', { 'class': 'u-cnt' }, [ '(0)' ]) ]) ]),
-		]);
-
-		if (this.topo)
-			rows.sort((a, b) => depth(a) - depth(b));
-
-		this.table.update(rows, q || Object.keys(this.filters).length || lo > 0 || hi < UPTIME.length - 1);
-	},
-
-	open(refresh) {
-		const d = this.row();
-
-		this.table.select('self');
-
-		if (!refresh)
-			history.replaceState(null, '', '#device=self');
-
-		this.panel.open(d.name, [
-			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.overview(d) },
-			{ id: 'insights', icon: 'chart-column', label: _('Insights'), render: () => this.insights() },
-			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings() }
-		], refresh ? this.panel.active : 'overview');
-	},
-
-	/*
-	 * Overview (G10/DV05), the 10.6 cards: identity with the port map and
-	 * Port Manager, then the connection rows. Radios and live uplink
-	 * activity follow as their own sections.
-	 */
-	overview(d) {
-		const s = this.snap;
-		const lan = s.lan;
-		const br = lan ? s.devices[lan.l3_device || lan.device] : null;
-
-		return [
-			cui.section(null, [
-				cui.ident({
-					glyph: cui.glyph('gateway'), off: !d.online, title: d.name, sub: null,
-					link: [ d.parent ? _('Connected to') : _('Uplink'), ' ', d.parent ? E('a', { 'href': L.url('admin/clients') }, [ d.parent ]) : '-' ],
-					when: d.model
-				}),
-				portMap(s),
-				E('a', { 'class': 'btn u-pact', 'href': L.url('admin/ports') }, [ _('Port Manager') ])
-			], { cls: 'u-dv-id' }),
-			d.online ? '' : cui.section(null, [ E('div', { 'class': 'u-pwarn' }, [ data.icon('triangle-alert'),
-				E('span', {}, [ E('strong', {}, [ _('Device Unreachable.') ]), ' ', _('The last refresh did not get an answer from the router.') ]) ]) ]),
-			cui.section(null, cui.kv([
-				[ _('Connected Via'), d.uplink || '-' ],
-				[ _('IP Address'), d.ip ],
-				[ _('MAC Address'), br?.mac ? br.mac.toUpperCase() : null ],
-				[ _('Uptime'), data.fmtDuration(d.uptime) ],
-				[ _('Firmware'), d.version ]
-			])),
-			cui.section(_('Uplink Activity'), cui.kv([
-				[ _('Download'), this.rates ? E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.rates[0]) ]) : '-' ],
-				[ _('Upload'), this.rates ? E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.rates[1]) ]) : '-' ]
-			]), { id: 'device.uplink' }),
-			cui.section(_('Radios'), s.radios.length ? cui.kv(s.radios.map((r) => [
-				r.band, r.disabled ? E('span', { 'class': 'u-muted' }, [ _('Disabled') ]) : `${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.length} SSID`
-			])) : [ cui.note(this.snap.late ? '…' : _('This router has no WiFi radios.')) ], { id: 'device.radios' })
-		];
-	},
-
-	/*
-	 * Insights (DV05): History (Device | Clients; the router logs no
-	 * device events, so it shows the reference's empty state), System
-	 * Statistics (memory, storage, load) and the per-interface throughput.
-	 */
-	insights() {
-		const i = this.snap.info || {};
-		const m = i.memory || {};
-		const used = m.total ? (m.total - (m.available ?? m.free)) : 0;
-		const meter = (label, pct, text) => E('div', { 'class': 'u-meter' }, [
-			E('div', { 'class': 'u-kv' }, [ E('span', {}, [ label ]), E('span', {}, [ text ]) ]),
-			E('div', { 'class': 'u-bar' }, [ E('i', { 'style': `width:${Math.min(100, pct).toFixed(1)}%` }) ])
-		]);
-		const load = (i.load || []).map((l) => (l / 65536).toFixed(2));
-		const hist = E('div', {});
-		const drawHist = (v) => dom.content(hist, v == 'clients'
-			? cui.note(_('%d clients connected now; the router keeps no connection history.').format(this.snap.clients.filter((c) => c.online).length))
-			: cui.note(_('No logged activity for this device')));
-
-		this.histView ??= 'device';
-		drawHist(this.histView);
-
-		return [
-			cui.section(_('History'), [
-				cui.cap([ { id: 'device', label: _('Device') }, { id: 'clients', label: _('Clients') } ], this.histView, (v) => { this.histView = v; drawHist(v); }, 'u-cap-sm'),
-				E('div', { 'class': 'u-phist' }, [ hist ])
-			], { id: 'device.history' }),
-			cui.section(_('System Statistics'), [
-				meter(_('Memory'), m.total ? used / m.total * 100 : 0, m.total ? `${data.fmtBytes(used)} / ${data.fmtBytes(m.total)}` : '-'),
-				meter(_('Storage'), i.root?.total ? i.root.used / i.root.total * 100 : 0, i.root?.total ? `${data.fmtBytes(i.root.used * 1024)} / ${data.fmtBytes(i.root.total * 1024)}` : '-'),
-				meter(_('Temporary'), i.tmp?.total ? i.tmp.used / i.tmp.total * 100 : 0, i.tmp?.total ? `${data.fmtBytes(i.tmp.used * 1024)} / ${data.fmtBytes(i.tmp.total * 1024)}` : '-'),
-				...cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ])
-			], { id: 'device.stats', open: false }),
-			...this.wifi()
-		];
-	},
-
-	/*
-	 * Wi-Fi throughput per SSID interface (collectd interface plugin, in RAM),
-	 * shown only for interfaces with recorded data; kept across refreshes.
-	 */
-	wifi() {
-		const host = this.snap.board?.hostname;
-		const ifs = (this.snap.radios || []).flatMap((r) => r.ifaces.filter((w) => w.ifname).map((w) => [ r, w ]));
-
-		this.wcharts ??= {};
-
-		/* the radios first, disabled ones included */
-		const list = (this.snap.radios || []).length ? [ cui.section(_('WiFi'), cui.kv(this.snap.radios.map((r) => [
-			r.band, r.disabled ? E('span', { 'class': 'u-muted' }, [ _('Disabled') ]) :
-				`${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}`
-		])), { id: 'device.wifi' }) ] : [];
-
-		if (!host || !ifs.length)
-			return list;
-
-		return list.concat(ifs.map(([ r, w ]) => {
-			let node = this.wcharts[w.ifname];
-
-			if (node) {
-				node.resume();
-			}
-			else {
-				node = this.wcharts[w.ifname] = chart.card({
-					title: w.ssid || data.devName(w.ifname), sub: r.band, key: 'wifi', poll: 60, height: 140, hideEmpty: true,
-					series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
-					fmt: (v) => data.fmtRate(v),
-					/* an access point transmits what its clients download */
-					load: (range) => chart.rrd(data.rrdPath(host, w.ifname), range).then((d) => d && {
-						times: d.times, values: [ 1, 0 ].map((k) => (d.cols[k] || []).map((v) => v == null ? null : v * 8))
-					})
-				});
-			}
-
-			return cui.card([ node ], 'u-cx-wcard');
+			this.used = t.since == null ? null : { bytes: t.bytes, tip: _('Since %s').format(data.fmtDateTime(t.since / 1000)) };
+			this.draw();
 		}));
 	},
 
-	/*
-	 * Settings (DV04): in-panel controls in the 10.6 order: Name, Radios
-	 * (per band: width, channel, transmit power, minimum RSSI), IP
-	 * Settings, Advanced, Manage. Name, the LAN address and the MTU are
-	 * staged through the shared form and LuCI's apply with rollback; the
-	 * LAN address keeps the browser-reachability warning. UniFi-only
-	 * controls (Network Override, Flow Control, Locate, Set Replacement
-	 * Device) show their unavailable state.
-	 */
-	settings() {
-		const box = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
+	parentCell(p) {
+		if (!p)
+			return null;
 
-		Promise.all([ set.useStyles(), uci.load([ 'system', 'network', 'wireless' ]), set.radios(), L.resolveDefault(chanai.status(), null) ])
-			.then(([ , , rinfo, ai ]) => {
-				const devs = radio.devices(rinfo);
-
-				return radio.load(devs).then((lists) => dom.content(box, this.settingsForm({ rinfo, ai, devs, lists })));
-			}).catch(
-			(e) => dom.content(box, cui.section(null, [ E('span', { 'class': 'u-bad' }, [ e.message ]) ])));
-
-		return box;
+		return E('span', { 'class': 'u-parent' }, [
+			p.img ? E('img', { 'src': p.img, 'alt': '', 'width': 16, 'height': 16, 'loading': 'lazy', 'referrerpolicy': 'no-referrer', 'error': (ev) => ev.currentTarget.remove() }) : '',
+			E('a', { 'class': 'u-via', 'href': p.href, 'click': (ev) => ev.stopPropagation() }, [ p.name ]),
+			p.port ? E('a', { 'class': 'u-via u-parent-p', 'href': `${L.url('admin/ports')}#port=${encodeURIComponent(p.port)}`, 'click': (ev) => ev.stopPropagation() }, [ data.portLabel(p.port) ]) : ''
+		]);
 	},
 
-	/* rad: { rinfo, ai, devs, lists } for the Radios rows (cortex/radio.js) */
-	settingsForm(rad) {
-		const sys = uci.sections('system', 'system')[0] || {};
-		const lan = uci.get('network', 'lan') || {};
-		/* the LAN bridge's device section (cortex/vlan.js lanBridge()) */
-		const devsec = vui.lanBridge();
-		const f = new set.Form();
+	/* this router, then what it sees of others */
+	list() {
+		const s = this.snap, b = s.board || {}, gw = s.clients.find((c) => c.gateway), k = s.uplink?.kind, list = wans.connections(s);
+		const w = list.find((x) => x.passed) ?? list.find((x) => wans.isUplink(x, s)) ?? list.find((x) => x.up), isp = w && wans.isp(w, this);
+		const wan = s.ports.find((p) => p.role == 'wan' && p.up), above = gw && !w?.passed ? gw : null;
+		const uplink = w?.passed || k == 'fibre' ? _('Fibre') : k == 'wifi' ? _('WiFi') : k == 'repeater' ? _('WiFi Repeater') : above ? above.tech || above.via : wan ? data.linkSpeed(wan.speed) : null;
+		const self = {
+			id: SELF, online: !this.stale, status: this.stale ? OFFLINE : ONLINE, type: _('Gateway'), name: b.hostname || '?', model: b.model,
+			app: b.release ? `${b.release.distribution} ${b.release.version}` : 'OpenWrt', version: b.release?.description, ip: s.lan?.['ipv4-address']?.[0]?.address,
+			uplink, parent: above ? { name: above.display, href: `${L.url('admin/clients')}#client=${above.mac}`, port: above.port } : w ? { name: wans.name(w, this), img: data.ispLogo(isp?.asn), href: L.url('admin/settings/internet') } : null,
+			clients: s.late ? '…' : String(s.clients.filter((c) => c.online).length), experience: above?.tech ?? (k == 'wan' && wan ? data.linkSpeed(wan.speed) : null), usage: this.used,
+			uptime: s.info?.uptime, down: this.rates?.[0], up: this.rates?.[1]
+		};
 
-		/* The router's own address stays in the Networks editor, which owns
-		   the browser-lockout checks; here it is shown with a link. */
-		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => data.HOSTNAME.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
-		/* Radios, per band, as UniFi's device settings show them */
-		const radSaves = [];
-		if (rad?.devs.length) {
-			f.head(_('Radios'));
-			rad.devs.forEach((d) => radSaves.push(radio.rows(f, d, { rinfo: rad.rinfo, ai: rad.ai, lists: rad.lists[d['.name']] })));
-		}
-		f.head(_('IP Settings'));
-		f.check('override', '', false, _('Network Override'), { help: _('Not available: this router is the gateway of its own network.'), helpPopover: true });
-		f.text(_('IP Configuration'), E('span', {}, [ lan.proto == 'dhcp' ? _('DHCP') : `${_('Static')} · ${set.cidr(lan) || '-'}`, ' ',
-			E('a', { 'href': L.url('admin/settings/networks') }, [ _('Edit in Networks') ]) ]));
-		f.head(_('Advanced'));
-		f.input('mtu', _('Jumbo Frames (MTU)'), devsec?.mtu || '', { placeholder: '1500', type: 'number', show: () => !!devsec,
-			validate: (v) => !v || (+v >= set.MTU_MIN && +v <= set.MTU_MAX) ? null : _('Enter %d-%d, or leave empty for 1500.').format(set.MTU_MIN, set.MTU_MAX) });
-		f.check('flow', '', false, _('Flow Control'), { help: _('Not configurable on this switch.'), helpPopover: true });
-		f.rows.filter((r) => r.key == 'override' || r.key == 'flow').forEach((r) => {
-			r.row.querySelector('input').disabled = true;
-			r.row.querySelector('.u-fcheck')?.classList.add('u-fdis');
-		});
+		s.radios.forEach((r) => self[`ch${parseInt(r.band)}`] ??= channel(r));
 
-		const ed = set.editor({
-			flat: true,
-			form: f,
-			back: () => { uci.unload([ 'system', 'network', 'wireless' ]); this.panel.draw(); },
-			save: (v) => {
-				set.put('system', sys['.name'], 'hostname', v.hostname);
-				radSaves.forEach((fn) => fn(v));
+		return [ self, ...s.clients.filter((c) => cl.NETWORK.includes(c.kind) && c.online).map((c) => ({
+			id: c.mac, client: c, online: true, status: ONLINE, type: data.kindName(c.kind), name: c.display, model: c.model || c.dev?.name, ip: c.ip, uplink: c.tech,
+			parent: c == above ? null : { name: self.name, href: `#device=${SELF}`, port: c.port }, experience: c.wireless ? c.experience : c.tech, uptime: c.uptime, down: c.down, up: c.up, how: c.how })) ];
+	},
 
-				if (devsec && (v.mtu || null) != (devsec.mtu || null))
-					set.put('network', devsec['.name'], 'mtu', v.mtu || null);
-			}
-		});
+	draw() {
+		const q = this.query, [ lo, hi ] = this.uptime;
+		const all = this.list().filter((d) => !q || [ d.name, d.model, d.ip, d.app, d.type ].some((v) => v && String(v).toLowerCase().includes(q)));
+		const rows = this.rows = this.filters.pass(all).filter((d) => (d.uptime ?? 0) >= UPTIME[lo] && (hi == UPTIME.length - 1 || (d.uptime ?? 0) <= UPTIME[hi]));
 
-		const manage = (label, href, tip) => E('div', { 'class': 'u-pman' }, [
-			href ? E('a', { 'href': href }, [ label ]) : E('span', { 'class': 'u-fdis' }, [ label ]),
-			E('span', { 'class': 'u-help-trigger', 'data-tip': tip, 'aria-label': tip, 'role': 'img' }, [ data.icon('info') ])
-		]);
-
-		return [
-			cui.section(null, [ ed ], { cls: 'u-psec-form' }),
-			cui.section(_('Manage'), [
-				E('label', { 'class': 'u-check', 'data-tip': _('LED behaviour is set under System › LED Configuration.') }, [
-					E('input', { 'type': 'checkbox', 'checked': '', 'disabled': '' }), E('span', {}, [ _('LED') ]) ]),
-				manage(_('Set Replacement Device'), null, _('Not available: there is no controller to move settings between devices.')),
-				manage(_('Load Configuration'), L.url('admin/system/flash'), _('Restore a configuration backup (Backup / Flash Firmware).')),
-				manage(_('Manual Firmware Update'), L.url('admin/settings/updates'), _('Install firmware from Settings › Updates; the firmware slots are under Management.')),
-				manage(_('Locate'), null, _('Not available on this router.')),
-				manage(_('Restart'), L.url('admin/settings/management') + '#maintenance', _('Restart from Settings › Management › Backup and Restart, with a confirmation.'))
-			], { id: 'device.manage' })
-		];
+		dom.content(this.groupsBox, this.filters.nodes(all));
+		dom.content(this.linkBox, cui.links(this.links()));
+		this.table.update(rows, this.narrow());
 	},
 
 	handleSave: null,

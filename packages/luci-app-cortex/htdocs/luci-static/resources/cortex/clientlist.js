@@ -30,6 +30,8 @@ function expTone(e) {
 }
 
 const CLASS_NAME = data.CLASS_NAME;
+/* what connects others: a device of its own on Devices and Topology */
+const NETWORK = [ 'router', 'switch', 'ap' ];
 const ONLINE = _('Online'), OFFLINE = _('Offline'), BLOCKED = _('Blocked');
 const FIXED = _('Fixed'), DYNAMIC = _('Dynamic'), OWN = _('Set on Device');
 
@@ -178,4 +180,4 @@ class Door {
 	rates() { this.panel?.rates(); }
 }
 
-return baseclass.extend({ EXP_TIP, ONLINE, OFFLINE, BLOCKED, DYNAMIC, GROUPS, STATUS, START, channelOf, expTone, leaseType, viaCell, mark, Filters, Door });
+return baseclass.extend({ EXP_TIP, NETWORK, ONLINE, OFFLINE, BLOCKED, DYNAMIC, GROUPS, STATUS, START, channelOf, expTone, leaseType, viaCell, mark, Filters, Door });

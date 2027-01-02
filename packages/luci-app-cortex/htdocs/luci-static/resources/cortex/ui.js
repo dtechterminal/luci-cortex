@@ -252,6 +252,13 @@ const Table = baseclass.extend({
 		this.node.querySelectorAll('tbody tr').forEach((tr) => tr.classList.toggle('sel', tr.getAttribute('data-key') == k));
 	},
 
+	/* sorted by this column, as if its title was pressed */
+	sortBy(key) {
+		this.sort = { key, dir: 1 };
+		store(`cortex.sort.${this.opts.id}`, this.sort);
+		this.update(this.rows, this.filtered);
+	},
+
 	/*
 	 * Customize Columns (A03): an editor beside the list, not a dialog:
 	 * All, one checkbox per optional column, Restore (the defaults) and
@@ -838,6 +845,7 @@ return baseclass.extend({
 			lo.setAttribute('aria-valuetext', labels[lo.value]);
 			hi.setAttribute('aria-valuetext', labels[hi.value]);
 			lo.style.zIndex = +lo.value >= max ? 2 : '';
+			track.style.setProperty('--steps', max);
 			track.style.setProperty('--pa', lo.value / max);
 			track.style.setProperty('--pb', hi.value / max);
 			cap.textContent = _('%s to %s').format(labels[lo.value], labels[hi.value]);
