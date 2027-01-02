@@ -16,3 +16,4 @@ st['flow-control'].negotiated.length
 const setMode = rpc.declare({ object: 'cortex.flows', method: 'set_mode', params: [ 'mode' ] });
 const M = { off: _('Off'), blocked: _('Blocked Only') };
 E('div', { 'class': 'u-sc', 'role': 'tablist' }, tabs)
+uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h !== host)
