@@ -580,6 +580,8 @@ test('open before the page, Live', 'live', async (p, is, s) => {
 	is(r.length == LIVE.length && older(r).length == r.length, 'each one says before when it began', r.map((x) => x.start).slice(0, 5));
 	const was = r[0].start;
 
+	/* in its first second there is no "at least" to show yet, and the panel is drawn again only after ten */
+	await sleep(2100);
 	await p.click(`${TABLE}:nth-child(3)`);
 	const t = await p.until(() => document.querySelector('.u-pnl-title')?.textContent, 'the panel\'s title');
 	is(/^Before .*\d{4} at \d/.test(t) && await line(p, 'Session Started') == t, 'the panel too', [ t, await line(p, 'Session Started') ]);
