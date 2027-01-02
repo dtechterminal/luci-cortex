@@ -134,7 +134,7 @@ class PortPanel {
 		return !s ? '' : cui.section(_('24h Anomaly Score'), [
 			...cui.kv([ [ _('Cable'), word(s.cable) ], [ _('Link Stability'), word(s.link) ] ]),
 			cui.note([ how(s.errors, _('1 damaged packet arrived'), _('%s damaged packets arrived')), how(s.downs, _('the link went down once'), _('the link went down %s times')) ].join(', ') +
-				`${_(' since %s.').format(data.fmtDateTime(s.since))} ${s.cable >= 40 ? _('Try another cable or port.') : ''}`)
+				`${_(' since %s.').format(data.fmtDateTime(s.since))} ${s.cable >= 40 ? _('Try another cable or port.') : s.link >= 20 ? _('A computer that goes to sleep does this too. If it does not sleep, try another cable or port.') : ''}`)
 		], { extra: E('span', { 'class': this.host.level(s.score)[2] }, [ ` ${s.score}` ]) });
 	}
 

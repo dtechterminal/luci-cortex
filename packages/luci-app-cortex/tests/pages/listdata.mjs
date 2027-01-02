@@ -45,7 +45,7 @@ export function lists(r) {
 	Object.assign(a, {
 		'uci.get': (q) => { const v = typeof uci == 'function' ? uci(q) : uci; return more[q.config] && v?.values ? { values: { ...v.values, ...more[q.config] } } : v; },
 		'cortex.clientid.list': { ...list, clients: ids, uncounted: 'some', day: { since: Math.floor(Date.now() / 1000) - 86000, clients: Object.fromEntries(Object.entries(list.rates).slice(0, -2).map(([ m, r ], i) => [ m, [ Math.round(r.rx / (4 + i % 3)), Math.round(r.tx / (4 + i % 3)) ] ])) } },
-		'cortex.clientid.links': { ports: { ...a['cortex.clientid.links'].ports, lan2: { since: Math.floor(Date.now() / 1000) - 86000, packets: 3e7, errors: 9200, downs: 14, total: 20400, up: Math.floor(Date.now() / 1000) - 5000, cable: 47, link: 16, score: 47 } } },
+		'cortex.clientid.links': { ports: { ...a['cortex.clientid.links'].ports, lan2: { since: Math.floor(Date.now() / 1000) - 86000, packets: 3e7, errors: 9200, downs: 14, total: 20400, up: Math.floor(Date.now() / 1000) - 5000, cable: 45, link: 48, score: 48 } } },
 		'cortex.clientid.air': (q) => air({ ...q, on: [ 'phy0-ap0', 'phy0-ap1', 'phy1-ap0' ].find((d) => assoc({ device: d }).results.some((s) => s.mac == q.mac)) }),
 		'iwinfo.assoclist': (q) => ({ results: assoc(q).results.map((s, i) => { const n = s.mac == mac(12) || s.mac == mac(15) ? 1 : 2; const as = (r) => /^phy0/.test(q.device) ? { ...r, he: false, vht: false, ht: true, mhz: 20, mcs: n * 8 - 1 } : { ...r, he: false, nss: n };
 
