@@ -1236,6 +1236,7 @@ return baseclass.extend({
 					htmode: r.config?.htmode ?? r.iwinfo?.htmode,
 					phy: r.iwinfo?.phy ?? null,
 					txpower: r.iwinfo?.txpower ?? null,
+					setPower: r.config?.txpower ?? null,
 					hwmodes: r.iwinfo?.hwmodes_text ?? null,
 					htmodes: r.iwinfo?.htmodes ?? null,
 					ifaces: []

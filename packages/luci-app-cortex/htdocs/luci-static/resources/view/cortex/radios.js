@@ -40,7 +40,7 @@ return view.extend({
 			{ key: 'band', w: 113, title: _('Band') },
 			{ key: 'channel', w: 103, title: _('Channel') },
 			{ key: 'width', w: 117, title: _('Ch. Width'), value: (r) => +r.width || null, render: (r) => r.width ? _('%s MHz').format(r.width) : null },
-			{ key: 'power', w: 117, title: _('Tx Power'), render: (r) => r.power == null ? null : `${r.power} dBm` },
+			{ key: 'power', w: 117, title: _('Tx Power'), render: (r) => r.power == null ? null : E('span', { 'class': r.weak ? 'u-warn' : null, 'data-tip': r.weak }, [ `${r.power} dBm` ]) },
 			{ key: 'clients', w: 103, title: _('Clients') },
 			{ key: 'signal', w: 129, title: _('Avg. Signal'), render: (r) => r.signal == null ? null : E('span', { 'class': `u-${data.signalLevel(r.signal).tone}` }, [ `${Math.round(r.signal)} dBm` ]) },
 			{ key: 'usage', w: 117, title: _('Past 24h'), value: (r) => r.usage?.bytes, render: (r) => data.usageCell(r.usage) },
@@ -100,6 +100,11 @@ return view.extend({
 
 			return ai.status().then((st) => { this.st = st; this.draw(); });
 		});
+		/* a radio that is far weaker than it could be says so */
+		L.require('cortex.radio').then((m) => m.power().then((power) => {
+			this.weak = (d) => m.trouble(d, power);
+			this.draw();
+		}));
 	},
 
 	/* what went over each radio in 24 hours (collectd) */
@@ -123,7 +128,7 @@ return view.extend({
 			const mine = s.clients.filter((c) => c.online && c.wireless?.iface.radio.name == r.name), on = r.up && !r.disabled, ai = on ? this.ai?.radio(this.st, r.name) : null;
 			const names = [ ...new Set(r.ifaces.map((w) => w.ssid).filter(Boolean)) ], of = (f) => mean(mine.map(f).filter((v) => v != null));
 
-			return { id: r.name, on, name: s.board?.hostname || '?', band: r.band, channel: r.channel == 'auto' ? _('Auto') : r.channel, width: data.widthOf(r.htmode), power: on ? r.txpower : null,
+			return { id: r.name, on, name: s.board?.hostname || '?', band: r.band, channel: r.channel == 'auto' ? _('Auto') : r.channel, width: data.widthOf(r.htmode), power: on ? r.txpower : null, weak: on ? this.weak?.({ '.name': r.name, band: r.bandId, txpower: r.setPower }) : null,
 				clients: on ? mine.length : null, signal: of((c) => c.signal), retries: on ? this.means?.find((m) => r.ifaces.some((w) => m.aps.includes(w.ifname)))?.retries ?? of((c) => c.retries) : null, ext: ai?.day?.ext ?? hour(ai, 1) ?? ai?.ext_busy, air: ai?.day?.air ?? hour(ai, 4), uplink, mimo: hw.mimo(r, this.phys), gen: data.genName(data.radioGen(r)), noise: ai?.noise,
 				usage: this.used[r.name], names, ssids: names.join(', '), modes: r.hwmodes, model: s.board?.model };
 		});
