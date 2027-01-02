@@ -22,6 +22,11 @@
 
 const label = (n) => data.netLabel(n);
 
+/* mDNS between networks: the firmware's mdns-repeater, whose start script also makes the
+   firewall rule. Without "enabled" the router does not have it */
+const MDNS = 'mdns_repeater';
+const mdns = () => uci.sections(MDNS).filter((s) => s.enabled != null)[0];
+
 return view.extend({
 	/* cortex/net.js: opens with the last answers */
 	redraw: true,
@@ -30,7 +35,7 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(),
 			/* addresses of every device: netifd does not know the ones tailscaled sets */
-			data.netDevices() ]);
+			data.netDevices(), set.loadOpt([ MDNS ]) ]);
 	},
 
 	/* uplinks with a delegated prefix: [ { name, label, prefix, len } ] (netifd's
@@ -116,7 +121,7 @@ return view.extend({
 
 	/*
 	 * UniFi's page-wide settings under the list: those the router can do. What
-	 * needs software or hardware it lacks (RSTP, mDNS between networks, 802.1X,
+	 * needs software or hardware it lacks (RSTP, 802.1X,
 	 * jumbo frames, the search for other DHCP servers) is not listed.
 	 */
 	globals() {
@@ -131,6 +136,15 @@ return view.extend({
 				help: _('What the networks of the LAN zone may do with one another. Devices within one network always reach each other, and all of them the Internet.') })
 				.ctl.append(link(_('Zones'), L.url('admin/settings/policy/zones')));
 			warn(_('The networks of the LAN zone no longer reach one another. That includes the clients of a VPN server: they keep the router and the Internet, but not the devices at home.'), (v) => v.posture == 'block' && posture != 'block');
+		}
+		const md = mdns(), nets = this.nets().filter((s) => this.sub(s)).map((s) => [ s['.name'], label(s['.name']) ]), on = md?.enabled == '1', picked = L.toArray(md?.network);
+
+		if (md && nets.length > 1) {
+			f.radios('mdns', _('Gateway mDNS Proxy'), on ? 'custom' : 'off', [ [ 'off', _('Off') ], [ 'custom', _('Custom') ] ], { helpPopover: true,
+				help: _('Printers, TVs and speakers tell their own network that they are there (mDNS, also called Bonjour). With this, devices of the other chosen networks find them too. To use one, the policies must also allow the traffic between the two networks.') })
+				.ctl.append(link(_('Policies'), L.url('admin/settings/policy/table')));
+			f.multi('mdnsnets', _('Networks'), picked, nets, { show: (v) => v.mdns == 'custom', validate: (v) => v.length > 1 ? null : _('Choose at least two networks.') });
+			warn(_('Devices in the chosen networks can see the names and kinds of each other\'s devices, also those of guests.'), (v) => v.mdns == 'custom' && !on);
 		}
 		if (br)
 			f.check('igmp', _('IGMP Snooping'), igmp, _('Send multicast only to who asked for it'), { helpPopover: true,
@@ -149,6 +163,10 @@ return view.extend({
 
 		const ed = set.editor({ flat: true, form: f, back: () => this.list(), save: (v) => {
 			if (lanz && v.posture != posture) set.put('firewall', lanz['.name'], 'forward', v.posture == 'allow' ? 'ACCEPT' : 'REJECT');
+			if (v.mdns == 'custom' || (v.mdns && on)) {
+				set.put(MDNS, md['.name'], 'enabled', v.mdns == 'custom' ? '1' : '0');
+				if (v.mdns == 'custom') set.put(MDNS, md['.name'], 'network', v.mdnsnets);
+			}
 			if (br && v.igmp != igmp) set.putSnooping(br['.name'], v.igmp);
 			if (br && v.stp != stp) set.put('network', br['.name'], 'stp', v.stp == 'stp' ? '1' : null);
 		} });
@@ -513,6 +531,13 @@ return view.extend({
 		/* its bridge VLAN goes too, unless another network shares it */
 		if (vid != null && !vm.nets.some((x) => x.vid == vid && x.name != n))
 			vlan.write(vui.io, vm, { vids: vm.managed.filter((x) => x != vid) });
+
+		const md = mdns(), left = L.toArray(md?.network).filter((x) => x != n);
+
+		if (md && left.length != L.toArray(md.network).length) {
+			set.put(MDNS, md['.name'], 'network', left);
+			if (left.length < 2) set.put(MDNS, md['.name'], 'enabled', '0');
+		}
 
 		set.dhcpsOf(n).forEach((d) => uci.remove('dhcp', d['.name']));
 		set.zonesOf(n).forEach((z) => {

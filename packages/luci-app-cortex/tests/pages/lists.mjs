@@ -400,6 +400,43 @@ test('settings: spanning tree and the LAN zone are real switches', 'g2425g', 'ad
 	is(l.some(([ , c, n, v ]) => c == 'network' && n == 'brlan' && v.stp == '1') && l.some(([ , c, , v ]) => c == 'firewall' && v.forward == 'REJECT') && l.length == 2, 'only these two', l);
 }, home);
 
+test('settings: mDNS between the networks somebody picks', 'g2425g', 'admin/settings/networks', async (p, is, s) => {
+	const l = sent(s), row = (t) => p.eval((x) => [ ...document.querySelectorAll('.u-nw-glob .u-frow') ].find((r) => r.textContent.startsWith(x))?.getClientRects().length > 0, t);
+	const tick = (i) => p.eval((n) => [ ...document.querySelectorAll('.u-nw-glob .u-frow') ].find((r) => r.textContent.startsWith('Networks')).querySelectorAll('input')[n].click(), i);
+	await p.until(() => document.querySelector('.u-nw-glob input[value=custom]'), 'the setting');
+	is(await p.eval(() => document.querySelector('.u-nw-glob input[value=off]').checked) && !await row('Networks'), 'off at first, and no networks to pick');
+	await p.eval(() => document.querySelector('.u-nw-glob input[value=custom]').click());
+	is(await row('Networks') && await shown(p, 'also those of guests'), 'the networks, and who sees what');
+	await tick(0);
+	await press(p, '.u-nw-glob .u-ebar button', 'Apply Changes');
+	is(await p.eval(() => /at least two/.test(document.querySelector('.u-nw-glob').textContent)) && !l.length, 'one network is not enough', l);
+	await tick(1);
+	await press(p, '.u-nw-glob .u-ebar button', 'Apply Changes');
+	for (let i = 0; i < 40 && !l.length; i++) await new Promise((r) => setTimeout(r, 100));
+	await new Promise((r) => setTimeout(r, 300));
+	is(l.length == 1 && l[0][1] == 'mdns_repeater' && l[0][3].enabled == '1' && l[0][3].network.join() == 'lan,guest', 'the switch and its networks, nothing else', l);
+}, home);
+
+test('settings: a network that goes leaves mDNS too', 'g2425g', 'admin/settings/networks', async (p, is, s) => {
+	const was = s.router.answers['uci.get'], l = sent(s);
+	s.router.answers['uci.get'] = (a) => a.config == 'mdns_repeater' ? { values: { main: { '.name': 'main', '.type': 'mdns_repeater', enabled: '1', network: [ 'lan', 'guest' ] } } } : was(a);
+	await p.eval(() => location.reload());
+	await p.until(() => document.querySelector('.u-nw-glob input[value=custom]')?.checked, 'it is on');
+	await p.eval(() => [ ...document.querySelectorAll('.u-set tbody tr, .u-set .u-tbl tr') ].find((r) => /guest/i.test(r.textContent)).click());
+	await p.until(() => [ ...document.querySelectorAll('button') ].some((b) => /Remove/.test(b.textContent)), 'its panel');
+	await p.eval(() => [ ...document.querySelectorAll('button') ].find((b) => /Remove/.test(b.textContent)).click());
+	await p.until(() => document.querySelector('.modal button, dialog button, [role=dialog] button'), 'the question');
+	await p.eval(() => [ ...document.querySelectorAll('.modal button, dialog button, [role=dialog] button') ].filter((b) => /Remove/.test(b.textContent)).at(-1).click());
+	for (let i = 0; i < 40 && !l.some(([ , c ]) => c == 'mdns_repeater'); i++) await new Promise((r) => setTimeout(r, 100));
+	const m = l.find(([ , c ]) => c == 'mdns_repeater')?.[3];
+	is(m?.enabled == '0' && m.network.join() == 'lan', 'one network is left, so it is off', l);
+}, home);
+
+test('settings: no mDNS where the router does not have it', 'mt41p', 'admin/settings/networks', async (p, is) => {
+	await p.until(() => document.querySelector('.u-nw-glob input[value=stp]'), 'the switches');
+	is(!await p.eval(() => /mDNS/.test(document.querySelector('.u-nw-glob').textContent)), 'not a word of it');
+}, home);
+
 test('settings: flow control off and on again', 'g2425g', 'admin/settings/internet', async (p, is, s) => {
 	const l = sent(s), sw = () => p.eval(() => [ ...document.querySelectorAll('.u-frow') ].find((r) => r.textContent.startsWith('Flow Control'))?.querySelector('input')?.click());
 	await p.until(() => /In use on 3 of 4 ports/.test(document.querySelector('#view').textContent), 'what the ports say');

@@ -115,12 +115,12 @@ UniFi's Overview. Ours:
 - The one content filter is Ad Blocking, for every network; no Safe Search.
 - No mesh and no speed limit per WiFi.
 - Default Security Posture, IGMP Snooping and STP (Networks) and Flow Control (Internet) are real switches. They wait for Apply, and say before that who loses what. Not yet tried on a router: STP and Flow Control.
+- Gateway mDNS Proxy has Off and Custom; no Auto, so it runs only between networks somebody picked. The firmware's `mdns-repeater` does it (5 KB in the image, one small process while it is on, IPv4 only), and its start script makes the firewall rule. Where the router does not have it, the page does not show it. No Service Scope: the program passes on everything or nothing; choosing services takes `mdns-gate`, which keeps a ucode process in memory. Not yet tried on a router.
 - Left out, and what each would take:
 
 | UniFi has | Needs |
 |---|---|
 | RSTP | `ustp` in the image (22 KB packed), one more process, a test with a loop of cables |
-| mDNS between networks | `mdns-repeater` in the image (one small process) and a rule in the firewall for each network; `umdns` does not pass anything on |
 | Jumbo Frames | Not on the Nokia: its Ethernet driver has buffers of 2048 bytes. The size up to what a router can is in the router's own settings (Devices) |
 | 802.1X on ports, RADIUS | hostapd for wired ports, a RADIUS server (`freeradius3`, several MB) or one elsewhere |
 | Rogue DHCP Detection, DHCP Guarding | A program that asks for other DHCP servers now and then. Blocking them is not possible: the switch passes LAN traffic on by itself |

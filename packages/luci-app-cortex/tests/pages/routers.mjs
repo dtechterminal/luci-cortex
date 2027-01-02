@@ -311,7 +311,7 @@ export function router(id) {
 		},
 		'uci.get': (a) => ({ network, firewall, wireless, system: conf(sec('system', 'system', { hostname: 'Router', zonename: 'UTC', timezone: 'UTC' })),
 			dhcp: conf(sec('dnsmasq', 'dnsmasq', { domain: 'lan' }), sec('domain', 'dns1', { name: 'nas.lan', ip: ip(2) }), sec('dhcp', 'lan', { interface: 'lan', start: '10', limit: '150', leasetime: '12h' }), sec('dhcp', 'guest', { interface: 'guest', start: '10', limit: '50' }), sec('host', 'h1', { name: 'NAS', mac: NAS, ip: ip(2) })),
-			sqm: conf(sec('queue', 'q1', { enabled: '1', interface: l3, download: '400000', upload: '380000', qdisc: 'cake' })), cortex: conf(sec('setup', 'setup', { done: '1' })), ddns: conf(), upnpd: conf(sec('upnpd', 'config', { enabled: '1' })),
+			sqm: conf(sec('queue', 'q1', { enabled: '1', interface: l3, download: '400000', upload: '380000', qdisc: 'cake' })), cortex: conf(sec('setup', 'setup', { done: '1' })), ddns: conf(), upnpd: conf(sec('upnpd', 'config', { enabled: '1' })), mdns_repeater: R.pon ? conf(sec('mdns_repeater', 'main', { enabled: '0' })) : null,
 			dropbear: conf(sec('dropbear', 'main', { Port: '22', Interface: 'lan' })), 'adblock-fast': conf(sec('adblock-fast', 'config', { enabled: '1', blocked_domain: [ 'ads.example.net' ], allowed_domain: [ 'shop.example.com', 'news.example.org' ] }),
 				sec('file_url', 'list1', { name: 'Example list', url: 'https://lists.example.net/ads', enabled: '1' }), sec('file_url', 'list2', { name: 'Another list', url: 'https://lists.example.net/all', enabled: '0' })),
 			'https-dns-proxy': conf(sec('main', 'config', {}), sec('https-dns-proxy', 'doh1', { resolver_url: 'https://cloudflare-dns.com/dns-query', bootstrap_dns: '1.1.1.1,1.0.0.1', listen_port: '5053' }),
