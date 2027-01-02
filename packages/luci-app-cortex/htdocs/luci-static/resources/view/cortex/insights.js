@@ -147,7 +147,7 @@ return view.extend({
 		}
 
 		this.chart ??= chart.create({ title: _('Internet Activity'), height: 280, fmt: (v) => data.fmtRate(v),
-			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ] });
+			series: chart.UPDOWN });
 
 		var req = this.chartReq = (this.chartReq || 0) + 1;
 
@@ -340,7 +340,7 @@ return view.extend({
 		this.table.cols = this.columns(total);
 		this.table.opts = {
 			id: 'ins-' + this.mode, rowKey: 'id', noun: this.mode == 'clients' ? _('Clients') : _('Applications'),
-			onclick: this.mode == 'clients' ? (r) => { location.href = L.url('admin/clients') + '#client=' + r.mac; } : null,
+			onclick: this.mode == 'clients' ? (r) => { location.href = data.clientUrl(r.mac); } : null,
 			canOpen: (r) => r.mac != '00:00:00:00:00:00',
 			noData: [ _('There is no traffic on this network.'), '' ],
 			unavailable: () => this.raw == null ? [ _('Activity unavailable'),

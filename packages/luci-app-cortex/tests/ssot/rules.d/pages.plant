@@ -1,0 +1,5 @@
+location.href = `${L.url('admin/clients')}#client=${mac}`;
+observe: (mac) => { location.href = `${L.url('admin/clients')}#view=observability&of=${mac}`; },
+{ label: _('Download'), cls: 'down', arrow: '↓' }
+(info.load || []).map((l) => (l / 65536).toFixed(2))
+const ONLINE = _('Online'), OFFLINE = _('Offline');

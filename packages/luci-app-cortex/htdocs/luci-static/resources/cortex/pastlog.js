@@ -30,7 +30,7 @@ class PastLog {
 	client(e, s, only) {
 		const mac = MACS.exec(e.msg)?.[1].toUpperCase(), c = mac && s.clients.find((x) => x.mac == mac), t = mac && (!only || only.includes(mac)) && logwords.tone(e) ? logwords.say(e, s) : null;
 
-		return t ? { who: c ? c.display : mac.toLowerCase(), href: c ? `${L.url('admin/clients')}#client=${mac}` : null, text: t } : null;
+		return t ? { who: c ? c.display : mac.toLowerCase(), href: c ? data.clientUrl(mac) : null, text: t } : null;
 	}
 
 	/* of(line) -> { who, href, text } or null. The log is read again after half a minute. */

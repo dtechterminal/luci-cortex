@@ -40,7 +40,7 @@ return view.extend({
 			[ v, new cl.Filters(v == 'ip' ? 'clients.ip' : 'clients', GROUPS[v], START[v]?.(), () => this.draw()) ]));
 		this.showLL = false;
 
-		const dot = { key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (c) => cui.dot(c.blocked ? 'bad' : c.online ? 'ok' : '') };
+		const dot = { key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (c) => cui.dot(c.blocked ? 'bad' : c.online ? 'ok' : '', c.blocked ? cl.BLOCKED : c.online ? cl.ONLINE : cl.OFFLINE) };
 		const common = { rowKey: 'mac', onclick: (c) => this.door.select(c.mac) };
 		const main = new cui.Table([
 			dot,

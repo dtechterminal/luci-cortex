@@ -10,7 +10,8 @@
  */
 
 /* the uplink's short name: Fibre, WiFi Repeater (cortex/repeater.js), or its network */
-const upName = (u) => u.kind == 'fibre' || u.passed ? _('Fibre') : u.kind == 'repeater' ? _('WiFi Repeater') : data.netLabel(u.iface?.interface);
+const KIND = { fibre: _('Fibre'), wifi: _('WiFi'), repeater: _('WiFi Repeater') };
+const upName = (u) => u.passed ? KIND.fibre : u.kind == 'wifi' ? data.netLabel(u.iface?.interface) : KIND[u.kind] ?? data.netLabel(u.iface?.interface);
 
 /* the device whose counters a WAN has: on fibre that of its PPP session, if any */
 const wanDev = (w) => data.isPon(w.device) ? w.l3_device || w.device : w.device || w.l3_device;
@@ -76,4 +77,4 @@ function sockets(s) {
 /* the colour of a socket; light in the fibre counts as a fast one */
 const tone = (p) => p.fibre ? p.up ? 'ge' : 'down' : data.portTone(p);
 
-return baseclass.extend({ at, sockets, tone, upName, wanDev, connections, isUplink, isp, name, short, ask });
+return baseclass.extend({ at, sockets, tone, KIND, upName, wanDev, connections, isUplink, isp, name, short, ask });

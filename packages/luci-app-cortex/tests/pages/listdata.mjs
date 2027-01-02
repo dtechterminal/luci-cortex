@@ -32,6 +32,7 @@ export function lists(r) {
 		'uci.get': (q) => { const v = typeof uci == 'function' ? uci(q) : uci; return more[q.config] && v?.values ? { values: { ...v.values, ...more[q.config] } } : v; },
 		'cortex.clientid.list': { ...list, clients: ids },
 		'iwinfo.assoclist': (q) => ({ results: assoc(q).results.map((s, i) => { const n = s.mac == mac(12) || s.mac == mac(15) ? 1 : 2; return { ...s, rx: { ...s.rx, nss: n }, tx: { ...s.tx, nss: n } }; }) }),
+		'cortex.chanai.status': { running: true, enabled: true, radios: [ { name: 'radio0', band: '2g', channel: 6, state: 'idle', ext_busy: .31, noise: -91 }, { name: 'radio1', band: '5g', channel: 36, state: 'idle', ext_busy: .08, noise: -95 } ] },
 		'file.exec': (q) => { const x = typeof exec == 'function' ? exec(q) : exec; return /logread/.test([ q.command, ...q.params ?? [] ].join(' ')) ? { code: 0, stdout: (x?.stdout ?? '') + log } : x; }
 	});
 }

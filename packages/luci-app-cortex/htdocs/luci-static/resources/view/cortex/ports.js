@@ -150,7 +150,7 @@ return view.extend({
 
 		const c = p.up && p.clients[0], n = p.clients.length - 1;
 
-		return c ? E('a', { 'class': 'u-via', 'href': `${L.url('admin/clients')}#client=${c.mac}`, 'click': stop, 'data-tip': n ? p.conn : null }, [
+		return c ? E('a', { 'class': 'u-via', 'href': data.clientUrl(c.mac), 'click': stop, 'data-tip': n ? p.conn : null }, [
 			cui.client(c, 20), E('span', {}, [ n ? _('%s and %d more').format(c.display, n) : c.display ]) ]) : null;
 	},
 

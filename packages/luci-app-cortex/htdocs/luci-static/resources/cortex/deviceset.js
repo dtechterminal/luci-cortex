@@ -49,7 +49,7 @@ const DeviceSettings = baseclass.extend({
 
 		/* The router's own address stays in the Networks editor, which owns
 		   the browser-lockout checks; here it is shown with a link. */
-		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => data.HOSTNAME.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
+		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => set.vHost(v) });
 		/* Radios, per band, as UniFi's device settings show them */
 		const radSaves = [];
 		if (rad?.devs.length) {

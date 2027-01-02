@@ -54,6 +54,17 @@
 			"acl": [ "luci-app-cortex" ]
 		}
 	},
+	"admin/radios": {
+		"title": "Radios",
+		"order": 6,
+		"action": {
+			"type": "view",
+			"path": "cortex/radios"
+		},
+		"depends": {
+			"acl": [ "luci-app-cortex" ]
+		}
+	},
 	"admin/insights": {
 		"title": "Insights",
 		"order": 6,

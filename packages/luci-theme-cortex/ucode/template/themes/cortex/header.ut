@@ -157,7 +157,7 @@
 	   side - a Cortex view with a 277 px filter panel (incl. logs/events)
 	   set  - every other LuCI page: the 220 px settings navigation */
 	/* the menu script reads them from the body tag */
-	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, insights: true };
+	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, radios: true, insights: true };
 	const p1 = ctx.path[1], p2 = ctx.path[2];
 	let kind = 'set';
 

@@ -22,7 +22,7 @@ const RAIL = [
 	[ 'devices', 'router', _('Devices'), 0 ],
 	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
 	[ 'ports', 'ethernet-port', _('Ports'), 0 ],
-	[ 'airview', 'radio-tower', _('AirView'), 0 ],
+	[ 'radios', 'radio-tower', _('Radios'), 0 ],
 	[ 'insights', 'chart-column', _('Insights'), 0 ],
 	[ 'admins', 'users-round', _('Admins'), 0 ],
 	[ 'settings', 'settings', _('Settings'), 1 ],
@@ -30,10 +30,8 @@ const RAIL = [
 ];
 
 /* Rail slots without a Cortex view of their own: the first installed page
-   wins. AirView is the radio spectrum view (LuCI's channel analysis, else
-   the WiFi settings); Admins is the local administrator account. */
+   wins. Admins is the local administrator account. */
 const RAIL_ALIAS = {
-	airview: [ 'status/channel_analysis', 'settings/wifi' ],
 	admins: [ 'settings/management#password', 'system/admin' ]
 };
 
@@ -47,7 +45,7 @@ const PAGE_AGE = 1800000;
 const WARM = {};
 
 /* Nodes that are not settings pages. */
-const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, ports: 1, insights: 1, logout: 1, 'status/logs': 1 };
+const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, ports: 1, radios: 1, insights: 1, logout: 1, 'status/logs': 1 };
 
 /*
  * Settings groups. A page goes to the first group listing its exact path
