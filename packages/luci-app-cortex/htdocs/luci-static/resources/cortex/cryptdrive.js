@@ -156,7 +156,7 @@ return baseclass.extend({
 		this.ask(_('Encrypt a Drive'), [
 			_('This erases the whole drive. Copy the files that you want to keep to another place first.'),
 			_('Parts of the old files can still be found on it with special tools until new files have taken their place.')
-		], f, _('Erase and Encrypt'), (v) => { const d = chosen(); return callEncrypt(d.device, d.size, v.name, v.fresh, !!v.auto); },
+		], f, _('Erase and Encrypt'), (v) => { const d = chosen(); return callEncrypt(d.device, String(d.size), v.name, v.fresh, !!v.auto); },
 		(v) => _('%s is encrypted and ready.').format(v.name), 'cbi-button-negative important');
 	},
 

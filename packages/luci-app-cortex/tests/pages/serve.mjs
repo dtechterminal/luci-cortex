@@ -55,6 +55,8 @@ export async function serve(id, change) {
 	const write = (a, ev, d) => a.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`);
 	const told = (f) => { const v = r.answers[CALLS[f][0]]; return { of: CALLS[f], ...(v == null ? {} : { r: typeof v == 'function' ? v(CALLS[f][1]) : v }) }; };
 	const call = ([ , obj, method, args ]) => {
+		/* as rpcd: a number that needs more than 32 bits is no number of a plugin's method */
+		if (obj.startsWith('cortex.') && Object.values(args ?? {}).some((v) => typeof v == 'number' && Math.abs(v) > 0x7fffffff)) return [ 2 ];
 		const name = `${obj}.${method}`;
 
 		if (s.hooks[name]) {

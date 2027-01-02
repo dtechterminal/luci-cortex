@@ -23,7 +23,7 @@ job() { printf %s "$1" | uc -S "$pkg/files/cortex-crypt" job; ask 'k.jobs.last()
 plug() { uc -S "$pkg/files/cortex-crypt" plug; }
 drive() { ask "join(' ', map(k.look().drives, (d) => \`\${d.name}:\${d.device ?? '-'}:\${d.open ? 'open' : 'locked'}:\${d.mount ? 'mounted' : '-'}:\${d.remembered ? 'remembered' : '-'}\`))"; }
 disk() {	# disk NAME [usb]: a drive that is plugged in
-	mkdir -p "$T/sys/devices/${2:-usb1}/$1/device"; echo 2000000 > "$T/sys/devices/${2:-usb1}/$1/size"
+	mkdir -p "$T/sys/devices/${2:-usb1}/$1/device"; echo 134217728 > "$T/sys/devices/${2:-usb1}/$1/size"
 	echo 'Made <b>up' > "$T/sys/devices/${2:-usb1}/$1/device/vendor"; echo 'Stick  ' > "$T/sys/devices/${2:-usb1}/$1/device/model"
 	ln -s "$T/sys/devices/${2:-usb1}/$1" "$T/sys/class/block/$1"; [ -e "$T/dev/$1" ] || head -c 1000 /dev/zero > "$T/dev/$1"
 }
@@ -34,11 +34,11 @@ j() { printf '%s' "$1" | sed 's/["\\]/\\&/g'; }
 
 disk sda; disk sda1; disk sdb ata1
 echo "/dev/sda1 /mnt/sda1 vfat rw 0 0" > "$T/proc/mounts"
-is "only USB drives are offered" "$(ask 'join(" ", map(k.look().disks, (d) => d.device + "/" + d.size + "/" + d.model))')" "sda/1024000000/Made <b>up Stick"
-E1="\"what\":\"encrypt\",\"device\":\"sda\",\"size\":1024000000,\"name\":\"My Drive\""
+is "only USB drives are offered" "$(ask 'join(" ", map(k.look().disks, (d) => d.device + "/" + d.size + "/" + d.model))')" "sda/68719476736/Made <b>up Stick"
+E1="\"what\":\"encrypt\",\"device\":\"sda\",\"size\":\"68719476736\",\"name\":\"My Drive\""
 is "a short password is refused" "$(job "{$E1,\"password\":\"short\"}")" password
 is "a name with markup is refused" "$(job "{$(echo "$E1" | sed 's/My Drive/<b>x/'),\"password\":\"$(j "$PW")\"}")" name
-is "another size is another drive" "$(job "{$(echo "$E1" | sed 's/1024000000/5/'),\"password\":\"$(j "$PW")\"}")" changed
+is "another size is another drive" "$(job "{$(echo "$E1" | sed 's/68719476736/5/'),\"password\":\"$(j "$PW")\"}")" changed
 is "a disk that is not on USB is refused" "$(job "{$(echo "$E1" | sed 's/sda/sdb/'),\"password\":\"$(j "$PW")\"}")" changed
 grep -q cryptdrive "$T/calls" && bad "nothing was touched so far" || ok "nothing was touched so far"
 echo "/dev/sda1 /overlay ext4 rw 0 0" >> "$T/proc/mounts"

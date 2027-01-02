@@ -2,7 +2,8 @@
 // Storage (cortex.crypt has the rules).
 //
 //   status                                     -> { available, drives, disks, job, pw_min, pw_max, name_max, name_re }
-//   encrypt { device, size, name, password, auto }  erases the drive
+//   encrypt { device, size, name, password, auto }  erases the drive. size in bytes, as a
+//                                              text: rpcd takes no number over 2 GB for one
 //   unlock { uuid, password, auto }, lock { uuid }, password { uuid, password, new },
 //   auto { uuid, on, password }, forget { uuid }
 //                                              -> { ok } | { ok: false, error: a word }
@@ -30,7 +31,7 @@ global.rpcd_idle_unload = true;
 return {
 	'cortex.crypt': {
 		status: { call: () => crypt.status() },
-		encrypt: method('encrypt', { device: '', size: 0, name: '', password: '', auto: true }),
+		encrypt: method('encrypt', { device: '', size: '', name: '', password: '', auto: true }),
 		unlock: method('unlock', { uuid: '', password: '', auto: true }),
 		lock: method('lock', { uuid: '' }),
 		password: method('password', { uuid: '', password: '', new: '' }),
