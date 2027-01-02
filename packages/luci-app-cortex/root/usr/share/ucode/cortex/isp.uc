@@ -41,26 +41,38 @@ export function paths(dev) {
 
 /* A line that is passed on to another router (Passthrough): this router cannot
    ask through it, so who it belongs to is asked by its IPv6 prefix. Only its
-   first 32 bits are used: the provider's part, the same for very many
-   customers. "2001:db8:2:100::/56" -> "20010db8"; null for what is no address of
-   the Internet. PASSED is no name that a device can have. */
+   first bits are used, the same for very many customers: PART_BITS[0], and only
+   where nobody is known for those, PART_BITS[1], never more (owner, 2027-01-02).
+   Management's help text has both numbers (tests/ssot/rules.d/dash.sh).
+   "2001:db8:2:100::/56" -> "20010db800"; null for what is no address of the
+   Internet. PASSED is no name that a device can have. */
 export const PASSED = '@passed';
+export const PART_BITS = [ 32, 40 ];
 
 export function provider_part(prefix) {
 	const a = iptoarr(split(prefix ?? '', '/')[0]);
 
-	return length(a) == 16 && (a[0] & 0xe0) == 0x20 ? sprintf('%02x%02x%02x%02x', ...slice(a, 0, 4)) : null;
+	return length(a) == 16 && (a[0] & 0xe0) == 0x20 ? join('', map(slice(a, 0, PART_BITS[1] / 8), (b) => sprintf('%02x', b))) : null;
 };
 
 /* Team Cymru's names for DNS (TXT): who announces these addresses, and what an
-   AS is called. part: provider_part() */
-export const origin_name = (part) => match(part ?? '', /^[0-9a-f]{8}$/) ? `${join('.', reverse(split(part, '')))}.origin6.asn.cymru.com` : null;
+   AS is called. part: provider_part(), of which the first bits are asked for */
+export const origin_name = (part, bits) => bits in PART_BITS && length(part) == PART_BITS[1] / 4 && match(part, /^[0-9a-f]+$/)
+	? `${join('.', reverse(split(substr(part, 0, bits / 4), '')))}.origin6.asn.cymru.com` : null;
 export const as_name = (asn) => `AS${+asn}.asn.cymru.com`;
 
 /* their answers, as nslookup prints them: "64496 64497 | 2001:db8::/32 | ZZ | ..." -> 64496;
    "64496 | ZZ | ... | EXAMPLE-AS - Example Net Ltd, ZZ" -> "Example Net Ltd" */
 export function origin_asn(text) {
 	return +(match(text ?? '', /"([0-9]+)[ 0-9]*\|/)?.[1] ?? 0) || null;
+};
+
+/* nobody is known for these addresses: an answer too, unlike a name server that
+   did not reply. code: how nslookup ended */
+export const UNKNOWN = 'not known';
+
+export function origin_unknown(text, code) {
+	return !origin_asn(text) && (index(text ?? '', 'NXDOMAIN') >= 0 || (code === 0 && index(text ?? '', 'No answer') < 0));
 };
 
 export function as_org(text) {

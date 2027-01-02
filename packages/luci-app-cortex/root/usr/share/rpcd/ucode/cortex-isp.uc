@@ -13,9 +13,10 @@
 //                                     (the cache layout and its rules:
 //                                     /usr/share/ucode/cortex/isp.uc)
 //                                     and under "@passed" the line that is passed
-//                                     on to another router, asked by the first 32
-//                                     bits of its IPv6 prefix (Team Cymru, over
-//                                     DNS), again only when those change
+//                                     on to another router, asked by the first
+//                                     bits of its IPv6 prefix (isp.uc PART_BITS;
+//                                     Team Cymru, over DNS), again only when
+//                                     those change
 //   set_settings { enabled: bool } -> { enabled }
 //
 // "ISP lookup" (uci cortex.ui.isp_lookup, on unless "0"): when the cached
@@ -74,7 +75,8 @@ function uplink_key() {
  * already or the last attempt for the same key was less than RETRY ago.
  * The attempt file names the key it was for: after a reboot the first
  * lookup can run before the WAN is up (through another gateway); the WAN
- * coming up must not wait. keep: a good answer holds for as long as the key.
+ * coming up must not wait. keep: an answer holds for as long as the key, also
+ * the one that nobody is known (isp.UNKNOWN).
  */
 function lookup(p, key, args, keep) {
 	let c = null;
@@ -85,7 +87,7 @@ function lookup(p, key, args, keep) {
 	/* a helper that died leaves the marker; it gives up after isp.TIMEOUT anyway */
 	const rs = stat(p.run), tried = stat(p.attempt);
 	let pending = rs != null && time() - rs.mtime < isp.RUNNING;
-	const stale = !c || c.key != key || (!keep && time() - (c.time ?? 0) > isp.MAX_AGE) || (c.asn == null && time() - (c.time ?? 0) > isp.RETRY);
+	const stale = !c || c.key != key || (!keep && time() - (c.time ?? 0) > isp.MAX_AGE) || (c.asn == null && !(keep && c.error == isp.UNKNOWN) && time() - (c.time ?? 0) > isp.RETRY);
 
 	if (key && stale && !pending && (!tried || time() - tried.mtime > isp.RETRY || readfile(p.attempt) != key)) {
 		mkdir(isp.DIR);

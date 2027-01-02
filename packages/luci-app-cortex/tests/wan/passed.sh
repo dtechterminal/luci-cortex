@@ -21,7 +21,12 @@ printf '#!/bin/sh\nexec %s -S -L "%s/m/*.uc" -L "%s/*.so" %s "$@"\n' "$UCODE" "$
 cat > "$T/bin/nslookup" <<'N'
 #!/bin/sh
 echo "$*" >> "$T/asked"
-[ -z "$DOWN" ] || exit 1
+no() { echo "** server can't find $1: NXDOMAIN"; exit 1; }
+[ -z "$DOWN" ] || { echo ";; connection timed out; no servers could be reached"; exit 1; }
+case "$2" in
+[0-9a-f].[0-9a-f].[0-9a-f].[0-9a-f].[0-9a-f].[0-9a-f].[0-9a-f].[0-9a-f].origin6.*) [ -z "$NOT32" ] || no "$2" ;;
+*.origin6.*) [ -z "$NOT40" ] || no "$2" ;;
+esac
 case "$2" in
 *.origin6.asn.cymru.com) echo "$2	text = \"64511 | 2001:db8::/32 | ZZ | example | 2020-01-01\"" ;;
 AS64511.*) echo "$2	text = \"64511 | ZZ | example | 2020-01-01 | EXAMPLE-AS - Example Limited, ZZ\"" ;;
@@ -48,6 +53,16 @@ echo '{ "prefix": "2001:db9:1::/48" }' > "$T/line"
 export DOWN=1; call >/dev/null; call >/dev/null; want "another provider's: asked once, and after a failure not at once again" "$(call) $(asked)" "no answer 3"
 touch -d '1 hour ago' "$T/c/isp-@passed.attempt"; sed 's/"time": *[0-9]*/"time": 1000/' "$T/c/isp-@passed.json" > "$T/t" && mv "$T/t" "$T/c/isp-@passed.json"
 unset DOWN; call >/dev/null; want "later it is" "$(call)" "Example"
+# nobody is known for 32 bits: 40, and never more; that answer, good or empty, stays
+past() { sed 's/"time": *[0-9]*/"time": 1000/' "$T/c/isp-@passed.json" > "$T/t" && mv "$T/t" "$T/c/isp-@passed.json"; touch -d '9 days ago' "$T/c/isp-@passed.attempt"; }
+last() { tail -n "$1" "$T/asked" | sed 's/-type=TXT //; s/.origin6.asn.cymru.com//' | tr '\n' ' '; }
+echo '{ "prefix": "2001:dba:abcd:ef12::/64" }' > "$T/line"
+NOT32=1; export NOT32; n=$(asked); call >/dev/null; want "nobody known for 32 bits: once more with 40" "$(call) $(($(asked) - n)) $(last 3)" "Example 3 a.b.d.0.1.0.0.2 b.a.a.b.d.0.1.0.0.2 AS64511.asn.cymru.com "
+NOT40=1; export NOT40; echo '{ "prefix": "2001:dbb:abcd:ef12::/64" }' > "$T/line"
+n=$(asked); call >/dev/null; want "nor for 40: no more bits are asked for" "$(call) $(($(asked) - n)) $(last 2)" "not known 2 b.b.d.0.1.0.0.2 b.a.b.b.d.0.1.0.0.2 "
+past; want "and that is kept, not asked again after days" "$(call) $(($(asked) - n))" "not known 2"
+unset NOT32 NOT40
+want "no name that was asked for has more than 40 bits" "$(sed -n 's/.*TXT \(.*\)\.origin6.*/\1/p' "$T/asked" | tr -d . | awk 'length > 10' | wc -l | tr -d ' ')" "0"
 echo '{ "address": "192.0.2.8" }' > "$T/line"; n=$(asked); want "a line without IPv6: nothing is asked" "$(call) $(asked)" "none $n"
 call off >/dev/null; want "switched off: what was kept is gone" "$(ls "$T/c" | tr '\n' ' ')" ""
 exit $fail
