@@ -62,5 +62,5 @@ boot; want "nothing to keep, nothing to bring back" "$(go 2>&1; go restore 2>&1)
 n() { sed -n "s/^$1=//p" "$pkg/$2"; }
 want "before collectd and the probes" "$([ "$(n START root/etc/init.d/cortex-charts)" -lt 79 ] && echo yes)" yes
 grep -qx /etc/cortex/charts.tgz "$pkg/root/lib/upgrade/keep.d/luci-app-cortex" && echo "ok   kept over an update" || { echo "FAIL keep.d"; fail=1; }
-for f in root/usr/libexec/cortex-keep/charts root/etc/init.d/cortex-charts; do [ -x "$pkg/$f" ] || { echo "FAIL $f: not executable"; fail=1; }; done
+for f in root/usr/libexec/cortex-keep/charts root/usr/libexec/cortex-keep/health root/etc/init.d/cortex-charts; do [ -x "$pkg/$f" ] || { echo "FAIL $f: not executable"; fail=1; }; done
 exit $fail

@@ -32,7 +32,7 @@ export async function launch(bin) {
 	const send = (method, params = {}, sessionId) => new Promise((ok, no) => { wait.set(++n, { ok, no }); ws.send(JSON.stringify({ id: n, method, params, sessionId })); });
 
 	return {
-		async page({ width = 1310, height = 601, dark = false, phone = false, store = {} } = {}) {
+		async page({ width = 1310, height = 601, dark = false, phone = false, store = {}, logo = null } = {}) {
 			const { browserContextId } = await send('Target.createBrowserContext');
 			const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
 			const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
@@ -44,6 +44,8 @@ export async function launch(bin) {
 				if (m == 'Runtime.consoleAPICalled' && (p.type == 'error' || p.type == 'warning')) errors.push(p.args.map((a) => a.value ?? a.description).join(' '));
 				if (m == 'Fetch.requestPaused') {
 					const u = new URL(p.request.url), here = u.hostname == '127.0.0.1' || u.protocol == 'data:' || u.protocol == 'blob:';
+					const made = !here && logo?.(u);
+					if (made) { s('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [ { name: 'Content-Type', value: made.type } ], body: made.body }).catch(() => {}); return; }
 					if (!here) outside.push(p.request.url);
 					s(here ? 'Fetch.continueRequest' : 'Fetch.failRequest', here ? { requestId: p.requestId } : { requestId: p.requestId, errorReason: 'AccessDenied' }).catch(() => {});
 				}

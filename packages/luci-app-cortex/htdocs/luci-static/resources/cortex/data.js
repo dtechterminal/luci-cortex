@@ -373,6 +373,12 @@ function passthroughWan(netcfg) {
 		own: [ n, `${n}_6` ].concat(ifs.filter((s) => p.downstream && s.device == p.downstream).map((s) => s['.name'])) });
 }
 
+/* A router behind this one without a name of its own: its maker, else where it
+ * is. Its address is the line's and changes, so it is no name. */
+function routerName(vendor, port) {
+	return vendor ? _('%s Router').format(vendor) : port ? _('Router on %s').format(portLabel(port)) : _('Router');
+}
+
 function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
@@ -813,7 +819,7 @@ return baseclass.extend({
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
-	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan,
+	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
 	SIGNAL_TIERS, signalLevel,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
@@ -1404,12 +1410,12 @@ return baseclass.extend({
 				subnets.push({ name: i.interface, net: netOf(n, bits), bits });
 		}));
 
-		const nets = (ip) => {
+		const netNameOf = (ip) => {
 			const n = ip2n(ip);
-			const s = (n == null) ? null : subnets.filter((x) => netOf(n, x.bits) == x.net)[0];
 
-			return s ? netLabel(s.name) : null;
+			return n == null ? null : subnets.find((x) => netOf(n, x.bits) == x.net)?.name ?? null;
 		};
+		const nets = (ip) => { const s = netNameOf(ip); return s ? netLabel(s) : null; };
 		const idents = {};
 		/* nobody is called offline by a bridge table that could not be read
 		   (empty), nor before the WiFi and the client details have answered */
@@ -1448,13 +1454,15 @@ return baseclass.extend({
 			c.hostname = c.name;
 			c.ident = id || null;
 			c.name = id?.name || c.name;
-			c.display = c.name || c.ipaddrs[0] || mac;
-			c.kind = c.gateway ? 'router' : CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || guessKind(c.name, !!c.wireless);
+			/* the line's address, which is in none of our own networks, is the router's that it is passed to */
+			c.behind = !!ptw && !c.wireless && c.ipaddrs.some((a) => [ null, ...ptw.own ].includes(netNameOf(a)));
+			c.kind = c.gateway || c.behind && !id?.class ? 'router' : CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || guessKind(c.name, !!c.wireless);
 			c.os = id?.os || null;
 			c.model = id?.model || null;
 			c.dev = c.gateway ? null : this.devOf(id);
 			/* unnamed: the matched device's name, as UniFi shows it */
-			c.display = c.name || (devIcons && c.dev?.id ? c.dev.name : null) || c.ipaddrs[0] || mac;
+			c.display = c.name || (devIcons && c.dev?.id ? c.dev.name : null) ||
+				(c.behind ? routerName(isPrivateMac(mac) && !id?.vendor ? null : this.vendorOf(id, mac), ptw.port) : c.ipaddrs[0]) || mac;
 			c.online = !!(c.wireless || c.seen || (c.lease && (c.lease.expires == null || c.lease.expires > 0)));
 
 			if (c.wireless) {

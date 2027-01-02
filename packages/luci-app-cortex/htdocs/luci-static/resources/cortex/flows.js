@@ -769,8 +769,8 @@ const Flows = baseclass.extend({
 		if (c) return { name: c.display, client: c, mac: c.mac, vendor: c.vendor, model: c.model };
 		if (known.self) return { name: this.snap.board?.hostname || _('This router'), client: { kind: 'gateway' } };
 		const mac = known.mac ? { mac: known.mac, vendor: known.vendor } : {};
-		/* the router behind a passthrough port: its maker and the end of its MAC */
-		if (known.behind && known.mac) return { name: `${known.vendor || _('Device')} ${known.mac.slice(-5).toLowerCase()}`, client: this.clients[known.mac.toLowerCase()] ?? { kind: 'router' }, ...mac };
+		/* the router behind a passthrough port, called as on every page */
+		if (known.behind) return { name: known.name || data.routerName(known.vendor, this.snap.passthrough?.port), client: { kind: 'router' }, ...mac };
 		return known.name ? { name: known.name, client: {}, ...mac } : mac;
 	},
 

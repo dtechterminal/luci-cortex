@@ -411,7 +411,7 @@ for (const view of [ 'live', 'history' ])
 			await p.until(() => document.querySelector('.u-pnl .u-kv'), 'the panel');
 			is(await line(p, 'Direction') == dir, `${dir}: the panel's Direction line agrees`, await line(p, 'Direction'));
 			/* the passthrough gateway's flows, both ways */
-			if (dir != 'Internal') is(r.some((x) => (dir == 'Incoming' ? x.dst_name : x.src_name) == 'Ubiquiti 4e:12'), `${dir}: with the router behind the passthrough port, by name`, r.map((x) => [ x.src_name, x.dst_name ]));
+			if (dir != 'Internal') is(r.some((x) => (dir == 'Incoming' ? x.dst_name : x.src_name) == 'Ubiquiti Router'), `${dir}: with the router behind the passthrough port, by name`, r.map((x) => [ x.src_name, x.dst_name ]));
 			await p.eval(() => document.querySelector('.u-pnl button[aria-label="Close"], .u-pnl .u-pnl-x')?.click());
 			await way(p, dir);
 		}
