@@ -231,25 +231,38 @@ class ClientPanel {
 	 */
 	insights(c) {
 		const w = c.wireless;
-		const logs = E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
+		const logs = E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]), [ strip, perf, time ] = [ 0, 0, 0 ].map(() => E('div', { 'class': 'u-contents' }));
+		let air = null, redraw = null;
+
+		if (w)
+			L.require('cortex.air').then((m) => {
+				air = (this.airs ??= {})[c.mac] ??= m.of(c.mac, () => this.snap);
+				air.onload = () => { redraw?.(); dom.content(time, air.h ? cui.section(_('Session Time'), [ air.radios ], { extra: E('span', { 'class': 'u-muted' }, [ _('Last 24 hours') ]) }) : ''); };
+				air.onload();
+				air.card.resume();
+				dom.content(strip, air.strip);
+				dom.content(perf, cui.section(null, [ air.card ], { cls: 'u-psec-chart' }));
+			});
 
 		L.resolveDefault(fs.exec_direct('/sbin/logread'), '').then((text) => {
 			const mac = c.mac.toLowerCase();
-			const list = String(text || '').split('\n').filter((l) => l.toLowerCase().includes(mac)).map((l) => {
-				const e = cui.parseLog(l);
+			const list = logwords.tell(String(text || '').split('\n').filter((l) => l.toLowerCase().includes(mac)).map((l) => cui.parseLog(l)).filter(Boolean), this.snap).reverse().filter((e, i, a) => !i || e.text != a[i - 1].text).slice(0, 20);
 
-				return e ? { t: e.t, text: logwords.say(e, this.snap) ?? data.plainText(e.msg), tone: logwords.tone(e) } : null;
-			}).filter(Boolean).reverse().filter((e, i, a) => !i || e.text != a[i - 1].text).slice(0, 20);
-
-			dom.content(logs, list.length ? E('ul', { 'class': 'u-pevs' }, list.map((e) => E('li', { 'class': e.tone }, [ E('div', {}, [ e.text ]), E('small', {}, [ data.fmtDateTime(e.t / 1000) ]) ])))
+			/* with the signal at that time */
+			const draw = () => dom.content(logs, list.length ? E('ul', { 'class': 'u-pevs' }, list.map((e) => E('li', { 'class': e.tone }, [ E('div', {}, [ e.text ]), E('small', {}, [ [ e.air && air?.at(e.t) != null ? _('%d dBm').format(air.at(e.t)) : null, data.fmtDateTime(e.t / 1000) ].filter(Boolean).join(' · ') ]) ])))
 				: cui.note(_('Nothing about this client in the current system log.')));
+
+			draw();
+			redraw = draw;
 		});
 
 		return [
 			cui.section(w ? _('WiFi Experience') : _('Wired Experience'), [
-				E('div', { 'class': 'u-prow' }, [ this.liveRate(c), c.uptime ? data.fmtDuration(c.uptime, { long: true }) : '' ])
+				strip, E('div', { 'class': 'u-prow' }, [ this.liveRate(c), c.uptime ? data.fmtDuration(c.uptime, { long: true }) : '' ])
 			], { extra: c.experience ? E('span', { 'class': `u-pword ${expTone(c.experience)}`, 'data-tip': EXP_TIP }, [ c.experience ]) : '' }),
+			perf,
 			cui.section(null, [ this.history(c) ], { cls: 'u-psec-chart' }),
+			time,
 			c.rx_bytes == null ? '' : cui.section(_('Period Totals'), [
 				E('div', { 'class': 'u-pair' }, [
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(c.rx_bytes) ]) ]),

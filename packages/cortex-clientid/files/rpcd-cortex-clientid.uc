@@ -318,6 +318,16 @@ const methods = {
 		}
 	},
 
+	/* the last 24 hours of a WiFi client's signal, retries and access points (cortex.clientid.air) */
+	air: {
+		args: { mac: '' },
+		call: function(req) {
+			const mac = normmac(req.args?.mac);
+
+			return mac ? daemon_call('air', { mac }) ?? { running: false } : req.error(UBUS_STATUS_INVALID_ARGUMENT);
+		}
+	},
+
 	schema: {
 		call: function() {
 			return { classes: CLASSES, icons: ICONS };

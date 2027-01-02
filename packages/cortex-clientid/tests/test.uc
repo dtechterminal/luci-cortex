@@ -11,6 +11,7 @@ import * as mdns from 'cortex.clientid.mdns';
 import * as oui from 'cortex.clientid.oui';
 import * as cls from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
+import * as air from 'cortex.clientid.air';
 import * as fp from 'cortex.clientid.fingerprint';
 import * as presence from 'cortex.clientid.presence';
 import * as st from 'cortex.clientid.state';
@@ -553,6 +554,38 @@ section('history');
 	}
 
 	// size bound for 64 clients
+	/* WiFi: signal, retries, access point */
+	{
+		const a = air.create({ max_clients: 2 }), S = T0 - T0 % 300, at = (mac, i) => { const q = air.query(a, mac); return [ q.signal[i], q.retries[i], q.ap[i] == null ? null : q.aps[q.ap[i]], q.minutes[i] ]; };
+		const go = (t, mac, ap, signal, packets, retries) => air.sample(a, S + t, [ { mac, ap, signal, packets, retries } ]);
+
+		eq(air.query(a, A).start, null, 'air: nothing yet');
+		for (let i = 0; i < 5; i++) go(i * 60, A, 'phy0-ap0', -60 - i, 1000 + 90 * i, 10 * i);
+		eq(at(A, 287), [ -62, 0.1, 'phy0-ap0', 5 ], 'air: mean signal, share of retries, five minutes');
+		go(300, A, 'phy1-ap0', -50, 5, 0);
+		eq(at(A, 286), [ -62, 0.1, 'phy0-ap0', 5 ], 'air: the slot before stays');
+		eq(at(A, 287), [ -50, null, 'phy1-ap0', 1 ], 'air: another access point; its counters are new, so no share yet');
+		go(360, A, 'phy1-ap0', -50, 5, 0);
+		eq(at(A, 287), [ -50, null, 'phy1-ap0', 2 ], 'air: nothing sent: no share');
+		go(420, A, 'phy1-ap0', -50, 15, 90);
+		eq(at(A, 287)[1], 0.9, 'air: many retries');
+		go(480, A, 'phy1-ap0', 0, 20, 90);
+		eq(at(A, 287)[3], 3, 'air: a driver that does not know the signal says nothing');
+		go(3000, A, 'phy0-ap0', -130, 1, 1);
+		eq(at(A, 287)[0], -127, 'air: as weak as it gets');
+		eq(at(A, 283), [ null, null, null, null ], 'air: away in between');
+		eq(at(A, 278), [ -50, 0.9, 'phy1-ap0', 3 ], 'air: and what was before');
+		go(3000 + 86400 * 2, A, 'phy0-ap0', -40, 1, 1);
+		eq(length(filter(air.query(a, A).signal, (v) => v != null)), 1, 'air: nothing older than a day');
+		go(3060 + 86400 * 2, B, 'phy0-ap0', -40, 1, 1);
+		go(3600 + 86400 * 2, C, 'phy0-ap0', -40, 1, 1);
+		eq([ length(a.rings), a.rings[A] != null && a.rings[B] != null ], [ 2, false ], 'air: no more clients than fit');
+		go(0, C, 'phy0-ap0', -40, 1, 1);
+		eq(length(filter(air.query(a, C).signal, (v) => v != null)), 1, 'air: a clock set back begins anew');
+		for (let i = 0; i < 40; i++) go(60 + i, C, 'x' + i, -40, 1, 1);
+		eq([ length(a.aps), air.query(a, C).ap[287] ], [ 31, 31 ], 'air: more access points than names');
+	}
+
 	/* the running sum is what the slots hold, also over gaps and past 24 hours */
 	{
 		const g = hist.create({}), add = (mac) => { const q = hist.query(g, mac, '1d'); let a = 0, b = 0; for (let i, v in q.rx) { a += v ?? 0; b += q.tx[i] ?? 0; } return [ a, b ]; };

@@ -33,6 +33,8 @@ const WORDS = [
 	[ /^dnsmasq-dhcp: DHCPNAK\(\S+\) (\S+) /, (m) => _('Was refused the address %s').format(m[1]), 'down', _('Address Refused'), 2 ]
 ];
 
+const MOVE = 10000;	/* ms */
+
 /* netifd's link events */
 const LINK = /^Network device '([^']+)' link is (up|down)/;
 
@@ -53,6 +55,30 @@ return baseclass.extend({
 		const w = find(e);
 
 		return w ? w[1](w[0].exec(line(e)), snap) : null;
+	},
+
+	/* the access point that a client came to (up) or left: { dev, up }, else null */
+	air(e) {
+		const m = /^hostapd: ([\w.-]+): AP-STA-(DIS)?CONNECTED /.exec(line(e));
+
+		return m ? { dev: m[1], up: !m[2] } : null;
+	},
+
+	/* the words of a client's lines, oldest first. One that comes to another access point
+	   while it is still on the last one, or within MOVE of leaving it, has moved */
+	tell(list, snap) {
+		let on = null, from = null, left = 0;
+
+		return list.map((e) => {
+			const a = this.air(e), moved = a?.up && on && on != a.dev && (!left || e.t - left < MOVE);
+
+			if (a?.up) { if (a.dev != on) from = on; on = a.dev; left = 0; }
+			else if (a?.dev == on) left = e.t;
+			/* it left one that the log does not say it was on: where it is now is not known */
+			else if (a && a.dev != from) on = null;
+
+			return { t: e.t, air: !!a, text: moved ? _('Moved to %s').format(wifi(a.dev, snap)) : this.say(e, snap) ?? data.plainText(e.msg), tone: this.tone(e) };
+		});
 	},
 
 	/* { event, level } of a line that has words */

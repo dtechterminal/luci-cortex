@@ -54,9 +54,10 @@ the router that were looked at.
 **Clients** (`view/cortex/clients.js`, `cortex/clientlist.js`, `clientpanel.js`,
 `clientset.js`, `observe.js`). Same tabs, filters, columns and panel. Ours: a
 blocked client that is still on the network counts as Online too, as it is.
-Left out, with what each would take:
-- Signal, retries, roaming and sessions over time: a collector that keeps them per client.
 - 24h Usage: what the router counted of a client since a day ago, or since its last start (the tooltip says since when, and that it can be too low with hardware NAT). Kept for 64 clients; who is not among them has "-". The total of the accounting period is a column to add.
+- WiFi Experience, Performance and Session Time reach back 24 hours, or to the last start: the collector asks the kernel once a minute and keeps slots of 5 minutes in memory, 2.3 KB (4 bytes a slot on the routers: about half) per WiFi client, 64 at most. The signal is drawn from 0 (-100 dBm) to 100 (-50 dBm); the tooltip has the dBm. Session Time counts radios, as there is one access point. A week and a month would go on the USB drive.
+- "Moved to" is read from the log: a client that comes to another radio while it is on one, or within 10 s. Why it moved, nobody says.
+Left out, with what each would take:
 - Groups, and changing several at once: a place for groups on the router.
 
 **Topology** (`view/cortex/topology.js`, `cortex/wans.js`). Same tree, colours,

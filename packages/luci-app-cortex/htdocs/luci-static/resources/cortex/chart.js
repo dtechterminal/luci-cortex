@@ -34,16 +34,17 @@
  * cortex/app.css ("chart.js" block). Licensed to the public under the
  * Apache License 2.0.
  *
- *   const c = chart.create({ series: [{ label, cls, arrow, axis, bridge }], fmt, height, pad,
+ *   const c = chart.create({ series: [{ label, cls, arrow, axis, bridge, fmt(v, i) }], fmt, height, pad,
  *                            hidden: [index...], onToggle(hidden), vgrid, grid, y2fmt,
- *                            curve, strip, values, min });
+ *                            curve, strip, values, min, top });
  *   (grid: { cols, rows }: an even grid of that many columns and rows over
  *   the plot, instead of lines at the scale's ticks and the time labels)
  *   (axis: 'y2' puts a series in a strip of its own under the plot, `strip`
  *   px high (default 64), on its own scale labelled with y2fmt; the strip
  *   goes away while that series is hidden or has no data)
  *   (curve: 'linear' draws straight lines between samples instead of the
- *   monotone curve; min: the smallest top of the main scale, default 1)
+ *   monotone curve; min: the smallest top of the main scale, default 1; top: this top;
+ *   a series' own fmt is for its values in the tooltip, not for the axis)
  *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
  *   c.node, c.legend
  *
@@ -256,7 +257,9 @@ const Chart = baseclass.extend({
 
 	/* a series' own number format: the strip's y2fmt, else fmt */
 	fmtOf(k) {
-		return this.o.series[k]?.axis == 'y2' ? (this.o.y2fmt || String) : this.fmt;
+		const s = this.o.series[k];
+
+		return s?.fmt || (s?.axis == 'y2' ? this.o.y2fmt || String : this.fmt);
 	},
 
 	has(k) {
@@ -303,7 +306,7 @@ const Chart = baseclass.extend({
 		/* the strip under the plot, and the space between them */
 		const strip = two.length ? (this.o.strip || 64) : 0, gap = strip ? 16 : 0;
 		const base = H - pad - strip - gap;	/* the main plot's zero line */
-		const top = scaleTop(Math.max(0, ...vals(false)), 4, this.o.min);
+		const top = this.o.top || scaleTop(Math.max(0, ...vals(false)), 4, this.o.min);
 		const top2 = strip ? scaleTop(Math.max(0, ...two), 2) : 1;
 		const x = (i) => (i / (n - 1)) * W;
 		const y = (v) => base - (v / top) * (base - 4);
@@ -484,7 +487,7 @@ const Chart = baseclass.extend({
 			if (this.hidden.has(k))
 				return [];
 			const v = this.val(k, i);
-			const val = v == null ? '—' : this.fmtOf(k)(v);
+			const val = v == null ? '—' : this.fmtOf(k)(v, i);
 
 			return [ { label: s.label, cls: s.cls, value: `${s.arrow ? `${s.arrow} ` : ''}${val}` } ];
 		});
@@ -703,7 +706,7 @@ return baseclass.extend({
 		let range = ranges.indexOf(saved.range) >= 0 ? saved.range : ranges[0];
 
 		const c = this.create({
-			title: opts.title, height: opts.height || 180, series: opts.series, fmt: opts.fmt,
+			title: opts.title, height: opts.height || 180, series: opts.series, fmt: opts.fmt, top: opts.top,
 			hidden: saved.hidden || [],
 			onToggle: (h) => { saved.hidden = h; if (key) store(key, saved); }
 		});

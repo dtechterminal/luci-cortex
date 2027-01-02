@@ -250,6 +250,15 @@ export function router(id) {
 		'cortex.live.sample': () => ({ t: Date.now(), period: 250, d: Object.fromEntries(Object.entries(ports).map(([ n, p ]) => [ n, [ p.stats.rx_bytes, p.stats.tx_bytes ] ])) }),
 		'cortex.clientid.list': { clients: Object.fromEntries(Object.entries(who).map(([ m, [ name ] ], i) => [ m, { name, class: [ 'desktop', 'tv', 'nas', 'phone', 'tablet' ][i], vendor: 'Example', os: null, model: null } ])), updated: NOW(), running: true, rates, uncounted: R.uncounted },
 		'cortex.clientid.get_settings': { device_icons: false }, /* with a phone: also a USB drive that keeps a week and a month */
+		/* a day on WiFi: away at night and for an hour, twice on the other radio */
+		'cortex.clientid.air': (a) => {
+			const n = 288, me = a.on ?? Object.keys(assoc).find((d) => assoc[d].some((s) => s.mac == a.mac)), start = (Math.floor(NOW() / 300) - n + 1) * 300;
+			if (!me) return { step: 300, start: null, aps: [], signal: [], retries: [], ap: [], minutes: [] };
+			const here = Array.from({ length: n }, (x, i) => !(i > 30 && i < 42 || i > 200 && i < 208)), far = (i) => i > 90 && i < 110 || i > 230 && i < 236;
+			const pick = (f) => here.map((h, i) => h ? f(i) : null);
+			return { step: 300, start, aps: [ me, me == 'phy0-ap0' ? 'phy1-ap0' : 'phy0-ap0' ], signal: pick((i) => Math.round(-58 - 10 * Math.sin(i / 23) - 3 * Math.sin(i * 7) - (far(i) ? 12 : 0))),
+				retries: pick((i) => Math.max(0, Math.round(200 * (.08 + .05 * Math.sin(i / 9) + .03 * Math.sin(i * 5) + (far(i) ? .15 : 0))) / 200)), ap: pick((i) => far(i) ? 1 : 0), minutes: pick(() => 5) };
+		},
 		'cortex.clientid.history': (a) => { const step = { '1w': 3600, '1m': 21600 }[a.range] ?? 60, n = { '1w': 168, '1m': 120 }[a.range] ?? 60; return { range: a.range, step, start: NOW() - n * step, span: step, rx: Array(n).fill(4e6), tx: Array(n).fill(3e5), longer }; },
 		'cortex.flows.kept': (a) => ({ longer, ...(!longer.length ? {} : a.kind == 'ports' ? { hours: Array.from({ length: 700 }, (x, i) => [ Math.floor(NOW() / 3600) * 3600 - (700 - i) * 3600, 3e6, 2e5, 9e6, 6e5 ]) } :
 			a.kind == 'usage' ? { columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'tx_bytes' ], data: [ [ Object.keys(who)[0], 'TCP', 443, null, 9e9, 8e8 ], [ '00:00:00:00:00:00', '-', 0, null, 1e6, 1e6 ] ] } : {}) }),
