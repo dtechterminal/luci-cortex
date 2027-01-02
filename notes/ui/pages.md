@@ -113,14 +113,26 @@ UniFi's Overview. Ours:
 - The uptime of a connection is the time since it came up, not a share of the month: that takes a record of each interruption in the store.
 - "Interface" of a VPN server is "All": WireGuard listens on every connection.
 - The one content filter is Ad Blocking, for every network; no Safe Search.
-- No mesh and no speed limit per WiFi; no RADIUS, 802.1X or Rogue DHCP Detection. Those rows stay, switched off, with the reason as a tip.
+- No mesh and no speed limit per WiFi.
+- Default Security Posture, IGMP Snooping and STP (Networks) and Flow Control (Internet) are real switches. They wait for Apply, and say before that who loses what. Not yet tried on a router: STP and Flow Control.
+- Left out, and what each would take:
+
+| UniFi has | Needs |
+|---|---|
+| RSTP | `ustp` in the image (22 KB packed), one more process, a test with a loop of cables |
+| mDNS between networks | `mdns-repeater` in the image (one small process) and a rule in the firewall for each network; `umdns` does not pass anything on |
+| Jumbo Frames | Not on the Nokia: its Ethernet driver has buffers of 2048 bytes. The size up to what a router can is in the router's own settings (Devices) |
+| 802.1X on ports, RADIUS | hostapd for wired ports, a RADIUS server (`freeradius3`, several MB) or one elsewhere |
+| Rogue DHCP Detection, DHCP Guarding | A program that asks for other DHCP servers now and then. Blocking them is not possible: the switch passes LAN traffic on by itself |
+| DHCP Relay | dnsmasq in the image can do it (`config relay`); a page for it and a test with a second server |
+| Static IPv6 of a network | netifd can (`ip6addr`); fields and checks for it |
 - On a phone every settings page has a bar with its name and the menu, which used to lie over the page.
 
 **Settings > Internet** (`view/cortex/set/internet.js`, `cortex/sockets.js`).
 The connections first, then Gateway Ports as the panel of the router draws
 them, WAN Mode, Flow Control and the speed test as rows. Ours:
 - Bridge mode, Passthrough and the WiFi repeater have a box of their own; UniFi has none of them.
-- Flow Control is only shown: a port and the device at it agree on it by themselves.
+- Flow Control is one switch for all sockets; beside it stands on how many it is in use.
 - No SLA per connection, no dynamic failover by load: cortex-multiwan pings its targets.
 
 ## Ours without a counterpart

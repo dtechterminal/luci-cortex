@@ -229,7 +229,7 @@ export function router(id) {
 		'system.board': { hostname: 'Router', model: R.model, board_name: R.board, kernel: '6.18.1', system: 'MIPS', release: { distribution: 'OpenWrt', version: 'SNAPSHOT', revision: 'r1', target: 'econet/en7528', description: 'OpenWrt SNAPSHOT' } },
 		'system.info': { uptime: 90000, localtime: NOW(), load: [ 20000, 18000, 15000 ], memory: { total: 243269632, free: 9e7, available: 12e7, buffered: 1e6, cached: 3e7, shared: 1e6 }, root: { total: 30000, free: 20000, used: 10000, avail: 20000 }, tmp: { total: 120000, free: 100000, used: 20000, avail: 100000 } },
 		'network.interface.dump': { interface: dump },
-		'network.device.status': (a) => a?.name ? { ...ports[a.name], carrier: ports[a.name]?.link?.carrier, speed: '1000F', 'link-supported': [ '10baseT-F', '100baseT-F', '1000baseT-F' ], statistics: ports[a.name]?.stats } : ports,
+		'network.device.status': (a) => a?.name ? { ...ports[a.name], carrier: ports[a.name]?.link?.carrier, speed: '1000F', 'flow-control': /^(lan|eth|wan)/.test(a.name) ? { autoneg: true, supported: [ 'pause', 'asym_pause' ], negotiated: a.name == 'lan3' ? [] : [ 'rx', 'tx' ] } : undefined, 'link-supported': [ '10baseT-F', '100baseT-F', '1000baseT-F' ], statistics: ports[a.name]?.stats } : ports,
 		'network.wireless.status': radios,
 		'luci-rpc.getNetworkDevices': ports, 'luci-rpc.getWirelessDevices': radios,
 		'luci-rpc.getHostHints': Object.fromEntries(Object.entries(who).map(([ m, [ name ] ], i) => [ m, { name, ipaddrs: [ ip(i) ], ip6addrs: [ `2001:db8:1::${10 + i}` ] } ])),
@@ -303,7 +303,7 @@ export function router(id) {
 			return { code: 0, stdout: '' };
 		},
 		'uci.get': (a) => ({ network, firewall, wireless, system: conf(sec('system', 'system', { hostname: 'Router', zonename: 'UTC', timezone: 'UTC' })),
-			dhcp: conf(sec('dnsmasq', 'dnsmasq', { domain: 'lan' }), sec('dhcp', 'lan', { interface: 'lan', start: '100', limit: '150', leasetime: '12h' }), sec('dhcp', 'guest', { interface: 'guest', start: '140', limit: '50' }), sec('host', 'h1', { name: 'NAS', mac: NAS, ip: ip(2) })),
+			dhcp: conf(sec('dnsmasq', 'dnsmasq', { domain: 'lan' }), sec('dhcp', 'lan', { interface: 'lan', start: '10', limit: '150', leasetime: '12h' }), sec('dhcp', 'guest', { interface: 'guest', start: '10', limit: '50' }), sec('host', 'h1', { name: 'NAS', mac: NAS, ip: ip(2) })),
 			sqm: conf(sec('queue', 'q1', { enabled: '1', interface: l3, download: '400000', upload: '380000', qdisc: 'cake' })), cortex: conf(sec('setup', 'setup', { done: '1' })), ddns: conf(), upnpd: conf(sec('upnpd', 'config', { enabled: '1' })),
 			dropbear: conf(sec('dropbear', 'main', { Port: '22', Interface: 'lan' })), 'adblock-fast': conf(sec('adblock-fast', 'config', { enabled: '1' })), 'g2425g-voice': conf(), acme: conf(), 'cortex-latency': conf() })[a.config] ?? null
 	};

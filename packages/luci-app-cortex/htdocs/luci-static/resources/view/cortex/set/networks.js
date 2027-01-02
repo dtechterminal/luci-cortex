@@ -115,41 +115,46 @@ return view.extend({
 	},
 
 	/*
-	 * NW02: the 10.6 page-wide settings under the list. Each row shows the
-	 * router's real setting; the switch-level ones are read from the LAN
-	 * bridge. Values with an editor elsewhere link there (the LAN network
-	 * editor's Advanced has multicast snooping; zones hold the default
-	 * policy); services this firmware lacks are shown unavailable.
+	 * UniFi's page-wide settings under the list: those the router can do. What
+	 * needs software or hardware it lacks (RSTP, mDNS between networks, 802.1X,
+	 * jumbo frames, the search for other DHCP servers) is not listed.
 	 */
 	globals() {
-		const lanz = uci.sections('firewall', 'zone').filter((z) => z.name == 'lan')[0];
-		const posture = lanz ? (lanz.forward == 'ACCEPT' && lanz.input == 'ACCEPT' ? 'allow' : 'block') : 'allow';
-		const br = vlan.lanBridge(vui.io) || {};
-		const stp = br.stp == '1' ? 'stp' : 'off';
-		const { row, radio, check } = set;
-		const dis = (t) => ({ 'disabled': '', 'data-tip': t });
-		const link = (t, href, tip) => href ? E('a', { 'href': href }, [ t ]) : E('button', Object.assign({ 'type': 'button', 'class': 'u-link' }, dis(tip)), [ t ]);
-
+		const lanz = uci.sections('firewall', 'zone').filter((z) => z.name == 'lan')[0], br = vlan.lanBridge(vui.io);
+		const posture = lanz?.forward == 'ACCEPT' ? 'allow' : 'block', stp = br?.stp == '1' ? 'stp' : 'off', igmp = br?.igmp_snooping == '1';
 		const lists = uci.sections('firewall', 'ipset'), objects = L.url('admin/settings/policy/objects');
+		const f = new set.Form(), link = (t, href) => E('a', { 'href': href }, [ t ]);
+		const warn = (t, show) => f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ t ]) ]), { show, cls: 'wide' });
 
-		return E('div', { 'class': 'u-form u-nw-glob' }, [
-			row(_('Default Security Posture'), [ radio([ [ 'allow', _('Allow All') ], [ 'block', _('Block All') ] ], posture), link(_('Zones'), L.url('admin/settings/policy/zones')) ],
-				_('Set by the LAN zone policies; change it in Zones.')),
-			row(_('Gateway mDNS Proxy'), radio([ [ 'auto', _('Auto') ], [ 'off', _('Off') ], [ 'custom', _('Custom') ] ], 'off'),
-				_('mDNS reflection between networks is not installed in this firmware.')),
-			row(_('IGMP Snooping'), check(br.igmp_snooping == '1'), _('Change it in the LAN network editor, under Advanced.')),
-			row(_('Network Lists'), [ lists.length ? set.table(tables.netlists(this, 2), lists, () => { location.href = objects; }) : '',
-				set.links([ [ _('Create New'), `${objects}#new` ], lists.length ? [ _('Manage'), objects ] : null ]) ],
-				_('Named groups of devices, addresses or networks, which a policy can match.'), 'wide'),
-			E('div', { 'class': 'u-fhead' }, [ _('Global Switch Settings') ]),
-			row(_('Port Profiles'), link(_('Create New'), `${L.url('admin/ports')}#tab=settings`)),
-			row(_('Spanning Tree Protocol'), radio([ [ 'stp', _('STP') ], [ 'rstp', _('RSTP') ], [ 'off', _('Disabled') ] ], stp),
-				_('Spanning tree is a property of the LAN bridge device; change it in Advanced (LuCI) › Interfaces › Devices.')),
-			row(_('Rogue DHCP Server Detection'), check(false), _('Rogue DHCP detection is not available in this firmware.')),
-			row(_('Jumbo Frames'), check(+(br.mtu || 1500) > 1500, `MTU ${br.mtu || 1500}`), _('Set the LAN bridge MTU on Devices › Settings.')),
-			row(_('802.1X Control'), check(false), _('802.1X port authentication is not available in this firmware.')),
-			row(_('RADIUS Servers'), E('span', { 'class': 'u-muted' }, [ _('None') ]), _('This firmware has no RADIUS service.'))
-		]);
+		if (lanz) {
+			f.radios('posture', _('Default Security Posture'), posture, [ [ 'allow', _('Allow All') ], [ 'block', _('Block All') ] ], { helpPopover: true,
+				help: _('What the networks of the LAN zone may do with one another. Devices within one network always reach each other, and all of them the Internet.') })
+				.ctl.append(link(_('Zones'), L.url('admin/settings/policy/zones')));
+			warn(_('The networks of the LAN zone no longer reach one another. That includes the clients of a VPN server: they keep the router and the Internet, but not the devices at home.'), (v) => v.posture == 'block' && posture != 'block');
+		}
+		if (br)
+			f.check('igmp', _('IGMP Snooping'), igmp, _('Send multicast only to who asked for it'), { helpPopover: true,
+				help: _('Streams such as IPTV go only to the ports and WiFi devices that joined them. Who asks for the members is set in the LAN network, under Advanced.') });
+		f.text(_('Network Lists'), E('div', {}, [ lists.length ? set.table(tables.netlists(this, 2), lists, () => { location.href = objects; }) : '',
+			set.links([ [ _('Create New'), `${objects}#new` ], lists.length ? [ _('Manage'), objects ] : null ]) ]),
+			{ cls: 'wide', helpPopover: true, help: _('Named groups of devices, addresses or networks, which a policy can match.') });
+		f.head(_('Global Switch Settings'));
+		f.text(_('Port Profiles'), link(_('Create New'), `${L.url('admin/ports')}#tab=settings`));
+		if (br) {
+			f.radios('stp', _('Spanning Tree Protocol'), stp, [ [ 'stp', _('STP') ], [ 'off', _('Disabled') ] ], { helpPopover: true,
+				help: _('Finds a loop of cables between the LAN ports or switches and closes one port of it, instead of letting the loop stop the whole network.') });
+			warn(_('The LAN and its WiFi pause for about 20 seconds when this is applied. Afterwards a port stays closed for 16 seconds each time a cable is plugged in.'), (v) => v.stp == 'stp' && stp != 'stp');
+			warn(_('The LAN and its WiFi pause for a few seconds when this is applied.'), (v) => (v.igmp != igmp || v.stp != stp) && !(v.stp == 'stp' && stp != 'stp'));
+		}
+
+		const ed = set.editor({ flat: true, form: f, back: () => this.list(), save: (v) => {
+			if (lanz && v.posture != posture) set.put('firewall', lanz['.name'], 'forward', v.posture == 'allow' ? 'ACCEPT' : 'REJECT');
+			if (br && v.igmp != igmp) set.putSnooping(br['.name'], v.igmp);
+			if (br && v.stp != stp) set.put('network', br['.name'], 'stp', v.stp == 'stp' ? '1' : null);
+		} });
+
+		ed.classList.add('u-nw-glob');
+		return ed;
 	},
 
 	edit(s) {
@@ -261,10 +266,8 @@ return view.extend({
 		if (!n)
 			f.check('inet', '', true, _('Allow Internet Access'), { show: (v) => v.fw == 'isolate' });
 
-		f.radios('dhcp', _('DHCP Mode'), set.dhcpOn(d) || !n ? 'server' : 'none', [ [ 'none', _('None') ], [ 'server', _('DHCP Server') ], [ 'relay', _('DHCP Relay'), true ] ], {
-			helpPopover: true, help: repeater.available() ?
-				_('To put this router\'s devices on another router\'s network, with that router\'s addresses, set up a WiFi repeater: Settings › Internet › Create New › WiFi.') :
-				_('DHCP Relay needs the relayd package, which this firmware does not include.') });
+		f.radios('dhcp', _('DHCP Mode'), set.dhcpOn(d) || !n ? 'server' : 'none', [ [ 'none', _('None') ], [ 'server', _('DHCP Server') ] ], repeater.available() ? { helpPopover: true,
+			help: _('To put this router\'s devices on another router\'s network, with that router\'s addresses, set up a WiFi repeater: Settings › Internet › Create New › WiFi.') } : {});
 		const rStart = f.input('start', _('DHCP Range Start'), startIp, { show: (v) => v.dhcp == 'server', validate: inSub, placeholder: _('auto') });
 		const rEnd = f.input('end', _('DHCP Range Stop'), endIp, { show: (v) => v.dhcp == 'server', placeholder: _('auto'),
 			validate: (v, all) => inSub(v, all) || (set.ip2n(v) < set.ip2n(all.start) ? _('The range ends before it starts.') : null) });
@@ -283,7 +286,7 @@ return view.extend({
 
 		f.head(_('IPv6'));
 		const v6cur = s?.cortex_ip6share == '1' ? 'share' : s?.ip6assign ? 'pd' : 'off';
-		f.radios('v6', _('Interface Type'), v6cur, [ [ 'off', _('None') ], [ 'pd', _('Prefix Delegation') ] ].concat(n == 'lan' ? [] : [ [ 'share', _('Share LAN /64') ] ]).concat([ [ 'static', _('Static'), true ] ]), {
+		f.radios('v6', _('Interface Type'), v6cur, [ [ 'off', _('None') ], [ 'pd', _('Prefix Delegation') ] ].concat(n == 'lan' ? [] : [ [ 'share', _('Share LAN /64') ] ]), {
 			helpPopover: true, help: _('Prefix Delegation assigns part of an IPv6 prefix delegated to this router to the network. Share LAN /64 gives the network addresses from the LAN\'s prefix when the ISP delegates a single /64: the router answers neighbour discovery for the hosts on each side (NDP proxy).') });
 		f.select('v6size', _('IPv6 Prefix Size'), s?.ip6assign || '64', [ 64, 63, 62, 60, 56 ].map((x) => [ String(x), `/${x}` ]), { show: (v) => v.v6 == 'pd' });
 
@@ -315,8 +318,6 @@ return view.extend({
 		f.fold();
 
 		/* NW04: the 10.6 DHCP service options, as dnsmasq DHCP options of this network */
-		f.text('', E('label', { 'class': 'u-fcheck u-fdis' }, [ E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('DHCP Guarding') ]) ]), { adv: true, show: srv,
-			help: _('Not available: traffic between the LAN ports is switched in hardware, so the router cannot block DHCP offers from other devices.') });
 		f.check('o43on', '', !!o43, _('Option 43'), { adv: true, show: srv });
 		f.input('o43', '', o43, { adv: true, show: (v) => srv(v) && v.o43on, placeholder: '01:04:c0:00:02:0a', help: _('Vendor-specific information, as hex bytes.'),
 			validate: same(o43, (v) => /^[\da-f]{2}(:[\da-f]{2})*$/i.test(v) ? null : _('Enter hex bytes separated by colons.')) });
@@ -429,15 +430,9 @@ return view.extend({
 			put('network', name, 'dns', v.rdns.split(/\s+/).filter(Boolean));
 		}
 
-		/* an explicit '0' when off, so the firmware default (uci-defaults) leaves it off after an upgrade */
 		const brd = n && v.mcsnoop !== undefined ? this.bridgeOf(uci.get('network', name)) : null;
 
-		if (brd) {
-			put('network', brd['.name'], 'igmp_snooping', v.mcsnoop ? '1' : '0');
-
-			if (v.mcsnoop)
-				put('network', brd['.name'], 'multicast_querier', v.mcquerier ? '1' : '0');
-		}
+		if (brd) set.putSnooping(brd['.name'], v.mcsnoop, v.mcquerier);
 
 		let d = set.dhcpOf(name);
 		let sid = d?.['.name'];

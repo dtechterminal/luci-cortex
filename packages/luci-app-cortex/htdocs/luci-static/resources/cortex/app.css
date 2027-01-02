@@ -1166,7 +1166,9 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-ipsum:empty, .u-frow:has(> .u-fctl > .u-ipsum:empty) { display: none; }
 .u-ipsum > div { display: flex; justify-content: space-between; gap: 12px; }
 .u-ipsum > div > span:first-child { color: var(--u-t3); }
-.u-nw-glob { margin-top: 8px; }
+.u-nw-glob { margin: 8px 0 16px; }
+.u-nw-glob .u-fradios > a { line-height: 32px; }
+.u-nw-glob .u-frow.wide .u-fstatic > div > .u-slinks:first-child { margin-top: 0; }
 .u-nw-glob .u-fradios { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 /* Settings › WiFi (WF02): Channel Plan grids and the page-wide AP rows */
 .u-cp-sub { margin: 0 0 16px; font-size: 11px; line-height: 16px; }
@@ -1221,10 +1223,10 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-ai-range { display: inline-flex; margin-bottom: 8px; }
 .u-ai-block { color: var(--u-t1); }
 .u-ai-detail { display: inline-block; max-width: 420px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-.u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: 256px minmax(0, 640px); }
+.u-wf-glob > .u-frow, .u-nw-glob .u-frow { grid-template-columns: 256px minmax(0, 640px); }
 .u-wf-glob .u-fradios, .u-nw-glob .u-fradios { flex-wrap: nowrap; }
 @media (max-width: 768px) {
-	.u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: minmax(0, 1fr); }
+	.u-wf-glob > .u-frow, .u-nw-glob .u-frow { grid-template-columns: minmax(0, 1fr); }
 	.u-wf-glob .u-fradios, .u-nw-glob .u-fradios { flex-wrap: wrap; }
 }
 /* B05: speed-limit table as wide as the reference's, level with its label */

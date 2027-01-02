@@ -6,7 +6,8 @@
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const data = { store: () => null, svgEl: () => ({}), DATETIME: {}, TIMEOFDAY: {}, SPAN: { '1d': 86400 } };
-const mod = new Function('baseclass', 'dom', 'poll', 'rpc', 'data', 'E', '_', src)({ extend: (o) => o }, {}, {}, { declare: () => () => null }, data, () => ({}), (s) => s);
+const mod = new Function('baseclass', 'dom', 'poll', 'rpc', 'data', 'rrd', 'E', '_', src)({ extend: (o) => o }, {}, {}, { declare: () => () => null }, data, {}, () => ({}), (s) => s);
+const rrd = new Function('baseclass', 'rpc', 'data', 'L', fs.readFileSync(require('path').join(require('path').dirname(process.argv[2]), 'rrd.js'), 'utf8'))({ extend: (o) => o }, { declare: () => () => null }, data, {});
 const eq = (a, b, w) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x != y) { console.log('FAIL', w, x, '!=', y); process.exitCode = 1; } };
 const ok = (c, w) => { if (!c) { console.log('FAIL', w); process.exitCode = 1; } };
 
@@ -55,10 +56,10 @@ ok(!/C/.test(mod.linear([ [ 0, 1 ], [ 1, 5 ], [ 2, 1 ] ])), 'no curves');
 {
 	const H = 3600, t = [ H + 600, 2 * H, 2 * H + 600, 3 * H + 600 ].map((x) => x * 1000), hours = [ [ H, 5, 6, 50, 60 ], [ 2 * H, 7, 8, 70, 80 ] ];
 	const d = () => ({ times: t, cols: [ [ null, null, null, 1 ], [ null, null, 3, 2 ] ] });
-	eq(JSON.stringify(mod.fill(d(), hours, 1).cols), '[[5,5,null,1],[6,6,3,2]]', 'missing times from their hour, the others stay');
-	eq(JSON.stringify(mod.fill(d(), hours, 3).cols[0]), '[50,50,null,1]', 'the peaks');
-	eq(JSON.stringify(mod.fill(d(), undefined, 1)), JSON.stringify(d()), 'no drive');
-	eq(mod.fill(null, hours, 1), null, 'no collectd');
+	eq(JSON.stringify(rrd.fill(d(), hours, 1).cols), '[[5,5,null,1],[6,6,3,2]]', 'missing times from their hour, the others stay');
+	eq(JSON.stringify(rrd.fill(d(), hours, 3).cols[0]), '[50,50,null,1]', 'the peaks');
+	eq(JSON.stringify(rrd.fill(d(), undefined, 1)), JSON.stringify(d()), 'no drive');
+	eq(rrd.fill(null, hours, 1), null, 'no collectd');
 }
 
 if (!process.exitCode)
@@ -74,4 +75,4 @@ ok(mod.RANGES['1d'].axis.hour12 !== undefined || mod.RANGES['1d'].axis.minute ||
 /* rrdtool is asked for as much as the range is long (data.js SPAN) */
 const UNIT = { h: 3600, d: 86400, w: 7 * 86400 }, asked = (s) => { const m = /^-(\d+)([hdw])$/.exec(s); return m && m[1] * UNIT[m[2]]; };
 const span = Function('return ' + /^const SPAN = (\{.*\});/m.exec(require('fs').readFileSync(require('path').join(__dirname, '../../htdocs/luci-static/resources/cortex/data.js'), 'utf8'))[1])();
-eq(Object.fromEntries(Object.entries(mod.RANGES).map(([ id, r ]) => [ id, asked(r.start) ])), span, 'each range is as long as data.js says');
+eq(Object.fromEntries(Object.entries(rrd.ASK).map(([ id, r ]) => [ id, asked(r[0]) ])), span, 'each range is as long as data.js says');

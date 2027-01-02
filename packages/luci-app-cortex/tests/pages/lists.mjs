@@ -382,4 +382,31 @@ test('settings: excluding a channel and another country wait for Save', 'g2425g'
 	is(!(await links()).includes('Save Channel Plan') && await p.eval(() => document.querySelector('.u-cp-cc select').value) == 'IN', 'discarded', await links());
 }, home);
 
+/* what a page sends to the router when somebody applies it */
+const sent = (s) => { const l = []; for (const m of [ 'add', 'set', 'delete' ]) s.router.answers[`uci.${m}`] = (q) => { l.push([ m, q.config, q.section ?? q.type, q.values ?? q.options ?? null ]); return m == 'add' ? { section: 'new1' } : {}; }; return l; };
+const shown = (p, text) => p.eval((t) => [ ...document.querySelectorAll('.u-sinfo.warn') ].some((e) => e.textContent.includes(t) && e.getClientRects().length > 0), text);
+
+test('settings: spanning tree and the LAN zone are real switches', 'g2425g', 'admin/settings/networks', async (p, is, s) => {
+	const l = sent(s);
+	await p.until(() => document.querySelector('.u-nw-glob input[value=stp]'), 'the switches');
+	is(await p.eval(() => !document.querySelector('.u-nw-glob input[disabled]')), 'nothing greyed out');
+	is(!await shown(p, 'pause'), 'no warning before');
+	await p.eval(() => { document.querySelector('.u-nw-glob input[value=stp]').click(); document.querySelector('.u-nw-glob input[value=block]').click(); });
+	is(await shown(p, 'pause for about 20 seconds') && await shown(p, 'clients of a VPN server'), 'what it does to the network, before it is applied');
+	await press(p, '.u-nw-glob .u-ebar button', 'Apply Changes');
+	await p.sleep?.(1500);
+	for (let i = 0; i < 40 && l.length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+	is(l.some(([ , c, n, v ]) => c == 'network' && n == 'brlan' && v.stp == '1') && l.some(([ , c, , v ]) => c == 'firewall' && v.forward == 'REJECT') && l.length == 2, 'only these two', l);
+}, home);
+
+test('settings: flow control off and on again', 'g2425g', 'admin/settings/internet', async (p, is, s) => {
+	const l = sent(s), sw = () => p.eval(() => [ ...document.querySelectorAll('.u-frow') ].find((r) => r.textContent.startsWith('Flow Control'))?.querySelector('input')?.click());
+	await p.until(() => /In use on 3 of 4 ports/.test(document.querySelector('#view').textContent), 'what the ports say');
+	await sw();
+	is(await shown(p, 'Every network cable pauses'), 'the warning');
+	await p.eval(() => [ ...document.querySelectorAll('.u-ebar button') ].find((b) => b.textContent == 'Apply Changes' && b.getClientRects().length).click());
+	for (let i = 0; i < 40 && l.length < 8; i++) await new Promise((r) => setTimeout(r, 100));
+	is(l.filter(([ m ]) => m == 'add').length == 4 && l.every(([ m, c ]) => c == 'network') && /"pause":"0","asym_pause":"0"/.test(JSON.stringify(l)), 'each socket, and not the fibre', l);
+}, home);
+
 await run();

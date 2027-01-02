@@ -59,7 +59,8 @@ export function busy(r) {
 	const a = r.answers, exec = a['file.exec'], read = a['file.read'];
 	const wifi = HOME.map((h, i) => [ h, i ]).filter(([ h ]) => !h[2]);
 	const ap = (i) => i % 7 == 0 ? 'phy0-ap1' : i % 3 == 0 ? 'phy0-ap0' : 'phy1-ap0';
-	const ip = (i) => `192.0.2.${10 + i}`;
+	/* the guests have a network of their own */
+	const ip = (i) => !HOME[i][2] && ap(i) == 'phy0-ap1' ? `198.51.100.${138 + i}` : `192.0.2.${10 + i}`;
 	const use = HOME.map((h, i) => 9e10 / (i + 1) ** 1.6);
 	const sta = (i) => { const sig = -46 - Math.round(36 * rnd(i, 'sig')), p = 1e6; return { mac: mac(i), signal: sig, noise: -92, inactive: 10, connected_time: 4000, rx: { rate: 520000, bytes: use[i] / 9, mhz: 80, he: i % 2 == 0, vht: true },
 		tx: { rate: 720000, bytes: use[i], mhz: 80, he: i % 2 == 0, vht: true, packets: p, retries: p * (sig < -75 ? .22 : .03 + .09 * rnd(i, 'retry')), failed: 0 }, authorized: true, authenticated: true }; };

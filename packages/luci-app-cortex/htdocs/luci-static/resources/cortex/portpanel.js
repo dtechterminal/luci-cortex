@@ -91,7 +91,7 @@ class PortPanel {
 		if (!p.fibre)
 			data.devStatus(p.device).then((ds) => ds && dom.content(more, cui.kv([
 				[ _('Auto Negotiation'), ds.autoneg == null ? null : ds.autoneg ? _('On') : _('Off') ],
-				[ _('Flow Control'), ds['flow-control'] ? ds['flow-control'].autoneg ? _('Auto') : _('Off') : null ]
+				[ _('Flow Control'), data.pausing(ds) == null ? null : data.pausing(ds) ? _('On') : _('Off') ]
 			])));
 
 		return [
