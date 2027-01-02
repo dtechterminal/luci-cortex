@@ -4,7 +4,6 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
-'require cortex.flows as flows';
 'require cortex.apps as apps';
 'require cortex.nlbw as nlbw';
 'require cortex.net as net';
@@ -71,12 +70,12 @@ return view.extend({
 		this.table = new cui.Table([], { id: 'ins' });
 		this.chartBox = E('div', { 'class': 'u-ins-chart' });
 		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('p', { 'class': 'u-muted u-ins-src' }, [ data.countNote(snap) ]), E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
-		this.flows = new flows.Page(snap, this.sideBox);
+		this.flowsBox = E('div', { 'class': 'u-contents' });
 		this.show();
 		/* the stored totals every 30 s; what moves between two bookings comes with the stream */
 		data.poll(() => this.view == 'flows' || this.period || net.fed('usage') ? Promise.resolve() : this.fetch(), 30);
 
-		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.flows.node, this.body ]);
+		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.flowsBox, this.body ]);
 	},
 
 	/* one of the two; the other one asks the router nothing */
@@ -85,8 +84,13 @@ return view.extend({
 
 		this.body.hidden = on;
 		this.follow();
-		if (on) return this.flows.start();
-		this.flows.hide();
+		/* Flows is as much again as the rest of this page: when somebody opens it */
+		if (on)
+			return (this.coming ??= L.require('cortex.flows').then((m) => {
+				this.flows = new m.Page(this.snap, this.sideBox);
+				dom.content(this.flowsBox, this.flows.node);
+			})).then(() => this.view == 'flows' ? this.flows.start() : null);
+		this.flows?.hide();
 		this.drawSide();
 		this.fetch();
 	},
@@ -178,7 +182,7 @@ return view.extend({
 
 			this.metric.textContent = data.fmtBytes(total(values[0]) + total(values[1]));
 			if (values[0].filter((v) => v != null).length < 3)
-				return none(who.length ? _('The router keeps the traffic of each client for a day, and starts again after a restart.') : _('The statistics service keeps available history in RAM and starts again after each reboot.'));
+				return none(who.length ? _('The router has counted this client for a few minutes only.') : _('The statistics service has just begun. A power cut clears what it has.'));
 
 			this.chart.update({ times, values, labels: chart.labels(times, this.range == '1d' && innerWidth > 1400 ? R.every / 2 : R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
 			dom.content(this.chartBox, [ up.length || who.length ? '' : E('p', { 'class': 'u-muted u-ins-src' }, [ _('No Internet connection is configured; showing the LAN bridge.') ]), this.chart.node ]);

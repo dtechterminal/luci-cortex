@@ -137,7 +137,7 @@ class PortPanel {
 			title: _('Throughput'), key: 'port', poll: 60, height: 160,
 			series: chart.UPDOWN,
 			fmt: (v) => data.fmtRate(v),
-			empty: [ _('Needs More Data'), _('Port history is recorded once a minute by the statistics service and kept in RAM until the next reboot.') ],
+			empty: [ _('Needs More Data'), _('The statistics service looks at each port once a minute. A power cut clears what it has.') ],
 			load: (range) => chart.rrd(data.rrdPath(host, p.device), range).then((d) => {
 				if (!d) return null;
 

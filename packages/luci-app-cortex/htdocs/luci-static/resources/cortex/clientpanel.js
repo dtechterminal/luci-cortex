@@ -211,7 +211,7 @@ class ClientPanel {
 			title: _('Traffic Activity'), key: 'client', poll: 60, height: 160, ranges: [ '1h', '1d' ],
 			series: chart.UPDOWN,
 			fmt: (v) => data.fmtRate(v),
-			empty: [ _('Needs More Data'), _('Sampled every 30 seconds from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
+			empty: [ _('Needs More Data'), _('The bandwidth monitor (nlbwmon) only counts traffic that goes through this router.') ],
 			load: (range) => chart.client(c.mac, range).then((h) => {
 				/* a week and a month: with a USB drive that keeps them */
 				node.ranges([ '1h', '1d', ...h.longer ]);

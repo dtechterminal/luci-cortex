@@ -5,7 +5,7 @@
 'use strict';
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
-const data = { store: () => null, svgEl: () => ({}), DATETIME: {}, TIMEOFDAY: {} };
+const data = { store: () => null, svgEl: () => ({}), DATETIME: {}, TIMEOFDAY: {}, SPAN: { '1d': 86400 } };
 const mod = new Function('baseclass', 'dom', 'poll', 'rpc', 'data', 'E', '_', src)({ extend: (o) => o }, {}, {}, { declare: () => () => null }, data, () => ({}), (s) => s);
 const eq = (a, b, w) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x != y) { console.log('FAIL', w, x, '!=', y); process.exitCode = 1; } };
 const ok = (c, w) => { if (!c) { console.log('FAIL', w); process.exitCode = 1; } };

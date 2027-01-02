@@ -4,14 +4,13 @@
 'require fs';
 'require cortex.data as data';
 'require cortex.net as net';
-'require cortex.chart as cchart';
 'require cortex.logwords as logwords';
 'require cortex.e as E';
 
 /*
  * Shared building blocks for the Cortex views: the side filter panel,
  * capsule switches, filter groups, the list table, the properties panel,
- * empty states and the area chart (cortex/chart.js). Styles are in cortex/app.css and
+ * and empty states. Styles are in cortex/app.css and
  * the theme's primitives. Licensed to the public under the Apache License 2.0.
  */
 
@@ -886,22 +885,5 @@ return baseclass.extend({
 	/* The reference's "no data" line inside a card: blue info dot + text. */
 	note(text) {
 		return E('div', { 'class': 'u-pnote' }, [ data.icon('info'), E('span', {}, [ text ]) ]);
-	},
-
-	/*
-	 * Area chart, kept for callers of the old one-shot API: series [{ values,
-	 * cls, label?, arrow? }], opts { height, labels, fmt, times? }. Draws
-	 * with the shared interactive chart (cortex/chart.js); new code should
-	 * use chart.create() and update() so a poll keeps the tooltip.
-	 */
-	chart(series, opts) {
-		opts = opts || {};
-
-		const c = cchart.create({ height: opts.height, fmt: opts.fmt, title: opts.title,
-			series: series.map((s) => ({ label: s.label || (s.cls == 'up' ? _('Upload') : _('Download')), cls: s.cls, arrow: s.arrow })) });
-
-		c.update({ times: opts.times, values: series.map((s) => s.values), labels: opts.labels });
-
-		return c.node;
 	}
 });

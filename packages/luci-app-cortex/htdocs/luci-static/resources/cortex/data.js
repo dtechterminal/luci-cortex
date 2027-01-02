@@ -860,7 +860,7 @@ return baseclass.extend({
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
 	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
-	clientUrl, fmtShare, fmtLoad,
+	clientUrl, fmtShare, fmtLoad, SPAN,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
 	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, widthOf, chanText,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
@@ -1762,6 +1762,11 @@ return baseclass.extend({
 	netLabel: netLabel,
 
 	portLabel, devName, wayName, plainText,
+
+	/* load() of a page with the router's picture (no traffic per client) and its provider, which view.isp has then */
+	start(view, ...more) {
+		return Promise.all([ this.useStyles(), this.load(false, { bandwidth: false }), this.isp(null), ...more ]).then((r) => { view.isp = r[2]; return r[1]; });
+	},
 
 	/* what the names need, for a page that does not load a snapshot */
 	learnNames() {

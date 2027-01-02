@@ -13,7 +13,7 @@ body.u-fallback {
 	--u-div: rgba(var(--u-ink), .07); --u-tint-2: rgba(var(--u-ink), .07); --u-hover: rgba(var(--u-ink), .02);
 	--u-blue: #006eff; --u-blue-2: #0058cc; --u-blue-tint: rgba(0, 110, 255, .1);
 	--u-green: #38cc65; --u-orange: #f5a524; --u-red: #f0383b; --u-down: #44c6fd; --u-up: #a354e3;
-	--u-card: #fff; --u-panel: #f9fafa; --u-sh-low: 0 2px 6px rgba(0, 0, 0, .12);
+	--u-on-port: #131416; --u-card: #fff; --u-panel: #f9fafa; --u-sh-low: 0 2px 6px rgba(0, 0, 0, .12);
 	--u-sh-panel: -4px 0 48px rgba(var(--u-ink), .12); --u-head-h: 0px; --u-strip-h: 0px;
 	--u-tip-bg: #2b2b2b; --u-tip-t1: #f9fafa; --u-tip-t2: #dee0e3; --u-tip-t3: #b7bcc2; --u-tip-down: #63bde3; --u-tip-up: #b47cde;
 }
@@ -431,7 +431,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-port.big { width: 36px; height: 36px; border-radius: 6px; font-size: 15px; }
 .u-pmap { display: flex; flex-wrap: wrap; gap: 4px; }
 .u-pmap .u-port { width: 24px; height: 24px; }
-.u-pmap .cx-icon { width: 14px; height: 14px; color: #131416; }
+.u-pmap .cx-icon { width: 14px; height: 14px; color: var(--u-on-port); }
 .u-pmap .u-port.down .cx-icon { color: var(--u-t3); }
 .u-legend { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 8px; margin-top: 8px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
 .u-legend > span { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
@@ -798,7 +798,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-list.u-ports { flex-direction: row; align-items: flex-start; gap: 16px; }
 .u-ports > .u-tl { position: sticky; top: 12px; }
 .u-pname { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; height: 20px; vertical-align: top; }
-.u-pname > .u-port .cx-icon { width: 14px; height: 14px; color: #131416; }
+.u-pname > .u-port .cx-icon { width: 14px; height: 14px; color: var(--u-on-port); }
 .u-pname > .u-port.down .cx-icon { color: var(--u-t3); }
 .u-pname-n { min-width: 14px; }
 .u-pname > .u-glyph { flex: none; width: 20px; height: 20px; margin: 0 4px; }
