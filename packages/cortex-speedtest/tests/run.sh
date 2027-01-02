@@ -20,7 +20,12 @@ trap 'kill $srv 2>/dev/null; rm -rf "$tmp"' EXIT
 while [ ! -s "$tmp/port" ]; do sleep 0.1; done
 port=$(cat "$tmp/port")
 
-mkdir "$tmp/s0" "$tmp/s1"
+mkdir "$tmp/s0" "$tmp/s1" "$tmp/s2"
+# a full flash: the results of before are shown from their old file, which stays
+printf '{"id":"o%s","time":%s,"down":5.5}\n' 1 1 2 2 > "$tmp/old"
+(CORTEX_STORE_KEEP=1000000000000000; export CORTEX_STORE_KEEP; results "$tmp/s2" "$tmp/old") > "$tmp/full"
+[ "$(grep -c '"down": 5.5' "$tmp/full")" = 2 ] && [ -s "$tmp/old" ] || { echo "FAIL a full flash hides the results of before"; cat "$tmp/full"; exit 1; }
+results "$tmp/s2" "$tmp/old" | cmp - "$tmp/full" || { echo "FAIL other results once there is room"; exit 1; }
 CORTEX_STORE_ROOT=$tmp/s0 FAKE_PORT=$port "$UCODE" -S $LIBS "$here/test.uc"
 
 # the CLI worker end to end: status file and the history. --kdev

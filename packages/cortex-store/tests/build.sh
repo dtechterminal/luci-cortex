@@ -3,6 +3,7 @@
 # store is then below CORTEX_STORE_ROOT). Not zero when something is missing,
 # STORE_WHY says what. To be sourced, with "here" the folder of the test
 # (or STORE_TOP the top of the repository).
+# STORE_SRC=FILE: another store.c (run.sh: the one of a later firmware).
 # SQLITE_PREFIX=DIR: the SQLite there (include, lib), not the system's.
 STORE_TOP=${STORE_TOP:-$(cd "$here/../../.." && pwd)}
 H=${UCODE_HOST:-$STORE_TOP/openwrt/staging_dir/hostpkg}
@@ -18,5 +19,5 @@ store_build() {
 	STORE_WHY="it does not build"
 	mkdir -p "$1/cortex"
 	"$cc" -O1 -g -fPIC -shared -std=gnu99 -Wall -Wextra -Werror -DSTORE_TEST ${SQLITE_PREFIX:+-I"$SQLITE_PREFIX/include"} -I"$H/include" \
-		-o "$1/cortex/store.so" "$STORE_TOP/packages/cortex-store/src/store.c" ${SQLITE_PREFIX:+-L"$SQLITE_PREFIX/lib" -Wl,-rpath,"$SQLITE_PREFIX/lib"} -lsqlite3
+		-o "$1/cortex/store.so" "${STORE_SRC:-$STORE_TOP/packages/cortex-store/src/store.c}" ${SQLITE_PREFIX:+-L"$SQLITE_PREFIX/lib" -Wl,-rpath,"$SQLITE_PREFIX/lib"} -lsqlite3
 }

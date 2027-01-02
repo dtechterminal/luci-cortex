@@ -6,6 +6,8 @@
 //   CRONTAB_LOCK,         the one lock directory every writer of root's
 //   crontab_merge,        crontab takes, and the locked rewrite
 //   crontab_update
+//   FLASH_FREE, flash_room
+//                         room on the flash that is left for the settings
 //   PUBLIC_RESOLVERS      well-known public DNS resolvers (IPv4)
 //   PROBE_TARGETS         the default reachability probe targets
 //
@@ -105,6 +107,18 @@ export function crontab_update(line, tag, path, install, lockdir) {
 
 	return { changed: text != old, ok: ok };
 }
+
+/* The flash keeps this much room for the settings (or a quarter of it, when
+ * that is less): nothing that only was learned or measured is written into it.
+ * cortex.store has the same number for its files (tests/ssot/rules.d/store.sh). */
+export const FLASH_FREE = 512 * 1024;
+
+/* may `bytes` more go into the folder `dir`? vfs: what fs.statvfs says, for the tests */
+export function flash_room(dir, bytes, vfs) {
+	const v = vfs ?? fs.statvfs?.(dir);
+
+	return !v || v.bavail * v.frsize - bytes >= min(FLASH_FREE, v.blocks * v.frsize / 4);
+};
 
 /*
  * Well-known public DNS resolvers (Google, Cloudflare, Quad9, OpenDNS).

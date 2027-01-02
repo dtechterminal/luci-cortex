@@ -36,12 +36,9 @@ function to_result(row) {
 		latency: row.latency, jitter: row.jitter, error: row.error, ...(type(rest) == 'object' ? rest : {}) };
 }
 
-/* the store, or null; with what the file of before has when it is new */
-function open(old) {
-	const db = store.open('speedtest');
+/* what the file of before has, the oldest first */
+function before(old) {
 	const rows = [];
-
-	if (!db || db.info().rows) return db;
 
 	for (let l in split(fs.readfile(old) ?? '', '\n')) {
 		let r = null;
@@ -49,9 +46,24 @@ function open(old) {
 		try { r = json(l); } catch (e) {}
 		if (type(r) == 'object') push(rows, r);
 	}
+
+	return slice(rows, -st.HISTORY_MAX);
+}
+
+/* the store, or null; with what the file of before has when it is new. When
+ * that cannot be kept (a full flash) the file stays, and read() shows it */
+function open(old) {
+	const db = store.open('speedtest');
+
+	if (!db || db.info().rows) return db;
+
+	const rows = before(old);
+
 	if (length(rows)) {
-		db.add(map(slice(rows, -st.HISTORY_MAX), (r, i) => to_row(i + 1, r)));
-		db.flush();
+		try {
+			db.add(map(rows, (r, i) => to_row(i + 1, r)));
+			db.flush();
+		} catch (e) {}
 	}
 
 	return db;
@@ -61,14 +73,15 @@ function open(old) {
 export function read(limit, old) {
 	let out = [];
 
+	old ??= st.HISTORY_OLD;
 	try {
-		const db = open(old ?? st.HISTORY_OLD);
+		const db = open(old);
 
 		out = reverse(map(db?.find([], limit || st.HISTORY_MAX) ?? [], to_result));
 		db?.close();
 	} catch (e) {}
 
-	return out;
+	return length(out) ? out : slice(map(before(old), (r, i) => to_result(to_row(i + 1, r))), -(limit || st.HISTORY_MAX));
 }
 
 /* null, or the word why it was not kept (cortex.store) */

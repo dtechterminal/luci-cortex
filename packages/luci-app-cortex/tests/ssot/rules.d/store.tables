@@ -1,0 +1,10 @@
+# The columns of each store as released firmware has them (store.sh). A new column goes to the
+# end of its table in store.c, and into this list with the release that brings it.
+flows start:INT end:INT src:NAME dst:NAME sport:INT dport:INT proto:NAME result:NAME dir:NAME src_mac:NAME dst_mac:NAME host:NAME policy:NAME app:NAME cc:NAME in:NAME out:NAME src_cc:NAME dst_cc:NAME src_dev:NAME dst_dev:NAME site:NAME client:NAME
+speedtest time:INT job:TEXT trigger:TEXT down:REAL up:REAL latency:REAL jitter:REAL error:TEXT detail:TEXT
+health time:INT wan:TEXT ms:REAL
+chanai time:INT radio:TEXT type:TEXT detail:TEXT
+latency time:INT host:NAME avg:REAL min:REAL max:REAL loss:REAL
+traffic time:INT mac:NAME rx:INT tx:INT
+ports time:INT dev:NAME rx:INT tx:INT rxmax:INT txmax:INT
+usage time:INT mac:NAME app:NAME rx:INT tx:INT

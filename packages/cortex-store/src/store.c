@@ -33,7 +33,11 @@
  *   database is attached, no extension loaded, and the SQL of a file is never
  *   run (no views, no triggers).
  * - The router's own flash only gets the stores that DEFS sends there, with
- *   few rows, and not more than FLASH_DAY writes a day.
+ *   few rows, and not more than FLASH_DAY writes a day. FLASH_FREE of it stays
+ *   free for the settings.
+ * - A table of DEFS only grows, by columns at its end, none of which the store
+ *   needs (an older row has nothing there). Then the history stays when the
+ *   firmware is updated, and also when an older one comes back: see columns().
  *
  * Licensed to the public under the GNU General Public License 2.0.
  */
@@ -67,6 +71,7 @@
 #define LIMIT_MAX	4000000000LL		/* a file of FAT32 ends at 4 GB */
 #define KEEP_FREE	(32 << 20)		/* of a drive; or 2 %, when that is more */
 #define FLASH_DAY	96
+#define FLASH_FREE	(512 << 10)		/* of the flash; or a quarter, when that is less */
 #define NAME_MAX_LEN	1024
 #define TEXT_MAX	65536
 #define VALUES_MAX	512			/* of one condition */
@@ -77,7 +82,7 @@
 #define HOUR		3600
 #define SEEN_STEP	2048			/* a name's last row is noted at most this late */
 #define CHUNK		2000			/* rows deleted at once */
-#define CHECK_MAX	(8 << 20)		/* a file up to this size is checked whole at each open */
+#define CHECK_MAX	(8 << 20)		/* a file up to this size is checked whole, see known() */
 
 enum type { T_INT, T_REAL, T_TEXT, T_NAME };	/* T_NAME: each text once, in the table names */
 enum place { P_DRIVE, P_RAM, P_FLASH };
@@ -168,11 +173,12 @@ struct name_slot { char *text; size_t len; int64_t id, seen; };
 struct db {
 	const struct def *def;
 	sqlite3 *sq;
-	char *mount, *path, *bad, *journal;
+	char *mount, *path, *bad, *journal, *stamp;
+	size_t have;				/* columns in the file: more than def->n after a newer firmware */
 	dev_t dev;
 	int64_t limit, last;
 	const char *error;
-	bool restarted, writing, cleared;
+	bool restarted, writing, cleared, checked;
 	struct timespec end;
 	sqlite3_stmt *insert, *name_get, *name_add, *name_seen, *name_text, *span, *sum;
 	struct name_slot slot[SLOTS];
@@ -397,6 +403,9 @@ static int allowed(void *p, int what, const char *a, const char *b, const char *
 /* ------------------------------------------------------------------ schema */
 
 #define SCHEMA_MAX 6
+#define ROWS_BEGIN "CREATE TABLE rows(id INTEGER PRIMARY KEY"
+#define ROWS_END ") STRICT"
+static const char *const TYPE[] = { "INTEGER", "REAL", "TEXT", "INTEGER" };	/* of enum type */
 
 static bool has_names(const struct def *def)
 {
@@ -409,15 +418,13 @@ static bool has_names(const struct def *def)
 /* the statements that make the file of a store; sqlite3_free() each */
 static int schema(const struct def *def, char *out[SCHEMA_MAX])
 {
-	static const char *const TYPE[] = { "INTEGER", "REAL", "TEXT", "INTEGER" };
 	sqlite3_str *s = sqlite3_str_new(NULL);
 	int n = 0;
 
-	sqlite3_str_appendall(s, "CREATE TABLE rows(id INTEGER PRIMARY KEY");
-	for (size_t i = 0; i < def->n; i++) {
+	sqlite3_str_appendall(s, ROWS_BEGIN);
+	for (size_t i = 0; i < def->n; i++)
 		sqlite3_str_appendf(s, ",\"%w\" %s", def->cols[i].name, TYPE[def->cols[i].type]);
-	}
-	sqlite3_str_appendall(s, ") STRICT");
+	sqlite3_str_appendall(s, ROWS_END);
 	out[n++] = sqlite3_str_finish(s);
 	if (has_names(def)) {
 		out[n++] = sqlite3_mprintf("CREATE TABLE names(id INTEGER PRIMARY KEY,seen INTEGER NOT NULL,text TEXT NOT NULL) STRICT");
@@ -432,8 +439,35 @@ static int schema(const struct def *def, char *out[SCHEMA_MAX])
 	return n;
 }
 
-/* 1: this file is exactly ours, 0: it is empty, -1: it is another one (or an
- * older one: a store whose table changes gets its steps to the new one here) */
+/* How many columns the table rows of a file has, 0: it is not ours. All that
+ * both have must be the same. Fewer: an older firmware made it, add_columns()
+ * adds the rest. More: a newer one did, its columns stay as they are. */
+static size_t columns(const struct def *def, const char *sql)
+{
+	size_t n = 0, len, type;
+	const char *name;
+
+	if (strncmp(sql, ROWS_BEGIN, strlen(ROWS_BEGIN)))
+		return 0;
+	sql += strlen(ROWS_BEGIN);
+	for (; !strncmp(sql, ",\"", 2) && n < COLS_MAX; n++) {
+		name = sql + 2;
+		len = strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_");
+		if (!len || len > 32 || strncmp(name + len, "\" ", 2))
+			return 0;
+		sql = name + len + 2;
+		for (type = T_INT; type <= T_TEXT && strncmp(sql, TYPE[type], strlen(TYPE[type])); type++);
+		if (type > T_TEXT)
+			return 0;
+		sql += strlen(TYPE[type]);
+		if (n < def->n && (strlen(def->cols[n].name) != len || memcmp(def->cols[n].name, name, len) ||
+		    strcmp(TYPE[def->cols[n].type], TYPE[type])))
+			return 0;
+	}
+	return strcmp(sql, ROWS_END) ? 0 : n;
+}
+
+/* 1: this file is ours, with d->have columns; 0: it is empty, -1: it is another one */
 static int ours(struct db *d)
 {
 	char *want[SCHEMA_MAX];
@@ -449,7 +483,7 @@ static int ours(struct db *d)
 	while (r > 0 && (rc = sqlite3_step(s)) != SQLITE_DONE) {
 		const char *sql = rc == SQLITE_ROW ? (const char *)sqlite3_column_text(s, 0) : NULL;
 
-		if (!sql || i >= n || !want[i] || strcmp(sql, want[i]))
+		if (!sql || i >= n || !want[i] || (i ? strcmp(sql, want[i]) : !(d->have = columns(d->def, sql))))
 			r = -1;
 		i++;
 	}
@@ -461,6 +495,48 @@ static int ours(struct db *d)
 	for (i = 0; i < n; i++)
 		sqlite3_free(want[i]);
 	return r;
+}
+
+/* The columns that the file does not have yet. SQLite's own ALTER TABLE would
+ * read every row for that, which takes minutes with a big history on a slow
+ * drive. What it writes in the end is this text: a row that is shorter than
+ * its table has nothing in the last columns. */
+static bool add_columns(struct db *d)
+{
+	char *want[SCHEMA_MAX];
+	sqlite3_stmt *s = NULL;
+	int n = schema(d->def, want);
+	int64_t version = 0;
+	bool ok;
+
+	sqlite3_db_config(d->sq, SQLITE_DBCONFIG_DEFENSIVE, 0, NULL);
+	ok = run(d, "BEGIN IMMEDIATE");
+	d->writing = ok;
+	ok = ok && number(d, "PRAGMA schema_version", &version) && run(d, "PRAGMA writable_schema=ON") &&
+		(s = prepare(d, "UPDATE sqlite_schema SET sql=?1 WHERE type='table' AND name='rows'", false));
+	if (ok) {
+		sqlite3_bind_text(s, 1, want[0], -1, SQLITE_TRANSIENT);	/* without memory: NULL, and ours() says no */
+		ok = done(d, s);
+		if (d->sq)
+			sqlite3_finalize(s);
+	}
+	for (int i = 0; i < n; i++)
+		sqlite3_free(want[i]);
+	if (ok) {
+		char sql[64];
+
+		/* so that every program that has the file open reads the new text */
+		snprintf(sql, sizeof(sql), "PRAGMA schema_version=%lld", (long long)((version + 1) & 0x7fffffff));
+		ok = run(d, sql) && run(d, "COMMIT");
+	}
+	if (ok)
+		d->writing = false;
+	if (!d->sq)
+		return false;
+	ok = ok && run(d, "PRAGMA writable_schema=RESET");
+	if (d->sq)
+		sqlite3_db_config(d->sq, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL);
+	return ok && ((ours(d) == 1 && d->have == d->def->n) || d->error || failed(d, SQLITE_CORRUPT));
 }
 
 static bool create(struct db *d)
@@ -517,11 +593,67 @@ static bool plain(struct db *d)
 	return ok;
 }
 
+/* A check of the whole file takes longer than most answers, and a chart opens
+ * its store each time. So what was whole is noted in RAM, with the file's
+ * size and time: as long as it is that file, only this module has written to
+ * it. A write that was cut off leaves its journal, and a restart leaves no note. */
+static bool stamp_of(struct db *d, char out[160])
+{
+	struct stat st;
+
+	if (lstat(d->path, &st))
+		return false;
+	snprintf(out, 160, "%llu %llu %lld %lld.%09ld\n", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino,
+		(long long)st.st_size, (long long)st.st_mtim.tv_sec, (long)st.st_mtim.tv_nsec);
+	return true;
+}
+
+static bool known(struct db *d)
+{
+	char is[160], was[160];
+	static const char none[8];
+	ssize_t n;
+	int fd;
+
+	fd = open(d->journal, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd >= 0) {
+		n = read(fd, is, sizeof(none));
+		close(fd);
+		if (n && (n != sizeof(none) || memcmp(is, none, n)))
+			return false;
+	}
+	fd = open(d->stamp, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	n = read(fd, was, sizeof(was) - 1);
+	close(fd);
+	if (n <= 0 || !stamp_of(d, is))
+		return false;
+	was[n] = 0;
+	return !strcmp(is, was);
+}
+
+/* without a note the next open checks again, so nothing here is an error */
+static void note(struct db *d, const char *text)
+{
+	int fd;
+
+	fd = open(d->stamp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return;
+	if (write(fd, text, strlen(text)) < 0)
+		unlink(d->stamp);
+	close(fd);
+}
+
 static bool connect_db(struct db *d)
 {
 	int64_t n = 0, last = 0;
+	bool whole = known(d);
+	char text[160];
 	int rc, r;
 
+	d->checked = false;
 	rc = sqlite3_open_v2(d->path, &d->sq, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW |
 		SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_PRIVATECACHE | SQLITE_OPEN_EXRESCODE, NULL);
 	if (rc != SQLITE_OK)
@@ -568,9 +700,16 @@ static bool connect_db(struct db *d)
 	}
 	if (!r && !create(d))
 		return false;
-	if (r && size_of(d->path) <= CHECK_MAX) {
+	if (!r)
+		d->have = d->def->n;
+	if (d->have < d->def->n) {
+		whole = false;
+		if (!add_columns(d))
+			return false;
+	}
+	if (r && !whole && size_of(d->path) <= CHECK_MAX) {
 		sqlite3_stmt *s = prepare(d, "PRAGMA quick_check(1)", false);
-		bool ok;
+		bool ok, same = stamp_of(d, text);
 
 		if (!s)
 			return false;
@@ -579,7 +718,11 @@ static bool connect_db(struct db *d)
 		sqlite3_finalize(s);
 		if (!ok)
 			return failed(d, rc == SQLITE_ROW ? SQLITE_CORRUPT : rc);
+		if (same)
+			note(d, text);
+		whole = true;
 	}
+	d->checked = whole || !r;
 	if (!number(d, "SELECT max(id) FROM rows", &last) || !number(d, "PRAGMA page_size", &n))
 		return false;
 	if (last < 0 || last >= ID_MAX || n != PAGE)
@@ -596,7 +739,7 @@ static void free_db(void *p)
 	if (!d)
 		return;
 	shut(d);
-	free(d->mount); free(d->path); free(d->bad); free(d->journal);
+	free(d->mount); free(d->path); free(d->bad); free(d->journal); free(d->stamp);
 	free(d);
 }
 
@@ -652,6 +795,10 @@ static uc_value_t *store_open(uc_vm_t *vm, size_t nargs)
 	}
 	else
 		made = asprintf(&dir, "%s%s", root(), def->place == P_RAM ? DIR_RAM : DIR_FLASH) >= 0;
+	if (asprintf(&d->stamp, "%s" DIR_RAM "/%s.whole", root(), def->name) < 0) {
+		d->stamp = NULL;
+		made = false;
+	}
 	if (made && asprintf(&d->path, "%s/%s.db", dir, def->name) >= 0 && asprintf(&d->bad, "%s.bad", d->path) >= 0 &&
 	    asprintf(&d->journal, "%s-journal", d->path) >= 0)
 		d->error = make_dir(dir, !d->mount);
@@ -660,6 +807,10 @@ static uc_value_t *store_open(uc_vm_t *vm, size_t nargs)
 	free(dir);
 	if (d->error)
 		goto out;
+	if (asprintf(&dir, "%s" DIR_RAM, root()) >= 0) {
+		make_dir(dir, true);
+		free(dir);
+	}
 
 	/* begun anew, with the damaged one still beside it */
 	if (!plain(d))
@@ -737,8 +888,8 @@ static int64_t drop_oldest(struct db *d, int64_t most)
 		sqlite3_finalize(s);
 		sqlite3_finalize(u);
 		/* an hour without rows: its sums go, one column after the other (the key begins with it) */
-		for (size_t i = 0; i < d->def->n; i++) {
-			if (!d->def->cols[i].sum)
+		for (size_t i = 0; i < d->have; i++) {
+			if (i < d->def->n && !d->def->cols[i].sum)
 				continue;
 			snprintf(sql, sizeof(sql), "DELETE FROM sums WHERE col=%zu AND hour IN (SELECT hour FROM spans WHERE n<=0)", i);
 			if (!run(d, sql))
@@ -785,7 +936,7 @@ static int64_t drop_oldest(struct db *d, int64_t most)
 /* room for what comes: below the limit, and with enough left on the drive */
 static bool make_room(struct db *d)
 {
-	int64_t all = 0, used, most = d->limit / PAGE, rows, n;
+	int64_t all = 0, used, most = d->limit / PAGE, roof, rows, n;
 	struct statvfs fs;
 	char sql[64];
 
@@ -816,6 +967,30 @@ static bool make_room(struct db *d)
 			return false;
 		}
 	}
+	roof = most;
+	if (d->def->place == P_FLASH) {
+		int64_t left, keep;
+
+		if (statvfs(d->path, &fs)) {
+			d->error = from_errno(errno);
+			return false;
+		}
+		left = (int64_t)fs.f_bavail * fs.f_frsize;
+		keep = (int64_t)fs.f_blocks * fs.f_frsize / 4;
+		if (keep > FLASH_FREE)
+			keep = FLASH_FREE;
+#ifdef STORE_TEST
+		if (getenv("CORTEX_STORE_KEEP"))
+			keep = atoll(getenv("CORTEX_STORE_KEEP"));
+#endif
+		/* what is there stays: a history is not worth less because apps took the room */
+		if (left < keep) {
+			d->error = "full";
+			return false;
+		}
+		if (roof > all + (left - keep) / PAGE)
+			roof = all + (left - keep) / PAGE;
+	}
 	/* the rows of one time fit into the last twentieth */
 	for (int i = 0; i < 64 && used > most - most / 20; i++) {
 		n = drop_oldest(d, 0);
@@ -835,7 +1010,7 @@ static bool make_room(struct db *d)
 	/* a limit that was made smaller: the file follows, a part each time */
 	if (all > most && !run(d, "PRAGMA incremental_vacuum(4096)"))
 		return false;
-	snprintf(sql, sizeof(sql), "PRAGMA max_page_count=%lld", (long long)(most > all ? most : all));
+	snprintf(sql, sizeof(sql), "PRAGMA max_page_count=%lld", (long long)(roof > all ? roof : all));
 	return run(d, sql);
 }
 
@@ -867,7 +1042,10 @@ static bool start_writing(struct db *d)
 		return true;
 	if (!d->insert) {
 		s = sqlite3_str_new(NULL);
-		sqlite3_str_appendall(s, "INSERT INTO rows VALUES(?1");
+		sqlite3_str_appendall(s, "INSERT INTO rows(id");
+		for (size_t i = 0; i < def->n; i++)
+			sqlite3_str_appendf(s, ",\"%w\"", def->cols[i].name);
+		sqlite3_str_appendall(s, ") VALUES(?1");
 		for (size_t i = 0; i < def->n; i++)
 			sqlite3_str_appendf(s, ",?%d", (int)i + 2);
 		sqlite3_str_appendall(s, ")");
@@ -1176,8 +1354,13 @@ static uc_value_t *db_flush(uc_vm_t *vm, size_t nargs)
 			sqlite3_exec(d->sq, "ROLLBACK", NULL, NULL, NULL);
 			d->writing = false;
 		}
-		else if (run(d, "COMMIT"))
+		else if (run(d, "COMMIT")) {
+			char text[160];
+
 			d->writing = false;
+			if (d->checked && stamp_of(d, text))
+				note(d, text);
+		}
 	}
 	return reason(d);
 }
