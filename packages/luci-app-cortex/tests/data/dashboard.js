@@ -8,10 +8,10 @@ const on = {}, doc = { hidden: false, addEventListener(t, fn) { on[t] = fn; }, r
 let gone = false, over = false, want = null, now = 1e12, reads = 0;
 const net = { here: () => () => !gone, over: () => over, rates(names, fn) { want = { names, fn }; }, onLeave() {} };
 const clock = Object.assign(function() {}, Date, { now: () => now });
-const d = new Function('view', 'rpc', 'window', 'document', 'L', 'data', 'dom', 'net', 'Date', src)(
+const d = new Function('view', 'rpc', 'window', 'document', 'L', 'data', 'dom', 'net', 'wans', 'Date', src)(
 	{ extend: o => o }, { declare() {} }, win, doc, { env: { sessionid: 'test' } },
 	{ fmtDuration: String, devStatus: () => { reads++; return Promise.resolve({ statistics: { rx_bytes: reads * 1000, tx_bytes: reads * 1000 } }); } },
-	{ content() {} }, net, clock);
+	{ content() {} }, net, {}, clock);
 const flush = async () => { for (let i = 0; i < 20; i++) await null; };
 const rates = [], drawn = [];
 let picked = [];

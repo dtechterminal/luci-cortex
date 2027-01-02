@@ -49,6 +49,24 @@ the router that were looked at.
 | Settings > Updates | Two tables, one line each | The same, with four lines of small text | yes |
 | Settings > Management | Memory as two blocks; form 256 px + 336 px | Bars; the same form | yes |
 
+## Done, and where ours stays different
+
+**Clients** (`view/cortex/clients.js`, `cortex/clientlist.js`, `clientpanel.js`,
+`clientset.js`, `observe.js`). Same tabs, filters, columns and panel. Ours: a
+blocked client that is still on the network counts as Online too, as it is.
+Left out, with what each would take:
+- Signal, retries, roaming and sessions over time: a collector that keeps them per client.
+- Usage of the last 24 hours in the list: one answer with every client's sum (the history has them one by one).
+- Groups, and changing several at once: a place for groups on the router.
+
+**Topology** (`view/cortex/topology.js`, `cortex/wans.js`). Same tree, colours,
+filters, cards. A client opens its panel here. Ours:
+- "Event Timeline" and not "Time Machine": the router keeps the events of a day, not past maps (that takes a record of who was where).
+- An hour is 60 px on the timeline, not 600: a day's few events are in view at once.
+- Ports and Radios puts them between router and clients, as the map had it before; off at first.
+- Infrastructure shows the processor's load, not percent, and no power: the router measures neither.
+- Create Group, Add Device and STP are gone: nothing on the router stands behind them.
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup

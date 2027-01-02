@@ -13,6 +13,7 @@
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
 'require cortex.dashw as dashw';
+'require cortex.wans as wans';
 'require cortex.hw as hw';
 'require cortex.chanai as chanai';
 'require cortex.update as upd';
@@ -69,11 +70,7 @@ function chainItem(icon, n, label) {
 }
 
 const upLong = (s) => data.fmtDuration(s, { long: true });
-/* the uplink's short name: Fibre, WiFi Repeater (cortex/repeater.js), or its network */
-const upName = (u) => u.kind == 'fibre' || u.passed ? _('Fibre') : u.kind == 'repeater' ? _('WiFi Repeater') : data.netLabel(u.iface?.interface);
-
-/* the device whose counters a WAN has: on fibre that of its PPP session, if any */
-const wanDev = (w) => /^pon\d/.test(w.device || '') ? w.l3_device || w.device : w.device || w.l3_device;
+const { upName, wanDev } = wans;
 
 /* the device whose counters stand for Internet traffic (see the header) */
 function uplinkDev(s) {
@@ -256,17 +253,12 @@ return view.extend({
 
 	/* -- the Internet connections -- */
 
-	/* the line that is passed to a router behind; each WAN once, not the IPv6 companion of another
-	   one nor one that was switched off; and the LAN, where this router goes online through it */
-	connections() {
-		const s = this.snap, names = new Set(s.wans.map((w) => w.interface)), p = s.passthrough ?? s.bridge, own = s.uplink?.iface;
-
-		return [
-			...(p ? [ { interface: p.iface, passed: p, up: p.up, device: (p.pon ?? p.device).split('.')[0] } ] : []),
-			...s.wans.filter((w) => !names.has(w.interface.replace(/_?6$/, '')) || !/6$/.test(w.interface)).filter((w) => w.up || w.autostart !== false),
-			...(own && !names.has(own.interface) ? [ own ] : [])
-		];
-	},
+	/* cortex/wans.js, with what this page knows (snap, isp, isps) */
+	connections() { return wans.connections(this.snap); },
+	isUplink(w) { return wans.isUplink(w, this.snap); },
+	wanIsp(w) { return wans.isp(w, this); },
+	wanName(w) { return wans.name(w, this); },
+	wanShort(w) { return wans.short(w, this); },
 
 	/* what the router knows of the line that is passed on: addresses, name servers, since when */
 	loadPassed() {
@@ -279,33 +271,8 @@ return view.extend({
 		});
 	},
 
-	isUplink(w) {
-		return !!w && w.interface == this.snap.uplink?.iface?.interface;
-	},
-
 	wanDev(w) {
 		return this.isUplink(w) && this.dev ? this.dev.name : wanDev(w);
-	},
-
-	/* the provider of a WAN: { asn, name } or null */
-	wanIsp(w) {
-		const isp = w.passed ? this.isps?.['@passed'] : this.isUplink(w) ? this.isp?.enabled && this.isp : [ w.interface, `${w.interface}_6`, `${w.interface}6` ].map((n) => this.isps?.[n]).find((x) => x?.name);
-
-		return isp?.name ? isp : null;
-	},
-
-	/* the provider's name; with the network's where two have the same provider */
-	wanName(w) {
-		const name = this.wanIsp(w)?.name, own = this.isUplink(w) ? upName(this.snap.uplink) : w.passed ? upName(w) : data.netLabel(w.interface);
-
-		return !name ? own : this.connections().some((x) => x.interface != w.interface && this.wanIsp(x)?.name == name) ? _('%s (%s)').format(name, own) : name;
-	},
-
-	/* on its tab: the provider, where that tells the connections apart */
-	wanShort(w) {
-		const name = this.wanIsp(w)?.name;
-
-		return name && this.connections().every((x) => x.interface == w.interface || this.wanIsp(x)?.name != name) ? name : w.passed ? upName(w) : data.netLabel(w.interface);
 	},
 
 	/* its logo, or its first letter */
@@ -366,12 +333,12 @@ return view.extend({
 
 	/* the providers of the other connections; the router may have to look them up first */
 	ispsLoad(n = 0) {
-		const all = this.connections(), list = all.filter((w) => !w.passed);
+		const asked = wans.ask(this.snap);
 
-		if (all.length < 2)
+		if (!asked)
 			return;
 
-		return data.ispWans(list.flatMap((w) => [ w.interface, `${w.interface}_6`, `${w.interface}6` ])).then((r) => {
+		return asked.then((r) => {
 			if (!r)
 				return;
 

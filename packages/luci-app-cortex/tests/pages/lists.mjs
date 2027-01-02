@@ -117,4 +117,58 @@ test('clients: a phone', 'g2425g', 'admin/clients', async (p, is) => {
 	is(await p.eval(() => { const r = document.querySelector('.u-pnl').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && [ ...document.querySelectorAll('.u-pnl .u-kv, .u-pnl .u-pid') ].every((e) => e.getBoundingClientRect().right <= innerWidth); }), 'the panel fits');
 }, { ...home, page: { width: 390, height: 844, phone: true } });
 
+/* -- Topology -- */
+
+const names = (p) => p.eval(() => [ ...document.querySelectorAll('.u-tnode-l') ].map((t) => t.textContent));
+const drawn = (p) => p.until(() => document.querySelectorAll('.u-topo-links .wifi').length > 10, 'the WiFi clients');
+const inView = (p) => p.eval(() => { const c = document.querySelector('.u-topo').getBoundingClientRect(), r = document.querySelector('.u-tnode[href*="device=self"]').getBoundingClientRect(); return Math.abs((r.left + r.right - c.left - c.right) / 2) < c.width / 3 && r.top > c.top && r.bottom < c.bottom; });
+const tick = (p, text) => p.eval((text) => { const c = [ ...document.querySelectorAll('.u-sidep-in label') ].find((l) => l.textContent.replace(/\(\d+\)$/, '').trim() == text); c?.querySelector('input').click(); return !!c; }, text);
+
+test('topology: who hangs where', 'g2425g', 'admin/topology', async (p, is) => {
+	await drawn(p);
+	const l = await names(p);
+
+	is(l.includes('Example Net') && l.includes('Router') && l.includes('Desk PC') && l.length == 20, 'the provider, the router and all that are online', l);
+	is(await p.eval(() => document.querySelectorAll('.u-topo-links path:not(.wifi)').length == 4 && !!document.querySelector('.u-topo-links .wifi.u-ok')), 'wired and WiFi lines');
+	is(await inView(p), 'the router is in the middle');
+	is(!/Pending|STP/.test(await side(p)), 'no filter that can never do anything');
+	is(await tick(p, 'Wired') && (await names(p)).length == 6, 'a filter', await names(p));
+	is(await press(p, '.u-side-links button', 'Clear Filters') && (await names(p)).length == 21, 'Clear Filters shows all, also who is away', (await names(p)).length);
+	is(await tick(p, 'Ports and Radios') && (await names(p)).includes('LAN 1') && (await names(p)).includes('5 GHz'), 'the ports and radios between them', await names(p));
+	await p.eval(() => document.querySelector('[data-branch="port:lan1"]').dispatchEvent(new MouseEvent('click', { bubbles: true })));
+	is(!(await names(p)).includes('Desk PC') && await p.eval(() => document.querySelector('[data-branch="port:lan1"] text').textContent) == '+1', 'a folded branch');
+}, home);
+
+test('topology: a client opens its panel', 'g2425g', 'admin/topology', async (p, is) => {
+	await drawn(p);
+	await tick(p, 'Selection Spotlight');
+	await p.eval((m) => document.querySelector(`[data-mac="${m}"]`).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), PHONE);
+	await p.until(() => document.querySelector('.u-pnl .u-kv'), 'the panel');
+	is((await facts(p))['IP Address'] == '192.0.2.13' && await p.eval(() => location.pathname.endsWith('/topology')), 'here, not on another page');
+	is(await p.eval((m) => document.querySelector(`[data-mac="${m}"]`).matches('.sel:not(.dim)') && !document.querySelector('.u-tnode[href*="device=self"]').matches('.dim') && document.querySelectorAll('.u-tnode.dim').length == 16, PHONE), 'its way to the Internet stays bright');
+	await p.eval(() => document.querySelector('.u-pnl-x').click());
+	is(await p.until(() => !document.querySelector('.u-tnode.dim, .u-tnode.sel') && !location.hash, 'closed').then(() => true, () => false), 'and all of it when the panel is closed');
+}, home);
+
+test('topology: infrastructure', 'g2425g', 'admin/topology', async (p, is) => {
+	await drawn(p);
+	await press(p, '.u-sidep-in .u-cap button', 'Infrastructure');
+	is(await p.eval(() => [ ...document.querySelectorAll('.u-tcard-t') ].map((t) => t.textContent).join()) == 'Example Net,Example Mobile,Router', 'a card for each connection and the router');
+	is(await p.eval(() => [ ...document.querySelectorAll('.u-tchip .u-tcard-n') ].map((t) => t.textContent).join()) == 'Fibre,USB tethering', 'and the ports they come in at', await p.eval(() => [ ...document.querySelectorAll('.u-tchip .u-tcard-n') ].map((t) => t.textContent).join()));
+}, home);
+
+test('topology: the first day, a router behind this one', 'rh821', 'admin/topology', async (p, is) => {
+	await p.until(() => document.querySelector('.u-topo').textContent.includes('Example Fibre'), 'the provider');
+	const l = await names(p);
+
+	is(l.join() == 'Example Fibre,Router,Router on LAN 1', 'from the fibre through this router to the one behind it', l);
+	await press(p, '.u-sidep-in .u-cap button', 'Infrastructure');
+	is(await p.eval(() => document.querySelector('.u-topo').textContent.includes('Passed on to LAN 1') && document.querySelectorAll('.u-tcard').length == 3), 'the same as cards', await p.eval(() => document.querySelector('.u-topo').textContent));
+}, first);
+
+test('topology: a phone', 'g2425g', 'admin/topology', async (p, is) => {
+	await drawn(p);
+	is(await p.eval(() => document.documentElement.scrollWidth <= innerWidth) && await inView(p), 'nothing sticks out, the router in the middle');
+}, { ...home, page: { width: 390, height: 844, phone: true } });
+
 await run();

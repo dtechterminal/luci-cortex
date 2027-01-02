@@ -419,6 +419,14 @@ const Panel = baseclass.extend({
  *         event(line) -> { dev, up, text } or null (another choice of lines than link events),
  *         onload(events) }
  */
+/* the sprite has no minus */
+const minus = () => {
+	const svg = svgEl('svg', { 'class': 'cx-icon', 'viewBox': '0 0 24 24', 'aria-hidden': 'true' });
+
+	svg.appendChild(svgEl('path', { 'd': 'M5 12h14' }));
+	return svg;
+};
+
 /*
  * One line of logread (busybox syslogd's format):
  * "Mon Dec  8 03:12:45 2026 daemon.notice netifd: Interface 'wan' is up"
@@ -459,9 +467,9 @@ const Timeline = baseclass.extend({
 		this.node = E('section', { 'class': 'u-tl', 'aria-label': _('Timeline') }, [
 			this.title,
 			E('div', { 'class': 'u-tl-zoom' }, [
-				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'click': () => step(-1) }, [ data.icon('zoom-out') ]),
+				E('button', { 'type': 'button', 'aria-label': _('Zoom out'), 'click': () => step(-1) }, [ minus() ]),
 				this.zoom,
-				E('button', { 'type': 'button', 'aria-label': _('Zoom in'), 'click': () => step(1) }, [ data.icon('zoom-in') ])
+				E('button', { 'type': 'button', 'aria-label': _('Zoom in'), 'click': () => step(1) }, [ data.icon('plus') ])
 			]),
 			E('div', { 'class': 'u-tl-scroll', 'tabindex': '0', 'aria-label': opts.label || _('Events, last 24 hours') }, [ this.track ])
 		]);
@@ -523,7 +531,7 @@ const Timeline = baseclass.extend({
 		const n = this.events.length;
 		const up = Math.min(1440, (this.opts.uptime?.() || 0) / 60);
 
-		this.title.textContent = n ? _('Last 24h (%d Events)').format(n) : _('Last 24h');
+		this.title.textContent = n ? _('Last 24h (%d Events)').format(n) : this.ok ? _('Last 24h (No Events)') : _('Last 24h');
 
 		dom.content(this.track, [
 			/* solid while the router has been up (the span the log can cover), hatched before boot */
@@ -536,7 +544,7 @@ const Timeline = baseclass.extend({
 				return E('button', { 'type': 'button', 'class': `u-tl-ev${e.up ? ' up' : ' down'}`, 'style': `top:${y - 8}px`,
 					'aria-label': tip, 'data-tip': tip, 'click': () => this.opts.open?.(e.dev) }, [ data.icon(e.up ? 'plug' : 'unplug') ]);
 			}),
-			n ? '' : E('div', { 'class': 'u-tl-empty' }, [ this.ok === false ? _('Log unavailable') : _('No events') ]),
+			this.ok === false ? E('div', { 'class': 'u-tl-empty' }, [ _('Log unavailable') ]) : '',
 			E('div', { 'class': 'u-tl-live' }, [ E('span', {}, [ _('LIVE') ]) ])
 		]);
 		this.track.style.height = `${H + 48}px`;
@@ -566,6 +574,7 @@ return baseclass.extend({
 	},
 	store: store,
 	svgEl: svgEl,
+	minus: minus,
 	parseLog: parseLog,
 	joinLog: joinLog,
 	chip: (t, cls, attrs) => data.chip(t, cls, attrs),

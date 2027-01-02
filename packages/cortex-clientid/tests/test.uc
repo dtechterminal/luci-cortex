@@ -765,7 +765,7 @@ section('single sources');
 	const pkg = replace(sourcepath(0, true), /\/tests$/, '');
 	const ui = pkg + '/../luci-app-cortex/htdocs/luci-static/resources';
 	const data = fs.readfile(ui + '/cortex/data.js') ?? '';
-	const clients = fs.readfile(ui + '/view/cortex/clients.js') ?? '';
+	const clients = fs.readfile(ui + '/cortex/clientpanel.js') ?? '';
 
 	eq(trim(fs.readfile(pkg + '/files/cortex-clientid.keep') ?? ''), st.PERSIST, 'the keep file keeps state.PERSIST');
 
