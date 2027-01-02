@@ -5,8 +5,8 @@ const src = require('fs').readFileSync(process.argv[2], 'utf8');
 let bad = 0;
 const ok = (c, w) => { if (!c) { bad++; console.log('FAIL', w); } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms || 5));
-/* for what takes longer on a busy computer */
-const until = async (fn) => { for (let i = 0; i < 400 && !fn(); i++) await wait(); };
+/* ms, and on a busy computer up to two seconds more, until fn() is true */
+const soon = async (ms, fn) => { await wait(ms); for (let i = 0; i < 400 && !fn(); i++) await wait(); };
 
 /* one browser tab: store is its sessionStorage, sid the LuCI session */
 /* live: the router's event stream, { hang() } to refuse it */
@@ -103,7 +103,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 	let r = await v.done;
 	ok(r[0].m == 'board' && r[1] === true && r[2].m == 'new', `last, late and new answers: ${JSON.stringify(r)}`);
 	ok(JSON.stringify(t.sent) == '[["uci.get"]]', `only uci is waited for: ${JSON.stringify(t.sent)}`);
-	await wait(150);
+	await soon(150, () => t.sent.flat().includes('system.board') && t.sent.flat().includes('cortex.voice.status') && t.net.old() == null);
 	ok(t.sent.flat().includes('system.board') && t.sent.flat().includes('cortex.voice.status') && t.net.old() == null, 'the rest is asked behind it');
 
 	/* any other view, another session, and after a sign-out: only new answers */
@@ -177,11 +177,11 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 		ok(asked(t, 'network.interface.dump') == 2 && !t.lines.length, 'no stream: nothing counts, and none is opened unasked');
 
 		const off = t.net.onNews('net', () => { told++; });
-		await wait(30);
+		await soon(30, () => t.lines.length == 1 && t.net.live());
 		ok(t.lines.length == 1 && t.net.live(), 'one stream, up after the first watch');
 		ok(t.lines[0]?.headers.Authorization == 'Bearer s1' && !/s1/.test(t.lines[0].url), 'the session goes in the header, not in the address');
 		t.net.onNews('clients', () => {});
-		await wait(20);
+		await soon(20, () => t.lines.length == 1);
 		ok(t.lines.length == 1, 'a second listener uses the same stream');
 
 		/* known from before the stream: asked once more, then it counts */
@@ -194,7 +194,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 		/* a change of one topic, in pieces, and told twice */
 		const msg = `event: changed\ndata: ${JSON.stringify({ epoch: 'e1', ver: { net: 2, clients: 1 } })}\n\n`;
 		t.lines[0].raw(msg.slice(0, 20)); await wait(); t.lines[0].raw(msg.slice(20) + msg);
-		await wait(10);
+		await soon(10, () => told == 1);
 		ok(told == 1, `the listener of the topic is told once: ${told}`);
 		t.sent.length = 0;
 		await t.call(...dump); await t.call(...hosts);
@@ -218,14 +218,14 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 		t.net.rates([ 'pon0' ], () => { got++; throw new Error('view'); });
 		await wait(20);
 		t.lines[0].say('rates', { t: 1, period: 250, d: {} }); t.lines[0].say('rates', { t: 2, period: 250, d: {} });
-		await wait(10);
+		await soon(10, () => got == 2 && t.net.live());
 		ok(got == 2 && t.net.live(), `counters arrive, a fault in the view ends nothing: ${got}`);
 
 		/* the stream stays over a page move, the old view hears nothing more */
 		told = 0;
 		t.net.leave();
 		t.lines[0].say('changed', { epoch: 'e1', ver: { net: 3, clients: 2 } });
-		await wait(10);
+		await soon(10, () => told == 0 && t.lines[0].open && t.lines.length == 1);
 		ok(told == 0 && t.lines[0].open && t.lines.length == 1, 'a page move keeps the stream and drops the listeners');
 		off();
 
@@ -272,9 +272,9 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 		/* sign-out */
 		t.net.forget();
 		ok(t.net.over(), 'the session is over');
-		await wait(10);
+		await soon(10, () => !t.lines[1].open && !t.net.live());
 		ok(!t.lines[1].open && !t.net.live(), 'a sign-out ends the stream');
-		t.show(false); t.show(true); await wait(20);
+		t.show(false); t.show(true); await soon(20, () => t.lines.length == 2);
 		ok(t.lines.length == 2, 'and none comes after it');
 		t.stop();
 
@@ -284,7 +284,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			t.net.onNews('net', () => {});
 			await wait(1);
 			t.net.rates([ 'lan1' ], () => {});
-			await wait(40);
+			await soon(40, () => asked(t, 'cortex.live.watch') == 2 && t.net.live());
 			ok(asked(t, 'cortex.live.watch') == 2 && t.net.live(), `the late counters are asked for: ${asked(t, 'cortex.live.watch')}`);
 			t.stop();
 		}
@@ -299,15 +299,15 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			t = tab({}, 's1', (o, m, a) => m == 'page' ? (id ? { id, stream: `cortex.live.page.${id}` } : {}) : m == 'watch' && a?.page ? { ...news, feeds: a.feeds.filter((f) => may.includes(f)) } : say(o, m), {});
 			told = 0;
 			t.net.onNews('net', () => { told++; });
-			await wait(20);
+			await soon(20, () => t.net.feed('flows', flows));
 			ok(t.net.feed('flows', flows), 'there are streams here');
-			await wait(30);
+			await soon(30, () => up() == 'cortex.live.page.11' && ev.join() == 'open 11');
 			ok(up() == 'cortex.live.page.11' && ev.join() == 'open 11', `its own stream instead of the common one, never "lost" on the way: ${up()} ${ev}`);
 			t.lines[1].say('flows', { ver: 1 }); t.lines[1].say('changed', { epoch: 'e1', ver: { net: 2, clients: 1 } }); t.lines[1].say('other', {});
-			await wait(20);
+			await soon(20, () => ev.length == 2 && ev[1].ver == 1 && told == 1);
 			ok(ev.length == 2 && ev[1].ver == 1 && told == 1, `it brings the news of the page and the topics: ${JSON.stringify(ev)} ${told}`);
 			t.net.feed('activity', () => {});
-			await wait(30);
+			await soon(30, () => ev.length == 2 && t.lines.length == 2);
 			ok(ev.length == 2 && t.lines.length == 2, 'another feed: the same stream, no new "open"');
 
 			/* questions that the news go on from are never shared */
@@ -316,26 +316,26 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			ok(asked(t, 'cortex.flows.live') == 2, 'each question with a watch is asked');
 
 			ev.length = 0;
-			t.show(false); await wait(10);
+			t.show(false); await soon(10, () => !up() && ev.join() == 'lost');
 			ok(!up() && ev.join() == 'lost', `hidden: none, and the page knows: ${up()} ${ev}`);
 			id = '22';
-			t.show(true); await wait(30);
+			t.show(true); await soon(30, () => up() == 'cortex.live.page.22' && ev.join() == 'lost,open 22');
 			ok(up() == 'cortex.live.page.22' && ev.join() == 'lost,open 22', `on show: asked for again: ${ev}`);
 
 			/* the recorder is off */
 			may = []; ev.length = 0;
-			t.net.feed('flows', null); t.net.feed('flows', flows); await wait(30);
+			t.net.feed('flows', null); t.net.feed('flows', flows); await soon(30, () => up() == 'cortex.live.page.22' && ev.join() == 'lost' && t.net.live());
 			ok(up() == 'cortex.live.page.22' && ev.join() == 'lost' && t.net.live(), `not given: the page is told, the stream stays: ${up()} ${ev}`);
 			may = [ 'flows' ];
-			t.net.feed('flows', null); t.net.feed('flows', flows); await wait(30);
+			t.net.feed('flows', null); t.net.feed('flows', flows); await soon(30, () => ev.join() == 'lost,open 22');
 			ok(ev.join() == 'lost,open 22', `wanted once more: ${ev}`);
 
 			/* no stream of its own to be had: the common one, and the page is told */
 			id = null; ev.length = 0;
-			t.show(false); t.show(true); await wait(30);
+			t.show(false); t.show(true); await soon(30, () => up() == 'cortex.live' && ev.join() == 'lost,lost' && t.net.live());
 			ok(up() == 'cortex.live' && ev.join() == 'lost,lost' && t.net.live(), `no own stream: the common one: ${up()} ${ev}`);
 			ev.length = 0;
-			t.net.leave(); await wait(30);
+			t.net.leave(); await soon(30, () => up() == 'cortex.live' && !ev.length);
 			ok(up() == 'cortex.live' && !ev.length, 'it goes with the page');
 			t.stop();
 		}
@@ -347,22 +347,22 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			t.net.onNews('net', () => {});
 			await wait(20);
 			t.net.feed('activity', (d) => got.push(d));
-			await wait(40);
+			await soon(40, () => !t.lines[0].open && t.lines.length == 2 && /\/subscribe\/cortex\.live\.page\.ab$/.test(t.lines[1].url));
 			ok(!t.lines[0].open && t.lines.length == 2 && /\/subscribe\/cortex\.live\.page\.ab$/.test(t.lines[1].url), `a stream of its own, the other ends: ${t.lines.map((l) => l.url)}`);
 			ok(!t.net.fed('activity'), 'asked for, not here yet');
 			t.lines[1].say('activity', { all: true }); t.lines[1].say('usage', { all: true });
-			await wait(10);
+			await soon(10, () => got.length == 1 && t.net.fed('activity') && !t.net.fed('usage'));
 			ok(got.length == 1 && t.net.fed('activity') && !t.net.fed('usage'), 'the feed comes to the view, one nobody wants does not');
 			t.sent.length = 0;
 			t.net.feed('usage', () => {});
-			await wait(20);
+			await soon(20, () => t.lines.length == 2 && asked(t, 'cortex.live.watch') == 1);
 			ok(t.lines.length == 2 && asked(t, 'cortex.live.watch') == 1, 'another feed on the same stream');
 			t.net.leave();
 			t.lines[1].say('activity', {});
-			await wait(10);
+			await soon(10, () => got.length == 1 && !t.net.fed('activity') && t.lines[1].open);
 			ok(got.length == 1 && !t.net.fed('activity') && t.lines[1].open, 'the view goes: no more of it, the stream stays');
 			await t.open(null, () => 1, true).done;
-			await wait(30);
+			await soon(30, () => asked(t, 'cortex.live.watch') == 2);
 			ok(asked(t, 'cortex.live.watch') == 2, 'and the router is told that nobody wants them');
 			t.stop();
 
@@ -372,8 +372,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			let heard = 0;
 			t.net.feed('gpon', () => {});
 			t.net.onNews('gpon', () => heard++);
-			await wait(40);
-			await until(() => t.lines[t.lines.length - 1]?.say);
+			await soon(40, () => t.lines[t.lines.length - 1]?.say);
 			const l = t.lines[t.lines.length - 1], gpon = () => t.call('cortex.gpon', 'status');
 			l.say('gpon', { all: true, of: [ 'cortex.gpon.status', {} ], r: { rx: 2 } });
 			await wait(10);
@@ -402,7 +401,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			/* a router that has no stream of its own to give */
 			t = tab({}, 's1', say, {});
 			t.net.feed('activity', () => {});
-			await wait(40);
+			await soon(40, () => t.lines.length == 1 && /cortex\.live$/.test(t.lines[0].url) && t.net.live() && !t.net.fed('activity'));
 			ok(t.lines.length == 1 && /cortex\.live$/.test(t.lines[0].url) && t.net.live() && !t.net.fed('activity'), 'refused: the plain stream, and the view polls');
 			t.stop();
 		}
