@@ -768,6 +768,22 @@ section('single sources');
 	const clients = fs.readfile(ui + '/view/cortex/clients.js') ?? '';
 
 	eq(trim(fs.readfile(pkg + '/files/cortex-clientid.keep') ?? ''), st.PERSIST, 'the keep file keeps state.PERSIST');
+
+	/* once a day by the clock, also on a router that is switched off at night */
+	const due = (now, saved, up, failed) => st.persist_due(now, saved, st.PERSIST_EVERY, up, failed), T = 1767225600, DAY = 86400;
+	eq(st.PERSIST_EVERY, DAY, 'the devices are saved once a day');
+	eq([ due(T, null, 60), due(T, null, 600) ], [ false, true ], 'never saved: after the first round');
+	eq([ due(T + 3600, T, 3000), due(T + DAY - 1, T, DAY - 1), due(T + DAY, T, 700) ], [ false, false, true ], 'saved today: tomorrow, after a restart too');
+	eq(due(T, T + DAY, 700), true, 'a file from the future does not stop it');
+	eq([ due(T, null, 900, 60), due(T, null, 9000, 3600) ], [ false, true ], 'a write that failed: again in an hour');
+
+	/* what a person typed in is committed in the same call */
+	const plugin = fs.readfile(pkg + '/files/rpcd-cortex-clientid.uc') ?? '';
+	for (let name in [ 'set_alias', 'del_alias', 'set_override' ]) {
+		const from = index(plugin, `\t${name}: {\n`), body = from < 0 ? '' : substr(plugin, from, index(substr(plugin, from), '\n\t}'));
+		ok(index(body, "c.commit('cortex')") > 0 && !match(body, /persist|ubus/), `${name}: saved at once`);
+	}
+
 	eq(match(data, /const FP_BASE = '([^']+)'/)?.[1], fp.CDN, 'data.js FP_BASE is fingerprint.uc CDN');
 
 	/* the object literal, up to its closing brace (regexes stop at line ends) */

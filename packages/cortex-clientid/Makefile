@@ -17,7 +17,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-clientid
 PKG_VERSION:=1.0
-PKG_RELEASE:=10
+PKG_RELEASE:=11
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -64,9 +64,10 @@ endef
 define Package/cortex-clientid/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/lib/upgrade/keep.d \
 		$(1)/usr/share/ucode/cortex/clientid $(1)/usr/share/cortex-clientid \
-		$(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d
+		$(1)/usr/libexec/cortex-keep $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_BIN) ./files/cortex-clientid.uc $(1)/usr/sbin/cortex-clientid
 	$(INSTALL_BIN) ./files/cortex-clientid.init $(1)/etc/init.d/cortex-clientid
+	$(INSTALL_BIN) ./files/cortex-clientid.saver $(1)/usr/libexec/cortex-keep/clientid
 	$(INSTALL_DATA) ./files/lib/cortex/clientid/*.uc $(1)/usr/share/ucode/cortex/clientid/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/oui[679].tsv $(1)/usr/share/cortex-clientid/
 	$(INSTALL_DATA) ./files/rpcd-cortex-clientid.uc $(1)/usr/share/rpcd/ucode/cortex-clientid.uc
