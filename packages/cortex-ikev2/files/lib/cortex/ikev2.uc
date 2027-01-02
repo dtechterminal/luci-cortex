@@ -173,10 +173,10 @@ export function around() {
 			continue;
 		if (i.proto != ipsec.PROTO && i.interface != 'loopback') {
 			for (let a in [ ...(i['ipv4-address'] ?? []), ...(i['ipv6-address'] ?? []) ])
-				push(r.own, [ `${a.address}/${a.mask}`, i.interface ]);
+				push(r.own, [ `${a.address}/${a.mask}`, i.interface, i.proto ]);
 			for (let p in i['ipv6-prefix-assignment'] ?? [])
 				if (p['local-address'])
-					push(r.own, [ `${p['local-address'].address}/${p['local-address'].mask}`, i.interface ]);
+					push(r.own, [ `${p['local-address'].address}/${p['local-address'].mask}`, i.interface, i.proto ]);
 		}
 		if (i.interface in [ 'wan', 'wan6', 'wan_6', 'wwan' ] || length(filter(i.route ?? [], (x) => x.target == '0.0.0.0' && x.mask == 0)))
 			for (let a in [ ...(i['ipv4-address'] ?? []), ...(i['ipv6-address'] ?? []) ])
@@ -388,6 +388,67 @@ function wanted(c, net) {
 	return r;
 }
 
+/* The networks behind a tunnel, each with this router's own address for its own
+   packets there: one in the tunnel's networks, the LAN's before any other and the
+   devices' VPN's last. The kernel drops a route when the address in it goes, so
+   keep_routes() sets it again; what the LAN sends has a second route without an
+   address (ikev2.proto), which stays */
+export const METRIC = 1024;
+
+function routes(t, net) {
+	const first = (o) => o[1] == 'lan' ? 0 : o[2] == PROTO ? 2 : 1, list = [];
+
+	for (let n in [ 0, 1, 2 ])
+		push(list, ...map(filter(net.own, (o) => first(o) == n), (o) => common.network(split(o[0], '/')[0])));
+	return map(t.remotes, (x) => {
+		const r = common.network(x);
+
+		return [ r.text, filter(list, (a) => length(a.a) == length(r.a) && length(filter(t.local, (l) => ipsec.overlap(common.network(l), a))))[0]?.text ];
+	});
+}
+
+// not with these: then there is no interface either. Of the rest netifd hears nothing, only the daemon
+const usable = (c, net, t) => !(problem(c, net, t) in [ 'nets', 'overlap_self', 'overlap_own', 'overlap_other' ]);
+
+/* networks come and go: the tunnels themselves go on, only their routes follow */
+function keep_routes(c, net) {
+	for (let t in c.sites) {
+		if (!t.on || t.name in net.down || !usable(c, net, t))
+			continue;
+
+		const have = {};
+
+		for (let l in split(run([ 'ip', '-4', 'route', 'show', 'dev', t.name ]).out, '\n')) {
+			const m = match(l, /^([0-9.\/]+) (.* )?src ([0-9.]+)/);
+
+			if (m && index(l, ' metric ') < 0)
+				have[common.network(m[1])?.text] = m[3];
+		}
+		for (let r in routes(t, net))
+			if (r[1] && index(r[0], ':') < 0 && common.network(have[r[0]] ?? '')?.text != r[1])
+				run([ 'ip', '-4', 'route', 'replace', r[0], 'dev', t.name, 'proto', 'static', 'scope', 'link', 'src', split(r[1], '/')[0] ]);
+	}
+}
+
+export function follow() {
+	return alone(() => keep_routes(settings(), around()));
+};
+
+/* A device that is not in the settings any more: its certificate goes at once, and
+   a profile that waits to be fetched. So nobody gets in with the old one, also when
+   a device of the same name is added later */
+function forget(c) {
+	const gone = (sid) => !length(filter(c.devices, (d) => d.sid == sid));
+
+	for (let f in lsdir(`${DIR}/devices`) ?? [])
+		if (gone(replace(f, /\.crt$/, '')))
+			unlink(`${DIR}/devices/${f}`);
+	for (let f in lsdir(`${RUN}/out`) ?? [])
+		if (match(f, SID) && gone(f))
+			unlink(`${RUN}/out/${f}`);
+	return null;
+}
+
 const saved = (file) => json(readfile(`${RUN}/${file}`) || '{}');
 
 function prepare_now() {
@@ -399,6 +460,7 @@ function prepare_now() {
 	folder(`${DIR}/devices`);
 	folder(RUN);
 	folder(`${RUN}/private`);
+	forget(c);
 
 	const net = around();
 
@@ -416,6 +478,7 @@ function prepare_now() {
 	for (let name in net.down)
 		if (site.want[name])
 			system([ getenv('IKEV2_IFUP') ?? '/sbin/ifup', name ]);
+	keep_routes(c, net);
 
 	// a new device is no news for the networks, so nobody else tells cortex-ip6share
 	if (was && `${was}` != `${now.v6}` && access(IP6SHARE))
@@ -540,13 +603,10 @@ export function reload() {
 
 // certificates and keys of devices and tunnels that are not in the settings any more
 export function clean() {
-	const have = map(settings().devices, (d) => `${d.sid}.crt`);
+	const c = settings(), used = map(c.sites, (t) => t.key);
 
-	for (let f in lsdir(`${DIR}/devices`) ?? [])
-		if (!(f in have))
-			unlink(`${DIR}/devices/${f}`);
-
-	const used = map(settings().sites, (t) => t.key);
+	alone(() => forget(c));
+	rmdir(`${DIR}/devices`);
 
 	// a day for a key that waits for Apply, or comes back with the rollback of one
 	for (let f in lsdir(KEYDIR) ?? [])
@@ -570,14 +630,9 @@ export function keep_key(tag, key) {
 export function site(name) {
 	const c = settings(), net = around(), t = filter(c.sites, (x) => x.name == name)[0];
 
-	// the rest keeps the daemon from it, not the interface: netifd hears nothing of it
-	if (!t || problem(c, net, t) in [ 'nets', 'overlap_self', 'overlap_own', 'overlap_other' ])
+	if (!t || !usable(c, net, t))
 		return null;
-
-	const mine = (r) => filter(map(net.own, (o) => split(o[0], '/')[0]), (a) => length(common.network(a).a) == length(r.a) &&
-		length(filter(t.local, (l) => ipsec.overlap(common.network(l), common.network(a)))))[0];
-
-	return { ifid: IFID + ipsec.number_of(name), mtu: t.mtu, routes: map(t.remotes, (r) => [ common.network(r).text, mine(common.network(r)) ]) };
+	return { ifid: IFID + ipsec.number_of(name), mtu: t.mtu, routes: map(routes(t, net), (r) => [ r[0], r[1] ? split(r[1], '/')[0] : null ]) };
 };
 
 // the VPN is off: what was there for the daemon goes
@@ -629,7 +684,7 @@ export function watch() {
 
 		if (!name)
 			return;
-		if (match(m.msg, /^(inbound )?CHILD_SA .* established/))
+		if (match(m.msg, /^(inbound )?CHILD_SA .* established/) || whys[name]?.why == 'silent' && match(m.msg, /^parsed /))
 			delete whys[name];
 		else if (w && !(w == 'silent' && whys[name]?.why && whys[name].at > time() - AGAIN))
 			whys[name] = { why: w, at: time() };
@@ -641,6 +696,7 @@ export function watch() {
 			return;
 		due = time() + AGAIN;
 		c = settings();
+		follow();
 
 		const live = sas(), want = saved('wanted').sites ?? {};
 
@@ -695,7 +751,9 @@ export function status() {
 	for (let t in c.sites) {
 		const up = sort(filter(live, (x) => x.sid == t.name && x.up), (a, b) => b.parts - a.parts || a.since - b.since)[0], wrong = t.on ? problem(c, net, t) : null;
 
-		r.sites[t.name] = { problem: wrong, ...(up?.parts ? { since: up.since, from: up.from, rx: up.rx, tx: up.tx, cipher: up.cipher } :
+		r.sites[t.name] = { problem: wrong, ...(up?.parts ? { since: up.since, from: up.from, rx: up.rx, tx: up.tx, cipher: up.cipher,
+			// the daemon gives up after minutes only, as a line may be back before; until then the page says it
+			quiet: told[t.name]?.why == 'silent' } :
 			{ why: wrong || !t.on ? null : up ? told[t.name]?.why ?? 'nets' : told[t.name]?.why }) };
 	}
 	r.ipsec = { chip: ipsec.chip(), enc: ipsec.ENC, hash: ipsec.HASH, dh: ipsec.DH, defaults: ipsec.DEFAULTS, max: ipsec.MAX, id_re: ipsec.ID_RE, id_max: ipsec.ID_MAX, key_re: ipsec.KEY_RE, key_min: ipsec.KEY_MIN, key_max: ipsec.KEY_MAX,
@@ -846,7 +904,8 @@ function make_now(sid, kind) {
 	if (!put(`${out}/${sid}`, `${{ type: kind, ext: f[0], mime: f[1], data: f[2], server, id, router: p.router,
 		...(f[0] == 'p12' ? { password } : {}) }}`))
 		return 'The profile could not be written.';
-	return running() ? reload() : null;
+	// it may have been removed meanwhile
+	return running() ? reload() : alone(() => forget(settings()));
 }
 
 export function make(sid, kind) {

@@ -6,7 +6,8 @@
 //   load              give them to the daemon as soon as it answers
 //   reload            both, when the daemon runs: new settings, a new address
 //                     of the Internet side, a server certificate that ends soon
-//   weekly            reload, and certificates of removed devices go
+//   follow            a network went: the routes of the tunnels between sites follow
+//   weekly            reload, and keys of removed tunnels go
 //   make SID TYPE     a device's key and profile
 //   expire SID        a profile that nobody fetched goes
 //   watch             beside the daemon: why a tunnel between sites is down
@@ -54,6 +55,9 @@ case 'weekly':
 	ikev2.clean();
 case 'reload':
 	exit(ikev2.running() ? keep(ikev2.reload()) : 0);
+case 'follow':
+	ikev2.follow();
+	exit(0);
 case 'make':
 	exit(keep(ikev2.make(ARGV[1], ARGV[2])));
 case 'expire':
@@ -68,11 +72,11 @@ case 'site':
 
 	if (!s)
 		exit(1);
-	print(`SITE_IFID='${s.ifid}'\nSITE_MTU='${s.mtu}'\nSITE_ROUTES='${join(' ', map(s.routes, (r) => join(',', filter(r, length))))}'\n`);
+	print(`SITE_IFID='${s.ifid}'\nSITE_MTU='${s.mtu}'\nSITE_METRIC='${ikev2.METRIC}'\nSITE_ROUTES='${join(' ', map(s.routes, (r) => join(',', filter(r, length))))}'\n`);
 	exit(0);
 case 'env':
 	print(`IKEV2_PROTO='${ikev2.PROTO}'\nIKEV2_IFACE='${ikev2.IFACE}'\nIKEV2_IFID='${ikev2.IFID}'\nIKEV2_MTU='${ikev2.MTU}'\nIKEV2_RUN='${ikev2.RUN}'\nIKEV2_CHARON='${ikev2.CHARON}'\nIKEV2_MODULES='${join(' ', ikev2.MODULES)}'\n`);
 	exit(0);
 }
-warn('cortex-ikev2: prepare | load | reload | weekly | make SID TYPE | expire SID | watch | site NAME | off | env\n');
+warn('cortex-ikev2: prepare | load | reload | follow | weekly | make SID TYPE | expire SID | watch | site NAME | off | env\n');
 exit(1);

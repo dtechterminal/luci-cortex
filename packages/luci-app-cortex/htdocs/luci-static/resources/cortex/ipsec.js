@@ -48,6 +48,7 @@ const WHY = {
 	nets: _('The networks do not match. Each side must list the same networks, local here is remote there.'),
 	ike: _('Both sides have no common encryption for the connection (IKE). Set %s, %s and DH group %s on the other side. SHA-1, which some gateways have as their default, is not safe and not offered.'),
 	esp: _('Both sides have no common encryption for the data (ESP). Set %s, %s and DH group %s on the other side. SHA-1, which some gateways have as their default, is not safe and not offered.'),
+	quiet: _('The other side has stopped answering. When it is back, the tunnel goes on by itself.'),
 	silent: _('The other side does not answer. Check its address, and that it lets UDP ports %s in.')
 };
 
@@ -69,7 +70,7 @@ return baseclass.extend({
 	state(s) {
 		const l = this.live(s);
 
-		return s.disabled == '1' ? _('Off') : l.since != null ? _('for %t').format(l.since) : l.problem ? _('Not set up completely') : !this.st?.running ? _('Starting…') :
+		return s.disabled == '1' ? _('Off') : l.quiet ? _('Not answering') : l.since != null ? _('for %t').format(l.since) : l.problem ? _('Not set up completely') : !this.st?.running ? _('Starting…') :
 			l.why ? _('Not connected') : this.starts(s) ? _('Connecting…') : _('Waiting for the other side');
 	},
 
@@ -78,7 +79,8 @@ return baseclass.extend({
 	say(s) {
 		const l = this.live(s), c = this.st?.ipsec;
 
-		if (s.disabled == '1' || l.since != null) return null;
+		if (s.disabled == '1') return null;
+		if (l.since != null) return l.quiet ? WHY.quiet : null;
 		if (l.problem) return PROBLEM[l.problem];
 		/* what this router likes best, for the page of the other side */
 		const best = (list, k) => (c[list].filter((x) => x[0] == c.defaults[`${l.why}_${k}`])[0] || [])[1];
@@ -99,7 +101,7 @@ return baseclass.extend({
 			rows.length && st.error ? set.info(_('The VPN reports: %s').format(st.error)) : '',
 			...rows.map((s) => [ s, this.say(s) ]).filter((x) => x[1]).map(([ s, t ]) => set.info(_('%s: %s').format(title(s), t))),
 			set.table([
-				[ _('Name'), both((s) => set.status(this.live(s).since != null, title(s)), w.name) ],
+				[ _('Name'), both((s) => set.status(this.live(s).since != null && !this.live(s).quiet, title(s)), w.name) ],
 				[ _('VPN Type'), both(() => 'IPsec (IKEv2)', () => 'WireGuard') ],
 				[ _('Remote Address'), both((s) => this.live(s).from || s.cortex_remote || _('Any'), w.server) ],
 				[ _('Remote Networks'), both((s) => nets(s.remote_nets), w.nets) ],
