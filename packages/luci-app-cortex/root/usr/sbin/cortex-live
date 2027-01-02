@@ -100,6 +100,7 @@ const FEEDS = {
 	gpon: calls(3000, 'cortex.gpon', 'status'),
 	wg: calls(5000, 'luci.wireguard', 'getWgInstances'),
 	awg: calls(5000, 'cortex.awg', 'status'),
+	ikev2: calls(5000, 'cortex.ikev2', 'status'),
 	tailscaled: calls(3000, 'cortex.tailscale', 'status'),
 	passthrough: calls(5000, 'cortex.passthrough', 'status'),
 	multiwan: calls(5000, 'cortex.multiwan', 'status'),

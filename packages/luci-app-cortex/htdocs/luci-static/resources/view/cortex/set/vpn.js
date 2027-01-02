@@ -9,12 +9,13 @@
 'require cortex.wg as wg';
 'require cortex.tailscale as tailscale';
 'require cortex.awg as awg';
+'require cortex.ikev2 as ikev2';
 'require cortex.e as E';
 
 /*
  * Settings > VPN (UniFi Network 11.1): VPN Server (WireGuard servers on
- * this router and their clients), VPN Client and Site-to-Site (WireGuard
- * tunnels this router dials, listed). A server is a network interface with
+ * this router and their clients), IKEv2 (cortex/ikev2.js), VPN Client and
+ * Site-to-Site (WireGuard tunnels this router dials, listed). A server is a network interface with
  * proto wireguard in the LAN zone plus a rule opening its UDP port from the
  * WAN; each client is a wireguard_<iface> peer. Edits are staged as UCI.
  * Licensed to the public under the Apache License 2.0.
@@ -44,27 +45,27 @@ return view.extend({
 
 	render([ , , live, ifaces ]) {
 		this.take(live, ifaces);
-		this.tab = [ 'client', 's2s', 'tailscale', 'amnezia' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'server';
+		this.tab = [ 'ikev2', 'client', 's2s', 'tailscale', 'amnezia' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : ikev2.fresh() ? 'ikev2' : 'server';
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 		/* the state of the tunnels on the tab that shows: each has its own feed */
-		renew.page(this, { on: 'net', every: 30, feed: () => ({ tailscale: 'tailscaled', amnezia: 'awg' })[this.tab] || 'wg', uci: [ 'network', 'firewall' ],
-			load: () => this.tab == 'tailscale' ? tailscale.refresh() : this.tab == 'amnezia' ? awg.renew() :
+		renew.page(this, { on: 'net', every: 30, feed: () => ({ tailscale: 'tailscaled', amnezia: 'awg', ikev2: 'ikev2' })[this.tab] || 'wg', uci: [ 'network', 'firewall' ],
+			load: () => this.tab == 'tailscale' ? tailscale.refresh() : this.tab == 'amnezia' ? awg.renew() : this.tab == 'ikev2' ? ikev2.renew() :
 				Promise.all([ wg.instances(), set.ifaces() ]).then((r) => this.take(...r)),
-			draw: this.draw, keep: () => this.tab == 'tailscale' || this.tab == 'amnezia' });
+			draw: this.draw, keep: () => [ 'tailscale', 'amnezia', 'ikev2' ].indexOf(this.tab) >= 0 });
 
 		return this.root;
 	},
 
 	draw() {
-		const tabs = [ { id: 'server', label: _('VPN Server') }, { id: 'client', label: _('VPN Client') }, { id: 's2s', label: _('Site-to-Site VPN') },
+		const tabs = [ { id: 'server', label: _('VPN Server') }, { id: 'ikev2', label: _('IKEv2') }, { id: 'client', label: _('VPN Client') }, { id: 's2s', label: _('Site-to-Site VPN') },
 			{ id: 'tailscale', label: _('Tailscale') }, { id: 'amnezia', label: _('AmneziaWG') } ];
 		if (this.tab != 'tailscale') tailscale.stop();
 
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); this.refeed?.(); }, 'u-stabs'),
 			...(this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
-				this.tab == 'amnezia' ? awg.render(this) : this.tunnelTab(this.tab == 'client'))
+				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'ikev2' ? ikev2.render(this) : this.tunnelTab(this.tab == 'client'))
 		]);
 	},
 

@@ -132,7 +132,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 	/* every call the modules declare is known: as a read (net.js KEEP, READ),
 	   or here because it changes something. A new one belongs in one of them */
 	if (process.argv[3]) {
-		const CHANGES = new Set(`cortex.awg.parse cortex.awg.remove cortex.awg.save cortex.brand.logo_remove cortex.brand.logo_set
+		const CHANGES = new Set(`cortex.awg.parse cortex.awg.remove cortex.awg.save cortex.ikev2.forget cortex.ikev2.make cortex.ikev2.take cortex.brand.logo_remove cortex.brand.logo_set
 			cortex.chanai.apply cortex.chanai.dismiss cortex.chanai.optimize cortex.chanai.set_settings
 			cortex.clientid.del_alias cortex.clientid.refresh cortex.clientid.search_devices cortex.clientid.set_alias cortex.clientid.set_override cortex.clientid.set_settings
 			cortex.hw.gpon_serial cortex.isp.set_settings cortex.latency.refresh_icon cortex.latency.set_targets cortex.multiwan.set cortex.nas.eject cortex.nas.set

@@ -16,7 +16,10 @@
 #  - WireGuard servers (no neighbour discovery): each client gets a fixed
 #    address <prefix>::f:0:<N in hex> (option cortex_v6_id N on its peer), routed
 #    into the tunnel and proxied on the LAN and the shared networks; its
-#    allowed-ips follow the prefix (UCI and the running interface).
+#    allowed-ips follow the prefix (UCI and the running interface);
+#  - the IKEv2 VPN server: the same with <prefix>::f:2:<N in hex>. A device
+#    gets its address when it connects (cortex-ikev2), so only the current
+#    prefix counts.
 #
 # The prefix is read from the LAN, so a new delegation is followed on the
 # next lan/wan event (hotplug 60-cortex-ip6share). A client's configuration
@@ -147,23 +150,49 @@ add() { echo "$*" >> "$STATE/added"; }
 
 l3dev() { ifstatus "$1" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null; }
 
-# collect the shared networks: wired ones in SHARED, WireGuard in WGS
+# collect the shared networks: wired ones in SHARED, WireGuard in WGS, IKEv2 in IKES
 collect() {
 	local s=$1 on proto dis
 	config_get on "$s" cortex_ip6share 0
 	config_get proto "$s" proto
 	config_get dis "$s" disabled 0
 	[ "$on" = 1 ] && [ "$dis" != 1 ] && [ "$s" != "$LANIF" ] || return 0
-	if [ "$proto" = "$WG_PROTO" ]; then WGS="$WGS $s"; else SHARED="$SHARED $s"; fi
+	case "$proto" in
+		"$WG_PROTO") WGS="$WGS $s" ;;
+		"$IKE_PROTO") IKES="$IKES $s" ;;
+		*) SHARED="$SHARED $s" ;;
+	esac
+}
+
+# a cortex_v6_id of a VPN's client: 1 to 65535
+v6_id() {
+	case "$1" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# address $1 is behind the VPN $2: a route into it, and the router answers for it on the other networks
+behind() {
+	local d
+	ip -6 route replace "$1/128" dev "$2" && add route "$1/128" "$2"
+	for d in $PROXYDEVS; do
+		ip -6 neigh replace proxy "$1" dev "$d" && add proxy "$1" "$d"
+	done
+}
+
+ike_device() {
+	local id dis
+	config_get id "$1" cortex_v6_id
+	config_get dis "$1" disabled 0
+	[ "$dis" != 1 ] && v6_id "$id" || return 0
+	behind "$(printf '%s::%s:%x' "$PFX" "$IP6_IKE" "$id")" "$IKEIF"
 }
 
 wg_peer() {
-	local s=$1 id pub dis a6 d via dev metric
+	local s=$1 id pub dis a6 via dev metric
 	config_get id "$s" cortex_v6_id
 	config_get pub "$s" public_key
 	config_get dis "$s" disabled 0
-	case "$id" in ''|*[!0-9]*) return 0 ;; esac
-	[ "$id" -ge 1 ] && [ "$id" -le 65535 ] && [ -n "$pub" ] && [ "$dis" != 1 ] || return 0
+	v6_id "$id" && [ -n "$pub" ] && [ "$dis" != 1 ] || return 0
 	a6=$(wg_addr "$PFX" "$id")
 	# the peer's allowed-ips: its IPv4 entries plus its /128 from the current
 	# and the earlier prefixes. Written back to UCI when that changed (netifd
@@ -179,10 +208,7 @@ wg_peer() {
 		CHANGED=1
 	fi
 	wg set "$WGIF" peer "$pub" allowed-ips "$(echo $new $v6 | tr ' ' ',')" 2>/dev/null
-	ip -6 route replace "$a6/128" dev "$WGIF" && add route "$a6/128" "$WGIF"
-	for d in $PROXYDEVS; do
-		ip -6 neigh replace proxy "$a6" dev "$d" && add proxy "$a6" "$d"
-	done
+	behind "$a6" "$WGIF"
 	# an older configuration's address: routed into the tunnel, and
 	# translated to the current address when it leaves through another network
 	for o in $OLDPFX; do
@@ -205,13 +231,13 @@ apply() {
 	local s d a PROXYDEVS=
 	mkdir -p "$STATE"
 	undo
-	SHARED= WGS= CHANGED= NAT= OLDPFX= DEFS=
+	SHARED= WGS= IKES= CHANGED= NAT= OLDPFX= DEFS=
 	config_load network
 	config_foreach collect interface
 	PFX=$(lan_prefix)
 	echo "${PFX:+$PFX::/64}" > "$STATE/prefix"
-	echo "$SHARED $WGS" > "$STATE/networks"
-	[ -n "$PFX" ] && [ -n "$SHARED$WGS" ] || return 0
+	echo "$SHARED $WGS $IKES" > "$STATE/networks"
+	[ -n "$PFX" ] && [ -n "$SHARED$WGS$IKES" ] || return 0
 	if [ -n "$WGS" ]; then
 		remember "$PFX"
 		OLDPFX=$(old_prefixes "$PFX" | tr '\n' ' ')
@@ -240,12 +266,19 @@ apply() {
 		ip -6 addr replace "$a/128" dev "$WGIF" nodad && add addr "$a/128" "$WGIF"
 		config_foreach wg_peer "$WG_PEER$s"
 	done
+	for s in $IKES; do
+		IKEIF=$(l3dev "$s"); [ -n "$IKEIF" ] || IKEIF=$s
+		ip link show "$IKEIF" >/dev/null 2>&1 || continue
+		a="$PFX::$IP6_IKE:0"
+		ip -6 addr replace "$a/128" dev "$IKEIF" nodad && add addr "$a/128" "$IKEIF"
+		config_foreach ike_device "$IKE_DEV$s"
+	done
 	[ "$CHANGED" = 1 ] && uci -q commit network
 	if [ -n "$NAT" ] && command -v nft >/dev/null 2>&1; then
 		printf 'table ip6 %s {\n\tchain post {\n\t\ttype nat hook postrouting priority srcnat + 5; policy accept;%s\n\t}\n}\n' \
 			"$IP6_NAT" "$NAT" | nft -f - || log "could not set up the translation of earlier client addresses"
 	fi
-	log "sharing $PFX::/64 with:$SHARED$WGS${OLDPFX:+ (clients also from earlier prefixes: $OLDPFX)}"
+	log "sharing $PFX::/64 with:$SHARED$WGS$IKES${OLDPFX:+ (clients also from earlier prefixes: $OLDPFX)}"
 }
 
 ifindex() { cat "/sys/class/net/$1/ifindex" 2>/dev/null || echo 0; }
@@ -257,5 +290,5 @@ ifindex() { cat "/sys/class/net/$1/ifindex" 2>/dev/null || echo 0; }
 		echo "networks: $(cat "$STATE/networks" 2>/dev/null)"
 		echo "prefixes remembered: $(tr '\n' ' ' < "$PFXLOG" 2>/dev/null)"
 		cat "$STATE/added" 2>/dev/null ;;
-	*) sed -n '2,36p' "$0"; exit 1 ;;
+	*) sed -n '2,39p' "$0"; exit 1 ;;
 esac

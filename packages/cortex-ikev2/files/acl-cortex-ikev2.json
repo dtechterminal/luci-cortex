@@ -1,0 +1,13 @@
+{
+	"cortex-ikev2": {
+		"description": "IKEv2 VPN (Cortex VPN page)",
+		"read": {
+			"ubus": { "cortex.ikev2": [ "status" ] },
+			"uci": [ "network", "firewall" ]
+		},
+		"write": {
+			"ubus": { "cortex.ikev2": [ "make", "take" ] },
+			"uci": [ "network", "firewall" ]
+		}
+	}
+}

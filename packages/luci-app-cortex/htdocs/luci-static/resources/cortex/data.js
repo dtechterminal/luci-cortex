@@ -157,7 +157,7 @@ function netLabel(n) {
  * DEVICES: the names the routers' kernels use -> what it is, n: the number in
  * the name. A router with other names gets a line here.
  */
-const VPN_DEV = /^(wg|awg|tailscale|tun|tap|zt|vpn)[0-9]*$/i;
+const VPN_DEV = /^(wg|awg|ikev|tailscale|tun|tap|zt|vpn)[0-9]*$/i;
 const numbered = (name) => (n) => +n > 0 ? `${name} ${+n + 1}` : name;
 const DEVICES = [
 	[ /^lan([0-9]+)$/i, (n) => _('LAN %s').format(n) ],
@@ -171,6 +171,7 @@ const DEVICES = [
 	[ /^(?:phy[0-9]+(?:\.[0-9]+)?-sta[0-9]+|apcli[0-9a-z]*)$/, () => _('WiFi uplink') ],
 	[ /^wg([0-9]*)$/, numbered(_('WireGuard VPN')) ],
 	[ /^awg([0-9]*)$/, numbered(_('AmneziaWG VPN')) ],
+	[ /^ikev2$/, () => _('IKEv2 VPN') ],
 	[ /^tailscale[0-9]*$/, () => 'Tailscale' ],
 	[ /^(?:tun|tap|zt|vpn)([0-9]*)[a-z0-9]*$/, numbered(_('VPN')) ],
 	[ /^ppp[0-9]+$/, () => _('Internet (PPPoE)') ],
@@ -535,8 +536,8 @@ const isULA = (a) => /^f[cd][0-9a-f]{2}:/i.test(String(a || ''));
 const isCGNAT = (ip) => inCidr(ip, '100.64.0.0/10');
 
 /* not reachable from the Internet: this network (0/8), RFC 1918,
- * CGNAT, loopback and link-local */
-const PRIVATE4 = [ '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16' ];
+ * CGNAT, loopback, link-local and what a line without IPv4 of its own shows (DS-Lite) */
+const PRIVATE4 = [ '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.168.0.0/16' ];
 const isPrivate4 = (ip) => PRIVATE4.some((c) => inCidr(ip, c));
 
 /* Tailscale's address ranges (its own choice, fixed in tailscaled) */

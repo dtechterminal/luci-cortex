@@ -1,0 +1,55 @@
+#!/bin/sh
+# netifd protocol "ikev2": the interface that the tunnels of all devices end
+# in (an xfrm interface). Without a tunnel it lets nothing out: what has no
+# security association is dropped, never sent as it is.
+
+[ -n "$INCLUDE_ONLY" ] || {
+	. /lib/functions.sh
+	. ../netifd-proto.sh
+	init_proto "$@"
+}
+
+proto_ikev2_init_config() {
+	no_device=1
+	available=1
+	no_proto_task=1
+
+	proto_config_add_array "addresses"
+}
+
+proto_ikev2_setup() {
+	local config="$1" addresses a m
+	json_get_values addresses addresses
+	eval "$(/usr/sbin/cortex-ikev2 env)"
+
+	for m in $IKEV2_MODULES; do modprobe -q "$m"; done
+	[ -d /sys/module/xfrm_interface ] || {
+		logger -t ikev2 "this firmware's kernel has no IPsec"
+		proto_notify_error "$config" NO_IPSEC
+		proto_block_restart "$config"
+		return 1
+	}
+
+	proto_init_update "$config" 1
+	proto_add_tunnel
+	json_add_string mode xfrm
+	json_add_int mtu "$IKEV2_MTU"
+	json_add_object data
+	json_add_int ifid "$IKEV2_IFID"
+	json_close_object
+	proto_close_tunnel
+	for a in $addresses; do
+		case "$a" in
+			*:*) proto_add_ipv6_address "${a%%/*}" "${a##*/}" ;;
+			*) proto_add_ipv4_address "${a%%/*}" "${a##*/}" ;;
+		esac
+	done
+	proto_send_update "$config"
+}
+
+proto_ikev2_teardown() {
+	proto_init_update "*" 0
+	proto_send_update "$1"
+}
+
+[ -n "$INCLUDE_ONLY" ] || add_protocol ikev2

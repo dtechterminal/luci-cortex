@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Host tests of cortex/wg.js, awg.js and tailscale.js, loaded the way LuCI
+ * Host tests of cortex/wg.js, awg.js, ikev2.js and tailscale.js, loaded the way LuCI
  * loads them, with data.js and set.js real and the rest stubbed (uci is an
  * in-memory store). The IPv6 plan is checked against cortex-ip6share: the
  * shell is run with INCLUDE_ONLY=1 and a fake `ip`, for the same LAN
@@ -66,7 +66,9 @@ function world(confs, opts = {}) {
 	const awg = load('awg.js', [ 'L', 'baseclass', 'dom', 'rpc', 'uci', 'ui', 'set', 'cui', 'data', 'wg', '_', 'E' ], L, B, {}, rpc, uci, {}, set, {}, data, wg, _, E);
 	const ts = load('tailscale.js', [ 'L', 'baseclass', 'dom', 'rpc', 'ui', 'set', 'data', '_', 'E' ], L, B, {}, rpc, {}, set, data, _, E);
 
-	return { uci, data, set, wg, awg, ts, confs, calls };
+	const ike = load('ikev2.js', [ 'L', 'baseclass', 'dom', 'rpc', 'uci', 'set', 'ui', 'cui', 'data', 'net', 'wg', '_', 'E' ], L, B, {}, rpc, uci, set, {}, {}, data, {}, wg, _, E);
+
+	return { uci, data, set, wg, awg, ike, ts, confs, calls };
 }
 
 const base = () => ({
@@ -134,6 +136,39 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 		const { wg } = world(base());
 
 		eq([ wg.lanPrefix([]), wg.v6addr('', 1), wg.gw6(''), wg.v6addr('2001:db8::', 0) ], [ '', '', '', '' ], 'empty');
+	});
+
+	/* the IKEv2 VPN (ikev2.js): what setting it up stages, and that removing it
+	   leaves nothing of it */
+	await t('IKEv2: set up, devices, removed', async () => {
+		const w = world(base()), before = JSON.stringify(w.confs), { ike, uci, wg, data, set } = w;
+
+		ike.st = { ports: [ 500, 4500 ] };
+		ike.create();
+		uci.set('network', 'ikev2', 'addresses', [ '192.168.8.1/29' ]);
+		eq(uci.get('network', 'ikev2').proto, 'ikev2', 'proto');
+		eq(set.VPN_PROTO.test(ike.PROTO), true, 'a VPN for the other pages');
+		eq(set.lans().map((s) => s['.name']), [ 'lan' ], 'no network of its own');
+		eq(set.zonesOf('ikev2').map((z) => z.name), [ 'lan' ], 'in the LAN\'s zone');
+		eq(uci.sections('firewall', 'rule').filter((r) => /IKEv2/.test(r.name)).map((r) => [ r.src, r.proto, r.dest_port || '', r.target ].join()),
+			[ 'wan,udp,500 4500,ACCEPT', 'wan,esp,,ACCEPT' ], 'open: key exchange and ESP');
+		eq(/overlaps the VPN/.test(wg.clash('192.168.8.2/24')), true, 'another VPN cannot take its subnet');
+		eq(wg.clash('192.168.8.1/29', 'ikev2'), null, 'it can keep its own');
+		const ips = [];
+		for (let ip; (ip = ike.nextIp()); ) {
+			const sid = uci.add('network', ike.DEVICE, ike.freeSid('My Phone 1'));
+
+			uci.set('network', sid, 'address', ip);
+			uci.set('network', sid, 'cortex_v6_id', ike.nextV6Id());
+			ips.push(ip);
+			eq(/^ikev2_myphone1_[0-9a-f]{4}$/.test(sid), true, 'a name of its own');
+		}
+		eq(ips, [ 2, 3, 4, 5, 6 ].map((n) => `192.168.8.${n}`), 'addresses until the subnet is full');
+		eq(uci.sections('network', ike.DEVICE).map((d) => d.cortex_v6_id), [ '1', '2', '3', '4', '5' ], 'numbers for IPv6');
+		eq(ike.freeSid('\u092b\u094b\u0928').startsWith('ikev2_device_'), true, 'a name without Latin letters');
+		eq(data.netLabel('ikev2'), 'IKEv2 VPN', 'its name on the pages');
+		await ike.drop();
+		eq(JSON.stringify(w.confs), before, 'removed: the settings are as before');
 	});
 
 	/* earlier prefixes (#148): remember() keeps the last IP6_KEEP, newest last,
