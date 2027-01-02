@@ -182,7 +182,7 @@ const DEVICES = [
 	[ /^ifb/, () => _('Smart Queues') ],
 	[ /^(?:sit|gre|gretap|ip6tnl|6in4|6rd|ip6gre|erspan|teql)/, () => _('Tunnel') ],
 	[ /^lo$/, () => _('This router') ],
-	[ /^br-lan$/, () => _('Home network') ]
+	[ /^br-lan$/, () => netLabel('lan') ]
 ];
 /* such names inside a text; "wan" and "lan" alone are words */
 const IN_TEXT = /(?<![\w-])(?:pppoe(?:pt)?-[\w-]+|br-[\w-]+(?:\.\d+)?|phy\d+(?:\.\d+)?-\w+|(?:lan|wan|pon|eth|usb|wlan|rai?|wg|awg|ipsec|tailscale|wwan|ppp|tun|tap)\d+(?:\.\d+)?|usbwan|ifb4?[\w-]*|apcli\w+)(?![\w-])/g;
@@ -248,7 +248,7 @@ function devName(name) {
 	}
 
 	if (net)
-		return net == 'lan' ? _('Home network') : _('%s network').format(netLabel(net));
+		return net == 'lan' ? netLabel(net) : _('%s network').format(netLabel(net));
 
 	return /^br-/.test(dev) ? _('%s network').format(netLabel(dev.slice(3))) : _('Another device');
 }
@@ -1831,7 +1831,7 @@ return baseclass.extend({
 			return { name: w.l3_device || w.device, label: netLabel(w.interface) };
 
 		if (snap.lan)
-			return { name: snap.lan.l3_device || snap.lan.device, label: _('Home network') };
+			return { name: snap.lan.l3_device || snap.lan.device, label: netLabel(snap.lan.interface) };
 
 		return null;
 	},
