@@ -631,11 +631,14 @@ const SIGNAL_TIERS = [ [ -60, _('Excellent'), 'ok' ], [ -70, _('Good'), 'ok' ], 
 const WIFI_GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
 	[ 4, 'WiFi 4', 'var(--u-orange)' ], [ 0, _('Legacy'), 'var(--u-t4)' ] ];
 
-/* WiFi generation of a client from the rate flags of its association */
-function wifiGen(c) {
-	const s = c.wireless?.sta || {}, f = (k) => s.rx?.[k] || s.tx?.[k];
+/* WiFi generation of one direction, from the flags of its rate */
+const rateGen = (r, band) => r?.eht ? 7 : r?.he ? (/^6/.test(band) ? '6e' : 6) : r?.vht ? 5 : r?.ht ? 4 : 0;
 
-	return f('eht') ? 7 : f('he') ? (/^6/.test(c.wireless.iface?.radio?.band) ? '6e' : 6) : f('vht') ? 5 : f('ht') ? 4 : 0;
+/* WiFi generation of a client: the newer one of its two directions */
+function wifiGen(c) {
+	const s = c.wireless?.sta || {}, on = [ s.rx, s.tx ].map((r) => rateGen(r, c.wireless?.iface?.radio?.band));
+
+	return WIFI_GEN.find((g) => on.includes(g[0]))[0];
 }
 
 const genName = (gen) => WIFI_GEN.find((g) => g[0] === gen)?.[1] ?? null;
@@ -655,6 +658,26 @@ function radioGen(r) {
 
 /* streams sent and received: "2x2" */
 const fmtMimo = (tx, rx) => tx && rx ? `${tx}x${rx}` : null;
+
+/* What each direction of a WiFi client's link uses, by its last frames:
+   { down, up }, each { gen, streams, mhz }, or null: nothing came that way yet.
+   The router sends (tx) what the client downloads */
+function linkWays(sta, band) {
+	const way = (r) => {
+		if (!r?.rate) return null;
+
+		const gen = rateGen(r, band);
+
+		/* 802.11n counts its streams in the rate's number; before it there was one */
+		return { gen, streams: r.nss || (gen == 4 ? Math.floor((r.mcs || 0) / 8) + 1 : gen ? null : 1), mhz: r.mhz || null };
+	};
+
+	return { down: way(sta?.tx), up: way(sta?.rx) };
+}
+
+/* one value for both directions, or each with its own: "2 down, 1 up" */
+const eachWay = (down, up) => down == null && up == null ? null : down === up ? `${down}` :
+	[ down != null ? _('%s down').format(down) : null, up != null ? _('%s up').format(up) : null ].filter(Boolean).join(', ');
 
 /* "VHT80" -> "80" */
 const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
@@ -894,7 +917,7 @@ return baseclass.extend({
 	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
 	clientUrl, fmtShare, shareTone, fmtLoad,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
-	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, genName, radioGen, fmtMimo, widthOf, chanText,
+	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, genName, radioGen, fmtMimo, linkWays, eachWay, widthOf, chanText,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
 	HHMM, vHHMM, ago, fmtMs, fmtCallDur, phoneLabel, CALL_DIR, callIcon,
 	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
@@ -1563,8 +1586,9 @@ return baseclass.extend({
 				c.rxbytes = s.rx?.bytes;
 				c.txbytes = s.tx?.bytes;
 				c.uptime = s.connected_time;
-				/* 802.11n counts its streams in the rate's number */
-				c.streams = Math.max(...[ s.rx, s.tx ].map((r) => r?.nss || (r?.ht && !r.vht && !r.he ? Math.floor((r.mcs || 0) / 8) + 1 : 0))) || null;
+				c.ways = linkWays(s, c.wireless.iface.radio.band);
+				/* the most of both directions */
+				c.streams = Math.max(...[ c.ways.down, c.ways.up ].map((w) => w?.gen && w.streams || 0)) || null;
 				c.mhz = Math.max(s.rx?.mhz || 0, s.tx?.mhz || 0) || +widthOf(c.wireless.iface.radio.htmode) || null;
 				c.retries = s.tx?.packets > 0 && s.tx.retries != null ? s.tx.retries / (s.tx.packets + s.tx.retries) : null;
 				c.via = `${c.wireless.iface.ssid || '?'} · ${c.wireless.iface.radio.band}`;

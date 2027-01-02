@@ -7,7 +7,7 @@
 import { sleep } from './cdp.mjs';
 import { suite } from './suite.mjs';
 import { firstDay } from './dashdata.mjs';
-import { AWAY, BLOCKED, PHONE, lists, mac } from './listdata.mjs';
+import { AWAY, BLOCKED, PHONE, TABLET, lists, mac } from './listdata.mjs';
 
 const { test, run } = await suite('lists');
 const home = { change: lists }, first = { change: firstDay };
@@ -58,7 +58,7 @@ test('clients: the panel', 'g2425g', 'admin/clients', async (p, is, s) => {
 	const f = await facts(p), head = await p.eval(() => document.querySelector('.u-pnl .u-pid').textContent);
 
 	is(/Acme Phone 15/.test(head) && head.includes('Ch. 6 (2.4 GHz, 20 MHz)') && head.includes(PHONE.toLowerCase()), 'model, address, channel', head);
-	is(f['IP Address'] == '192.0.2.13' && f['MIMO Configuration'] == '2x2' && /%$/.test(f['TX Retries']) && f.Vendor == 'Acme Phones' && f.OS == 'Example OS 9', 'one list with all of it', f);
+	is(f['IP Address'] == '192.0.2.13' && f.Streams == '2 down, 1 up' && !('Standard in Use' in f) && !('Width in Use' in f) && /%$/.test(f['TX Retries']) && f.Vendor == 'Acme Phones' && f.OS == 'Example OS 9', 'one list with all of it', f);
 	for (let i = 0; i < 3; i++) { s.feed('activity', { all: !i, c: { [PHONE]: [ 1e6 * (i + 1), 1e5, 0 ] }, gone: [] }); await sleep(1000); }
 	is(await p.eval(() => /L|C/.test(document.querySelector('.u-plive .u-line.down')?.getAttribute('d') ?? '')), 'its rates are drawn as they come');
 	await p.eval(() => document.querySelectorAll('.u-pnl [role=tab]')[1].click());
@@ -623,6 +623,15 @@ test('clients: how well one was connected in 24 hours', 'g2425g', `admin/clients
 	is(r.lines >= 2 && r.axis, 'signal and retries on a scale to 100%', r);
 	is(r.ring == '2 radios' && /^2\.4 GHz20h/.test(r.list[0]) && /^5 GHz2h/.test(r.list[1]), 'how long on which radio', r.list);
 	is(/^Connected to Home \(5 GHz\)-\d+ dBm/.test(r.log[0]) && /^Moved to Home \(2\.4 GHz\)-\d+ dBm/.test(r.log[3]) && /^Connected to/.test(r.log[4]), 'moved, or came back after a while; with the signal then', r.log);
+}, home);
+
+test('clients: what each direction of the link uses', 'g2425g', `admin/clients#client=${TABLET}`, async (p, is) => {
+	/* the WiFi's answer can come after the panel */
+	await p.until(() => /WiFi Standard/.test(document.querySelector('.u-pnl .u-pfacts')?.textContent), 'the panel with its WiFi');
+	const f = await facts(p), std = await p.eval(() => document.querySelector('.u-pfacts')?.textContent);
+
+	is(f.Streams == '2 down, 1 up' && f['Standard in Use'] == 'WiFi 5 down, WiFi 4 up' && f['Width in Use'] == '80 MHz down, 40 MHz up', 'streams, standard and width', f);
+	is(/WiFi StandardWiFi 5/.test(std), 'the newer standard is the client\'s', std);
 }, home);
 
 test('clients: a wired one has no signal', 'g2425g', `admin/clients#client=${mac(0)}`, async (p, is) => {

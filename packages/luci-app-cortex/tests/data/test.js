@@ -163,6 +163,16 @@ if (process.argv[3]) {
 		[ 'WiFi 5', 'WiFi 4', 'Legacy', 'WiFi 4', 'WiFi 4' ], 'radio: set to an older one, or to more than the chip can do');
 	eq([ gen(null, 'HE80', '5g'), gen('ac/n', undefined, '5g') ], [ null, null ], 'radio: nobody says');
 	eq([ mod.fmtMimo(2, 2), mod.fmtMimo(1, 2), mod.fmtMimo(null, null), mod.fmtMimo(0, 2) ], [ '2x2', '1x2', null, null ], 'streams');
+
+	/* the two directions of a client's link: the router sends what the client downloads */
+	const gens = (sta, band) => mod.genName(mod.wifiGen({ wireless: { sta, iface: { radio: { band } } } }));
+	const ax = { he: true, rate: 1200000, nss: 2, mhz: 80 }, ac = { vht: true, rate: 433000, nss: 1, mhz: 40 }, old = { rate: 6000, mhz: 20 };
+	eq(mod.linkWays({ tx: ax, rx: ac }, '5 GHz'), { down: { gen: 6, streams: 2, mhz: 80 }, up: { gen: 5, streams: 1, mhz: 40 } }, 'ways: each its own');
+	eq(mod.linkWays({ tx: { ht: true, rate: 130000, mcs: 15, mhz: 20 }, rx: old }, '2.4 GHz'), { down: { gen: 4, streams: 2, mhz: 20 }, up: { gen: 0, streams: 1, mhz: 20 } }, 'ways: streams of 802.11n, and before it');
+	eq(mod.linkWays({ tx: { rate: 0, mhz: 20 } }, '5 GHz'), { down: null, up: null }, 'ways: nothing came yet');
+	eq(mod.linkWays({ tx: { he: true, rate: 1 } }, '5 GHz').down, { gen: 6, streams: null, mhz: null }, 'ways: no number that nobody sent');
+	eq([ gens({ tx: ax, rx: old }, '5 GHz'), gens({ tx: ac, rx: ax }, '6 GHz'), gens({ tx: old }, '5 GHz'), gens({}, '5 GHz'), mod.genName(mod.wifiGen({})) ], [ 'WiFi 6', 'WiFi 6E', 'Legacy', 'Legacy', 'Legacy' ], 'client: the newer of both directions');
+	eq([ mod.eachWay(2, 2), mod.eachWay(2, 1), mod.eachWay(null, 1), mod.eachWay(2, null), mod.eachWay(null, undefined) ], [ '2', '2 down, 1 up', '1 up', '2 down', null ], 'each way');
 }
 
 if (process.argv[5]) {
