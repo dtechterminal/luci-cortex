@@ -132,6 +132,8 @@ return baseclass.extend({
 			unsaved: !!g && val == g.cc,
 			help: [ g && val == g.cc ? this.guessText(g) : null, !saved() && image ? _('The radios use %s from the firmware until you save a country.').format(this.label(image)) : null,
 				o?.help ].filter(Boolean).join(' '),
+			/* what the router would do without a choice stays in sight */
+			helpPopover: o?.helpPopover && !(g && val == g.cc) && !(!saved() && image),
 			validate: (v) => v || !(o?.required || saved()) ? null : _('Select the country the router is in.')
 		});
 	},

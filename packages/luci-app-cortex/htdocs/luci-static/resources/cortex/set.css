@@ -507,17 +507,18 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-mgmt > .u-form + .u-form { margin-top: 8px; }
 .u-bk-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 6px; }
 .u-mgmt-pw { margin: 4px 0 8px; }
-.u-mem { display: flex; height: 12px; overflow: hidden; border-radius: 3px; background: var(--u-n02); }
-.u-mem > span { height: 100%; }
-.u-mem-used { background: var(--u-green); }
-.u-mem-cache { background: var(--u-n04); }
-.u-mem-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--u-t2); font-size: 12px; }
-.u-mem-key i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--u-n02); vertical-align: -1px; }
-.u-mem-key i:not([class]) { display: none; }
-.u-mem-key i.u-mem-used { background: var(--u-green); }
-.u-mem-key i.u-mem-free { background: var(--u-n04); }
-.u-mem-h { margin: 14px 0 6px; color: var(--u-t2); font-size: 12px; font-weight: 600; }
-.u-mem-h:first-child { margin-top: 0; }
+/* vessels that are as full as the router's memory and flash */
+.u-mgmt > .u-sbox { max-width: 800px; box-sizing: border-box; }
+.u-mem-key { display: flex; gap: 16px; margin: 4px 0 8px; color: var(--u-t2); font-size: 11px; line-height: 16px; }
+.u-mem-key span::before { content: ''; display: inline-block; width: 12px; height: 10px; margin-right: 4px; border-top: 1px solid var(--u-green); background: color-mix(in srgb, var(--u-green) 45%, transparent); vertical-align: -1px; }
+.u-mem-key .high::before { border-color: var(--u-orange); background: color-mix(in srgb, var(--u-orange) 45%, transparent); }
+.u-mems { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; }
+.u-mem { position: relative; display: flex; flex-direction: column; align-items: center; height: 156px; padding-top: 10px; box-sizing: border-box; overflow: hidden; border-radius: 6px; background: var(--u-n02); color: var(--u-t1); font-size: 12px; line-height: 17px; text-align: center; }
+.u-mem > :not(i) { position: relative; }
+.u-mem strong { font-weight: 600; }
+.u-mem small { margin-top: auto; padding: 0 4px 8px; font-size: 11px; line-height: 15px; }
+.u-mem i { position: absolute; inset: auto 0 0; border-top: 1px solid var(--u-green); background: linear-gradient(color-mix(in srgb, var(--u-green) 55%, transparent), color-mix(in srgb, var(--u-green) 25%, transparent)); }
+.u-mem.high i { border-color: var(--u-orange); background: linear-gradient(color-mix(in srgb, var(--u-orange) 55%, transparent), color-mix(in srgb, var(--u-orange) 25%, transparent)); }
 
 /* Internet: ISP cell of the WAN table */
 .u-isp { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; white-space: nowrap; }

@@ -135,7 +135,7 @@ test('ports: the counters', 'g2425g', 'admin/ports', async (p, is, s) => {
 /* somebody is at work on the page */
 test('management: a name half typed', 'g2425g', `${SET}management`, async (p, is, s) => {
 	await live(s);
-	const mem = () => p.eval(() => document.querySelector('.u-mem-key').textContent), was = await mem();
+	const mem = () => p.eval(() => document.querySelector('.u-mems').textContent), was = await mem();
 	await p.click('#view .u-form input[type=text]');
 	await p.type('kitchen');
 	s.router.answers['system.info'] = { ...s.router.answers['system.info'], memory: { total: 256 * 2 ** 20, free: 11 * 2 ** 20, available: 22 * 2 ** 20, buffered: 0, cached: 0 } };

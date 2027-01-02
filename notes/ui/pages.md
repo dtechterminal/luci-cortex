@@ -156,6 +156,13 @@ width; Allow Return is blue; a search over the policies. Ours:
 firmware and Cortex, with the hour beside "Daily". What an update does and keeps
 is folded below. Ours: one hour for both, and the daily look for releases.
 
+**Management** (`view/cortex/set/management.js`). One page, in UniFi's order:
+memory and flash as two vessels, the form, Backup Files, Advanced, Controls.
+TR-069 has a tab. Old links to the other tabs land on their section. Left out:
+- Automatic Backups: needs a place that is not the router's own flash (a USB
+  drive), a job, and a number of files to keep. A backup holds passwords.
+- "Recent Peak" of the memory: collectd's history has it, at a request more.
+
 **Policy Table, Routing Table** (`view/cortex/set/policytable.js`,
 `routing.js`, `cortex/sidefilter.js`). One filter column for both, with a
 search and a list for each facet; the page is new without losing it. Ours:

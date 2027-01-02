@@ -513,4 +513,14 @@ test('settings: updates, the hour beside Daily', 'g2425g', 'admin/settings/updat
 	is(r[0] == 5 && r[1] && r[2] < 40, 'one line, with the hour', r);
 }, home);
 
+test('settings: management, old links find their part', 'g2425g', 'admin/settings/management#maintenance', async (p, is) => {
+	await p.until(() => document.querySelector('[data-sec=controls]'), 'the page');
+	const parts = await p.eval(() => [ ...document.querySelectorAll('.u-mgmt [data-sec]') ].map((x) => x.dataset.sec));
+	is(parts.join() == 'backups,advanced,password,controls', 'all on one page', parts);
+	const full = await p.eval(() => [ ...document.querySelectorAll('.u-mem') ].map((x) => [ parseFloat(x.querySelector('i').style.height), x.querySelector('small').textContent ]));
+	is(full.length == 2 && full.every(([ h, t ]) => h > 0 && h <= 100 && /free of/.test(t)), 'memory and flash, as full as they are', full);
+	await sleep(600);
+	is(await p.eval(() => { const b = document.querySelector('[data-sec=controls]').getBoundingClientRect(); return b.top < innerHeight && b.bottom > 0; }), 'the part is in sight');
+}, home);
+
 await run();

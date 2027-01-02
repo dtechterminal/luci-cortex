@@ -19,14 +19,13 @@
 'require cortex.e as E';
 
 /*
- * Settings > Management, in tabs: General (memory, one staged form: name, time
- * zone, country, language, NTP, SSH), Backup and Restart, Advanced, TR-069 (the
- * provider's management server: what the router takes from it and the
- * record of what it pushed, cortex/voice.js) and, next to the backups, slots, setup
+ * Settings > Management: General (memory, one staged form with name, time zone,
+ * country, language, NTP and SSH; backups; Advanced; firmware slots, setup
  * wizard, a redacted issue report (cortex/report.js), restart, factory reset
- * (cortex/reset.js). Firmware
- * updates: Settings › Updates.
- * Old System links (#password, #backups, ...) land on their tab and section.
+ * (cortex/reset.js)) and TR-069 (the provider's management server: what the
+ * router takes from it and the record of what it pushed, cortex/voice.js).
+ * Firmware updates: Settings › Updates.
+ * Old System links (#password, #backups, ...) land on their section.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -38,7 +37,10 @@ const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', p
 const callMounts = rpc.declare({ object: 'luci', method: 'getMountPoints', expect: { result: [] } });
 const appRoom = (mounts) => (Array.isArray(mounts) ? mounts : []).find((m) => m.device == 'g2425g-apps' && m.mount == '/usr');
 
-const TABS = [ { id: 'general', label: _('General') }, { id: 'controls', label: _('Backup and Restart') }, { id: 'cwmp', label: _('TR-069') }, { id: 'advanced', label: _('Advanced') } ];
+/* from here on it gets tight */
+const ELEVATED = 0.85;
+
+const TABS = [ { id: 'general', label: _('General') }, { id: 'cwmp', label: _('TR-069') } ];
 
 return view.extend({
 	/* cortex/net.js: the settings first, slots and TR-069 when they have answered */
@@ -107,9 +109,9 @@ return view.extend({
 
 	/* #section -> its tab, and scroll there (and open the password form) */
 	jump() {
-		const id = { '#password': 'password', '#backups': 'backups', '#maintenance': 'controls', '#reset': 'controls', '#firmware': 'controls', '#branding': 'advanced',
-			'#cwmp': 'cwmp', '#tr069': 'cwmp' }[location.hash];
-		const tab = { password: 'advanced', backups: 'controls' }[id] || id || (TABS.some((t) => `#${t.id}` == location.hash) ? location.hash.slice(1) : null);
+		const at = location.hash.slice(1);
+		const id = { maintenance: 'controls', reset: 'controls', firmware: 'controls', branding: 'advanced', tr069: 'cwmp' }[at] ?? ([ 'password', 'backups', 'controls', 'advanced', 'cwmp' ].includes(at) ? at : null);
+		const tab = id == 'cwmp' ? id : id || at == 'general' ? 'general' : null;
 
 		if (tab && tab != this.tab) {
 			this.tab = tab;
@@ -126,13 +128,12 @@ return view.extend({
 	},
 
 	/*
-	 * 11.1's Memory Usage card, with RAM and storage each as Used / Free /
-	 * Total. RAM: used is what programs hold (total less MemAvailable);
-	 * free is MemAvailable, which includes the file cache the kernel gives
-	 * back on demand (shown in grey on the bar and named in the key).
-	 * Storage: the writable flash (/overlay: settings and added packages),
-	 * from statvfs in KiB; free is what is available to new files. Apps have
-	 * their own place on some firmware; the overlay is the settings' then.
+	 * Memory and the writable flash as two vessels, filled as far as they are
+	 * used. Memory: used is what programs hold (total less MemAvailable); the
+	 * file cache counts as free, the kernel gives it back on demand. Storage:
+	 * /overlay (settings and added packages), from statvfs in KiB; free is what
+	 * is available to new files. Apps have their own place on some firmware;
+	 * the overlay is the settings' then.
 	 */
 	memory() {
 		const m = this.info.memory, r = this.info.root;
@@ -142,34 +143,24 @@ return view.extend({
 
 		const cache = Math.min((m.buffered || 0) + (m.cached || 0), m.available ?? Infinity);
 		const avail = m.available ?? Math.min(m.total, (m.free || 0) + cache);
-		const used = Math.max(0, m.total - avail);
-		const bar = (total, parts) => E('div', { 'class': 'u-mem' }, parts.map(([ cls, n ]) =>
-			E('span', { 'class': cls, 'style': `width:${Math.max(0, Math.min(100, n * 100 / total)).toFixed(1)}%` })));
-		const key = (items) => E('div', { 'class': 'u-mem-key' }, items.map(([ cls, t ]) =>
-			E('span', {}, [ E('i', cls ? { 'class': cls } : {}), t ])));
-		const head = (t) => E('div', { 'class': 'u-mem-h' }, [ t ]);
-		const out = [
-			head(_('RAM')),
-			bar(m.total, [ [ 'u-mem-used', used ], [ 'u-mem-cache', cache ] ]),
-			key([ [ 'u-mem-used', _('Used %s').format(data.fmtBytes(used)) ],
-				[ 'u-mem-free', cache ? _('Free %s (%s of it cache)').format(data.fmtBytes(avail), data.fmtBytes(cache)) : _('Free %s').format(data.fmtBytes(avail)) ],
-				[ '', _('Total %s').format(data.fmtBytes(m.total)) ] ])
-		];
+		const tile = (title, total, free, note) => {
+			const used = Math.max(0, total - free), part = used / total;
 
-		const store = (title, total, free) => {
-			const taken = Math.max(0, total - free);
-
-			out.push(head(title),
-				bar(total, [ [ 'u-mem-used', taken ] ]),
-				key([ [ 'u-mem-used', _('Used %s').format(data.fmtBytes(taken)) ], [ 'u-mem-free', _('Free %s').format(data.fmtBytes(free)) ], [ '', _('Total %s').format(data.fmtBytes(total)) ] ]));
+			return E('div', { 'class': `u-mem${part > ELEVATED ? ' high' : ''}` }, [
+				E('i', { 'style': `height:${Math.min(100, part * 100).toFixed(1)}%` }),
+				E('span', {}, [ title ]), E('strong', {}, [ data.fmtBytes(used) ]),
+				E('small', {}, [ _('%s free of %s').format(data.fmtBytes(free), data.fmtBytes(total)), note ? E('br') : '', note || '' ]) ]);
 		};
+		const tiles = [ tile(_('Memory'), m.total, avail, cache ? _('%s of it holds files for speed').format(data.fmtBytes(cache)) : null) ];
 
 		if (r?.total)
-			store(this.apps ? _('Storage for Settings') : _('Storage'), r.total * 1024, (r.avail ?? r.free) * 1024);
+			tiles.push(tile(this.apps ? _('Storage for Settings') : _('Storage'), r.total * 1024, (r.avail ?? r.free) * 1024));
 		if (this.apps)
-			store(_('Storage for Apps'), this.apps.size, this.apps.avail ?? this.apps.free);
+			tiles.push(tile(_('Storage for Apps'), this.apps.size, this.apps.avail ?? this.apps.free));
 
-		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, out, null, 'mgmt-mem');
+		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, [
+			E('div', { 'class': 'u-mem-key' }, [ E('span', { 'class': 'ok' }, [ _('Normal') ]), E('span', { 'class': 'high' }, [ _('Elevated') ]) ]),
+			E('div', { 'class': 'u-mems' }, tiles) ], null, 'mgmt-mem');
 	},
 
 	draw() {
@@ -186,7 +177,7 @@ return view.extend({
 
 		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => set.vHost(v) });
 		f.select('zonename', _('Location / Time Zone'), sys.zonename || 'UTC', zn.map((z) => [ z, z.replace(/_/g, ' ') ]));
-		country.field(f, _('Country/Region'), { help: _('Sets the WiFi radio rules (channels and transmit power) on every radio. Other country choices, such as the phone\'s tones, start with it.') });
+		country.field(f, _('Country/Region'), { helpPopover: true, help: _('Sets the WiFi radio rules (channels and transmit power) on every radio. Other country choices, such as the phone\'s tones, start with it.') });
 		if (lang != null)
 			f.select('lang', _('Language'), lang, [ [ 'auto', _('Same as this browser') ] ].concat(langs));
 		f.check('ntp', _('Network Time Protocol (NTP)'), ntp.enabled != '0', _('Auto'));
@@ -194,7 +185,7 @@ return view.extend({
 			validate: (v) => v.split(/\s+/).filter(Boolean).length ? null : _('Enter at least one server.') });
 		f.check('ntpd', _('NTP Server for Clients'), ntp.enable_server == '1', _('Answer time requests from the local network'), { show: (v) => v.ntp });
 		if (ssh.length)
-			f.check('ssh', _('SSH'), sshOn, _('SSH server (dropbear)'), { help: _('Turning it off also stops SSH logins with a key. Changes apply with Apply Changes.') });
+			f.check('ssh', _('SSH'), sshOn, _('SSH server (dropbear)'), { helpPopover: true, help: _('Turning it off also stops SSH logins with a key.') });
 
 		const general = set.editor({
 			flat: true,
@@ -232,10 +223,9 @@ return view.extend({
 
 		dom.content(this.root, [
 			cui.cap(TABS, tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); this.refeed?.(); }, 'u-stabs'),
-			...(tab == 'advanced' ? [ this.section('advanced', null, this.advanced()) ] :
-				tab == 'cwmp' ? [ this.section('cwmp', null, this.cwmp()) ] :
-				tab == 'controls' ? [ this.section('backups', null, this.backups()), this.section('controls', null, this.controls()) ] :
-				[ this.mem = this.memory(), general ])
+			...(tab == 'cwmp' ? [ this.section('cwmp', null, this.cwmp()) ] :
+				[ this.mem = this.memory(), general, this.section('backups', null, this.backups()),
+					this.section('advanced', _('Advanced'), this.advanced()), this.section('controls', _('Controls'), this.controls()) ])
 		]);
 	},
 
@@ -256,7 +246,6 @@ return view.extend({
 	 * Backup Files: Download streams LuCI's configuration archive
 	 * (cgi-backup, as System › Backup / Flash Firmware does); Restore goes to
 	 * LuCI's restore, which checks the archive and asks before it reboots.
-	 * OpenWrt keeps no automatic backups.
 	 */
 	backups() {
 		const download = (ev) => {
@@ -269,8 +258,6 @@ return view.extend({
 		};
 
 		return [
-			this.row(_('Automatic Backups'), E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': _('OpenWrt keeps no automatic configuration backups.') }, [
-				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', { 'class': 'u-muted' }, [ _('Off') ]) ])),
 			this.row(_('Backup Files'), E('div', { 'class': 'u-bk-col' }, [
 				this.link(null, _('Download Backup'), { click: download }),
 				this.link(null, _('Restore from Backup'), { href: L.url('admin/system/flash') }),
@@ -321,10 +308,10 @@ return view.extend({
 		af.radios('mode', _('Theme'), mode, [ [ 'light', _('Light') ], [ 'dark', _('Dark') ], [ 'auto', _('System') ] ],
 			{ helpPopover: true, help: _('Saved in this browser.') });
 		af.check('devIcons', _('Device icons from ui.com'), this.devIcons, _('Show product pictures of clients'), {
-			help: _('Client pictures are loaded by the browser from Ubiquiti\'s server (static.ui.com); the router downloads Ubiquiti\'s device list once a day to match clients. Off: the built-in icons only, nothing is fetched.')
+			helpPopover: true, help: _('Client pictures are loaded by the browser from Ubiquiti\'s server (static.ui.com); the router downloads Ubiquiti\'s device list once a day to match clients. Off: the built-in icons only, nothing is fetched.')
 		});
 		af.check('ispOn', _('ISP lookup'), this.ispOn, _('Show the name and logo of your Internet provider'), {
-			help: _('The router asks Cloudflare (speed.cloudflare.com) once a day, and when the Internet connection changes, for the AS number of its public address, and names it from a built-in list of Indian providers. For a line that is passed on to another router it asks Team Cymru (cymru.com, over DNS) instead, with the first 32 bits of the line\'s IPv6 prefix, and once more with the first 40 if nobody is known for those: a part that many customers share, never your whole prefix. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
+			helpPopover: true, help: _('The router asks Cloudflare (speed.cloudflare.com) once a day, and when the Internet connection changes, for the AS number of its public address, and names it from a built-in list of Indian providers. For a line that is passed on to another router it asks Team Cymru (cymru.com, over DNS) instead, with the first 32 bits of the line\'s IPv6 prefix, and once more with the first 40 if nobody is known for those: a part that many customers share, never your whole prefix. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
 		});
 		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. %s, up to %d KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.')
 			.format(brand.LOGO_TYPES.map((t) => t.toUpperCase()).join(_(' or ')), brand.LOGO_MAX / 1024) });
