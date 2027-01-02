@@ -77,7 +77,7 @@ const SEP_AFTER = { overview: 1, traffic: 1 };
    pages of its own is a collapsible parent, except in the device section,
    where its pages (Hardware extensions › Phone) are listed directly. */
 const NATIVE_SECTION = { overview: 0, policy: 2, updates: 3, management: 3, hardware: 3 };
-const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', networks: 'network', internet: 'globe', vpn: 'monitor-check', cybersecure: 'shield',
+const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', networks: 'network', internet: 'globe', vpn: 'monitor-check', cybersecure: 'shield', storage: 'plug',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
 	updates: 'hard-drive-download', management: 'server-cog', phone: 'phone' };
 const MODEL = 'cortex.model';

@@ -523,7 +523,7 @@ return baseclass.extend({
 			E('tbody', {}, rows.map((r) => E('tr', { 'class': onclick ? 'u-click' : null, 'tabindex': onclick ? 0 : null,
 				'click': onclick ? () => onclick(r) : null,
 				'keydown': onclick ? (ev) => { if (ev.key == 'Enter') onclick(r); } : null
-			}, cols.map(([ , fn, c ]) => E('td', { 'class': c || null }, [ fn(r) ?? '-' ])))))
+			}, cols.map(([ t, fn, c ]) => E('td', { 'class': c || null, 'data-h': typeof t == 'string' && t || null }, [ fn(r) ?? '-' ])))))
 		]));
 	},
 
