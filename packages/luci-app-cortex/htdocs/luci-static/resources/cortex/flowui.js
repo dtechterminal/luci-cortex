@@ -1,8 +1,9 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Two pieces of the Flows page (cortex/flows.js): the list of one filter and
