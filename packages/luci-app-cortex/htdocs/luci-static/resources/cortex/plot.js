@@ -17,8 +17,8 @@
  *         are on the left, under `icon`
  *   free  no labels; top(max) is its upper end
  * bars: columns in place of a line; those of one axis stand on each other.
- * update({ times, values, labels, since }): since is a sentence for the part of
- * the plot before the first value. Styles: cortex/dash.css (".u-plot").
+ * update({ times, values, labels, since, said }): since is a sentence for the part of
+ * the plot before the first value, said one that always stands there. Styles: cortex/dash.css (".u-plot").
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -150,10 +150,10 @@ const Plot = chart.Chart.extend({
 		this.xax.replaceChildren(...this.d.labels.filter(([ i ]) => i / (n - 1) < 1 - room && i / (n - 1) > room / 3).map(([ i, t ]) => E('span', { 'style': `left:${(x(i) / W * 100).toFixed(1)}%` }, [ t ])),
 			E('span', { 'class': 'end' }, [ _('Now') ]));
 
-		const gap = this.d.since ? begins(this.d.values.filter((v, k) => on(k) && S[k].axis != 'free')) : 0;
+		const gap = this.d.said ? 1 : this.d.since ? begins(this.d.values.filter((v, k) => on(k) && S[k].axis != 'free')) : 0;
 		this.note.hidden = gap < ROOM;
 		this.note.style.setProperty('--gap', gap.toFixed(3));
-		this.note.textContent = gap < ROOM ? '' : this.d.since;
+		this.note.textContent = gap < ROOM ? '' : this.d.said ?? this.d.since;
 	},
 
 	legendValues() {}

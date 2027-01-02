@@ -177,12 +177,26 @@ test('the usage of the month is the line\'s own', 'g2425g', 'admin/dashboard', a
 	is(await p.eval(() => /router's own traffic.*Counted since/.test(document.querySelector('.u-dcol .u-kv .u-muted[data-tip*="own traffic"]')?.dataset.tip)), 'what it means, behind the "i"');
 }, { change: counted(0, true) });
 
+const row = (p, n) => p.eval((n) => [ ...document.querySelectorAll('.u-dcol .u-kv') ].find((r) => r.textContent.startsWith(n))?.lastChild.textContent, n);
+const unknown = (r) => { busy(r); counted(5, false)(r); };
 test('a line that the router cannot count', 'g2425g', 'admin/dashboard', async (p, is) => {
-	await p.until(() => /Not known/.test(document.querySelector('.u-chart-box')?.textContent), 'the chart says so');
-	const row = (n) => p.eval((n) => [ ...document.querySelectorAll('.u-dcol .u-kv') ].find((r) => r.textContent.startsWith(n))?.lastChild.textContent, n);
-	is(await row('Monthly Data Usage') == 'Not known', 'the usage in the same words', await row('Monthly Data Usage'));
+	await p.until(() => /Not known/.test(document.querySelector('.u-plot-note:not([hidden])')?.textContent), 'the chart says so');
+	await p.until(() => document.querySelector('.u-plot .u-line.lat')?.getAttribute('d')?.length > 50 && document.querySelector('.u-plot .u-blocks.conn'), 'latency and devices stay');
 	await p.until(() => [ ...document.querySelectorAll('.u-dcol .u-kv') ].some((r) => /^Throughput/.test(r.textContent) && /Not known$/.test(r.textContent)), 'and the throughput');
-}, { change: counted(5, false) });
+	await sleep(1500);	/* live points too */
+	is(!(await p.eval(() => !!document.querySelector('.u-plot :is(.u-line.down, .u-line.up)'))), 'no curve of the traffic');
+	is(/^At least 4(\.0+)? G/.test(await row(p, 'Monthly Data Usage')), 'the usage is the least there was', await row(p, 'Monthly Data Usage'));
+}, { change: unknown });
+
+test('a minute of the month was not counted', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await chart(p);
+	await p.until(() => [ ...document.querySelectorAll('.u-dcol .u-kv') ].some((r) => /^Monthly.*At least/.test(r.textContent)), 'the usage says so');
+	is(!(await p.eval(() => /Not known/.test(document.querySelector('.u-dash').textContent))), 'and nothing else does, as now everything is counted');
+}, { change: counted(1, true) });
+
+test('a month of which nothing was counted', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await p.until(() => [ ...document.querySelectorAll('.u-dcol .u-kv') ].some((r) => /^Monthly.*Not known$/.test(r.textContent)), 'Not known');
+}, { change: (r) => { counted(5, false)(r); r.answers['cortex.wan.usage'].lines.wan.days.forEach((d) => { d[1] = d[2] = 0; }); } });
 
 test('after two planned restarts', 'rh821', 'admin/dashboard', async (p, is) => {
 	await chart(p);

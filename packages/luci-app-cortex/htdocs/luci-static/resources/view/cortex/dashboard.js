@@ -708,7 +708,7 @@ return view.extend({
 		const done = (u) => { this.usage = u; this.draw(); };
 
 		return L.resolveDefault(callUsage(), {}).then((lines) => {
-			/* the lines whose counters miss something: neither the chart nor the throughput shows a number of them */
+			/* the lines whose counters miss something: the chart draws no traffic of them, the throughput shows no number */
 			const l = lines[w?.interface], unknown = this.connections().filter((c) => lines[c.interface]?.counted === false).map((c) => this.wanDev(c)), was = this.unknown ?? [];
 
 			this.unknown = unknown;
@@ -736,7 +736,7 @@ return view.extend({
 
 		if (u?.line)
 			return [ E('span', {}, [ name, ' ', E('span', { 'class': 'u-muted', 'data-tip': [ _('Everything that went through this connection, down and up, with the router\'s own traffic.'), _('Counted since %s.').format(day(u.since)) ].join(' ') }, [ cui.icon('info') ]) ]),
-				u.known ? data.fmtBytes(u.bytes) : E('span', { 'class': 'u-muted', 'data-tip': _('The router could not count all of it. It was at least %s.').format(data.fmtBytes(u.bytes)) }, [ _('Not known') ]) ];
+				u.known ? data.fmtBytes(u.bytes) : E('span', { 'data-tip': _('Hardware NAT forwarded some traffic that the router could not count.') }, [ u.bytes ? _('At least %s').format(data.fmtBytes(u.bytes)) : _('Not known') ]) ];
 
 		return [ name,
 			!u ? WAIT : u.since == null ? '-' : E('span', { 'data-tip': _('Recorded since %s').format(data.fmtDateTime(u.since / 1000)) }, [ data.fmtBytes(u.bytes) ]) ];

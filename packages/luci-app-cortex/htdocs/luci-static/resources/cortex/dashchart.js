@@ -294,10 +294,8 @@ const State = baseclass.extend({
 			return Promise.resolve();
 		}
 
-		if (from.some((s) => this.v.unknown?.includes(s.name))) {
-			this.say(_('Not known'), _('Hardware NAT forwards traffic of this connection that the router cannot count.'));
-			return Promise.resolve();
-		}
+		/* traffic that the counters miss: no curves of it, the rest of the picture stays */
+		const said = from.some((s) => this.v.unknown?.includes(s.name)) ? _('Traffic: Not known. Hardware NAT forwards some that the router cannot count.') : null;
 
 		const R = chart.RANGES[range], key = `${this.view}/${range}/${this.pick.value}`;
 		const read = (af) => Promise.all(from.map((s) => chart.rrd(data.rrdPath(host, s.name), range, af).then((d) => d && s.facing ? { times: d.times, cols: [ d.cols[1] ?? [], d.cols[0] ?? [] ] } : d))).then(add);
@@ -334,7 +332,10 @@ const State = baseclass.extend({
 			const c = stations ? align(times, stations.times.map((t, i) => [ t, stations.cols[0]?.[i] ])) : times.map(() => null);
 			const first = times[a[0].findIndex((x) => x != null)];
 
-			this.hist = { times, since: this.since(first), labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)), latLive,
+			if (said)
+				[ ...a, ...m ].forEach((l) => l.fill(null));
+
+			this.hist = { times, said, since: this.since(first), labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)), latLive,
 				values: [ ...a, l.map((x) => x?.[0] ?? null), l.map((x) => x?.[3] ?? null), c ], detail: { max: m, lat: l } };
 			this.draw(fade && key != this.key);
 			this.key = key;
@@ -377,7 +378,7 @@ const State = baseclass.extend({
 		if (!from.length || from.some((s) => !rates[s.name]))
 			return;
 		from.forEach((s) => [ 0, 1 ].forEach((k) => { sum[k] += rates[s.name][s.facing ? 1 - k : k]; }));
-		this.tail.push([ t, ...sum ]);
+		this.tail.push([ t, ...(this.hist?.said ? [ null, null ] : sum) ]);
 		if (this.range == '1h' || t - (this.drawn ?? 0) >= CALM)
 			this.draw();
 	},
@@ -396,12 +397,12 @@ const State = baseclass.extend({
 			return this.traffic.update({ ...h, fade });
 
 		const n = this.tail.length, t = this.drawn = this.tail[n - 1][0];
-		const mean = (k) => this.tail.reduce((a, p) => a + p[k], 0) / n, most = (k) => this.tail.reduce((a, p) => Math.max(a, p[k]), 0);
+		const mean = (k) => h.said ? null : this.tail.reduce((a, p) => a + p[k], 0) / n, most = (k) => h.said ? null : this.tail.reduce((a, p) => Math.max(a, p[k]), 0);
 		const wifi = this.view == 'wifi' ? new Set(this.picked().map((s) => s.name)) : null;
 		const here = this.v.snap.late ? null : this.v.snap.clients.filter((c) => c.online && c.wireless && (!wifi || wifi.has(c.wireless.iface?.ifname))).length;
 		const more = [ mean(1), mean(2), h.latLive?.[0] ?? null, h.latLive?.[3] ?? null, h.values[CONN].some((x) => x != null) ? here : null ];
 
-		this.traffic.update({ fade, times: h.times.concat([ t ]), labels: h.labels, since: h.since, values: h.values.map((l, k) => l.concat([ more[k] ])),
+		this.traffic.update({ fade, times: h.times.concat([ t ]), labels: h.labels, said: h.said, since: h.since, values: h.values.map((l, k) => l.concat([ more[k] ])),
 			detail: { max: h.detail.max.map((l, k) => l.concat([ most(k + 1) ])), lat: h.detail.lat.concat([ h.latLive ?? null ]) } });
 	},
 
@@ -413,7 +414,7 @@ const State = baseclass.extend({
 
 	tip(d, i, hidden) {
 		const rows = [], l = d.detail.lat?.[i], none = '—', ms = (v) => data.fmtMs(v, none);
-		const rate = (v, arrow) => v == null ? none : `${arrow} ${data.fmtRate(v)}`;
+		const rate = (v, arrow) => v == null ? (d.said ? _('Not known') : none) : `${arrow} ${data.fmtRate(v)}`;
 
 		[ [ DOWN, _('Avg. Download'), _('Max. Download'), 'down', '↓' ], [ UP, _('Avg. Upload'), _('Max. Upload'), 'up', '↑' ] ].forEach(([ k, avg, max, cls, arrow ]) => {
 			if (!hidden.has(k))
