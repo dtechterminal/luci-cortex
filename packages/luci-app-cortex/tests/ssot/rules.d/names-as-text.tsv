@@ -1,0 +1,9 @@
+# names-as-text: a name, an address or an error text is shown as it is written,
+# never read as HTML. The pages get LuCI's dom, E and ui from cortex/dom.js,
+# e.js and modal.js; names-as-text.sh checks that a page that uses them asks
+# for these.
+^'require dom( as |')	strings are text: 'require cortex.dom as dom'	cortex/dom.js	packages/luci-app-cortex/htdocs/luci-static/resources/*.js	'require dom';
+^'require ui( as |')	strings are text: 'require cortex.modal as ui'	cortex/modal.js	packages/luci-app-cortex/htdocs/luci-static/resources/*.js	'require ui';
+(inner|outer)HTML|insertAdjacentHTML|createContextualFragment|setHTMLUnsafe|parseFromString|document\.write|srcdoc *[=:]	strings are text: E() and dom.content() (cortex/e.js, cortex/dom.js)	-	-	node.innerHTML = name;
+(LuCI|L)\.dom\.|window\.E\b|dom\.parse\(|\.prototype\.(showModal|addNotification)	LuCI's own functions read a string as HTML: cortex/dom.js, e.js, modal.js	-	packages/luci-app-cortex/htdocs/luci-static/resources/*.js	L.dom.content(node, name);
+(^|[^A-Za-z0-9_.$])(eval|Function)\(|set(Timeout|Interval)\( *['"`]	text is never run as a script: pass a function	-	packages/luci-app-cortex/htdocs/luci-static/resources/*.js	setTimeout('refresh()', 100);

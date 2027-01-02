@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
 'require cortex.data as data';
 'require cortex.renew as renew';
@@ -23,8 +23,9 @@
 'require cortex.chanai as chanai';
 'require cortex.ui as cui';
 'require cortex.net as net';
-'require ui';
+'require cortex.modal as ui';
 'require rpc';
+'require cortex.e as E';
 
 /*
  * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of

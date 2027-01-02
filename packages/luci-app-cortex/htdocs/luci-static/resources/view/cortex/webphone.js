@@ -1,11 +1,12 @@
 'use strict';
 'require view';
-'require dom';
-'require ui';
+'require cortex.dom as dom';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.voice as voice';
 'require cortex.sipua as sipua';
+'require cortex.e as E';
 
 /*
  * The Web Phone (admin/webphone): a browser softphone that registers as an

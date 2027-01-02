@@ -1,10 +1,11 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chanai as chanai';
 'require cortex.radio as radio';
+'require cortex.e as E';
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:

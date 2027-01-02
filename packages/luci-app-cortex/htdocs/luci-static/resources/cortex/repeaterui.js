@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.repeater as repeater';
+'require cortex.e as E';
 
 /*
  * Settings › Internet: the WiFi repeater (staged by cortex/repeater.js).

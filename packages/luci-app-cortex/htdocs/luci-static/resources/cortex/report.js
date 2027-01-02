@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require fs';
 'require rpc';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.net as net';
+'require cortex.e as E';
 
 /*
  * "Report an issue": the router makes a redacted report of its status and

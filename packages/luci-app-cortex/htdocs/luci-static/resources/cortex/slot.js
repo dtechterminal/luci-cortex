@@ -1,10 +1,11 @@
 'use strict';
 'require baseclass';
-'require dom';
-'require ui';
+'require cortex.dom as dom';
+'require cortex.modal as ui';
 'require rpc';
 'require cortex.data as data';
 'require cortex.net as net';
+'require cortex.e as E';
 
 /*
  * Firmware slot of a dual-image board (the Nokia G-2425G port): which slot

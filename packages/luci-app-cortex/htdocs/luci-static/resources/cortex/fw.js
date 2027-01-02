@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Policy Engine for the Cortex settings pages: UniFi-style zones, the zone

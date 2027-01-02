@@ -1,7 +1,8 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
+'require cortex.e as E';
 
 /*
  * Custom header logo for luci-theme-cortex (Settings > System >

@@ -1,11 +1,12 @@
 'use strict';
 'require view';
-'require dom';
-'require ui';
+'require cortex.dom as dom';
+'require cortex.modal as ui';
 'require rpc';
 'require cortex.data as data';
 'require cortex.renew as renew';
 'require cortex.set as set';
+'require cortex.e as E';
 
 /*
  * Settings > Storage: USB disks on the router's USB port (package

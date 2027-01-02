@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.chart as chart';
+'require cortex.e as E';
 
 /*
  * Internet latency (package cortex-latency, rpcd object cortex.latency),

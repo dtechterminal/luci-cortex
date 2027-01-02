@@ -1447,7 +1447,7 @@ function internetPage(w, st) {
 		wifiwan: { uplink: () => null }, repeater: { find: () => null }, bridge: w.br, brui: { box: () => { out.bridgeBox = true; } },
 		ptui: Object.assign({}, p.ui, { box: () => { out.box = true; }, stop: () => { out.stop = true; } }) };
 	const src = fs.readFileSync(path.join(RES, 'view/cortex/set/internet.js'), 'utf8');
-	const names = Array.from(src.matchAll(/^'require (\S+?)(?: as (\w+))?';$/gm), (m) => m[2] || m[1]);
+	const names = Array.from(src.matchAll(/^'require (\S+?)(?: as (\w+))?';$/gm), (m) => m[2] || m[1]).filter((n) => n != 'E');
 	const page = new Function(...names, 'E', 'L', '_', 'location', 'history', 'document', 'requestAnimationFrame', src)(...names.map((n) => mods[n] || (n == 'wwui' ? { clashBoxes: () => [] } : none)),
 		E, Object.assign({ url: (x) => x }, L), _, { hash: '', pathname: '' }, { replaceState() {} }, {}, () => {});
 

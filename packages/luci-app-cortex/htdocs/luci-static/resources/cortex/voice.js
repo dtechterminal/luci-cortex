@@ -1,12 +1,13 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.net as net';
+'require cortex.e as E';
 
 /*
  * Phone settings cards for Settings > Phone, on the rpcd object
@@ -705,17 +706,11 @@ return baseclass.extend({
 		let show = 'all', list = [];
 
 		const csv = () => {
-			const q = (v) => /[",\n]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? '');
 			const rows = [ [ 'time', 'direction', 'status', 'number', 'name', 'duration_s', 'account', 'phone' ] ].concat(list.map((c) => [
 				new Date(c.time * 1000).toISOString(), c.direction, c.status, c.number, c.name, c.duration, c.account || '', c.device || '' ]));
-			const url = URL.createObjectURL(new Blob([ rows.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n' ], { type: 'text/csv' }));
 			const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-			const a = E('a', { 'href': url, 'download': `call-log-${day}.csv` });
 
-			document.body.appendChild(a);
-			a.click();
-			a.remove();
-			window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+			cui.downloadCSV(`call-log-${day}.csv`, rows);
 		};
 
 		const clear = () => ui.showModal(_('Clear Call Log'), [

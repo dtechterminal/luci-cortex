@@ -1,10 +1,11 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.ui as cui';
 'require cortex.vlanui as vui';
+'require cortex.e as E';
 
 /*
  * Cortex topology: a top-down tree, internet -> upstream gateway -> this

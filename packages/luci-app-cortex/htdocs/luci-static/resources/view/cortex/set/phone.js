@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.renew as renew';
 'require cortex.set as set';
@@ -9,6 +9,7 @@
 'require cortex.country as country';
 'require cortex.tones as tones';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Settings > Phone, in tabs: Line (the phone service, SIP accounts, the

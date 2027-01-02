@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
-'require dom';
-'require ui';
+'require cortex.dom as dom';
+'require cortex.modal as ui';
 'require rpc';
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.slot as slot';
+'require cortex.e as E';
 
 /*
  * Updates, UniFi style, of two kinds: Cortex (the web UI and its services;
@@ -138,7 +139,7 @@ function parse(md) {
 }
 
 /* tree -> nodes. Every text goes in as an array element, which E() and
-   dom.append() turn into a text node (never innerHTML). */
+   dom.append() turn into a text node (never HTML). */
 function render(blocks, El) {
 	El = El || E;
 

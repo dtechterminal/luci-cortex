@@ -1,11 +1,12 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
 'require cortex.set as set';
 'require cortex.renew as renew';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Settings > Policy Engine > Objects: named groups of devices (MAC

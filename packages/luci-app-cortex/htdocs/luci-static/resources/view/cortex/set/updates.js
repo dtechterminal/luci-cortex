@@ -1,11 +1,12 @@
 'use strict';
 'require view';
-'require dom';
-'require ui';
+'require cortex.dom as dom';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.renew as renew';
 'require cortex.set as set';
 'require cortex.update as upd';
+'require cortex.e as E';
 
 /*
  * Settings > Updates, as UniFi lists its application and its devices: one

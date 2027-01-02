@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
 'require cortex.data as data';
 'require cortex.renew as renew';
@@ -9,6 +9,7 @@
 'require cortex.ui as cui';
 'require cortex.wg as wg';
 'require cortex.tailscale as tailscale';
+'require cortex.e as E';
 
 /*
  * Settings > Overview, the 10.6 inventory: one collapsible box per area

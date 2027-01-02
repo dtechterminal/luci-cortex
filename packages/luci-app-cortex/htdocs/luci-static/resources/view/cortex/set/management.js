@@ -1,8 +1,8 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require rpc';
 'require cortex.data as data';
 'require cortex.net as net';
@@ -16,6 +16,7 @@
 'require cortex.reset as reset';
 'require cortex.ui as cui';
 'require cortex.renew as renew';
+'require cortex.e as E';
 
 /*
  * Settings > Management, in tabs: General (memory, one staged form: name, time

@@ -4,6 +4,7 @@
 'require poll';
 'require uci';
 'require cortex.net as net';
+'require cortex.e as E';
 
 /*
  * Shared data layer for the Cortex views. Everything comes from rpc calls

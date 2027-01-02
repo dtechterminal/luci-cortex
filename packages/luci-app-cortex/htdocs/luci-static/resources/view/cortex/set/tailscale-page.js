@@ -4,6 +4,7 @@
 'require cortex.set as set';
 'require cortex.tailscale as mod';
 'require cortex.data as data';
+'require cortex.e as E';
 
 /*
  * The tailscale tab of Settings > VPN as its own page, for LuCI's menu

@@ -10,7 +10,7 @@ const eq = (a, b, w) => { const x = JSON.stringify(a), y = JSON.stringify(b); if
 const any = new Proxy(function () {}, { get: (t, k) => k == Symbol.toPrimitive ? () => '' : k == Symbol.iterator ? function* () {} : k == 'then' ? undefined : any, apply: () => any, construct: () => any, has: () => true });
 const load = (rel, deps) => {
 	const src = fs.readFileSync(`${RES}/${rel}`, 'utf8');
-	const names = [ ...src.matchAll(/^'require ([A-Za-z0-9_.-]+)(?: as ([A-Za-z0-9_]+))?';$/gm) ].map((m) => m[2] || m[1].split('.').pop());
+	const names = [ ...src.matchAll(/^'require ([A-Za-z0-9_.-]+)(?: as ([A-Za-z0-9_]+))?';$/gm) ].map((m) => m[2] || m[1].split('.').pop()).filter((n) => n != 'E');
 	const env = Object.assign({ _: (s) => s, E: () => any, L: { toArray: (v) => v == null ? [] : Array.isArray(v) ? v : [ v ], url: (u) => u, resolveDefault: (p) => p, env: {} },
 		location: { hash: '' }, history: any, document: any, window: any, sessionStorage: any }, deps);
 	const free = [ '_', 'E', 'L', 'location', 'history', 'document', 'window', 'sessionStorage' ];

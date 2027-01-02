@@ -1,13 +1,14 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.set as set';
 'require cortex.data as data';
 'require cortex.renew as renew';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
+'require cortex.e as E';
 
 /*
  * Settings > Policy Engine > Policy Table (UniFi Network 11.1): every

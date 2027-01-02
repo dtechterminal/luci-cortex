@@ -182,7 +182,7 @@
 <html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}">
 	<head>
 		<meta charset="utf-8">
-		<title>{{ striptags(`${hostname}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
+		<title>{{ entityencode(`${hostname}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`, true) }}</title>
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<meta name="darkreader-lock">
 		<meta name="theme-color" content="#f4f5f6">
@@ -370,13 +370,13 @@
 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
 				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
 			</a>
-			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
+			<span class="u-appname" title="{{ entityencode(boardinfo.model ?? '', true) }}">
 				{% if (cxbrand?.svg): %}
 				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : 'Nokia' }}"></span>
 				{% elif (cxbrand): %}
 				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
 				{% endif %}
-				<span class="u-appname-t">{{ striptags(hostname) }}</span>
+				<span class="u-appname-t">{{ entityencode(hostname, true) }}</span>
 			</span>
 			{% endif %}
 			<div id="indicators"></div>
@@ -398,8 +398,8 @@
 			</button>
 			<div id="u-usermenu" role="menu" hidden>
 				<div class="u-um-head">
-					<strong>{{ striptags(hostname) }}</strong>
-					<span>{{ striptags(boardinfo.model ?? '') }}</span>
+					<strong>{{ entityencode(hostname, true) }}</strong>
+					<span>{{ entityencode(boardinfo.model ?? '', true) }}</span>
 				</div>
 				<div class="u-um-label">{{ _('Appearance') }}</div>
 				<div class="u-cap" role="group" aria-label="{{ _('Appearance') }}">

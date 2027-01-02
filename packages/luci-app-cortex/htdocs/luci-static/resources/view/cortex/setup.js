@@ -1,8 +1,8 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require rpc';
 'require cortex.data as data';
 'require cortex.set as set';
@@ -16,6 +16,7 @@
 'require cortex.voice as voice';
 'require cortex.country as country';
 'require cortex.tones as tones';
+'require cortex.e as E';
 
 /*
  * The setup wizard (admin/setup): a guided first run through every area

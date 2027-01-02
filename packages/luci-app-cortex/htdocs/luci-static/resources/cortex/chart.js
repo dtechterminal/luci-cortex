@@ -1,8 +1,9 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require poll';
 'require cortex.data as data';
+'require cortex.e as E';
 
 /*
  * Time-series area chart for every Cortex graph, interactive like UniFi's:
