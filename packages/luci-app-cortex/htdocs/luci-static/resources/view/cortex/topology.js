@@ -6,7 +6,7 @@
 'require cortex.ui as cui';
 'require cortex.clientlist as cl';
 'require cortex.wans as wans';
-'require cortex.vlanui as vui';
+'require cortex.vlansum as vui';
 'require cortex.e as E';
 
 /*
@@ -60,7 +60,7 @@ return view.extend({
 	late: [ 'luci-rpc.getWirelessDevices' ],
 
 	load() {
-		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), data.isp(null) ])
+		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), data.isp(null), data.loadCss('topo') ])
 			.then((r) => { this.isp = r[2]; return r[1]; });
 	},
 

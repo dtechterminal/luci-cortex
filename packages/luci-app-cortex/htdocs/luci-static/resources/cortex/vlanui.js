@@ -6,12 +6,12 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.vlan as vlan';
+'require cortex.vlansum as sum';
 'require cortex.e as E';
 
 /*
- * VLAN pieces of the Cortex views: port profile summaries ("Native: Default ·
- * Tagged: All") from a data snapshot, the Port Manager form for one port, and
- * the lock-out guard shared by the editors that can cut the browser off.
+ * VLAN pieces of the Cortex views: the Port Manager form for one port, what a
+ * page shows of a port's networks (cortex/vlansum.js, without the forms), and the lock-out guard shared by the editors that can cut the browser off.
  * The layout logic itself is in cortex/vlan.js. Everything is staged with
  * uci and applied with LuCI's Save & Apply (rollback when the browser loses
  * the router). Licensed to the public under the Apache License 2.0.
@@ -25,21 +25,7 @@ const io = {
 	remove: (c, s) => uci.remove(c, s)
 };
 
-/* io over a `uci get` result ({ section: { '.type', '.index', ... } }) */
-function snapIO(values) {
-	return {
-		sections: (c, t) => c != 'network' ? [] : Object.values(values || {})
-			.filter((s) => !t || s['.type'] == t).sort((a, b) => (a['.index'] ?? 0) - (b['.index'] ?? 0))
-	};
-}
-
-const label = (n) => data.netLabel(n);
-
-function netLabel(m, vid) {
-	const n = m.netOf(vid);
-
-	return n ? (n.def ? _('Default') : label(n.name)) : `VLAN ${vid}`;
-}
+const { label, netLabel, fromSnap, summary } = sum;
 
 function remote() {
 	return document.querySelector('meta[name="cx-remote"]')?.content || null;
@@ -51,11 +37,7 @@ return baseclass.extend({
 	netLabel: netLabel,
 	remote: remote,
 
-	/* Model from a data.js snapshot (no extra request). */
-	fromSnap(snap) {
-		try { return snap?.netcfg ? vlan.model(snapIO(snap.netcfg)) : null; }
-		catch (e) { return null; }
-	},
+	fromSnap, summary,
 
 	model() {
 		return vlan.model(io);
@@ -64,19 +46,6 @@ return baseclass.extend({
 	/* the LAN bridge's device section (cortex/vlan.js lanBridge()), or null */
 	lanBridge() {
 		return vlan.lanBridge(io);
-	},
-
-	/* { native, tagged, text } for a port, or null */
-	summary(m, port) {
-		const s = m ? vlan.summary(m, port, (n) => netLabel(m, m.vidOfNet(n))) : null;
-
-		if (!s)
-			return null;
-
-		const native = s.native ?? _('None');
-		const tagged = s.tagged == 'all' ? _('All') : s.tagged == 'none' ? _('None') : s.tagged.length ? s.tagged.join(', ') : _('None');
-
-		return { native, tagged, text: _('Native: %s · Tagged: %s').format(native, tagged), short: `${native} · ${tagged}` };
 	},
 
 	/*
@@ -151,6 +120,7 @@ return baseclass.extend({
 		const risk = (v) => sess?.port == o.port ? vlan.cuts(m, sess, { profiles: { [o.port]: want(v) } }) : null;
 		const f = new set.Form();
 
+		f.head(_('Core Settings'));
 		if (note)
 			f.text('', E('div', { 'class': 'u-sinfo' }, [ data.icon('check'), E('span', {}, [ note ]) ]));
 
@@ -160,7 +130,6 @@ return baseclass.extend({
 		if (!m.filtering)
 			f.text('', set.info(_('The first VLAN change turns on VLAN filtering on the LAN bridge. Default stays untagged on every port, so devices already connected are not affected.')));
 
-		f.head(_('Core Settings'));
 		f.select('native', _('Native VLAN / Network'), cur.native == null ? '' : String(cur.native), natives, {
 			helpPopover: true, help: _('Untagged traffic on this port belongs to this network. "None" accepts tagged frames only.'),
 			validate: (v, all) => { const r = risk(all); return r && !all.override ? this.cutText(sess, r, m) : null; } });

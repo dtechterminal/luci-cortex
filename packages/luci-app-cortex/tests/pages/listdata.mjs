@@ -24,7 +24,8 @@ export function lists(r) {
 	/* busybox syslogd's time, in the router's clock */
 	const at = (ago) => { const d = new Date(Date.now() - ago * 1000).toString().split(' '); return `${d[0]} ${d[1]} ${String(+d[2]).padStart(2)} ${d[4]} ${d[3]}`; };
 	const m = PHONE.toLowerCase(), log = [ [ 7300, `daemon.notice hostapd: phy0-ap0: AP-STA-DISCONNECTED ${m}` ], [ 4010, `daemon.info hostapd: phy0-ap0: STA ${m} IEEE 802.11: associated (aid 3)` ],
-		[ 4009, `daemon.notice hostapd: phy0-ap0: AP-STA-CONNECTED ${m} auth_alg=open` ], [ 4007, `daemon.info dnsmasq-dhcp[1]: DHCPREQUEST(br-lan) 192.0.2.13 ${m}` ], [ 4007, `daemon.info dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.13 ${m} Annas-Phone` ] ]
+		[ 4009, `daemon.notice hostapd: phy0-ap0: AP-STA-CONNECTED ${m} auth_alg=open` ], [ 4007, `daemon.info dnsmasq-dhcp[1]: DHCPREQUEST(br-lan) 192.0.2.13 ${m}` ], [ 4007, `daemon.info dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.13 ${m} Annas-Phone` ],
+		[ 900, `daemon.info dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.10 ${mac(0).toLowerCase()} desk-pc` ], [ 600, 'daemon.notice netifd: Network device \'lan3\' link is down' ] ]
 		.map(([ t, l ]) => `${at(t)} ${l}\n`).join('');
 
 	Object.assign(a, {

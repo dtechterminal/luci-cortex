@@ -178,7 +178,7 @@ const asked = (p, name) => p.eval((n) => performance.getEntriesByType('resource'
 
 test('devices: this router and its panel', 'g2425g', 'admin/devices', async (p, is) => {
 	await some(p);
-	await p.until(() => document.querySelector('#view tr[data-key="self"]').textContent.includes('36 (80 MHz)'), 'its radios');
+	await p.until(() => document.querySelector('#view tr[data-key="self"]').textContent.includes('36 (80 MHz)') && document.querySelector('#view tbody').textContent.includes('Example Net'), 'its radios and the provider');
 	is(await cell(p, 'self', 'Type') == 'Gateway' && await cell(p, 'self', 'Uplink') == 'Fibre' && await cell(p, 'self', 'Parent Device') == 'Example Net', 'what it is and where it hangs', [ await cell(p, 'self', 'Uplink'), await cell(p, 'self', 'Parent Device') ]);
 	is(!await asked(p, 'devicepanel'), 'the panel is not loaded before somebody asks');
 	await ours(p);
@@ -197,7 +197,7 @@ test('devices: this router and its panel', 'g2425g', 'admin/devices', async (p, 
 
 test('devices: the first day, a router behind this one', 'rh821', 'admin/devices', async (p, is) => {
 	await some(p);
-	await p.until(() => document.querySelectorAll('#view tr[data-key]').length == 2, 'both');
+	await p.until(() => document.querySelectorAll('#view tr[data-key]').length == 2 && document.querySelector('#view tbody').textContent.includes('Example Fibre'), 'both, and the provider');
 	const l = await rows(p);
 
 	is(l[0] == 'self' && await cell(p, l[1], 'Type') == 'Router' && await cell(p, l[1], 'Parent Device') == 'RouterLAN 1' && await cell(p, 'self', 'Parent Device') == 'Example Fibre', 'this one first, the other on LAN 1', [ l, await cell(p, l[1], 'Parent Device') ]);
@@ -221,5 +221,51 @@ test('topology: this router opens its panel', 'g2425g', 'admin/topology', async 
 	await p.eval(() => document.querySelector('.u-tnode[href*="device=self"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
 	is(await p.until(() => document.querySelector('.u-ptbl tbody tr'), 'the panel', 8000).then(() => true, () => false) && await p.eval(() => location.pathname.endsWith('/topology')), 'here, not on another page');
 }, home);
+
+/* -- Ports -- */
+
+test('ports: what is at each, and the fibre', 'g2425g', 'admin/ports', async (p, is) => {
+	await some(p);
+	await p.until(() => document.querySelector('#view tr[data-key="pon0"]')?.textContent.includes('Example Net'), 'the provider');
+	is((await rows(p)).join() == 'lan1,lan2,lan4,pon0', 'those in use, by their number, the fibre last', await rows(p));
+	is(await cell(p, 'lan1', 'Connection') == 'Desk PC' && await cell(p, 'lan1', 'Connected IP') == '192.0.2.10' && await cell(p, 'lan2', 'Connection') == 'Living Room TV and 1 more', 'who is there', [ await cell(p, 'lan1', 'Connection'), await cell(p, 'lan2', 'Connection') ]);
+	is(await cell(p, 'pon0', 'Name') == 'Fibre' && await cell(p, 'pon0', 'Operation') == 'Internet' && await cell(p, 'pon0', 'Speed') == '-', 'the fibre by its name, and no speed made up');
+	is(!/Anomaly|PoE|STP|Time Machine|Last Seen/.test(await p.eval(() => document.body.textContent)), 'nothing the router can not know');
+	await tick(p, 'Stats');
+	is(await p.eval(() => [ ...document.querySelectorAll('#view .u-tbl th') ].map((t) => t.textContent).join()).then((t) => /Download,Upload/.test(t)), 'Stats adds the rates');
+	await tick(p, 'Event Timeline');
+	is(await p.eval(() => !document.querySelector('.u-tl').getClientRects().length), 'the timeline goes');
+	await press(p, '.u-side-links button', 'Clear Filters');
+	is((await rows(p)).join() == 'lan1,lan2,lan3,lan4,pon0', 'Clear Filters shows all', await rows(p));
+}, home);
+
+test('ports: the panel', 'g2425g', 'admin/ports', async (p, is) => {
+	await some(p);
+	is(!await asked(p, 'portpanel'), 'not loaded before somebody asks');
+	await p.eval(() => document.querySelector('#view tr[data-key="lan2"] .u-c-select input').click());
+	await p.until(() => document.querySelector('.u-pnl select'), 'its networks');
+	const title = () => p.eval(() => document.querySelector('.u-pnl-title').textContent);
+
+	is(await title() == 'LAN 2 Settings' && await p.eval(() => location.hash) == '#port=lan2', 'opens with its settings', await title());
+	await p.eval(() => document.querySelectorAll('.u-pnl [role=tab]')[1].click());
+	await p.until(() => document.querySelector('.u-plines, .u-pnl .u-muted a'), 'its log');
+	is(await title() == 'LAN 2 Stats' && (await facts(p)).Speed == '1 GbE' && await p.eval(() => [ ...document.querySelectorAll('.u-pnl .u-row-link') ].length) == 2, 'its state, and both that are there', await facts(p));
+	await p.eval(() => { location.hash = '#port=pon0'; });
+	await p.until(() => document.querySelector('.u-pnl-title').textContent == 'Fibre Settings', 'the fibre');
+	is(await p.eval(() => !document.querySelector('.u-pnl select') && /Example Net/.test(document.querySelector('.u-pnl').textContent)), 'the fibre has no VLANs, and leads to Internet');
+	await p.eval(() => document.querySelector('.u-pnl-x').click());
+	is(await p.eval(() => !location.hash && !document.querySelector('#view .u-c-select input:checked, #view tr.sel')), 'closed: nothing is chosen');
+}, home);
+
+test('ports: the first day, a router behind this one', 'rh821', 'admin/ports', async (p, is) => {
+	await some(p);
+	await p.until(() => document.querySelector('#view tbody').textContent.includes('Example Fibre'), 'the provider');
+	is((await rows(p)).length == 2 && /^Router on LAN 1/.test(await cell(p, 'lan1', 'Connection')), 'the line that comes in, and where it goes', await rows(p));
+}, first);
+
+test('ports: a phone', 'g2425g', 'admin/ports', async (p, is) => {
+	await some(p);
+	is(await p.eval(() => document.documentElement.scrollWidth <= innerWidth && !document.querySelector('.u-tl').getClientRects().length), 'the list has the room, the timeline is off at first');
+}, { ...home, page: { width: 390, height: 844, phone: true } });
 
 await run();

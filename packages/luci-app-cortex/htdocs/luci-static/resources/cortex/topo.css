@@ -1,0 +1,64 @@
+/* The Topology page (view/cortex/topology.js). Licensed to the public under the Apache License 2.0. */
+.u-topo { position: relative; height: calc(100vh - 82px); height: calc(100dvh - 82px); min-height: 360px; overflow: hidden; }
+.u-topo-svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+#view .u-topo > .u-topo-svg { background: none !important; }
+.u-topo-svg.grab { cursor: grabbing; }
+.u-topo-links path { fill: none; stroke: var(--u-blue); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .75; }
+.u-topo-links .wifi { stroke: var(--u-t4); stroke-dasharray: 5; }
+.u-topo-links .wifi.u-ok { stroke: var(--u-green); }
+.u-topo-links .wifi.u-warn { stroke: var(--u-orange); }
+.u-topo-links .wifi.u-bad { stroke: var(--u-red); }
+.u-tnode, .u-junc, .u-topo-links path { transition: opacity .15s; }
+.u-tnode.dim, .u-topo-links .dim { opacity: .2; }
+.u-tnode-hit, .u-tnode-sel { fill: transparent; }
+a.u-tnode:is(:hover, :focus-visible) .u-tnode-hit { fill: var(--u-hover); }
+.u-tnode.sel .u-tnode-sel { fill: rgba(var(--u-blue-rgb), .35); }
+.u-tnode-g { color: var(--u-t2); stroke-width: 1.25; }
+.u-tnode-l, .u-tnode-s { text-anchor: middle; fill: var(--u-t1); font-size: 11px; }
+.u-tnode-s, .u-tnode-e { fill: var(--u-t3); }
+.u-tlink-l { text-anchor: start; }
+.u-tnode.off > :is(.u-tnode-g, .u-tnode-l, .u-tnode-s, .u-tnode-img) { opacity: .45; }
+.u-junc { cursor: pointer; }
+.u-junc circle { fill: var(--u-blue); }
+.u-junc path { stroke: #fff; stroke-width: 1.5; }
+.u-junc text { fill: #fff; font-size: 11px; font-weight: 600; text-anchor: middle; pointer-events: none; }
+.u-junc:hover circle, .u-junc:focus circle { fill: var(--u-blue-2); stroke: var(--u-blue); stroke-opacity: .3; stroke-width: 6; outline: none; }
+.u-tcard-b { fill: var(--u-card); stroke: var(--u-n04); }
+a:is(.u-tcard, .u-tchip):is(:hover, :focus-visible) .u-tcard-b { fill: var(--u-panel); }
+.u-tcard text, .u-tcard-n { fill: var(--u-t3); font-size: 11px; }
+.u-tcard .u-tcard-t { fill: var(--u-t1); font-weight: 600; }
+.u-tcard .u-tcard-r { text-anchor: end; }
+.u-tcard .u-tcard-r.u-ok { fill: var(--u-green); }
+.u-tcard .u-tcard-r.u-bad { fill: var(--u-red); }
+.u-tcard-n { fill: var(--u-t1); }
+.u-tcard-g { color: var(--u-t3); }
+.u-tchip-i { fill: var(--u-n04); }
+.u-tchip-i:is(.ge, .connected) { fill: var(--u-green); }
+.u-tchip-i.mg { fill: #a8c8ff; }
+.u-tchip-i.fe { fill: var(--u-orange); }
+.u-tchip-g { color: #131416; }
+.u-zoom { position: absolute; left: 16px; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 4px; border-radius: 4px; background: var(--u-page); box-shadow: var(--u-sh-low); }
+.u-zoom button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t2); font-size: 18px; cursor: pointer; }
+.u-zoom button:hover { background: var(--u-hover); color: var(--u-blue); }
+.u-zoom .cx-icon { width: 20px; height: 20px; }
+
+/* Topology (TO01): view capsule, Navigation Mode and the Infrastructure
+   digital twin; the events timeline sits beside the canvas there. */
+.u-topo-page { display: flex; align-items: flex-start; }
+.u-topo-page > .u-topo { flex: 1; min-width: 0; }
+.u-topo-page > .u-tl { margin: 12px 0 0 13px; }
+.u-topo.u-pointer .u-topo-svg { cursor: default; }
+.u-topo-side { display: flex; flex-direction: column; }
+.u-navrow { margin-top: 4px; }
+.u-navmode { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--u-div); border-radius: 6px; }
+.u-navmode > button { display: grid; place-items: center; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t3); }
+.u-navmode > button.active { background: var(--u-blue); color: #fff; }
+.u-navmode .cx-icon { width: 14px; height: 14px; }
+.u-twin { padding: 4px 0 8px; font-size: 11px; line-height: 16px; }
+.u-twin-h, .u-twin-f { display: flex; align-items: center; gap: 8px; padding: 0 8px; color: var(--u-t3); }
+.u-twin-h strong { flex: 1; color: var(--u-t2); font-weight: 600; }
+.u-twin-f > :first-child { flex: 1; }
+.u-twin-f > span { display: inline-flex; align-items: center; gap: 3px; }
+.u-twin-f .cx-icon { width: 12px; height: 12px; }
+.u-twin-ports { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin: 5px 0; padding: 8px; border: 1px solid rgba(var(--u-blue-rgb), .4); border-radius: 3px; background: var(--u-blue-tint); }
+.u-twin-ports > .u-port { width: 10px; height: 10px; min-width: 0; min-height: 0; border-radius: 2px; }
