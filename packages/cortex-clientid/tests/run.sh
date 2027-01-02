@@ -15,4 +15,4 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/oui"
 python3 "$pkg/tools/update-oui.py" --tables "$pkg/data/oui.tsv" -o "$tmp/oui"
 
-OUI_TABLES="$tmp/oui" "$UCODE" -S -L "$pkg/files/lib/*.uc" "$here/test.uc"
+OUI_TABLES="$tmp/oui" "$UCODE" -S -L "$pkg/files/lib/*.uc" -L "$top/packages/cortex-common/files/lib/*.uc" "$here/test.uc"

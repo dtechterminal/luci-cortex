@@ -521,6 +521,21 @@ ok(F.rs().ext_busy > 0.4, `current channel external busy ${F.rs().ext_busy}`);
 
 	eq([ length(last), last[4] >= last[1] ], [ 5, true ], 'status: each minute with the airtime, at least that of others');
 }
+{
+	/* 24 hours: what the daemon writes down, also over a restart */
+	const d = F.eng.dump().day, q = ai.day_of(d.radios.radio1, d.t), m = F.rs().day;
+
+	eq([ length(q.air), q.step, q.start ], [ 288, 300, d.t - d.t % 300 - 287 * 300 ], 'day: slots of five minutes');
+	const i = filter(map(q.ext, (v, i) => v == null ? null : i), (v) => v != null), last = i[length(i) - 1];
+	ok(length(i) in [ 1, 2 ] && last >= 286 && q.ext[last] > 0.4 && q.air[last] >= q.ext[last], 'day: how busy, and with others');
+	ok(m.ext > 0.4 && m.air >= m.ext, 'status: the mean of the day');
+	const G = fake();
+	G.t = d.t + 600;
+	G.eng = engine.create(G.env, { day: d });
+	G.eng.tick();
+	eq(ai.day_of(G.eng.dump().day.radios.radio1, d.t).ext[last - 2], q.ext[last], 'day: still there after a restart of the service');
+	eq(ai.day_mean(null, null), { air: null, ext: null }, 'day: nothing measured');
+}
 eq(F.rs().dfs.reason, 'no_radar_detection', 'status: DFS not available, reason');
 eq(F.rs().width160.available, false, 'status: no 160');
 ok(!length(filter(F.rs().channels, (c) => c.usable && c.dfs)), 'status: no usable DFS chip');

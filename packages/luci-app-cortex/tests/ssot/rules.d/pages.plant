@@ -27,3 +27,4 @@ render: (d) => E('span', { 'data-tip': d.usage.tip }, [ data.fmtBytes(d.usage.by
 const air = rpc.declare({ object: 'cortex.clientid', method: 'air', params: [ 'mac' ] });
 if (/AP-STA-CONNECTED/.test(l)) up++;
 const n = readfile('/sys/class/net/lan1/statistics/rx_crc_errors');
+const day = rpc.declare({ object: 'cortex.chanai', method: 'day', params: [ 'radio' ] });

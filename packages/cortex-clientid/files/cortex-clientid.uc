@@ -29,8 +29,8 @@
 // which rpcd "list" hands to the UI as "rates".
 //
 // WiFi: once a minute the stations of each access point are read from the
-// kernel, for the last 24 hours of each client's signal (cortex.clientid.air),
-// served by the ubus method air.
+// kernel, for the last 24 hours of each client and radio (cortex.clientid.air),
+// served by the ubus methods air and radio.
 //
 // Ports: once a minute the damaged packets of each port and how often its link
 // went down (cortex.clientid.links), served by the ubus method links.
@@ -1270,20 +1270,21 @@ function sample_air() {
 	if (!nl)
 		return;
 
-	const K = nl.const, all = [];
+	const K = nl.const, all = [], radios = {};
 
 	for (let i in nl.request(K.NL80211_CMD_GET_INTERFACE, K.NLM_F_DUMP) ?? []) {
 		const dev = i.dev ?? i.ifname;
 
 		if (!dev || i.iftype != K.NL80211_IFTYPE_AP)
 			continue;
+		push(radios[`${i.wiphy}.${int((i.wiphy_freq ?? 0) / 1000)}`] ??= [], dev);
 		for (let s in nl.request(K.NL80211_CMD_GET_STATION, K.NLM_F_DUMP, { dev }) ?? []) {
 			const t = s.sta_info;
 
-			push(all, { mac: normmac(s.mac), ap: dev, signal: t?.signal_avg ?? t?.signal, packets: t?.tx_packets, retries: t?.tx_retries });
+			push(all, { mac: normmac(s.mac), ap: dev, signal: t?.signal_avg ?? t?.signal, packets: t?.tx_packets, received: t?.rx_packets, retries: t?.tx_retries });
 		}
 	}
-	air.sample(radio, time(), all);
+	air.sample(radio, time(), all, radios);
 }
 
 /* ------------------------------------------------------------ ports */
@@ -1323,6 +1324,11 @@ function publish() {
 
 				return mac ? air.query(radio, mac) : { error: 'invalid arguments' };
 			}
+		},
+		/* of one radio, by one of its access points; without: the mean of each */
+		radio: {
+			args: { ap: '' },
+			call: (req) => req.args?.ap ? air.radio(radio, req.args.ap) : { radios: air.means(radio) }
 		},
 		links: {
 			call: () => ({ ports: links.query(sockets) })

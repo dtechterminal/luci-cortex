@@ -328,6 +328,16 @@ const methods = {
 		}
 	},
 
+	/* the last 24 hours of a radio, by one of its access points; without one the mean of each radio */
+	radio: {
+		args: { ap: '' },
+		call: function(req) {
+			const ap = req.args?.ap ?? '';
+
+			return match(ap, /^[A-Za-z0-9_.-]*$/) ? daemon_call('radio', { ap }) ?? { running: false } : req.error(UBUS_STATUS_INVALID_ARGUMENT);
+		}
+	},
+
 	/* the last 24 hours of each port: damaged packets, lost links, score (cortex.clientid.links) */
 	links: {
 		call: () => daemon_call('links') ?? { ports: {} }

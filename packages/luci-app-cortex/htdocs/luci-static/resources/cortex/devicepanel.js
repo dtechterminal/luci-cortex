@@ -21,7 +21,8 @@ const FIRST = 10;		/* connected devices on show before Show All */
 
 const counted = (packets, bytes) => bytes == null ? null : packets == null ? data.fmtBytes(bytes) : `${Number(packets).toLocaleString()} / ${data.fmtBytes(bytes)}`;
 
-/* host: { know() -> { snap, isp, isps } (cortex/wans.js), online(), closed() } */
+/* host: { know() -> { snap, isp, isps } (cortex/wans.js), online(), closed(), radio(): the one that was
+   opened, where a page lists radios } */
 class DevicePanel {
 	constructor(host) {
 		this.host = host;
@@ -45,8 +46,11 @@ class DevicePanel {
 
 	/* newer data; the Settings tab holds inputs, which stay as they are */
 	refresh() {
-		if (this.panel.isOpen && this.panel.active != 'settings')
+		if (!this.panel.isOpen)
+			return;
+		if (this.panel.active != 'settings')
 			this.open(null, true);
+		Object.values(this.metrics || {}).forEach((m) => m.update());
 	}
 
 	/* the live rates of the connections, into the rows on show */
@@ -244,7 +248,16 @@ class DevicePanel {
 			});
 		});
 
-		return [ box ];
+		return [ this.measures(s.radios.filter((r) => r.up && !r.disabled)), box ];
+	}
+
+	/* how busy each radio is and was; kept across refreshes */
+	measures(radios) {
+		const box = E('div', { 'class': 'u-contents' });
+
+		L.require('cortex.radiostats').then((m) => dom.content(box, radios.map((r) => ((this.metrics ??= {})[r.name] ??= m.of(r, () => this.snap)).node)));
+
+		return box;
 	}
 
 	settings() {
@@ -252,7 +265,9 @@ class DevicePanel {
 
 		L.require('cortex.deviceset').then((m) => dom.content(box, (this.form ??= new m.DeviceSettings({ redraw: () => this.panel.draw() })).render()));
 
-		return [ box ];
+		const r = this.snap.radios.find((x) => x.name == this.host.radio?.() && x.up && !x.disabled);
+
+		return [ r ? this.measures([ r ]) : '', box ];
 	}
 }
 

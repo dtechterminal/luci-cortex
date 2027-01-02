@@ -18,3 +18,14 @@
 .u-air-list > div { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--u-t1); }
 .u-air-list i { flex: none; width: 6px; height: 6px; border-radius: 50%; }
 .u-air-list span:last-child { margin-left: auto; color: var(--u-t2); }
+/* a radio (cortex/radiostats.js) */
+.u-sw.other, .u-line.other { --c: var(--u-orange); }
+.u-cx-dot.other { background: var(--u-orange); }
+.u-air-h { margin: 12px 0 6px; color: var(--u-t2); }
+.u-air-steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; margin-bottom: 16px; text-align: center; }
+.u-air-steps b { display: block; height: 16px; border-radius: 2px; background: var(--u-n03); color: var(--u-n00); font-size: 11px; line-height: 16px; }
+.u-air-steps b.bad { background: var(--u-red); }
+.u-air-steps b.warn { background: var(--u-orange); }
+.u-air-steps b.mid { background: #93a832; }
+.u-air-steps b.ok { background: var(--u-okbar, var(--u-green)); }
+.u-air-steps small { color: var(--u-t3); font-size: 11px; line-height: 18px; }

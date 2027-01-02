@@ -30,6 +30,7 @@
 'use strict';
 
 import * as ai from 'cortex.chanai';
+import * as day from 'cortex.day';
 
 export function create(env, saved) {
 	const S = {
@@ -55,13 +56,18 @@ export function create(env, saved) {
 	}
 
 	function R(name) {
+		const fresh = !S.radios[name];
+
 		S.radios[name] ??= {
 			name: name, state: 'idle', reason: null, samples: [], last_survey: null,
 			last_sta: null, last_sta_t: 0, steady: {}, plan: null, job: null,
 			last_run: null, last_request: null, phy: null, phy_t: 0, next_sample: 0,
 			cur: null, info: null, scan: null, banned: {}, radar_t: 0,
-			scan_refused: null
+			scan_refused: null, day: ai.day_ring()
 		};
+
+		if (fresh && saved?.day?.radios?.[name] && saved.day.t <= env.now())
+			day.load(S.radios[name].day, saved.day.radios[name], saved.day.t);
 
 		return S.radios[name];
 	}
@@ -204,6 +210,17 @@ export function create(env, saved) {
 			ext: p ? ai.round2(p.ext) : null, air: p ? ai.round2(p.busy) : null, noise: p?.noise ?? (cur?.noise ? +cur.noise : null),
 			tx: p?.tx, stations: act.stations, busy_sta: act.busy_sta, call_sta: act.call_sta
 		};
+
+		if (p) {
+			/* the clock was set back: what is there has no place any more */
+			if (r.day.slot != null && now < r.day.slot * day.STEP) r.day = ai.day_ring();
+
+			const d = day.at(r.day, now);
+
+			d.n++;
+			d.air += p.busy;
+			d.ext += p.ext;
+		}
 
 		push(r.samples, smp);
 
@@ -958,6 +975,8 @@ export function create(env, saved) {
 			width160: p ? ai.width160_state(p) : null,
 			score: sc ? ai.round2(sc.cost) : null, score_basis: r.scan ? 'scan' : 'sample',
 			ext_busy: s?.ext, noise: s?.noise, stations: s?.stations,
+			/* the mean of 24 hours */
+			day: ai.day_mean(day.values(r.day, env.now()), env.now()),
 			last_sample: s?.t, last_scan: r.scan?.t,
 			plan: pl ? {
 				id: pl.id, trigger: pl.trigger, created: pl.created, expires: pl.expires,
@@ -1035,7 +1054,12 @@ export function create(env, saved) {
 	}
 
 	function dump() {
-		return { last_flash: S.last_flash, last_history: S.last_history, pending_remember: S.pending_remember, night: S.night };
+		const now = env.now(), radios = {};
+
+		for (let name, r in S.radios)
+			radios[name] = day.values(r.day, now);
+
+		return { day: { t: now, radios }, last_flash: S.last_flash, last_history: S.last_history, pending_remember: S.pending_remember, night: S.night };
 	}
 
 	function tick() {

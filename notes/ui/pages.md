@@ -91,7 +91,7 @@ second tab where it is installed. Ours:
 - Avg. Interference is Channel AI's measurement; without it there is none.
 - Left out: Roaming (one router), the small Channel Plan in the filters (a link to the one on Settings > WiFi) and the filter Wired/Meshed.
 - MIMO is the streams the driver names (nl80211, `cortex.hw radios`), no more than the antennas in use. UniFi has the WiFi generation in the panel of an access point only, on the line of each radio; here it is the last column as well. It is the newest standard that the chip has for its band and that is switched on (`data.radioGen()`): a WiFi 6 radio set to VHT80 says WiFi 5.
-- Avg. Airtime is the mean of Channel AI's last 60 minutes, as is Avg. Interference; UniFi's reach back a day.
+- Avg. Airtime, Avg. Interference and Avg. TX Retries are means of 24 hours, kept in memory in slots of 5 minutes. A radio opens with Key Metrics: airtime now, and over the day airtime, other networks, retries, packets and devices. The transmit power is that of now: nobody keeps its history.
 
 **Insights > Activity** (`view/cortex/insights.js`; Flows is the dashboard's
 branch). Anchor by Clients lists the clients and the table shows their

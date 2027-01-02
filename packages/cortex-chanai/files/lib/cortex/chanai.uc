@@ -17,6 +17,7 @@
 'use strict';
 
 import * as st from 'cortex.speedtest';
+import * as day from 'cortex.day';
 
 /* the per-router spread and the HH:MM parser of cortex-speedtest */
 export function spread(seed, n) {
@@ -548,6 +549,41 @@ export function survey_point(cur, prev) {
 		noise: cur.noise != null && +cur.noise != 0 ? +cur.noise : null
 	};
 }
+
+/*
+ * A day of a radio, in slots of 5 minutes (cortex.day): how busy the channel
+ * was, and with others. A slot is one number: airtime and outside airtime in
+ * percent, 7 bits each, and a bit that says there is one.
+ */
+const NONE = 127;
+const percent = (sum, n) => n ? int(100 * sum / n + 0.5) : NONE;
+
+export function day_ring() {
+	return day.create(() => ({ n: 0, air: 0.0, ext: 0.0 }), (s) => !s.n ? 0 : 1 | (percent(s.air, s.n) << 1) | (percent(s.ext, s.n) << 8));
+};
+
+/* what the daemon wrote down -> { step, start, air: [ 0..1 or null ], ext } */
+export function day_of(list, t) {
+	const out = { step: day.STEP, start: null, air: [], ext: [] };
+	const share = (v) => v == NONE ? null : v / 100.0;
+
+	if (type(list) != 'array' || !t)
+		return out;
+	out.start = day.start(t);
+	for (let v in list) {
+		push(out.air, v ? share((v >> 1) & 127) : null);
+		push(out.ext, v ? share((v >> 8) & 127) : null);
+	}
+
+	return out;
+};
+
+/* its mean over the whole day, null when nothing was measured */
+export function day_mean(list, t) {
+	const d = day_of(list, t), mean = (l) => { const k = filter(l, (v) => v != null); let sum = 0; for (let v in k) sum += v; return length(k) ? sum / length(k) : null; };
+
+	return { air: mean(d.air), ext: mean(d.ext) };
+};
 
 /* per-frequency survey points from two survey dumps around a scan */
 export function survey_delta(before, after) {

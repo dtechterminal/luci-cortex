@@ -5,6 +5,7 @@
 
 import * as fs from 'fs';
 import * as common from 'cortex.common';
+import * as day from 'cortex.day';
 import { news } from 'cortex.news';
 
 let pass = 0, fail = 0;
@@ -103,6 +104,24 @@ for (let t in [ [ '192.0.2.77/24', '192.0.2.0/24' ], [ '192.0.2.77', '192.0.2.77
 for (let t in [ [ '192.0.2.77', '192.0.2.0/24', true ], [ '192.0.3.1', '192.0.2.0/24', false ], [ '192.0.3.1', '192.0.2.0/23', true ], [ '192.0.2.1', '2001:db8::/32', false ],
 		[ '2001:db8:1::1', '2001:db8::/32', true ], [ '2001:db9::1', '2001:db8::/32', false ], [ '203.0.113.5', '0.0.0.0/0', true ], [ 'x', '0.0.0.0/0', false ], [ '192.0.2.1', 'x', false ] ])
 	eq(common.in_network(iptoarr(t[0]), common.network(t[1])), t[2], `in_network: ${t[0]} ${t[1]}`);
+
+/* cortex.day */
+{
+	const r = day.create(() => ({ n: 0 }), (s) => s.n), T0 = 1800000000, last = (t) => slice(day.values(r, t), -3);
+
+	eq([ length(day.values(r, T0)), last(T0) ], [ day.SLOTS, [ 0, 0, 0 ] ], 'day: nothing yet');
+	day.at(r, T0).n = 5; day.at(r, T0 + 299).n++;
+	eq([ last(T0), last(T0 + 300), day.start(T0) ], [ [ 0, 0, 6 ], [ 0, 6, 0 ], T0 - 86100 ], 'day: the running slot');
+	day.at(r, T0 + 600).n = 7;
+	eq(last(T0 + 600), [ 6, 0, 7 ], 'day: a slot with nothing between');
+	const q = day.create(() => ({ n: 0 }), (s) => s.n);
+	day.load(q, day.values(r, T0 + 600), T0 + 600);
+	day.at(q, T0 + 900).n = 1;
+	eq(slice(day.values(q, T0 + 900), -4), [ 6, 0, 0, 1 ], 'day: after a restart, without the slot that ran');
+	day.load(q, [ 1 ], T0);
+	day.at(r, T0 + 86400 * 3).n = 2;
+	eq(filter(day.values(r, T0 + 86400 * 3), (v) => v), [ 2 ], 'day: nothing older');
+}
 
 /* constants */
 eq(common.CRONTAB_LOCK, '/var/lock/cortex-crontab.lock', 'the shared crontab lock');
