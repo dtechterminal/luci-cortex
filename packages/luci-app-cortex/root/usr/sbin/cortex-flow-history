@@ -6,8 +6,8 @@
 // with the drive, and when: cortex/flowhistory.uc.
 //
 // The ubus object cortex-flow-history is for the router's own programs (rpcd
-// cortex.flows, cortex-nas): status, ask, clear, release; and for cortex.latency
-// and cortex.clientid: chart, a week or a month that is kept with it
+// cortex.flows, cortex-nas): status, ask, clear, release; and for cortex.latency,
+// cortex.clientid and cortex.flows: chart, a week or a month that is kept with it
 // (cortex/charthistory.uc).
 //
 // Licensed to the public under the Apache License 2.0.
@@ -66,7 +66,7 @@ const later = (fn) => (req) => {
 bus.publish('cortex-flow-history', {
 	status: { call: () => history.status() },
 	ask: { args: { p: {}, first: 0, below: 0, limit: 0, cols: [], top: 0 }, call: later((a, done) => history.ask(a, done)) },
-	chart: { args: { kind: '', id: '', host: '', mac: '', range: '' }, call: later((a, done) => history.chart(a, done)) },
+	chart: { args: { kind: '', id: '', host: '', mac: '', dev: '', range: '' }, call: later((a, done) => history.chart(a, done)) },
 	clear: { call: later((a, done) => history.clear(done)) },
 	release: { call: later((a, done) => history.release(done)) }
 });

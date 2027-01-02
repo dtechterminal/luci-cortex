@@ -137,6 +137,17 @@ static const struct col TRAFFIC[] = {
 	{ "time", T_INT, false }, { "mac", T_NAME, false }, { "rx", T_INT, false }, { "tx", T_INT, false },
 };
 
+/* bytes/s of each interface by the hour, and the peak in it (collectd) */
+static const struct col PORTS[] = {
+	{ "time", T_INT, false }, { "dev", T_NAME, false },
+	{ "rx", T_INT, false }, { "tx", T_INT, false }, { "rxmax", T_INT, false }, { "txmax", T_INT, false },
+};
+
+/* bytes of each client and application by the day (nlbwmon) */
+static const struct col USAGE[] = {
+	{ "time", T_INT, false }, { "mac", T_NAME, false }, { "app", T_NAME, false }, { "rx", T_INT, false }, { "tx", T_INT, false },
+};
+
 #define COLS(c) c, sizeof(c) / sizeof(c[0])
 static const struct def DEFS[] = {
 	{ "flows", P_DRIVE, "start", true, 0, COLS(FLOWS) },
@@ -146,6 +157,8 @@ static const struct def DEFS[] = {
 	/* 40 days of 6 targets, and of 64 clients with the hour's own row */
 	{ "latency", P_DRIVE, "time", false, 70000, COLS(LATENCY) },
 	{ "traffic", P_DRIVE, "time", false, 62400, COLS(TRAFFIC) },
+	{ "ports", P_DRIVE, "time", false, 24000, COLS(PORTS) },
+	{ "usage", P_DRIVE, "time", false, 9000, COLS(USAGE) },
 };
 #define COLS_MAX 32
 

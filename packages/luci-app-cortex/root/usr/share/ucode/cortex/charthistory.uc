@@ -1,7 +1,10 @@
 // A week and a month of two charts on the USB drive that the person chose for
 // Flows: the latency targets (five-minute points) and the traffic of each
 // client (by the hour). In memory they reach back one day; what is kept here
-// is copied from there once an hour, by cortex-flow-history.
+// is copied from there once an hour, by cortex-flow-history. With them, two
+// things that other programs count in memory and lose at a restart: the
+// interfaces' traffic (collectd) and the totals of clients and applications
+// (nlbwmon).
 //
 // The functions get an open database (cortex.store) and what the services have
 // in memory. A time is the start of its slot, in seconds.
@@ -133,4 +136,127 @@ export function traffic(db, mac, range, now, hours) {
 	while (length(out.rx) > 1 && out.rx[-1] == null) { pop(out.rx); pop(out.tx); }
 	out.span = end - (from + (length(out.rx) - 1) * step);
 	return out;
+};
+
+/* -- collectd -- */
+
+const PORTS = 24;	/* interfaces */
+
+/* the output of rrdtool fetch: [ [ t, rx, tx ] ], t the end of each step */
+export function fetched(text) {
+	const out = [];
+
+	for (let l in split(text ?? '', '\n')) {
+		const m = match(l, /^([0-9]+):[ \t]+([^ \t]+)[ \t]+([^ \t]+)[ \t]*$/), rx = m ? +m[2] : null, tx = m ? +m[3] : null;
+
+		if (m && rx == rx && tx == tx) push(out, [ +m[1], rx, tx ]);
+	}
+	return out;
+};
+
+/* devs: { interface: { avg, max } }, each as fetched() gives it */
+export function keep_ports(db, devs, now) {
+	const last = db.info().newest ?? 0, end = now - now % HOUR, hours = {}, rows = [];
+
+	if (ahead(db, now)) return 'clock';
+	for (let dev in slice(sort(keys(devs)), 0, PORTS))
+		for (let kind in [ 'avg', 'max' ])
+			for (let r in devs[dev][kind]) {
+				const t = (r[0] - 1) - (r[0] - 1) % HOUR;
+
+				if (t <= last || t >= end) continue;
+				const h = (hours[t] ??= {})[dev] ??= { n: 0, avg: [ 0, 0 ], max: [ 0, 0 ] };
+
+				if (kind == 'avg') {
+					h.n++;
+					h.avg[0] += r[1];
+					h.avg[1] += r[2];
+				}
+				h.max[0] = max(h.max[0], r[1]);
+				h.max[1] = max(h.max[1], r[2]);
+			}
+	for (let t in sort(map(keys(hours), (t) => +t), (a, b) => a - b))
+		for (let dev, h in hours[t])
+			if (h.n)
+				push(rows, { time: t, dev, rx: int(h.avg[0] / h.n), tx: int(h.avg[1] / h.n), rxmax: int(h.max[0]), txmax: int(h.max[1]) });
+	return put(db, rows);
+};
+
+/* an interface's hours, oldest first: [ [ t, rx, tx, rxmax, txmax ] ] */
+export function ports(db, dev, range, now) {
+	return map(reverse(find(db, 'dev', [ dev ], since(RANGES[range], HOUR, now))), (r) => [ r.time, r.rx, r.tx, r.rxmax, r.txmax ]);
+};
+
+/* -- nlbwmon -- */
+
+const DAY = 86400, PAIRS = 200;	/* clients and applications with a row of their own in a day; the rest is one */
+
+/* nlbw -c json -g mac,proto,port -> { "MAC|TCP 443": [ rx, tx ] } */
+export function totals(text) {
+	let j = null;
+	try { j = json(text); } catch (e) {}
+	if (type(j?.columns) != 'array') return null;
+
+	const c = {}, out = {};
+	for (let i, name in j.columns) c[name] = i;
+	for (let r in j.data)
+		out[`${uc(r[c.mac] ?? '')}|${r[c.proto]} ${r[c.port]}`] = [ +r[c.rx_bytes], +r[c.tx_bytes] ];
+	return out;
+};
+
+/* what came since the last reading. Less than before: nlbwmon began anew */
+export function moved(now, before) {
+	const out = {};
+
+	for (let k, v in now) {
+		const b = before[k], again = !b || v[0] < b[0] || v[1] < b[1];
+		const d = again ? v : [ v[0] - b[0], v[1] - b[1] ];
+
+		if (d[0] > 0 || d[1] > 0) out[k] = d;
+	}
+	return out;
+};
+
+/* one row a day for a client and an application; it grows during the day */
+export function keep_usage(db, came, now) {
+	const day = now - now % DAY, has = {}, fresh = {};
+	let n = 0;
+
+	if (ahead(db, now)) return 'clock';
+	for (let r in find(db, 'time', [ day ], day)) {
+		has[`${r.mac}|${r.app}`] = r;
+		n++;
+	}
+	for (let k in sort(keys(came), (a, b) => came[b][0] + came[b][1] - came[a][0] - came[a][1])) {
+		const own = has[k] != null || (n < PAIRS && ++n), key = own ? k : `${COUNTED}|${COUNTED}`;
+		const r = has[key] ?? (fresh[key] ??= { time: day, mac: split(key, '|')[0], app: split(key, '|')[1], rx: 0, tx: 0 });
+
+		r.rx += came[k][0];
+		r.tx += came[k][1];
+		r.more = true;
+	}
+	for (let k, r in has)
+		if (r.more) db.set(r.id, { rx: r.rx, tx: r.tx });
+	const why = put(db, map(values(fresh), (r) => { delete r.more; return r; }));
+	return why ?? db.flush();
+};
+
+/* the sums of a range, in the form that nlbw gives */
+export function usage(db, range, now) {
+	const sums = {};
+
+	for (let r in db.find([ { col: 'time', op: 'ge', v: [ since(RANGES[range], DAY, now) ] } ], ROWS)) {
+		const s = sums[`${r.mac}|${r.app}`] ??= [ 0, 0 ];
+
+		s[0] += r.rx;
+		s[1] += r.tx;
+	}
+	return {
+		columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'tx_bytes' ],
+		data: map(keys(sums), (k) => {
+			const p = split(k, '|'), a = split(p[1], ' ');
+
+			return [ p[0] == COUNTED ? '00:00:00:00:00:00' : p[0], a[0], +(a[1] ?? 0) || 0, null, ...sums[k] ];
+		})
+	};
 };

@@ -39,5 +39,17 @@ drive = null;
 eq([ call(cid.history, { mac: MAC, range: '1w' }).error, call(lat.history, { target: 't1', range: '1m' }).error ], [ 'slow', 'slow' ], 'the drive does not answer');
 eq(call(cid.history, { mac: MAC, range: '1d' }).longer, [ '1w', '1m' ], 'the day is still in memory');
 
+/* what Flows' object hands on for the charts of collectd and the totals of nlbwmon */
+const fl = loadfile(ARGV[2], { raw_mode: true })()['cortex.flows'];
+drive = { hours: [ [ 0, 1, 2, 3, 4 ] ] };
+eq(call(fl.kept, { kind: 'ports', dev: 'wan', range: '1w' }), { longer: [ '1w', '1m' ], ...drive }, 'an interface');
+eq(asked, [ 'chart', { kind: 'ports', dev: 'wan', range: '1w' } ], 'what it is asked');
+asked = null;
+eq(call(fl.kept, {}), { longer: [ '1w', '1m' ] }, 'only which there are');
+eq(call(fl.kept, { kind: 'flows', range: '1w' }), { longer: [ '1w', '1m' ] }, 'only these two');
+global.UCI.cortex.flows = { '.type': 'flows' };
+eq(call(fl.kept, { kind: 'usage', range: '1w' }), { longer: [] }, 'no drive');
+eq(asked, null, 'and it is not asked');
+
 printf('charthistory, the calls: %d passed, %d failed\n', n - bad, bad);
 exit(bad ? 1 : 0);

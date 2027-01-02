@@ -296,10 +296,13 @@ function ask(a) {
 
 function info(a) { return with_store(a, facts); }
 
+/* the stores of cortex.charthistory */
+const KEPT = [ 'latency', 'traffic', 'ports', 'usage' ];
+
 function clear(a) {
 	const r = with_store(a, (db) => ({ error: db.clear() ?? null, rows: 0, bytes: 0, oldest: null, newest: null }));
 
-	for (let name in [ 'latency', 'traffic' ])
+	for (let name in KEPT)
 		if (!r.error)
 			r.error = with_store(a, (db) => ({ error: db.clear() ?? null }), name, charts.LIMIT).error;
 	return r;
@@ -312,7 +315,42 @@ const lat = () => { try { return loadstring('import * as l from "cortex.latency"
 const day = (l, id, host) => charts.points(l?.points_text(`${l.RUN_DIR}/hist`, `${l.RUN_DIR}/day`, id, host, '24h', time()));
 const hours = (after) => ubus.connect()?.call('cortex-clientid', 'hours', { after })?.hours ?? [];
 
-/* what the two services have and the drive does not */
+const output = (cmd) => { const p = fs.popen(`${cmd} 2>/dev/null`, 'r'), t = p?.read('all'); p?.close(); return t; };
+
+/* collectd's file of an interface; its folder has the router's name (data.js rrdPath()) */
+const RRD = (host, dev) => `/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`;
+
+/* the interfaces that collectd has files of, since the newest hour on the drive */
+function interfaces(newest) {
+	const out = {}, from = max(newest + charts.HOUR, time() - 26 * charts.HOUR);
+
+	for (let path in fs.glob(RRD('*', '*'))) {
+		const dev = match(path, /^[A-Za-z0-9_.@\/-]+$/) ? match(path, /interface-([^\/]+)\/[^\/]+$/)?.[1] : null;
+		const get = (what) => charts.fetched(output(`rrdtool fetch ${path} ${what} -r 300 -s ${from}`));
+
+		if (dev) out[dev] = { avg: get('AVERAGE'), max: get('MAX') };
+	}
+	return out;
+}
+
+const READ = '/var/run/cortex-usage.json';	/* nlbwmon's totals at the last reading; in memory */
+
+function keep_usage(db) {
+	const now = charts.totals(output('nlbw -c json -g mac,proto,port'));
+	let before = null;
+
+	if (!now) return null;
+	try { before = json(fs.readfile(READ)); } catch (e) {}
+	/* after a start of the router all of it is new; else nobody knows since when it is */
+	before ??= clock(true)[0] < 2 * charts.HOUR ? {} : now;
+
+	const why = charts.keep_usage(db, charts.moved(now, before), time());
+	/* not kept: the next time has it too */
+	if (!why) fs.writefile(READ, sprintf('%J', now));
+	return why;
+}
+
+/* what the services have in memory and the drive does not */
 function keep(a) {
 	if (time() < CLOCK_MIN) return { error: 'clock' };
 
@@ -320,15 +358,26 @@ function keep(a) {
 	cursor().foreach('cortex-latency', 'target', (t) => { if (l && t.host && t.enabled != '0') targets[t.host] = day(l, t['.name'], t.host); });
 
 	const r = with_store(a, (db) => ({ error: charts.keep_latency(db, targets, time()) }), 'latency', charts.LIMIT);
-	return r.error ? r : with_store(a, (db) => ({ error: charts.keep_traffic(db, hours(db.info().newest ?? 0), time()) }), 'traffic', charts.LIMIT);
+	const next = {
+		traffic: (db) => charts.keep_traffic(db, hours(db.info().newest ?? 0), time()),
+		ports: (db) => charts.keep_ports(db, interfaces(db.info().newest ?? 0), time()),
+		usage: keep_usage
+	};
+	for (let name, fn in next)
+		if (!r.error)
+			r.error = with_store(a, (db) => ({ error: fn(db) }), name, charts.LIMIT).error;
+	return r;
 }
 
-/* { kind: 'latency', id, host, range } or { kind: 'traffic', mac, range } */
-function chart(a) {
-	return with_store(a, (db) => a.kind == 'latency'
-		? { points: charts.latency(db, a.host, a.range, time(), day(lat(), a.id, a.host)) }
-		: charts.traffic(db, a.mac, a.range, time(), hours(db.info().newest ?? 0)), a.kind, charts.LIMIT);
-}
+/* { kind, range } and, for latency: id, host; traffic: mac; ports: dev */
+const CHARTS = {
+	latency: (db, a) => ({ points: charts.latency(db, a.host, a.range, time(), day(lat(), a.id, a.host)) }),
+	traffic: (db, a) => charts.traffic(db, a.mac, a.range, time(), hours(db.info().newest ?? 0)),
+	ports: (db, a) => ({ hours: charts.ports(db, a.dev, a.range, time()) }),
+	usage: (db, a) => charts.usage(db, a.range, time())
+};
+
+function chart(a) { return with_store(a, (db) => CHARTS[a.kind](db, a), a.kind, charts.LIMIT); }
 
 export const JOBS = { write, ask, info, clear, keep, chart };
 
@@ -425,7 +474,7 @@ export function service(cfg, env) {
 			add('ask', a, done, true);
 		},
 		chart: (a, done) => {
-			if (!cfg.charts || s.state == 'slow' || env.now() < held || !(a.range in keys(charts.RANGES)) || !(a.kind in [ 'latency', 'traffic' ]))
+			if (!cfg.charts || s.state == 'slow' || env.now() < held || !(a.range in keys(charts.RANGES)) || !(a.kind in KEPT))
 				return done({ error: s.state });
 			add('chart', a, done, true);
 		},

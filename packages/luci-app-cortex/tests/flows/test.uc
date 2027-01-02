@@ -338,7 +338,7 @@ eq(r.total, 0, 'empty ring: total 0');
 clean();
 let methods = loadfile(plugin, { raw_mode: true })()['cortex.flows'];
 let exported = sort(keys(methods));
-eq(exported, [ "clear_history", "counts", "live", "query", "set_history", "set_mode", "status" ], 'exported methods match ACL');
+eq(exported, [ "clear_history", "counts", "kept", "live", "query", "set_history", "set_mode", "status" ], 'exported methods match ACL');
 
 /* ---- SECURITY: injection via search is impossible with native ubus ---- */
 clean();
