@@ -1,0 +1,5 @@
+#!/bin/sh
+# /etc/init.d/cortex-store runs this before an upgrade packs the settings. At a
+# restart the daemon is stopped by then, and has saved its devices itself.
+ubus -t 10 call cortex-clientid save >/dev/null 2>&1
+exit 0

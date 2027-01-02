@@ -12,8 +12,8 @@
 // (cortex.clientid.presence).
 //
 // Output: /tmp/cortex-clientid/clients.json (rewritten when something
-// changes), persisted facts in /etc/cortex-clientid/cache.json (at most
-// every 10 minutes, only when facts changed).
+// changes), persisted facts in /etc/cortex-clientid/cache.json (once a day
+// and before a restart, only when facts changed: cortex.clientid.state).
 //
 // Device images: with "Device icons from ui.com" on (uci cortex.ui
 // device_icons, the default), Ubiquiti's public device list is downloaded
@@ -46,7 +46,8 @@ import * as fp from 'cortex.clientid.fingerprint';
 import * as presence from 'cortex.clientid.presence';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
 import { hwnat } from 'cortex.hwnat';
-import { RUNDIR, CLIENTS as OUT, RATES, PERSIST_DIR, PERSIST, icons_on } from 'cortex.clientid.state';
+import * as common from 'cortex.common';
+import { RUNDIR, CLIENTS as OUT, RATES, PERSIST_DIR, PERSIST, PERSIST_EVERY, persist_due, icons_on } from 'cortex.clientid.state';
 
 // The init script's reload sends SIGHUP, also to an instance procd has
 // only just started; by default that would kill it. Ignore it until the
@@ -71,7 +72,7 @@ const CFG_DEFAULTS = {
 	netbios: true,
 	dhcp: true,
 	sweep_interval: 1800,     // NetBIOS sweep of the subnet (0 = off)
-	persist_interval: 600,    // minimum seconds between flash writes
+	persist_interval: PERSIST_EVERY, // seconds between flash writes, not less than this
 	debug: false
 };
 
@@ -104,7 +105,7 @@ function load_cfg() {
 			cfg[k] = +s[k];
 
 	cfg.max_clients = min(max(cfg.max_clients, 16), 512);
-	cfg.persist_interval = max(cfg.persist_interval, 600);
+	cfg.persist_interval = max(cfg.persist_interval, PERSIST_EVERY);
 
 	if (cfg.sweep_interval > 0)
 		cfg.sweep_interval = max(cfg.sweep_interval, 600);
@@ -158,7 +159,8 @@ let net = { dev: null, mac: null, ifindex: 0, ip: null, net: 0, mask: 0, bits: 0
 let oui_stamp = null;      // the vendor tables' stamp, null without them
 let txid = 1 + (time() % 30000);
 let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0, arp_sent: 0, arp_ok: 0 };
-let out_dirty = false, news = false, out_timer = null, persist_dirty = false, persist_last = 0;
+let out_dirty = false, news = false, out_timer = null, persist_dirty = false, persist_saved = null, persist_failed = null;
+const started = clock(true)[0];
 let last_mdns = -MDNS_MIN_GAP, last_browse = -MDNS_BROWSE, last_sweep = 0, last_refresh = -60;
 let ps = null, us = null, ds = null, ms = null, as = null, ubus = null;
 let sock_handles = [], sock_bound = null, net_checked = 0;
@@ -1081,8 +1083,9 @@ function write_out() {
 }
 
 function persist(force) {
-	if (!persist_dirty || (!force && mono() - persist_last < cfg.persist_interval))
-		return;
+	if (!persist_dirty || (!force && !persist_due(time(), persist_saved, cfg.persist_interval, mono() - started,
+		persist_failed == null ? null : mono() - persist_failed)))
+		return true;
 
 	const o = { version: 1, saved: time(), oui: oui_stamp, clients: {} };
 
@@ -1093,14 +1096,24 @@ function persist(force) {
 		};
 	}
 
+	const text = sprintf('%J', o);
+
 	fs.mkdir(PERSIST_DIR, 0o755);
 
-	if (fs.writefile(PERSIST + '.new', sprintf('%J', o)) != null)
-		fs.rename(PERSIST + '.new', PERSIST);
+	/* the last room on the flash is for the settings */
+	if (!common.flash_room(PERSIST_DIR, length(text)) ||
+	    fs.writefile(PERSIST + '.new', text) != length(text) || !fs.rename(PERSIST + '.new', PERSIST)) {
+		fs.unlink(PERSIST + '.new');
+		persist_failed = mono();
+		log('the known devices could not be saved, the flash may be full');
+		return false;
+	}
 
 	persist_dirty = false;
-	persist_last = mono();
+	persist_saved = o.saved;
+	persist_failed = null;
 	dbg('persisted', length(o.clients), 'clients');
+	return true;
 }
 
 function restore() {
@@ -1111,6 +1124,9 @@ function restore() {
 
 	if (type(o?.clients) != 'object')
 		return;
+
+	if (type(o.saved) == 'int')
+		persist_saved = o.saved;
 
 	for (let mac, c in o.clients) {
 		mac = normmac(mac);
@@ -1257,6 +1273,10 @@ function publish() {
 		hours: {
 			args: { after: 0 },
 			call: (req) => ({ hours: hist.hours(traffic, req.args?.after) })
+		},
+		/* before an upgrade packs the settings (cortex-clientid.saver) */
+		save: {
+			call: (req) => ({ saved: persist(true) })
 		},
 		status: {
 			call: (req) => ({
