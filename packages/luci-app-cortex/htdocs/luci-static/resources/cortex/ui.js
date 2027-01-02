@@ -5,6 +5,7 @@
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.chart as cchart';
+'require cortex.logwords as logwords';
 'require cortex.e as E';
 
 /*
@@ -17,22 +18,26 @@
 /* data.js has the one copy of these */
 const svgEl = data.svgEl, store = data.store;
 
+/* rows on a page */
+const SIZES = [ 25, 50, 100 ];
+
 const Table = baseclass.extend({
 	/*
 	 * cols: [{ key, title, cls, tip, render(row), value(row), hidden, phone, fixed, action, live, w }]
 	 * live: its values change all the time (live()).
 	 * w: the column's width in px (cells beyond it are cut with an ellipsis).
-	 * opts: { id, rowKey, onclick(row), canOpen(row), noData, unavailable(), empty(), noun }
+	 * opts: { id, rowKey, onclick(row), canOpen(row), noData, unavailable(), empty(), noun,
+	 *         sort: { key, dir } (until another is picked), pageSize }
 	 * noData and unavailable() supply [title, text] for an empty or unavailable source.
 	 */
 	__init__(cols, opts) {
 		this.cols = cols;
 		this.opts = opts || {};
-		this.sort = store(`cortex.sort.${this.opts.id}`) || { key: null, dir: 1 };
+		this.sort = store(`cortex.sort.${this.opts.id}`) || this.opts.sort || { key: null, dir: 1 };
 		this.shown = store(`cortex.cols.${this.opts.id}`);
 		this.selected = null;
 		this.page = 0;
-		this.pageSize = 25;
+		this.pageSize = this.opts.pageSize || SIZES[0];
 		this.pageTable = this.opts.id;
 		this.filtered = false;
 		this.status = E('div', { 'class': 'u-note', 'role': 'status' });
@@ -41,26 +46,26 @@ const Table = baseclass.extend({
 		   status line sits under the headers. */
 		this.node = E('div', { 'class': 'u-tbl-wrap' }, [ this.content, this.status ]);
 		this.range = E('span', { 'role': 'status' });
-		this.previous = this.pageButton(_('Previous'), -1);
-		this.next = this.pageButton(_('Next'), 1);
+		this.previous = this.pageButton(_('Previous'), 'chevron-left', -1);
+		this.next = this.pageButton(_('Next'), 'chevron-right', 1);
 		this.size = E('select', { 'change': (ev) => {
 			this.pageSize = Number(ev.target.value);
 			this.page = 0;
 			this.update(this.rows);
 			this.content.scrollTop = 0;
-		} }, [ 25, 50, 100 ].map((n) => E('option', { 'value': n }, [ String(n) ])));
+		} }, SIZES.map((n) => E('option', { 'value': n, 'selected': n == this.pageSize ? '' : null }, [ String(n) ])));
 		this.foot = E('div', { 'class': 'u-tbl-foot', 'hidden': '' }, [
-			E('div', { 'class': 'u-tbl-pager' }, [ this.previous, this.range, this.next,
-				E('label', { 'class': 'u-tbl-pagesize' }, [ _('Rows per page'), this.size ]) ])
+			E('div', { 'class': 'u-tbl-pager' }, [ E('span', { 'class': 'u-tbl-steps' }, [ this.previous, this.next ]), this.range,
+				E('label', { 'class': 'u-tbl-pagesize' }, [ _('Rows Per Page:'), this.size ]) ])
 		]);
 	},
 
-	pageButton(label, step) {
-		return E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+	pageButton(label, icon, step) {
+		return E('button', { 'type': 'button', 'class': 'btn', 'aria-label': label, 'click': () => {
 			this.page += step;
 			this.update(this.rows);
 			this.content.scrollTop = 0;
-		} }, [ label ]);
+		} }, [ data.icon(icon) ]);
 	},
 
 	visible(c) {
@@ -115,8 +120,14 @@ const Table = baseclass.extend({
 		const start = this.page * this.pageSize, list = this.order(rows).slice(start, start + this.pageSize);
 		const trs = Array.from(body?.rows ?? []);
 
-		if ((trs.length != list.length || trs.some((tr, i) => tr.getAttribute('data-key') != String(list[i][key]))) && !body?.matches(':hover'))
-			return this.update(rows);
+		if ((trs.length != list.length || trs.some((tr, i) => tr.getAttribute('data-key') != String(list[i][key]))) && !body?.matches(':hover')) {
+			const at = new Map(trs.map((tr) => [ tr.getAttribute('data-key'), tr ])), now = list.map((r) => at.get(String(r[key])));
+
+			if (!body || trs.length != list.length || now.includes(undefined) || body.contains(document.activeElement))
+				return this.update(rows);
+			/* the same rows in another order */
+			now.forEach((tr, i) => { if (body.rows[i] !== tr) body.insertBefore(tr, body.rows[i]); });
+		}
 
 		const by = new Map(rows.map((r) => [ String(r[key]), r ]));
 		const cols = this.cols.filter((c) => this.visible(c));
@@ -163,14 +174,13 @@ const Table = baseclass.extend({
 		const start = this.page * this.pageSize;
 		const end = Math.min(start + this.pageSize, list.length);
 
-		const sortable = s.key !== null;
 		const head = E('tr', {}, cols.map((c) => E('th', {
-			'class': [ c.cls, c.phone ? 'u-ph' : '', s.key == c.key ? 'sorted' : '', !sortable && c.title ? 'u-nosort' : '' ].join(' '),
+			'class': [ c.cls, c.phone ? 'u-ph' : '', s.key == c.key ? 'sorted' : '' ].join(' '),
 			'scope': 'col',
 			'data-tip': c.tip || null,
 			'style': c.w ? `width:${c.w}px;min-width:${c.w}px` : null,
 			'aria-sort': s.key == c.key ? (s.dir > 0 ? 'ascending' : 'descending') : null,
-			'click': c.title && sortable ? () => {
+			'click': c.title ? () => {
 				this.sort = { key: c.key, dir: (s.key == c.key) ? -s.dir : 1 };
 				store(`cortex.sort.${this.opts.id}`, this.sort);
 				this.page = 0;
@@ -178,9 +188,9 @@ const Table = baseclass.extend({
 				this.content.scrollTop = 0;
 			} : null
 		}, c.title ? E('button', {
-			'type': 'button', 'class': 'u-tbl-sort', 'disabled': !sortable || null,
+			'type': 'button', 'class': 'u-tbl-sort',
 			'data-table-focus': `sort:${c.key}`
-		}, [ c.title, s.key == c.key ? data.icon(s.dir > 0 ? 'arrow-up' : 'arrow-down') : '' ]) : '')));
+		}, [ E('span', {}, [ c.title ]), s.key == c.key ? data.icon(s.dir > 0 ? 'arrow-up' : 'arrow-down') : '' ]) : '')));
 
 		const key = this.opts.rowKey || 'id';
 
@@ -220,8 +230,9 @@ const Table = baseclass.extend({
 			dom.content(this.status, '');
 		}
 
-		this.foot.hidden = false;
-		const range = _('%d–%d of %d').format(start + 1, end, list.length);
+		/* a list that fits on the smallest page needs no pager */
+		this.foot.hidden = list.length <= SIZES[0];
+		const range = _('%d-%d of %d').format(start + 1, end, list.length);
 		const caption = [ range, this.opts.noun ].filter(Boolean).join(' ');
 
 		if (this.range.textContent !== caption)
@@ -404,7 +415,9 @@ const Panel = baseclass.extend({
  * Last 24h / LIVE events timeline (Ports, Topology › Infrastructure): a
  * vertical 24 h scale with LIVE at the top, a tick every 10 minutes and
  * the link up/down events that netifd left in the RAM system log.
- * opts: { label, devices() -> [names], name(dev), uptime() -> s, open(dev) }
+ * opts: { label, devices() -> [names], name(dev), uptime() -> s, open(dev),
+ *         event(line) -> { dev, up, text } or null (another choice of lines than link events),
+ *         onload(events) }
  */
 /*
  * One line of logread (busybox syslogd's format):
@@ -431,9 +444,6 @@ function joinLog(kept, live) {
 	return (at < 0 ? kept : kept.slice(0, at)) + live;
 }
 
-/* netifd's link events */
-const LINK = /^Network device '([^']+)' link is (up|down)/;
-
 const Timeline = baseclass.extend({
 	__init__(opts) {
 		this.opts = opts;
@@ -457,34 +467,36 @@ const Timeline = baseclass.extend({
 		]);
 	},
 
-	/* re-reads the log at most every 30 s */
-	load() {
-		if (this.at && Date.now() - this.at < 30000)
+	/* link events of the devices it was made for */
+	link(e) {
+		const v = logwords.link(e);
+
+		return v && this.opts.devices().includes(v.dev) ? v : null;
+	},
+
+	/* re-reads the log at most every 30 s, or now */
+	load(now) {
+		if (!now && this.at && Date.now() - this.at < 30000)
 			return Promise.resolve();
 
 		this.at = Date.now();
 
 		return L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
-			const want = new Set(this.opts.devices());
 			const since = Date.now() - data.SPAN['1d'] * 1000;
 			const out = [];
 
 			String(text || '').split('\n').forEach((l) => {
 				const e = parseLog(l);
-				const m = e?.tag == 'netifd' ? LINK.exec(e.msg) : null;
+				const v = !e || e.t.getTime() < since ? null : this.opts.event ? this.opts.event(e) : this.link(e);
 
-				if (!m || !want.has(m[1]))
-					return;
-
-				const t = e.t.getTime();
-
-				if (t >= since)
-					out.push({ t, dev: m[1], up: m[2] == 'up' });
+				if (v)
+					out.push({ ...v, t: e.t.getTime() });
 			});
 
 			this.ok = text != null;
 			this.events = out.reverse();
 			this.draw();
+			this.opts.onload?.(this.events);
 		});
 	},
 
@@ -519,7 +531,7 @@ const Timeline = baseclass.extend({
 			...ticks,
 			...this.events.map((e) => {
 				const y = Math.round((now - e.t) / 60000 * ppm) + 24;
-				const tip = `${this.opts.name?.(e.dev) || e.dev}: ${e.up ? _('link up') : _('link down')} · ${new Date(e.t).toLocaleTimeString()}`;
+				const tip = `${e.text || `${this.opts.name?.(e.dev) || e.dev}: ${e.up ? _('link up') : _('link down')}`} · ${new Date(e.t).toLocaleTimeString()}`;
 
 				return E('button', { 'type': 'button', 'class': `u-tl-ev${e.up ? ' up' : ' down'}`, 'style': `top:${y - 8}px`,
 					'aria-label': tip, 'data-tip': tip, 'click': () => this.opts.open?.(e.dev) }, [ data.icon(e.up ? 'plug' : 'unplug') ]);
@@ -614,7 +626,7 @@ return baseclass.extend({
 			'aria-pressed': String(it.id == active),
 			'aria-label': it.label,
 			'click': () => { active = it.id; draw(); onchange(it.id); }
-		}, [ it.icon ? data.icon(it.icon) : '', it.text === false ? '' : it.label ])));
+		}, [ it.icon ? data.icon(it.icon) : '', it.text === false ? '' : E('span', {}, [ it.label ]) ])));
 
 		draw();
 
@@ -661,9 +673,10 @@ return baseclass.extend({
 		return node;
 	},
 
+	/* a value nobody has can not be picked */
 	check(label, count, checked, onchange) {
 		return E('label', { 'class': 'u-check' }, [
-			E('input', { 'type': 'checkbox', 'checked': checked ? '' : null, 'change': (ev) => onchange(ev.target.checked) }),
+			E('input', { 'type': 'checkbox', 'checked': checked ? '' : null, 'disabled': count === 0 && !checked ? '' : null, 'change': (ev) => onchange(ev.target.checked) }),
 			E('span', {}, [ label ]),
 			count != null ? E('span', { 'class': 'u-cnt' }, [ `(${count})` ]) : ''
 		]);

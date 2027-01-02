@@ -615,6 +615,27 @@ const SPAN = { '1h': 3600, '1d': 86400, '1w': 7 * 86400, '1m': 30 * 86400 };
 /* Wi-Fi signal grades: [ at least dBm, word, tone ]; below the last is Poor */
 const SIGNAL_TIERS = [ [ -60, _('Excellent'), 'ok' ], [ -70, _('Good'), 'ok' ], [ -80, _('Fair'), 'warn' ] ];
 
+/* WiFi generations: [ what wifiGen() gives, name, colour ] */
+const WIFI_GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
+	[ 4, 'WiFi 4', 'var(--u-orange)' ], [ 0, _('Legacy'), 'var(--u-t4)' ] ];
+
+/* WiFi generation of a client from the rate flags of its association */
+function wifiGen(c) {
+	const s = c.wireless?.sta || {}, f = (k) => s.rx?.[k] || s.tx?.[k];
+
+	return f('eht') ? 7 : f('he') ? (/^6/.test(c.wireless.iface?.radio?.band) ? '6e' : 6) : f('vht') ? 5 : f('ht') ? 4 : 0;
+}
+
+/* "VHT80" -> "80" */
+const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
+
+/* "36 (5 GHz, 80 MHz)" */
+function chanText(channel, band, mhz) {
+	const more = [ band, +mhz ? _('%d MHz').format(mhz) : null ].filter(Boolean).join(', ');
+
+	return [ channel, more ? `(${more})` : null ].filter(Boolean).join(' ') || null;
+}
+
 function signalLevel(dbm) {
 	if (dbm == null || dbm === '' || !isFinite(+dbm)) return null;
 
@@ -819,7 +840,13 @@ function store(key, val) {
    attrs: more attributes, e.g. { title } (not 'class') */
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
+const sameMac = (sec, key, mac) => L.toArray(sec[key]).join(' ').toUpperCase().split(/\s+/).includes(mac);
+/* the router's own records of a client: its reservation and the rule that blocks it */
+const hostOf = (mac) => uci.sections('dhcp', 'host').find((h) => sameMac(h, 'mac', mac));
+const blockOf = (mac) => uci.sections('firewall', 'rule').find((r) => sameMac(r, 'src_mac', mac) && /^(REJECT|DROP)$/.test(r.target) && r.enabled != '0');
+
 return baseclass.extend({
+	hostOf, blockOf,
 	/* shared facts and helpers (see the block above) */
 	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
@@ -827,7 +854,7 @@ return baseclass.extend({
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
 	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
-	SPAN, SIGNAL_TIERS, signalLevel,
+	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, widthOf, chanText,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
 	HHMM, vHHMM, ago, fmtMs, fmtCallDur, phoneLabel, CALL_DIR, callIcon,
 	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
@@ -986,7 +1013,7 @@ return baseclass.extend({
 		if (c.how == NONE && c.online)
 			return E('span', { 'class': 'u-muted', 'data-tip': _('Hardware NAT forwards the traffic of this device without counting it, and the device shares its LAN port with others.') }, [ _('Not known') ]);
 
-		return E('span', { 'class': cls || null, 'data-tip': c.how == LEAST ? _('At least this much: hardware NAT forwards some of the traffic of this device without counting it.') : null },
+		return E('span', { 'class': (arrow && !c[key] ? 'u-muted' : cls) || null, 'data-tip': c.how == LEAST ? _('At least this much: hardware NAT forwards some of the traffic of this device without counting it.') : null },
 			[ arrow ? E('span', { 'class': 'u-arrow' }, [ arrow ]) : '', c.how == LEAST ? '≥ ' : '', this.fmtRate(c[key]) ]);
 	},
 
@@ -1465,6 +1492,7 @@ return baseclass.extend({
 			c.name = id?.name || c.name;
 			/* the line's address, which is in none of our own networks, is the router's that it is passed to */
 			c.behind = !!ptw && !c.wireless && c.ipaddrs.some((a) => [ null, ...ptw.own ].includes(netNameOf(a)));
+			if (c.behind) c.port ??= ptw.port;
 			c.kind = c.gateway || c.behind && !id?.class ? 'router' : CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || guessKind(c.name, !!c.wireless);
 			c.os = id?.os || null;
 			c.model = id?.model || null;
@@ -1482,6 +1510,10 @@ return baseclass.extend({
 				c.rxbytes = s.rx?.bytes;
 				c.txbytes = s.tx?.bytes;
 				c.uptime = s.connected_time;
+				/* 802.11n counts its streams in the rate's number */
+				c.streams = Math.max(...[ s.rx, s.tx ].map((r) => r?.nss || (r?.ht && !r.vht && !r.he ? Math.floor((r.mcs || 0) / 8) + 1 : 0))) || null;
+				c.mhz = Math.max(s.rx?.mhz || 0, s.tx?.mhz || 0) || +widthOf(c.wireless.iface.radio.htmode) || null;
+				c.retries = s.tx?.packets > 0 && s.tx.retries != null ? s.tx.retries / (s.tx.packets + s.tx.retries) : null;
 				c.via = `${c.wireless.iface.ssid || '?'} · ${c.wireless.iface.radio.band}`;
 			}
 			else {
@@ -1493,7 +1525,7 @@ return baseclass.extend({
 
 			c.vendor = this.vendorOf(id, mac);
 			c.network = nets(c.ip);
-			c.tech = c.wireless ? c.wireless.iface.radio.band : linkSpeed(pdev?.speed);
+			c.tech = c.wireless ? [ WIFI_GEN.find((g) => g[0] == wifiGen(c))[1], c.streams ? `${c.streams}x${c.streams}` : null ].filter(Boolean).join(', ') : linkSpeed(pdev?.speed);
 			c.experience = this.experience(c, pdev);
 			c.rx_bytes = nl ? nl.rx : null;
 			c.tx_bytes = nl ? nl.tx : null;

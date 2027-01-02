@@ -29,8 +29,6 @@ const RETRY = [ 25, 20, 15, 10, 5, 0 ], EDGE = 35;
 const CLIENTS = 17, APPS = 12, TILE = 56, GAP = 32;
 /* the signal ruler, dBm */
 const WEAK = -90, STRONG = -30;
-const GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
-	[ 4, 'WiFi 4', 'var(--u-orange)' ], [ 0, _('Legacy'), 'var(--u-t4)' ] ];
 
 /* Application card: the six largest, then the rest */
 /* (the first and fourth are the theme's blue and green) */
@@ -86,13 +84,6 @@ function donut(parts, figure, caption) {
 	});
 
 	return E('div', { 'class': 'u-donut' }, [ svg, E('div', { 'class': 'u-donut-c' }, [ E('strong', {}, [ figure ]), E('span', {}, [ caption ]) ]) ]);
-}
-
-/* WiFi generation of a client from the rate flags of its association */
-function gen(c) {
-	const s = c.wireless?.sta || {}, f = (k) => s.rx?.[k] || s.tx?.[k];
-
-	return f('eht') ? 7 : f('he') ? (/^6/.test(c.wireless.iface?.radio?.band) ? '6e' : 6) : f('vht') ? 5 : f('ht') ? 4 : 0;
 }
 
 /* a tile's picture with its share (0 to 1) as the ring around it */
@@ -205,7 +196,7 @@ return baseclass.extend({
 				const g = {};
 
 				wclients.forEach((c) => {
-					const k = gen(c), band = c.wireless.iface?.radio?.band || '';
+					const k = data.wifiGen(c), band = c.wireless.iface?.radio?.band || '';
 					const e = g[`${k}|${band}`] ||= { k, band, n: 0, bytes: 0, sig: [] };
 
 					e.n++;
@@ -213,8 +204,8 @@ return baseclass.extend({
 					if (c.signal != null) e.sig.push(c.signal);
 				});
 
-				const colour = (k) => (GEN.filter((x) => x[0] == k)[0] || GEN[GEN.length - 1])[2];
-				const label = (k) => (GEN.filter((x) => x[0] == k)[0] || GEN[GEN.length - 1])[1];
+				const colour = (k) => data.WIFI_GEN.find((x) => x[0] == k)[2];
+				const label = (k) => data.WIFI_GEN.find((x) => x[0] == k)[1];
 				const rows = Object.values(g).sort((a, b) => b.bytes - a.bytes || b.n - a.n);
 				const most = Math.max(1, ...rows.map((e) => e.bytes));
 				const more = E('a', { 'href': L.url('admin/clients'), 'aria-label': _('All clients') }, [ cui.icon('chevron-right') ]);

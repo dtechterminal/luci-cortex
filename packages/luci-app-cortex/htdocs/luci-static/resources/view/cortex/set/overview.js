@@ -103,7 +103,7 @@ return view.extend({
 				[ _('IP Leases'), (s) => { const pool = capacity(s); return pool ? `${pool.used} / ${pool.limit}` : null; } ],
 				[ _('Available'), (s) => { const pool = capacity(s); return pool ? Math.max(0, pool.limit - pool.used) : null; } ]
 			], set.lans(), () => location.href = S('networks'), _('No local networks.')),
-			[ [ _('Create New'), `${S('networks')}#new` ], [ _('IP Table'), L.url('admin/clients') ], [ _('Manage'), S('networks') ] ], 'ov-net'),
+			[ [ _('Create New'), `${S('networks')}#new` ], [ _('IP Table'), `${L.url('admin/clients')}#view=ip` ], [ _('Manage'), S('networks') ] ], 'ov-net'),
 
 			/* B01: the VPN table keeps its header when there is no server, as 10.6 */
 			set.box(_('VPN Server'), 'lock', [ set.table([
