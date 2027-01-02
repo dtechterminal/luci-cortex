@@ -67,6 +67,15 @@ filters, cards. A client opens its panel here. Ours:
 - Infrastructure shows the processor's load, not percent, and no power: the router measures neither.
 - Create Group, Add Device and STP are gone: nothing on the router stands behind them.
 
+**Devices** (`view/cortex/devices.js`, `cortex/devicepanel.js`, `deviceset.js`).
+This router, and the routers, switches and access points it sees. Its panel
+opens here and on Topology; the Settings tab and the charts load when asked
+for. Ours:
+- Sort by Topology orders by where a device hangs; else the router comes first.
+- The history shows ports and clients of the log since the last start, not who changed a setting: the router does not write that down.
+- No power, no PoE, no install date, no bulk update: one router, which measures no power.
+- Network Override, Flow Control, LED, Set Replacement Device and Locate are gone: they were switched off for good.
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup
