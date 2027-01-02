@@ -31,6 +31,9 @@
 // WiFi: once a minute the stations of each access point are read from the
 // kernel, for the last 24 hours of each client's signal (cortex.clientid.air),
 // served by the ubus method air.
+//
+// Ports: once a minute the damaged packets of each port and how often its link
+// went down (cortex.clientid.links), served by the ubus method links.
 'use strict';
 
 import * as uloop from 'uloop';
@@ -47,6 +50,7 @@ import * as oui from 'cortex.clientid.oui';
 import { identify } from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as air from 'cortex.clientid.air';
+import * as links from 'cortex.clientid.links';
 import * as fp from 'cortex.clientid.fingerprint';
 import * as presence from 'cortex.clientid.presence';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
@@ -1282,6 +1286,14 @@ function sample_air() {
 	air.sample(radio, time(), all);
 }
 
+/* ------------------------------------------------------------ ports */
+
+const sockets = links.create();
+
+function sample_links() {
+	links.sample(sockets, time(), links.read());
+}
+
 function publish() {
 	ubus = connect();
 
@@ -1311,6 +1323,9 @@ function publish() {
 
 				return mac ? air.query(radio, mac) : { error: 'invalid arguments' };
 			}
+		},
+		links: {
+			call: () => ({ ports: links.query(sockets) })
 		},
 		/* for the history on a drive (cortex.charthistory) */
 		hours: {
@@ -1515,6 +1530,8 @@ uloop.interval(60000, timed('neigh', () => { poll_neigh(); ask_quiet(); }));
 uloop.interval(60000, check_net);
 uloop.timer(10000, timed('air', sample_air));
 uloop.interval(air.EVERY * 1000, timed('air', sample_air));
+uloop.timer(1000, timed('links', sample_links));
+uloop.interval(links.EVERY * 1000, timed('links', sample_links));
 uloop.interval(60000, () => { prune_services(); persist(false); });
 
 uloop.timer(15000, fp_step);

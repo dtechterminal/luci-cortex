@@ -231,7 +231,10 @@ test('ports: what is at each, and the fibre', 'g2425g', 'admin/ports', async (p,
 	is((await rows(p)).join() == 'lan1,lan2,lan4,pon0', 'those in use, by their number, the fibre last', await rows(p));
 	is(await cell(p, 'lan1', 'Connection') == 'Desk PC' && await cell(p, 'lan1', 'Connected IP') == '192.0.2.10' && await cell(p, 'lan2', 'Connection') == 'Living Room TV and 1 more', 'who is there', [ await cell(p, 'lan1', 'Connection'), await cell(p, 'lan2', 'Connection') ]);
 	is(await cell(p, 'pon0', 'Name') == 'Fibre' && await cell(p, 'pon0', 'Operation') == 'Internet' && await cell(p, 'pon0', 'Speed') == '-', 'the fibre by its name, and no speed made up');
-	is(!/Anomaly|PoE|STP|Time Machine|Last Seen/.test(await p.eval(() => document.body.textContent)), 'nothing the router can not know');
+	is(!/PoE|STP|Time Machine|Last Seen/.test(await p.eval(() => document.body.textContent)), 'nothing the router can not know');
+	is(await p.until(() => /^47$/.test(document.querySelector('#view tr[data-key="lan2"] .u-warn')?.textContent), 'the score', 5000).then(() => true, () => false) && await cell(p, 'lan1', 'Anomaly') == '0' && await cell(p, 'pon0', 'Anomaly') == '-', 'how sound each link is, nothing about the fibre', [ await cell(p, 'lan1', 'Anomaly'), await cell(p, 'pon0', 'Anomaly') ]);
+	is(await tick(p, 'Fair') && (await rows(p)).join() == 'lan2', 'a filter for it', await rows(p));
+	await tick(p, 'Fair');
 	await tick(p, 'Stats');
 	is(await p.eval(() => [ ...document.querySelectorAll('#view .u-tbl th') ].map((t) => t.textContent).join()).then((t) => /Download,Upload/.test(t)), 'Stats adds the rates');
 	await tick(p, 'Event Timeline');
@@ -251,6 +254,7 @@ test('ports: the panel', 'g2425g', 'admin/ports', async (p, is) => {
 	await p.eval(() => document.querySelectorAll('.u-pnl [role=tab]')[1].click());
 	await p.until(() => document.querySelector('.u-plines, .u-pnl .u-muted a'), 'its log');
 	is(await title() == 'LAN 2 Stats' && (await facts(p)).Speed == '1 GbE' && await p.eval(() => [ ...document.querySelectorAll('.u-pnl .u-row-link') ].length) == 2, 'its state, and both that are there', await facts(p));
+	is((await facts(p)).Cable == 'Fair' && (await facts(p))['Link Stability'] == 'Excellent' && /9\.2K damaged packets arrived, the link went down 14 times since .*Try another cable/.test(await p.eval(() => document.querySelector('.u-pnl').textContent)), 'how sound its link was, and what to do', await facts(p));
 	await p.eval(() => { location.hash = '#port=pon0'; });
 	await p.until(() => document.querySelector('.u-pnl-title').textContent == 'Fibre Settings', 'the fibre');
 	is(await p.eval(() => !document.querySelector('.u-pnl select') && /Example Net/.test(document.querySelector('.u-pnl').textContent)), 'the fibre has no VLANs, and leads to Internet');

@@ -32,7 +32,7 @@ the router that were looked at.
 | Topology | Pictures, 11 px names, thin lines, dashed for WiFi; filters for clients by band, VLAN, WiFi, vendor; time machine | 13 px type with a second line; labels that do not apply (STP Priority) | yes, but no past states |
 | Devices | Name first, Type in words, Status white, 24h Usage, Download, Upload, Experience; only filters that apply | Type is an icon; no traffic; six filters that can never apply; a notice | yes (collectd) |
 | Device panel | Ports, clients with their port, facts, WAN, radios | Ports, facts; no clients | yes |
-| Ports | In Use ticked. Port block without a number, Connection with picture (blue), connected MAC and IP, Native VLAN, profile; Time Machine | STP, PoE "Unavailable", Anomaly always empty; no MAC and IP | No anomaly score, no PoE, no STP state |
+| Ports | In Use ticked. Port block without a number, Connection with picture (blue), connected MAC and IP, Native VLAN, profile; Time Machine | STP, PoE "Unavailable", Anomaly always empty; no MAC and IP | No PoE, no STP state |
 | Radios | Table: band, channel, width, power, clients, signal, 24h, interference, airtime, retries, uplink, model, MIMO | The rail opens Settings > WiFi; no such page | Band, channel, width, power, clients, signal, interference and airtime (Channel AI), retries of the clients, streams (nl80211) |
 | Channel AI | Channels as a bar per access point | Settings > WiFi > Channel AI | yes |
 | Insights > Activity | Plot over the whole width; table with app pictures, "All Traffic" first, blue and violet; ranges act on both | Times as bare hours; grey figures; an accounting period beside the range | Apps without a time range: nlbwmon keeps days |
@@ -79,7 +79,9 @@ for. Ours:
 
 **Ports** (`view/cortex/ports.js`, `cortex/portpanel.js`, `pastlog.js`). The
 fibre's socket has a line too (`wans.sockets()`). Ours:
-- Left out: Anomaly, STP, PoE, Profile, Client Authentication, Uptime, Clear Last Seen Device and Reset Stats. The router has no PoE; the others take a collector of link errors, a look at the bridge's STP state (it is off), or a place to keep them.
+- Anomaly: 0 is a link as it should be, 100 the worst. Ours is made of two things the router counts: damaged packets and lost links of the last 24 hours, kept per hour in memory. UniFi adds loops, broadcasts and the path; our switch driver tells nobody apart from `ethtool -S` how many broadcasts came in, and the bridge runs no STP.
+- The switch counts damaged packets as `rx_crc_errors` only. LuCI's list of devices has `rx_errors`, which stays 0, so Errors reads the collector's count.
+- Left out: STP, PoE, Profile, Client Authentication, Uptime, Clear Last Seen Device and Reset Stats. The router has no PoE; the others take a look at the bridge's STP state (it is off), or a place to keep them.
 - The name and state of a port, PoE and link speed are not inputs: nothing on the router can change them from here yet.
 - Search stands where UniFi picks a device: there is one.
 

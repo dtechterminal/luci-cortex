@@ -328,6 +328,11 @@ const methods = {
 		}
 	},
 
+	/* the last 24 hours of each port: damaged packets, lost links, score (cortex.clientid.links) */
+	links: {
+		call: () => daemon_call('links') ?? { ports: {} }
+	},
+
 	schema: {
 		call: function() {
 			return { classes: CLASSES, icons: ICONS };
