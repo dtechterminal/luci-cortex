@@ -37,6 +37,18 @@ for (let org, name in want)
 eq(isp.short_name('Example Networks Ltd', null), 'Example Networks Ltd', 'no word lists: as it is');
 eq(isp.asn_words('/nonexistent/asn-words.txt'), null, 'missing file');
 
+/* a line that is passed on: only the provider's part of its prefix, and the answers of nslookup */
+eq(map([ '2001:db8:2:100::/56', '2001:db8::1', 'fd00::/8', 'fe80::1', '192.0.2.1', '', null, "2001:db8::'; x" ], isp.provider_part),
+	[ '20010db8', '20010db8', null, null, null, null, null, null ], 'provider_part()');
+eq(isp.origin_name('20010db8'), '8.b.d.0.1.0.0.2.origin6.asn.cymru.com', 'origin_name()');
+eq(map([ '20010db', '20010db8;x', null ], isp.origin_name), [ null, null, null ], 'origin_name() of anything else');
+eq(isp.origin_asn('Server:\t127.0.0.1\n8.b.d.0.origin6.asn.cymru.com\ttext = "64496 64497 | 2001:db8::/32 | ZZ | example | 2020-01-01"\n'), 64496, 'origin_asn()');
+eq(map([ '', null, "** server can't find it: NXDOMAIN", 'text = "x"' ], isp.origin_asn), [ null, null, null, null ], 'origin_asn() without an answer');
+eq(isp.as_org('text = "64496 | ZZ | example | 2020-01-01 | EXAMPLE-AS - Example Net Ltd, ZZ"'), 'Example Net Ltd', 'as_org()');
+eq(isp.as_org('text = "64496 | ZZ | example | 2020-01-01 | EXAMPLE-NET-AP Example Net Ltd, ZZ"'), 'Example Net Ltd', 'as_org() as APNIC writes it');
+eq(isp.as_org('text = "64496 | ZZ | example | 2020-01-01 | EXAMPLE, ZZ"'), 'EXAMPLE', 'as_org() of a short one');
+eq([ match('isp-@passed.json', isp.CLEAN) != null, valid_netdev(isp.PASSED) ], [ true, false ], 'its files go when the lookup is off; no device has its name');
+
 if (fail)
 	exit(1);
 print('ok   cortex.isp, cortex.netdev\n');

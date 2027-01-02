@@ -126,6 +126,7 @@ export function firstDay(r) {
 		'cortex.voice.status': { ...a['cortex.voice.status'], voice: { installed: true, enabled: true }, accounts: [], lines: [] },
 		'cortex.voice.call_log': { ok: true, enabled: true, available: true, seen: 0, missed: 0, calls: [] },
 		'cortex.health.status': { now: NOW(), target: 'Cloudflare', wans: {} },
+		'cortex.isp.wans': { enabled: true, wans: { '@passed': { asn: 64511, name: 'Example Fibre', error: null, pending: false } } },
 		'cortex.latency.status': { ...a['cortex.latency.status'], targets: [ [ 't1', 'Cloudflare' ], [ 't2', 'Google' ], [ 't3', 'Example' ] ].map(([ id, name ], i) => ({ ...a['cortex.latency.status'].targets[0], id, name, host: `${id}.example.net`, current: [ 9, 11, 10 ][i] })) },
 		/* the targets are asked some seconds apart */
 		'cortex.latency.histories': () => { const all = (span, step) => Object.fromEntries([ 't1', 't2', 't3' ].map((id, k) => [ id, points(span, step).map((l) => l.replace(/^\d+/, (t) => +t + k * 7)).join('\n') ])); return { '1h': all(3600, 60), '24h': all(86400, 300) }; },

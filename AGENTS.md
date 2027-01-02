@@ -94,7 +94,10 @@ not send it yet:
   They are duplicated there too and must be changed together, with a test
   on a router (see the firmware `AGENTS.md`).
 - `cortex-isp` (Cloudflare) and the firmware's IMS ISP lookup (Team Cymru)
-  are separate lookups, on purpose (owner, 2026-12-08).
+  are separate lookups, on purpose (owner, 2026-12-08). One case of `cortex-isp`
+  asks Team Cymru too (owner, 2027-01-02): a line that is passed on to another
+  router, which Cloudflare cannot name, as it names the one who asks. Only the
+  first 32 bits of its IPv6 prefix are sent, over DNS, under the same setting.
 
 Owner decisions of 2026-12-08, now one value each:
 - Latency is good up to `latency.js` GOOD (50 ms); the dashboard health bar
