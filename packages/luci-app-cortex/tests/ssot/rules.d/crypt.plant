@@ -1,0 +1,3 @@
+	unlink('/etc/cortex-crypt/' + uuid + '.key');
+const PW_MIN = 12;
+	run('cryptsetup', '--cipher', 'aes-xts-plain64');

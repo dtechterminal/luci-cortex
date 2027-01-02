@@ -1,0 +1,11 @@
+{
+	"cortex-crypt": {
+		"description": "Encrypted USB drives (Cortex Storage page)",
+		"read": {
+			"ubus": { "cortex.crypt": [ "status" ] }
+		},
+		"write": {
+			"ubus": { "cortex.crypt": [ "encrypt", "unlock", "lock", "password", "auto", "forget" ] }
+		}
+	}
+}

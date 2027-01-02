@@ -6,6 +6,7 @@
 'require cortex.data as data';
 'require cortex.renew as renew';
 'require cortex.flowdrive as drive';
+'require cortex.cryptdrive as crypt';
 'require cortex.set as set';
 'require cortex.e as E';
 
@@ -15,7 +16,7 @@
  * the LAN over SMB, named after its label, with a password or as guest.
  * Changes apply at once (rpc cortex.nas set): sharing never touches the
  * network configuration. Flow History: cortex.flows set_history, on a drive
- * that the person picks here. Licensed to the public under the Apache License 2.0.
+ * that the person picks here. Encrypted drives: cortex/cryptdrive.js. Licensed to the public under the Apache License 2.0.
  */
 
 const callStatus = rpc.declare({ object: 'cortex.nas', method: 'status', expect: { '': {} } });
@@ -35,38 +36,40 @@ const ACCESS = { password: _('Password'), guest: _('Anyone on the LAN (no passwo
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(callStatus(), null), set.quiet(drive.status(), null) ]);
+		return Promise.all([ set.useStyles(), set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status() ]);
 	},
 
-	render([ , st, flows ]) {
+	render([ , st, flows, enc ]) {
 		this.root = E('div', { 'class': 'u-set' });
-		this.show(st, flows);
+		this.show(st, flows, enc);
 		/* a disk that comes or goes; the space on it now and then */
-		renew.page(this, { on: 'disks services', draw: () => this.show(this.st, this.flowst), load: () => Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null) ]).then(([ s, f ]) => { this.st = s?.disks ? s : this.st; this.flowst = f ?? this.flowst; }) });
+		renew.page(this, { on: 'disks services', draw: () => this.show(this.st, this.flowst, this.enc), load: () => Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status() ]).then(([ s, f, e ]) => { this.st = s?.disks ? s : this.st; this.flowst = f ?? this.flowst; this.enc = e ?? this.enc; }) });
 
 		return this.root;
 	},
 
 	reload() {
-		return Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null) ]).then(([ st, flows ]) => this.show(st, flows));
+		return Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status() ]).then(([ st, flows, enc ]) => this.show(st, flows, enc));
 	},
 
-	show(st, flows) {
+	show(st, flows, enc) {
 		if (!st || !st.disks) {
 			dom.content(this.root, set.box(_('Storage'), 'hard-drive', [ set.info(_('The storage service is not running.')) ]));
 			return;
 		}
 		this.st = st;
 		this.flowst = flows;
+		this.enc = enc;
 		dom.content(this.root, [
-			set.box(_('USB Disks'), 'hard-drive', this.disks(st), null, 'storage-disks'),
+			set.box(_('USB Disks'), 'hard-drive', this.disks(st, enc), null, 'storage-disks'),
+			crypt.box(enc, st, () => this.reload()),
 			set.box(_('File Sharing'), 'network', this.sharing(st), null, 'storage-sharing'),
 			/* a router without a USB port, or whose recorder is older, has none */
 			...(flows?.history?.usable || flows?.history?.on ? [ set.box(_('Flow History'), 'history', this.history(st, flows), null, 'storage-flows') ] : [])
-		]);
+		].filter(Boolean));
 	},
 
-	disks(st) {
+	disks(st, enc) {
 		const eject = (d) => E('button', { 'type': 'button', 'class': 'btn cbi-button', 'title': _('Eject'), 'click': (ev) => {
 			ev.stopPropagation();
 			ev.currentTarget.disabled = true;
@@ -96,7 +99,7 @@ return view.extend({
 				[ _('Format'), (d) => (FS[d.type] || d.type) + (d.ro ? ` · ${_('read-only')}` : '') ],
 				[ _('Space'), use ],
 				[ _('Share'), (d) => st.enabled && d.share ? d.share : '-' ],
-				[ '', eject, 'u-tr' ]
+				[ '', (d) => { const e = crypt.of(enc, d); return e ? crypt.locker(e) : eject(d); }, 'u-tr' ]
 			], st.disks, null, _('Plug a USB disk or stick into the router\'s USB port. ext4, exFAT, FAT32 and NTFS are mounted and shared automatically.')),
 			E('p', { 'class': 'u-muted' }, [ _('Eject a disk before unplugging it, so nothing that is still being written is lost.') ])
 		];

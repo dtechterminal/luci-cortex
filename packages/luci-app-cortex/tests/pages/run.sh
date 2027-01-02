@@ -6,6 +6,7 @@
 #   names.mjs  every page of every router model: nobody reads pon0 or phy1-ap0
 #   dash.mjs   the dashboard: its chart, tabs, widgets, and a phone moved with a finger
 #   text.mjs   every page: what a router answers is shown as it is written, never as HTML
+#   crypt.mjs  encrypted USB drives: what is asked before one is erased, and where a password goes
 # PAGES="live ..." runs some of them. About four minutes.
 #
 # Needs node 22 or newer (NODE, PATH), Chromium or Chrome (CHROMIUM), the host
@@ -37,5 +38,5 @@ for c in chromium chromium-browser google-chrome google-chrome-stable; do
 done
 [ -n "$chromium" ] || skip "no Chromium"
 fail=0
-for t in ${PAGES:-live dash renew names text}; do "$node" "$here/$t.mjs" "$chromium" || fail=1; done
+for t in ${PAGES:-live dash renew names text crypt}; do "$node" "$here/$t.mjs" "$chromium" || fail=1; done
 exit $fail

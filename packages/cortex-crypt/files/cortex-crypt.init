@@ -1,0 +1,9 @@
+#!/bin/sh /etc/rc.common
+# Encrypted USB drives: at the start, open those that the router may open by itself.
+# Before cortex-nas (99), which shares them.
+
+START=98
+
+start() {
+	/usr/sbin/cortex-crypt plug >/dev/null 2>&1 &
+}

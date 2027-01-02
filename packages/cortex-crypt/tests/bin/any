@@ -1,0 +1,10 @@
+#!/bin/sh
+# stand-ins for the router's other programs: what they were called with, and what they leave
+n=$(basename "$0"); echo "$n $*" >> "$CRYPT_ROOT/calls"; m=$CRYPT_ROOT/proc/mounts
+case $n in
+block) [ -e "$CRYPT_ROOT/nofs" ] || echo '/dev/dm-0: UUID="x" LABEL="y" TYPE="ext4"' ;;
+mount) shift 4; echo "$1 $2 ext4 rw 0 0" >> "$m" ;;
+umount) grep -v " $2 " "$m" > "$m.n"; mv "$m.n" "$m" ;;
+cortex-nas) [ "$1" != eject ] || { [ ! -e "$CRYPT_ROOT/held" ] || exit 1; grep -v "^$2 " "$m" > "$m.n"; mv "$m.n" "$m"; } ;;
+esac
+exit 0

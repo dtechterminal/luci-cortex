@@ -1,0 +1,24 @@
+#!/bin/sh
+# A stand-in for cryptdrive on files: the header's first bytes, and one line for each key
+# in DEVICE.keys. What it was called with is in $CRYPT_ROOT/calls.
+echo "cryptdrive $*" >> "$CRYPT_ROOT/calls"
+do=$1 dev=$2; in=$CRYPT_ROOT/in; [ "$do" = close ] || cat > "$in"
+one=$(tr '\0' '\n' < "$in" | sed -n 1p) two=$(tr '\0' '\n' < "$in" | sed -n 2p); rm -f "$in"
+has() { grep -qxF "$1" "$dev.keys" 2>/dev/null; }
+s=$CRYPT_ROOT/sys/class/block
+case $do in
+format)
+	[ ! -e "$CRYPT_ROOT/break-format" ] || exit 1
+	n=$(($(cat "$CRYPT_ROOT/count" 2>/dev/null || echo 0) + 1)); echo $n > "$CRYPT_ROOT/count"
+	{ printf 'LUKS\272\276\000\002'; head -c 16 /dev/zero; printf %s "$3" | head -c 47; head -c $((168 - 24 - $(printf %s "$3" | wc -c))) /dev/zero; printf '00000000-0000-4000-8000-%012d' $n; head -c 400 /dev/zero; } > "$dev"
+	echo "$one" > "$dev.keys" ;;
+open)
+	[ "$(head -c 4 "$dev")" = LUKS ] || exit 4
+	[ ! -e "$CRYPT_ROOT/big" ] || exit 3
+	has "$one" || exit 2
+	mkdir -p "$s/dm-0/dm" "$s/dm-0/slaves/$(basename "$dev")"; echo "$3" > "$s/dm-0/dm/name" ;;
+close) rm -rf "$s/dm-0" ;;
+passwd) has "$one" || exit 2; grep -vxF "$one" "$dev.keys" > "$dev.k"; echo "$two" >> "$dev.k"; mv "$dev.k" "$dev.keys" ;;
+add) has "$one" || exit 2; echo "$two" >> "$dev.keys" ;;
+drop) has "$one" || exit 2; grep -vxF "$one" "$dev.keys" > "$dev.k"; mv "$dev.k" "$dev.keys" ;;
+esac
