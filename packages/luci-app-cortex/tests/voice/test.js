@@ -148,26 +148,24 @@ const NEW = Object.assign({}, base, {
 	eq(calls.filter((c) => c[0] == 'set_account').map((c) => Object.keys(c[1]).sort()), [ [ 'domain', 'id', 'user' ] ], 'old: account_fields');
 }
 
-/* TR-069 (Settings > Phone and Settings > Management) */
+/* TR-069 (Settings > Management) */
 {
 	let f = null;
 	const grab = (fn, st) => { const F = set.Form; set.Form = class extends F { constructor(c) { super(c); f = this; } }; voice[fn](st); set.Form = F; return f.f; };
-	let c = grab('cwmp', OLD);
-	eq(c.mode.choices.map((m) => m[0]), [ 'off', 'voice-only', 'provision', 'full' ], 'old: modes');
+	let c = grab('management', OLD);
 	eq([ c.periodic_interval.val, c.cr_port.val, c.id_source.val ], [ '3600', '7547', 'ri' ], 'old: defaults');
 	eq(c.id_source.choices.map((m) => m[0]), [ 'ri', 'manual', 'openwrt' ], 'old: identity sources');
-	good(c.periodic_interval.o.validate, '30', 'old full min', { mode: 'full' }); bad(c.periodic_interval.o.validate, '29', 'old full min');
-	eq(c.periodic_interval.o.validate('299', { mode: 'voice-only' }) != null, true, 'old voice min');
-	eq(c.periodic_interval.o.validate('604801', { mode: 'full' }) != null, true, 'old max');
+	good(c.periodic_interval.o.validate, '30', 'old full min', { policy: 'full' }); bad(c.periodic_interval.o.validate, '29', 'old full min');
+	eq(c.periodic_interval.o.validate('299', { policy: 'voice-only' }) != null, true, 'old voice min');
+	eq(c.periodic_interval.o.validate('604801', { policy: 'full' }) != null, true, 'old max');
 	good(c.url.o.validate, 'https://acs.example.net/x', 'old url'); bad(c.url.o.validate, 'ftp://acs.example.net/', 'old url');
 	bad(c.url.o.validate, 'http://a"b.example.net/', 'old url'); bad(c.url.o.validate, 'http://acs.example.net/' + 'x'.repeat(500), 'old url');
 	good(c.cr_port.o.validate, '1', 'old cr port'); bad(c.cr_port.o.validate, '65536', 'old cr port');
-	c = grab('cwmp', NEW);
-	eq(c.mode.choices.map((m) => m[0]), [ 'off', 'provision', 'full' ], 'new: modes');
+	c = grab('management', NEW);
 	eq([ c.periodic_interval.val, c.cr_port.val, c.id_source.val ], [ '7200', '7548', 'manual' ], 'new: defaults');
-	eq(c.periodic_interval.o.validate('59', { mode: 'full' }) != null, true, 'new full min');
-	eq(c.periodic_interval.o.validate('599', { mode: 'provision' }) != null, true, 'new voice min');
-	good(c.periodic_interval.o.validate, '600', 'new voice min', { mode: 'provision' });
+	eq(c.periodic_interval.o.validate('59', { policy: 'full' }) != null, true, 'new full min');
+	eq(c.periodic_interval.o.validate('599', { policy: 'provision' }) != null, true, 'new voice min');
+	good(c.periodic_interval.o.validate, '600', 'new voice min', { policy: 'provision' });
 	bad(c.cr_port.o.validate, '1023', 'new cr port'); bad(c.url.o.validate, 'http://acs.example.net/', 'new url');
 	let m = grab('management', OLD);
 	eq(m.policy.choices.map((x) => x[0]), [ 'provision', 'voice-only', 'full' ], 'old: policies, recommended first');
@@ -233,5 +231,7 @@ const NEW = Object.assign({}, base, {
 	eq(p.url.o.validate('', { provider: '' }) != null, true, 'preset: Other needs an address');
 	await manage(HW({ preset: 'hathway', mode: 'provision' }), { enabled: true, policy: 'provision', provider: '', url: 'https://acs.example.net/' });
 	eq(calls.map((x) => [ x[0], x[1].url ]), [ [ 'set_acs', 'https://acs.example.net/' ] ], 'preset: another server');
+	await manage(HW({ mode: 'provision' }), { enabled: true, policy: 'provision', provider: '', url: 'https://acs.example.net/', cr_port: '7600', id_source: 'manual', id_oui: 'ABCDEF' });
+	eq(calls.map((x) => [ x[0], x[1].cr_port, x[1].identity ]), [ [ 'set_acs', 7600, { oui: 'ABCDEF' } ] ], 'the port and the identity; an empty field keeps what is set');
 	if (!process.exitCode) console.log('ok   cortex/voice.js: rules from the router, fallbacks for an older one');
 })();

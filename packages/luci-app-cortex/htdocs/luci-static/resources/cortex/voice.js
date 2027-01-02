@@ -13,7 +13,7 @@
  * Phone settings cards for Settings > Phone, on the rpcd object
  * cortex.voice (packages g2425g-voice and g2425g-cwmp; API in
  * notes/research/voice-tr069.md §7): SIP accounts with their registration
- * state, the line (tone region, caller ID), TR-069 provisioning and the
+ * state, the line (tone region, caller ID) and the
  * phone service itself (g2425g-voice: state and the Enable switch), and
  * the TR-069 card of Settings > Management (management(), record()): on/off,
  * what the router takes from the ISP, the ACS and the record of what the
@@ -161,8 +161,6 @@ function codecOrder(cat, ids) {
 	return names.length == 1 ? _('%s only').format(names[0]) : names.length ? _('%s, then %s').format(names.slice(0, -1).join(', '), names[names.length - 1]) : '';
 }
 
-/* TR-069 modes (the router's list: status.cwmp.modes) */
-const MODE_TEXT = { off: _('Off'), 'voice-only': _('Voice only'), provision: _('VoIP, Internet and IPTV'), full: _('Full') };
 /* Settings > Management: what the router takes from the ISP's ACS, in
  * this order (the recommended one first) */
 const POLICY_TEXT = { provision: _('VoIP, Internet and IPTV settings only (recommended)'), 'voice-only': _('Phone service only, refuse everything else'),
@@ -320,7 +318,7 @@ return baseclass.extend({
 		return [
 			st.voice.enabled ? '' : set.info(_('The phone service is off, so these accounts are kept but not registered. Turn it on under Phone Service above.')),
 			set.table([
-				[ _('Account'), (a) => E('span', { 'class': 'u-two' }, [ E('strong', {}, [ a.display_name || userText(a) || _('Account %s').format(a.instance || a.id) ]), E('small', {}, [ a.id ]) ]) ],
+				[ _('Account'), (a) => a.display_name || userText(a) || _('Account %s').format(a.instance || a.id) ],
 				[ _('Registrar'), (a) => a.registrar ? `${a.registrar}${a.registrar_port ? `:${a.registrar_port}` : ''}` : '-' ],
 				[ _('User'), (a) => userText(a) || '-' ],
 				[ _('Source'), (a) => srcChip(a.source) ],
@@ -433,7 +431,7 @@ return baseclass.extend({
 		dom.content(root, set.editor({
 			title: a ? (a.display_name || userText(a) || _('Account %s').format(a.instance || a.id)) : _('Add SIP Account'),
 			creating: !a,
-			note: a?.source == 'tr069' ? _('Provisioned by your provider over TR-069 (account %s). Fields owned by TR-069 are read-only; the codecs and DTMF are yours to set.').format(a.id) : null,
+			note: a?.source == 'tr069' ? _('Provisioned by your provider over TR-069. Fields owned by TR-069 are read-only; the codecs and DTMF are yours to set.') : null,
 			form: f,
 			back: back,
 			saved: back,
@@ -839,7 +837,7 @@ return baseclass.extend({
 		f.text(_('Firmware Updates From the ISP'), E('span', {}, [ data.icon('lock'), ' ', _('Always ignored') ]), {
 			help: _('A firmware update from the provider is recorded and never downloaded or installed, whatever the settings above say. In the recommended mode the provider is told it was installed; the same push again within %d hours is answered as denied, so its update campaign cannot loop.').format(r.push_window_h) });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
-			_('Everything lets your provider change any setting, reboot or reset this router.') ]) ]), { show: (v) => on(v) && v.policy == 'full' });
+			_('Everything lets your provider change any setting, reboot or reset this router. Configuration backup and restore stay blocked unless g2425g-cwmp.main.allow_config_transfer is set.') ]) ]), { show: (v) => on(v) && v.policy == 'full' });
 
 		f.head(_('Management Server (ACS)'), { show: on });
 		if (known.length) {
@@ -866,13 +864,24 @@ return baseclass.extend({
 			validate: (v, vals) => same(v, ival) || (/^\d+$/.test(v) && +v >= pmin(vals) && +v <= pmax) ? null : _('%d-%d seconds.').format(pmin(vals), pmax) });
 
 		f.head(_('Connection Request'), { show: on });
+		const crp = r.connreq_port;
+		f.input('cr_port', _('Port'), String(c.connreq?.port || crp.default), { show: on, help: _('Where the provider asks this router to call in. Open on the WAN only while TR-069 is on.'),
+			validate: (v) => /^\d+$/.test(v) && +v >= crp.min && +v <= crp.max ? null : _('A port number, %d-%d.').format(crp.min, crp.max) });
 		f.input('cr_username', _('User'), '', { show: on, placeholder: c.connreq?.username_set ? KEEP : _('Generated on first start') });
-		f.input('cr_password', _('Password'), '', { show: on, password: true, placeholder: c.connreq?.password_set ? KEEP : _('Generated on first start'),
-			help: _('What the provider uses to ask this router to call in. Port %d, open on the WAN only while TR-069 is on.').format(c.connreq?.port || r.connreq_port.default) });
+		f.input('cr_password', _('Password'), '', { show: on, password: true, placeholder: c.connreq?.password_set ? KEEP : _('Generated on first start') });
+
+		f.head(_('Identity'), { show: on });
+		f.radios('id_source', _('Identity'), c.identity?.source || r.identity_default, r.identity_sources.map((k) => [ k, ID_TEXT[k] || k ]), { show: on,
+			help: _('What the router reports to the ACS. The factory record (vendor, model and serial from the flash) is what your provider knows from the original firmware.') });
+		[ [ 'manufacturer', _('Manufacturer') ], [ 'oui', 'OUI' ], [ 'product_class', _('Product Class') ], [ 'serial_number', _('Serial Number') ], [ 'model_name', _('Model Name') ] ]
+			.forEach(([ k, t ]) => f.input(`id_${k}`, t, '', { show: (v) => on(v) && v.id_source == 'manual', placeholder: _('Leave empty to keep') }));
 
 		const init = f.values();
 		const keys = { url: 'url', username: 'username', password: 'password', periodic_enable: 'periodic_enable', periodic_interval: 'periodic_interval',
-			cr_username: 'cr_username', cr_password: 'cr_password', mode: 'policy', apply_all: 'apply_all' };
+			cr_port: 'cr_port', cr_username: 'cr_username', cr_password: 'cr_password', mode: 'policy', apply_all: 'apply_all' };
+		const ids = [ 'source', 'manufacturer', 'oui', 'product_class', 'serial_number', 'model_name' ];
+
+		ids.forEach((k) => { keys[`identity.${k}`] = `id_${k}`; });
 
 		return card(f, (v) => {
 			const mode = v.enabled ? v.policy : 'off';
@@ -887,8 +896,12 @@ return baseclass.extend({
 				[ 'url', 'username', 'password', 'cr_username', 'cr_password' ].forEach((k) => {
 					if (v[k] && !(v.provider && [ 'url', 'username', 'password' ].includes(k))) { acs[k] = v[k]; n++; }
 				});
-				if (!same(v.periodic_interval, init.periodic_interval)) { acs.periodic_interval = +v.periodic_interval; n++; }
+				[ 'periodic_interval', 'cr_port' ].forEach((k) => { if (!same(v[k], init[k])) { acs[k] = +v[k]; n++; } });
 				if (v.periodic_enable != init.periodic_enable) { acs.periodic_enable = v.periodic_enable; n++; }
+
+				/* an empty field keeps what is set */
+				const id = Object.fromEntries(ids.filter((k) => k == 'source' ? v.id_source != init.id_source : v.id_source == 'manual' && v[`id_${k}`]).map((k) => [ k, v[`id_${k}`] ]));
+				if (Object.keys(id).length) { acs.identity = id; n++; }
 			}
 
 			const all = mode == 'provision' && v.apply_all != !!c.apply_all;
@@ -909,6 +922,29 @@ return baseclass.extend({
 		const lp = c.last_provisioning;
 		const f = new set.Form();
 		const when = (t) => t ? data.fmtDateTime(t) : '-';
+		const inform = E('button', { 'type': 'button', 'class': 'btn', 'disabled': c.running ? null : '',
+			'title': c.running ? null : _('The TR-069 client is not running (mode Off or no ACS URL).') }, [ _('Inform Now') ]);
+		const imsg = E('span', { 'class': 'u-ebar-msg' });
+
+		const sendInform = () => {
+			ui.hideModal();
+			inform.disabled = true;
+			callInform().then((r) => {
+				dom.content(imsg, r?.ok ? _('Inform requested.') : (r?.error || _('The client did not accept the request.')));
+				imsg.className = `u-ebar-msg ${r?.ok ? 'u-ok' : 'u-bad'}`;
+			}).catch((error) => {
+				dom.content(imsg, error.message);
+				imsg.className = 'u-ebar-msg u-bad';
+			}).finally(() => { inform.disabled = !c.running; });
+		};
+		inform.addEventListener('click', () => ui.showModal(_('Send a provisioning Inform?'), [
+			E('p', {}, [ _('This asks the TR-069 client to contact the configured provisioning service immediately.') ]),
+			E('div', { 'class': 'button-row' }, [
+				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]),
+				E('button', { 'type': 'button', 'class': 'btn primary', 'click': sendInform }, [ _('Send Inform') ])
+			])
+		]));
+
 
 		f.tips = true;
 		f.text(_('Client'), set.status(c.running, c.running ? _('Running') : _('Not running')));
@@ -917,6 +953,7 @@ return baseclass.extend({
 		f.text(_('Last Phone Change'), lp ? _('%s: %d parameter(s)').format(when(lp.time), lp.count || 0) : _('None'));
 		f.text(_('Refused Requests'), c.last_rejected ? _('%d (last: %s, fault %s)').format(c.rejected, c.last_rejected.method, c.last_rejected.fault) : String(c.rejected || 0),
 			{ help: _('Requests from the ACS that this mode does not allow, e.g. Reboot or Download in Voice only.') });
+		f.text('', E('div', { 'class': 'u-sacts' }, [ inform, imsg ]));
 		f.refresh();
 
 		return f.node;
@@ -965,98 +1002,5 @@ return baseclass.extend({
 				[ _('Result'), (r) => cui.chip(ACTIONS[r.action] || r.action, r.action == 'applied' ? '' : 'off') ]
 			], log.slice(0, 100), null, _('The log in memory is empty (it starts again after a restart).'))
 		]);
-	},
-
-	/* TR-069 provisioning: mode, ACS, connection request, identity, status */
-	cwmp(st) {
-		const c = st.cwmp;
-		const r = cwmpRules(c);
-		const f = new set.Form();
-		const inform = E('button', { 'type': 'button', 'class': 'btn', 'disabled': c.running ? null : '',
-			'title': c.running ? null : _('The TR-069 client is not running (mode Off or no ACS URL).') }, [ _('Inform Now') ]);
-		const imsg = E('span', { 'class': 'u-ebar-msg' });
-
-		const sendInform = () => {
-			ui.hideModal();
-			inform.disabled = true;
-			callInform().then((r) => {
-				dom.content(imsg, r?.ok ? _('Inform requested.') : (r?.error || _('The client did not accept the request.')));
-				imsg.className = `u-ebar-msg ${r?.ok ? 'u-ok' : 'u-bad'}`;
-			}).catch((error) => {
-				dom.content(imsg, error.message);
-				imsg.className = 'u-ebar-msg u-bad';
-			}).finally(() => { inform.disabled = !c.running; });
-		};
-		inform.addEventListener('click', () => ui.showModal(_('Send a provisioning Inform?'), [
-			E('p', {}, [ _('This asks the TR-069 client to contact the configured provisioning service immediately.') ]),
-			E('div', { 'class': 'button-row' }, [
-				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]),
-				E('button', { 'type': 'button', 'class': 'btn primary', 'click': sendInform }, [ _('Send Inform') ])
-			])
-		]));
-
-		f.tips = true;
-		f.head(_('Mode'));
-		f.radios('mode', _('TR-069'), c.mode || 'off', r.modes.map((m) => [ m, MODE_TEXT[m] || m ]), { help: _('Off: nothing runs and nothing listens. Voice only: the provider may read the device and set up the phone service, nothing else. VoIP, Internet and IPTV: those settings are taken, everything else the provider sends is recorded (Settings > Management). Full: standard TR-069.') });
-		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
-			_('Full lets your provider\'s ACS change any setting, reboot or reset this router. Configuration backup and restore stay blocked unless g2425g-cwmp.main.allow_config_transfer is set. Use it only if your provider needs more than the phone service.') ]) ]),
-			{ show: (v) => v.mode == 'full' });
-		f.text(_('Firmware Download'), E('span', {}, [ data.icon('lock'), ' ', _('Always blocked: a provider firmware image would not boot on this router.') ]));
-
-		f.head(_('ACS'), { show: (v) => v.mode != 'off' });
-		const on = (v) => v.mode != 'off';
-		f.input('url', _('ACS URL'), '', { show: on, placeholder: c.acs?.host ? _('Set (%s); leave empty to keep').format(c.acs.host) : 'https://acs.provider.example/',
-			validate: (v) => !v || r.urlOk(v) ? null : _('An http:// or https:// URL.') });
-		f.input('username', _('ACS User'), '', { show: on, placeholder: c.acs?.username_set ? KEEP : _('Not set') });
-		f.input('password', _('ACS Password'), '', { show: on, password: true, placeholder: c.acs?.password_set ? KEEP : _('Not set') });
-		f.check('periodic_enable', _('Periodic Inform'), c.acs?.periodic_enable !== false, _('Contact the ACS regularly'), { show: on });
-		/* the data model's bounds (cortex.voice status) for the mode picked
-		 * above; an unchanged stored value is not sent, so not checked */
-		const ival = String(c.acs?.periodic_interval || r.inform.default);
-		const pmax = r.inform.max;
-		const pfull = r.periodicMin('full'), pvoice = r.periodicMin('voice-only');
-		const pmin = (vals) => r.periodicMin(vals?.mode ?? c.mode);
-		f.input('periodic_interval', _('Inform Interval'), ival, { show: (v) => on(v) && v.periodic_enable,
-			help: _('Seconds: %d-%d in Full, %d-%d in Voice only.').format(pfull, pmax, pvoice, pmax),
-			validate: (v, vals) => same(v, ival) || (/^\d+$/.test(v) && +v >= pmin(vals) && +v <= pmax) ? null : _('%d-%d seconds in this mode.').format(pmin(vals), pmax) });
-
-		f.head(_('Connection Request'), { show: on });
-		const crp = r.connreq_port;
-		f.input('cr_port', _('Port'), String(c.connreq?.port || crp.default), { show: on,
-			validate: (v) => /^\d+$/.test(v) && +v >= crp.min && +v <= crp.max ? null : _('A port number, %d-%d.').format(crp.min, crp.max) });
-		f.input('cr_username', _('User'), '', { show: on, placeholder: c.connreq?.username_set ? KEEP : _('Generated on first start') });
-		f.input('cr_password', _('Password'), '', { show: on, password: true, placeholder: c.connreq?.password_set ? KEEP : _('Generated on first start') });
-
-		f.head(_('Identity'), { show: on });
-		f.radios('id_source', _('Identity'), c.identity?.source || r.identity_default, r.identity_sources.map((k) => [ k, ID_TEXT[k] || k ]), { show: on,
-			help: _('What the router reports to the ACS. The factory record (vendor, model and serial from the flash) is what your provider knows from the original firmware.') });
-		[ [ 'manufacturer', _('Manufacturer') ], [ 'oui', 'OUI' ], [ 'product_class', _('Product Class') ], [ 'serial_number', _('Serial Number') ], [ 'model_name', _('Model Name') ] ]
-			.forEach(([ k, t ]) => f.input(`id_${k}`, t, '', { show: (v) => on(v) && v.id_source == 'manual', placeholder: _('Leave empty to keep') }));
-
-		const init = f.values();
-		const keys = { url: 'url', username: 'username', password: 'password', periodic_enable: 'periodic_enable', periodic_interval: 'periodic_interval',
-			cr_port: 'cr_port', cr_username: 'cr_username', cr_password: 'cr_password', mode: 'mode' };
-
-		[ 'source', 'manufacturer', 'oui', 'product_class', 'serial_number', 'model_name' ].forEach((k) => { keys[`identity.${k}`] = `id_${k}`; });
-
-		return [ this.session(st), E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ inform, imsg ]) ]), ...card(f, (v) => {
-			const acs = {};
-			const id = {};
-			let n = 0;
-
-			[ 'url', 'username', 'password', 'cr_username', 'cr_password' ].forEach((k) => { if (v[k] && on(v)) { acs[k] = v[k]; n++; } });
-			[ 'periodic_interval', 'cr_port' ].forEach((k) => { if (on(v) && !same(v[k], init[k])) { acs[k] = +v[k]; n++; } });
-			if (on(v) && v.periodic_enable != init.periodic_enable) { acs.periodic_enable = v.periodic_enable; n++; }
-			if (on(v) && v.id_source != init.id_source) id.source = v.id_source;
-			if (on(v) && v.id_source == 'manual')
-				[ 'manufacturer', 'oui', 'product_class', 'serial_number', 'model_name' ].forEach((k) => { if (v[`id_${k}`]) id[k] = v[`id_${k}`]; });
-			if (Object.keys(id).length) { acs.identity = id; n++; }
-
-			const mode = v.mode != init.mode;
-
-			return Promise.resolve(mode ? callMode({ mode: v.mode, allow_firmware_download: false }).then(check(f, keys)) : null)
-				.then(() => n ? callAcs({ ...acs, mode: v.mode }).then(check(f, keys)) : null)
-				.then(() => n + (mode ? 1 : 0));
-		}) ];
 	}
 });
