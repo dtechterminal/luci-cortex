@@ -92,8 +92,11 @@ proto_ipsec_setup() {
 		[ "$net" = "$r" ] || source=${r#*,}
 		case "$net" in
 			*:*) proto_add_ipv6_route "${net%%/*}" "${net##*/}" ;;
-			# the router itself talks to the other side with its address in our network
-			*) proto_add_ipv4_route "${net%%/*}" "${net##*/}" "" "$source" ;;
+			# the router itself talks to the other side with its address in our network. The
+			# kernel drops that route when the address goes: the LAN has the second one
+			*)
+				[ -z "$source" ] || proto_add_ipv4_route "${net%%/*}" "${net##*/}" "" "$source"
+				proto_add_ipv4_route "${net%%/*}" "${net##*/}" "" "" "$SITE_METRIC" ;;
 		esac
 	done
 	proto_send_update "$config"

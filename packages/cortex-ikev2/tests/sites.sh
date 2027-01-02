@@ -13,14 +13,14 @@ CHARON=$(find "$S" -name charon -type f -perm -u+x 2>/dev/null | head -n1); CTL=
 if [ "${IKEV2_APART:-}" != 1 ]; then
 	unshare -Urn ip link add x type xfrm if_id 1 2>/dev/null || { echo "skip the site-to-site tunnels (this kernel has no xfrm interface)"; exit 0; }
 	mkdir -p "$S/run"; O=$(mktemp -d); trap 'rm -rf "$O"' EXIT; bad=0
-	for p in ${*:-connect restart ciphers wrong networks names nat devices forged}; do
+	for p in ${*:-connect restart ciphers wrong networks names nat devices changes forged}; do
 		( IKEV2_APART=1 unshare -Urnmpf --kill-child=KILL --mount-proc sh "$0" $p > "$O/$p" 2>&1 || echo "FAIL in part $p" >> "$O/$p" ) &
 	done
 	wait
-	for p in ${*:-connect restart ciphers wrong networks names nat devices forged}; do cat "$O/$p"; ! grep -q '^FAIL' "$O/$p" || bad=1; done
+	for p in ${*:-connect restart ciphers wrong networks names nat devices changes forged}; do cat "$O/$p"; ! grep -q '^FAIL' "$O/$p" || bad=1; done
 	exit $bad
 fi
-PART=$1; case $PART in connect|restart|ciphers|wrong|networks|names|nat|devices|forged) ;; *) echo "FAIL no part $PART"; exit 1 ;; esac
+PART=$1; case $PART in connect|restart|ciphers|wrong|networks|names|nat|devices|changes|forged) ;; *) echo "FAIL no part $PART"; exit 1 ;; esac
 mount -t tmpfs none /run; mkdir -p /run/netns /run/lib/cortex
 fail=0
 ok() { echo "ok   $1"; }
@@ -94,7 +94,7 @@ U
 }
 netd() {	# netd NAME WAN LAN-NUMBER
 	cat > /run/$1/net.json <<N
-{ "interface": [ { "interface": "wan", "proto": "static", "up": true, "ipv4-address": [ { "address": "$2", "mask": 24 } ], "ipv6-address": [] },
+{ "interface": [ ${NETS:+$NETS,} { "interface": "wan", "proto": "static", "up": true, "ipv4-address": [ { "address": "$2", "mask": 24 } ], "ipv6-address": [] },
   { "interface": "lan", "proto": "static", "up": true, "ipv4-address": [ { "address": "192.168.$3.1", "mask": 24 } ], "ipv6-prefix-assignment": [ { "local-address": { "address": "2001:db8:$3::1", "mask": 64 } } ] } ] }
 N
 }
@@ -102,7 +102,7 @@ N
 iface() {
 	local r net src; eval "$(prog $1 site ipsec1)"; ip -n $1 link del ipsec1 2>/dev/null
 	ip -n $1 link add ipsec1 mtu "$SITE_MTU" type xfrm if_id "$SITE_IFID" && ip -n $1 link set ipsec1 up
-	for r in $SITE_ROUTES; do net=${r%%,*}; src=; case "$net$r" in *:*) ;; *,*) src="src ${r#*,}" ;; esac; ip -n $1 route replace $net dev ipsec1 $src; done
+	for r in $SITE_ROUTES; do net=${r%%,*}; src=; case "$net$r" in *:*) ;; *,*) src="src ${r#*,}" ;; esac; case "$net" in *:*) ;; *) ip -n $1 route replace $net dev ipsec1 metric "$SITE_METRIC" ;; esac; case "$net$src" in *:*|*src*) ip -n $1 route replace $net dev ipsec1 $src ;; esac; done
 }
 start() { in_ $1 env STRONGSWAN_CONF=/run/$1/var/run/ikev2/strongswan.conf "$CHARON" >/dev/null 2>&1 & }
 service() { rm -f /run/$1/var/run/ikev2/charon.vici /run/$1/var/run/ikev2/loaded; prog $1 prepare && { start $1; prog $1 load; prog $1 watch > /run/$1/watch.log 2>&1 & }; }
@@ -300,6 +300,65 @@ t "and the tunnel is down" not across
 key B "$KEY"; uci A 203.0.113.1 "$A4,192.168.8.0/24,$A6" "$B4,$B6"; uci B 198.51.100.1 "$B4,$B6" "$A4,192.168.8.0/24,$A6"; reload
 t "without the VPN of devices the tunnel comes back" both
 [ "$(ctl A --list-conns | grep -c phone)" = 0 ] && ok "nothing of the phone is left" || bad "the phone is left"
+;;
+changes)
+# A calls with the VPN of devices on, whose network is in the tunnel; B waits for whoever has the ID
+IDS='"cortex_local_id": "office-a", "cortex_remote_id": "office-b", "cortex_dpd": "5"'; LA="192.168.8.0/24,$A4"
+PHONE='"ikev2_phone": { ".type": "ikev2_ikev2", "description": "Phone", "type": "other", "address": "192.168.8.2" }'
+VPN='"ikev2": { ".type": "interface", "proto": "ikev2", "addresses": [ "192.168.8.1/24" ], "cortex_endpoint": "vpn.example.net" }'
+OTHER='"ipsec2": { ".type": "interface", "proto": "ipsec", "cortex_remote": "203.0.113.99", "cortex_key": "'$TAG'", "local_nets": [ "192.168.10.0/24" ], "remote_nets": [ "192.168.99.0/24" ] }'
+NET8='{ "interface": "ikev2", "proto": "ikev2", "up": true, "ipv4-address": [ { "address": "192.168.8.1", "mask": 24 } ] }'
+eval "$(prog A env)"
+vpn_on() { ip -n A link add ikev2 mtu "$IKEV2_MTU" type xfrm if_id "$IKEV2_IFID"; ip -n A addr add 192.168.8.1/24 dev ikev2; ip -n A link set ikev2 up; }
+a() { SERVER=$1; NETS=$2; uci A 203.0.113.1 "$LA" "$B4" "$IDS"; netd A ${3:-198.51.100.1} 10; SERVER=; NETS=; }
+src() { ip -n A route show dev ipsec1 | sed -n '/metric/d; s/.* src \([0-9.]*\).*/\1/p'; }
+id() { ctl A --list-sas --raw | sed -n 's/.*ipsec1 {uniqueid=\([0-9]*\).*state=ESTABLISHED.*/\1/p'; }
+same() {	# same WHAT: nobody started the tunnel again, and the LANs and the router itself reach the other side
+	t "$1: the LANs reach each other" across
+	t "$1: the router itself reaches the other LAN" ip netns exec A ping -c1 -W2 192.168.20.2
+	[ -n "$ID" ] && [ "$(id)" = "$ID" ] && ok "$1: it is the same connection" || bad "$1: another connection" "$ID, then $(id)"
+	[ "$(src)" = 192.168.10.1 ] && ok "$1: the router's address there is the LAN's" || bad "$1: the router's address there" "$(ip -n A route show dev ipsec1)"
+}
+vpn_on; a "$VPN" "$NET8"; uci B '' "$B4" "$LA" '"cortex_local_id": "office-b", "cortex_remote_id": "office-a", "cortex_dpd": "5"'; iface A; iface B; reload
+t "with the network of the devices' VPN: connected" both 40; ID=$(id)
+same "with the VPN of devices"
+a "$VPN, $PHONE" "$NET8"; prog A reload; same "a device was added"
+t "a profile for it" prog A make ikev2_phone other; same "it got a profile"
+a "$VPN" "$NET8"; prog A reload; same "the device was removed"
+# as the first version had set it: the route goes with the address
+ip -n A route replace 192.168.20.0/24 dev ipsec1 src 192.168.8.1
+a '' ''; ip -n A link del ikev2
+t "the VPN of devices goes: the LANs reach each other before anybody does a thing" across
+prog A follow; same "the VPN of devices is off"
+prog A reload; same "the VPN of devices is off, and the settings are read"
+vpn_on; a "$VPN" "$NET8"; prog A reload; same "the VPN of devices is on again"
+a "$VPN, $OTHER" "$NET8"; prog A reload; same "another tunnel was added"
+a "$VPN" "$NET8"; prog A reload; same "the other tunnel was removed"
+sed -i 's/"interface": "lan"/"interface": "home"/' /run/A/net.json; prog A reload; same "the LAN has another name"
+a "$VPN" "$NET8"
+ip -n A addr del 192.168.10.1/24 dev lan; [ -z "$(src)" ] || bad "the kernel keeps the route without its address" "$(src)"
+ip -n A addr add 192.168.10.1/24 dev lan
+t "the LAN was away: the LANs reach each other before anybody does a thing" across
+prog A reload; same "the LAN was away"
+ip -n A route del 192.168.20.0/24 dev ipsec1 src 192.168.10.1
+for i in $(seq 30); do [ -z "$(src)" ] || break; sleep 0.5; done
+same "a route went and nobody told: the service sees it"
+# the address of the Internet side changes
+ip -n A addr add 198.51.100.5/24 dev wan; ip -n A addr del 198.51.100.1/24 dev wan; ip -n A addr replace 198.51.100.5/24 dev wan; ip -n A route replace default via 198.51.100.254
+a "$VPN" "$NET8" 198.51.100.5; at=$(date +%s); prog A reload
+t "another address on the Internet side: the LANs reach each other" until_ok 60 across
+echo "     after $(($(date +%s) - at)) s, $([ "$(id)" = "$ID" ] && echo the same || echo another) connection"; both; ID=$(id)
+same "another address on the Internet side"
+# the line is dead: the page says so before the daemon gives up, and it goes on by itself
+quiet() { code A 'print(k.status().sites.ipsec1.quiet ?? "down")'; }
+[ "$(quiet)" = false ] && ok "a good line: nothing is said" || bad "a good line" "$(quiet)"
+ip netns exec net nft 'table ip dead { chain f { type filter hook forward priority 0; drop; }; }'; at=$(date +%s)
+for i in $(seq 60); do [ "$(quiet)" != true ] || break; sleep 0.5; done
+[ "$(quiet)" = true ] && ok "a dead line: the page says so after $(($(date +%s) - at)) s (asked every 5 s)" || bad "a dead line" "$(quiet)"
+ip netns exec net nft delete table ip dead
+for i in $(seq 80); do [ "$(quiet)" != false ] || break; sleep 0.5; done
+[ "$(quiet)" = false ] && ok "the line is back: nothing is said any more" || bad "the line is back" "$(quiet)"
+same "the line was dead for a moment"
 ;;
 forged)
 # somebody on the way changes packets: none gets through, and the kernel counts each

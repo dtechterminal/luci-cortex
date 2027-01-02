@@ -21,8 +21,8 @@ start_service() {
 	config_load network
 	config_foreach look interface
 	[ "$on" = 1 ] || {
-		# it was on before, or keys of tunnels are left
-		[ ! -d /var/run/ikev2/private ] && [ ! -d /etc/ikev2/psk ] && ! grep -q '# cortex-ikev2$' /etc/crontabs/root 2>/dev/null || /usr/sbin/cortex-ikev2 off
+		# it was on before, or keys of tunnels or certificates of devices are left
+		[ ! -d /var/run/ikev2/private ] && [ ! -d /etc/ikev2/psk ] && [ ! -d /etc/ikev2/devices ] && ! grep -q '# cortex-ikev2$' /etc/crontabs/root 2>/dev/null || /usr/sbin/cortex-ikev2 off
 		return 0
 	}
 

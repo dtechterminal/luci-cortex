@@ -65,6 +65,10 @@ same 'first in both proposals: AES-CBC with SHA-256, what the crypto chip does i
 same 'nothing old is offered' "$(uc 'print(k.connections(k.settings(), k.around(), () => true))' | grep -cE '3des|des-|md5|sha1|modp1024|modp1536')" 0
 same 'without strongSwan the page says so' "$(uc 'print(k.status().installed)')" false
 same 'the rpcd object' "$(uc "print(join(' ', keys(loadfile('$pkg/files/rpcd-cortex-ikev2.uc')()['cortex.ikev2'])))")" 'status make key take'
+same 'certificates of devices that are gone: the service looks, also while the VPN is off' "$(IKEV2_ROOT= uc 'print(k.DIR)')/devices" "$(grep -o '[^ ]*/devices' "$pkg/files/ikev2.init")"
+mkdir -p "$T/r/etc/ikev2/devices"; : > "$T/r/etc/ikev2/devices/ikev2_phone_0a1b.crt"; : > "$T/r/etc/ikev2/devices/ikev2_gone_0a1b.crt"; echo '{}' > "$T/r/var/run/ikev2/out/ikev2_gone_0a1b"; echo '{}' > "$T/r/var/run/ikev2/out/ikev2_phone_0a1b"; uc 'k.clean()'
+same 'a removed device: certificate and waiting profile go, the others stay' "$(cd "$T/r" && echo etc/ikev2/devices/* var/run/ikev2/out/*)" 'etc/ikev2/devices/ikev2_phone_0a1b.crt var/run/ikev2/out/ikev2_phone_0a1b'
+rm -f "$T/r/var/run/ikev2/out/ikev2_phone_0a1b"
 for f in ikev2.init ikev2.proto ikev2.hotplug run.sh; do
 	if sh -n "$pkg/files/$f"; then pass=$((pass + 1)); else echo "FAIL $f"; fail=$((fail + 1)); fi
 done

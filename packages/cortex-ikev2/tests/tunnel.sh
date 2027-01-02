@@ -252,6 +252,23 @@ t "it does not come back" not conn droid.$RID 198.51.100.1 aes256-sha256-x25519 
 t "nor as nobody in particular" not conn droid.$RID %any aes256-sha256-x25519 aes256-sha256
 [ "$(cat /run/ip6share.log 2>/dev/null)" = apply ] && ok "cortex-ip6share hears of it once" || bad "cortex-ip6share" "$(cat /run/ip6share.log 2>&1)"
 
+# removed, and later a device of the same name: the old profile stays out
+settings 1
+t "the device is switched on again" ip netns exec router /run/prog reload
+t "its profile is good again" conn droid.$RID 198.51.100.1 aes256-sha256-x25519 aes256-sha256
+settings 1 '/ikev2_droid/d; /ikev2_pc/s/},$/} },/'
+t "the device is removed" ip netns exec router /run/prog reload
+sleep 1
+t "removed: its tunnel ends" not ping4 dev 192.168.1.2 192.168.8.4
+[ ! -e /run/r/etc/ikev2/devices/ikev2_droid.crt ] && [ ! -e $R/out/ikev2_droid ] && ok "removed: its certificate is gone at once" || bad "removed: its certificate is still there"
+settings 1
+t "one of the same name is added" ip netns exec router /run/prog reload
+t "the removed one's profile is refused" not conn droid.$RID 198.51.100.1 aes256-sha256-x25519 aes256-sha256
+t "the new one gets a profile" ip netns exec router /run/prog make ikev2_droid android
+t "the removed one's profile is still refused" not conn droid.$RID 198.51.100.1 aes256-sha256-x25519 aes256-sha256
+cp $R/out/ikev2_droid /run/droid.json; use droid
+t "the new one connects" conn droid.$RID 198.51.100.1 aes256-sha256-x25519 aes256-sha256
+
 # another IPv6 prefix while a device is connected, and another device goes at the same time
 use pc
 t "Windows: connects once more" conn "" %any aes256-sha256-ecp256 aes128-sha256-ecp256
