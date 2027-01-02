@@ -18,9 +18,16 @@ cat > "$ROOT/bin/rrdtool" <<'U'
 #!/bin/sh
 grep -q '^step = ' "$2" && grep '^step = ' "$2"
 U
-cat > "$ROOT/bin/df" <<'U'
+# the real one, with this checkout's cortex.common; FREE: a small flash with so many KB left
+UCODE=${UCODE:-$(command -v ucode)}; COMMON=$pkg/../cortex-common/files/lib; export UCODE COMMON
+[ -x "$UCODE" ] || { [ -z "$CI" ] || exit 1; echo "skip keepcharts: no ucode"; exit 0; }
+mkdir -p "$ROOT/full/cortex"
+sed 's/vfs ?? fs\.statvfs?\.(dir)/{ frsize: 1024, blocks: 7568, bavail: +getenv("FREE") }/' "$COMMON/cortex/common.uc" > "$ROOT/full/cortex/common.uc"
+grep -q 'getenv("FREE")' "$ROOT/full/cortex/common.uc" || { echo "FAIL flash_room() of cortex.common is written in another way"; exit 1; }
+cat > "$ROOT/bin/ucode" <<'U'
 #!/bin/sh
-echo "Filesystem 1K-blocks Used Available Use% Mounted"; echo "overlay 7568 668 ${FREE:-6472} 9% /"
+lib=$COMMON; [ -z "$FREE" ] || lib=$ROOT/full
+exec "$UCODE" -L "$lib/*.uc" "$@"
 U
 chmod +x "$ROOT/bin/"*; PATH=$ROOT/bin:$PATH
 go() { sh "$run" "$@"; }
@@ -48,6 +55,8 @@ want "a newer file stays" "$(cat "$ROOT/tmp/rrd/New-Name/interface-pon0/if_octet
 # full flash, too much data, damaged, LuCI's own way
 was=$(cksum < "$ROOT/etc/cortex/charts.tgz")
 want "no room: it says so" "$(FREE=300 go 2>&1)" "no room on the flash for the charts' data"
+want "the settings keep 512 KB" "$(FREE=512 go 2>&1; FREE=600 go 2>&1)" "no room on the flash for the charts' data"
+was=$(cksum < "$ROOT/etc/cortex/charts.tgz"); FREE=300 go >/dev/null
 want "and the file of before stays" "$(cksum < "$ROOT/etc/cortex/charts.tgz")" "$was"
 i=0; while [ $i -lt 9 ]; do i=$((i + 1)); rrd New-Name/interface-lan$i/if_octets.rrd 60 90000; done
 go; want "at most 400 KB" "$([ "$(wc -c < "$ROOT/etc/cortex/charts.tgz")" -le 409600 ] && echo yes)" yes

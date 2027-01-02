@@ -168,7 +168,7 @@ export function restarted(r) {
 
 	[ 'bin', 'etc/cortex', 'proc/sys/kernel', 'tmp' ].forEach((d) => mkdirSync(`${root}/${d}`, { recursive: true }));
 	writeFileSync(`${root}/proc/sys/kernel/hostname`, 'Router\n');
-	tool('uci', 'case "$*" in *Interval) echo 60 ;; esac'); tool('rrdtool', 'head -1 "$2"'); tool('df', 'echo "overlay 7568 668 6472 9% /"');
+	tool('uci', 'case "$*" in *Interval) echo 60 ;; esac'); tool('rrdtool', 'head -1 "$2"'); tool('ucode', 'exit 0');	/* room on the flash */
 	/* minutes ago: on from .. to */
 	[ [ 58, 36 ], [ 34, 14 ], [ 12, 0 ] ].forEach(([ from, to ], i) => {
 		if (i) { sh(); rmSync(`${root}/tmp`, { recursive: true }); mkdirSync(`${root}/tmp`); sh('restore'); }
