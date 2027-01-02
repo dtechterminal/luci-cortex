@@ -13,9 +13,13 @@ function begin(cfg) {
 	JOBS.write(cfg);
 	const rows = json(fs.readfile(DB)), old = [];
 
+	/* below zero: of one whose start is not known (flowhistory.uc) */
 	for (let d = 21; d > 0; d--)
-		for (let r in rows)
-			push(old, { ...r, id: length(old) + 1, start: r.start - d * DAY, end: (r.end ?? r.start + 60) - d * DAY });
+		for (let r in rows) {
+			const end = r.end ? r.end < 0 ? -r.end : r.end : r.start + 60;
+
+			push(old, { ...r, id: length(old) + 1, start: r.start - d * DAY, end: (r.end != null && r.end <= 0 ? -1 : 1) * (end - d * DAY) });
+		}
 	fs.writefile(DB, sprintf('%J', old));
 	const w = JOBS.write(cfg);
 	fs.writefile(AT, sprintf('%J', w));

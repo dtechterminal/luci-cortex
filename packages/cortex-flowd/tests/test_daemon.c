@@ -69,16 +69,16 @@ static void test_track_full(void)
 	track_reset();
 	track_full = 0;
 	for (uint32_t i = 1; i <= track_cap * 2; i++)
-		track_put(i * 7, i, i);
+		track_put(i * 7, i, i, false);
 	CHECK(track_n < track_cap && track_full == track_cap * 2 - track_n, "track: a part stays free, the rest is counted");
-	CHECK(!track_get(5, &ts) && !track_pop(5, &idx, &ts), "track: what is not there is not found");
+	CHECK(!track_get(5) && !track_pop(5, &idx, &ts), "track: what is not there is not found");
 	for (uint32_t i = 1; i <= track_cap * 2; i++)
 		if (track_pop(i * 7, &idx, &ts)) {
 			CHECK(idx == i && ts == i, "track: full table, the right entry");
 			n++;
 		}
 	CHECK(n == track_cap - track_cap / 8 && !track_n, "track: all come out again");
-	track_put(3, 1, 2);
+	track_put(3, 1, 2, false);
 	CHECK(track_pop(3, &idx, &ts) && idx == 1 && ts == 2, "track: and there is room again");
 	track_reset();
 }
@@ -128,7 +128,7 @@ static void test_track(void)
 	track_reset();
 
 	/* basic put + pop */
-	track_put(100, 5, 1000);
+	track_put(100, 5, 1000, false);
 	uint32_t ridx, ts;
 	CHECK(track_pop(100, &ridx, &ts), "track: pop finds entry");
 	CHECK(ridx == 5, "track: pop returns correct ring_idx");
@@ -136,7 +136,7 @@ static void test_track(void)
 	CHECK(!track_pop(100, &ridx, &ts), "track: pop again fails (entry removed)");
 
 	/* ct_id 0 is ignored */
-	track_put(0, 1, 500);
+	track_put(0, 1, 500, false);
 	CHECK(!track_pop(0, &ridx, &ts), "track: ct_id=0 ignored");
 
 	/* probe chain: entries with same natural slot */
@@ -145,9 +145,9 @@ static void test_track(void)
 	uint32_t id_b = 1 + track_cap;  /* same natural slot */
 	uint32_t id_c = 1 + 2 * track_cap;
 
-	track_put(id_a, 10, 100);
-	track_put(id_b, 20, 200);
-	track_put(id_c, 30, 300);
+	track_put(id_a, 10, 100, false);
+	track_put(id_b, 20, 200, false);
+	track_put(id_c, 30, 300, false);
 
 	/* pop middle entry — backward shift must preserve chain */
 	CHECK(track_pop(id_b, &ridx, &ts), "track chain: pop middle");
@@ -161,9 +161,9 @@ static void test_track(void)
 
 	/* pop first — backward shift for remaining */
 	track_reset();
-	track_put(id_a, 10, 100);
-	track_put(id_b, 20, 200);
-	track_put(id_c, 30, 300);
+	track_put(id_a, 10, 100, false);
+	track_put(id_b, 20, 200, false);
+	track_put(id_c, 30, 300, false);
 
 	CHECK(track_pop(id_a, &ridx, &ts), "track chain: pop first");
 	CHECK(track_pop(id_b, &ridx, &ts), "track chain: second still findable");
@@ -176,9 +176,9 @@ static void test_track(void)
 	uint32_t b_id = 6;  /* natural slot 6 */
 	uint32_t c_id = 5 + track_cap;  /* natural slot 5 */
 
-	track_put(a_id, 50, 500);
-	track_put(b_id, 60, 600);
-	track_put(c_id, 70, 700);
+	track_put(a_id, 50, 500, false);
+	track_put(b_id, 60, 600, false);
+	track_put(c_id, 70, 700, false);
 
 	CHECK(track_pop(a_id, &ridx, &ts), "track mixed: pop A");
 	CHECK(ridx == 50, "track mixed: A ridx");
@@ -240,7 +240,7 @@ static void test_track_random(void)
 				ref_count++;
 			}
 
-			track_put(ct_id, ridx, ts);
+			track_put(ct_id, ridx, ts, false);
 		} else if (ref_count > 0) {
 			/* remove a random existing entry */
 			uint32_t pick = xorshift32(&rng) % ref_count;

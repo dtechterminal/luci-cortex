@@ -100,6 +100,10 @@ enum { FLOW_ALLOWED = 0, FLOW_BLOCKED = 1 };
 /* changed since the open pages were told last: it ended, it got its name */
 #define FLOW_ENDED_BIT 0x40
 #define FLOW_NAMED_BIT 0x20
+/* it was open before the recorder knew of it: it began some time before "start" */
+#define FLOW_OLDER_BIT 0x10
+/* recorded after its start (its first record is gone): not in the order of the starts */
+#define FLOW_LATE_BIT 0x08
 
 /* ------------------------------------------------------------------ */
 /*  Dedup: suppress zone-verdict records when a "flows " record        */
@@ -1594,7 +1598,7 @@ static bool should_skip(const struct flow_entry *f)
 struct track_entry {
 	uint32_t ct_id;
 	uint32_t ring_idx;
-	uint32_t ts;
+	uint32_t ts : 31, older : 1;	/* FLOW_OLDER_BIT */
 };
 
 static struct track_entry *track_tbl;
@@ -1603,7 +1607,7 @@ static uint32_t track_mask;
 static uint32_t track_n;
 static uint64_t track_full;
 
-static void track_put(uint32_t ct_id, uint32_t ring_idx, uint32_t ts)
+static void track_put(uint32_t ct_id, uint32_t ring_idx, uint32_t ts, bool older)
 {
 	if (!ct_id || !track_tbl) return;
 	uint32_t idx = ct_id & track_mask;
@@ -1619,6 +1623,7 @@ static void track_put(uint32_t ct_id, uint32_t ring_idx, uint32_t ts)
 			track_tbl[pos].ct_id = ct_id;
 			track_tbl[pos].ring_idx = ring_idx;
 			track_tbl[pos].ts = ts;
+			track_tbl[pos].older = older;
 			return;
 		}
 	}
@@ -1670,19 +1675,16 @@ static bool track_pop(uint32_t ct_id, uint32_t *ring_idx, uint32_t *ts)
 	return false;
 }
 
-static bool track_get(uint32_t ct_id, uint32_t *start_ts)
+static const struct track_entry *track_get(uint32_t ct_id)
 {
-	if (!ct_id || !track_tbl) return false;
+	if (!ct_id || !track_tbl) return NULL;
 	uint32_t idx = ct_id & track_mask;
 	for (uint32_t i = 0; i < track_cap; i++) {
 		uint32_t pos = (idx + i) & track_mask;
-		if (track_tbl[pos].ct_id == ct_id) {
-			*start_ts = track_tbl[pos].ts;
-			return true;
-		}
+		if (track_tbl[pos].ct_id == ct_id) return &track_tbl[pos];
 		if (!track_tbl[pos].ct_id) break;
 	}
-	return false;
+	return NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1693,7 +1695,7 @@ static bool track_get(uint32_t ct_id, uint32_t *start_ts)
 
 struct conn_entry {
 	uint32_t ct_id;		/* 0: free */
-	uint32_t start;		/* 0: older than the recorder's knowledge */
+	uint32_t start : 31, older : 1;	/* FLOW_OLDER_BIT */
 	uint32_t round;		/* the last picture that had it, or the one before it opened */
 	uint16_t host_idx;
 	uint16_t host_gen;
@@ -1761,13 +1763,22 @@ static void conn_del(struct conn_entry *e)
 	conn_n--;
 }
 
-/* when a connection started, if the recorder saw it */
-static uint32_t conn_start(uint32_t ct_id)
+static void flow_since(struct flow_entry *f, uint32_t start, bool older)
+{
+	f->start = start;
+	f->result = (f->result & (uint8_t)~FLOW_OLDER_BIT) | (older ? FLOW_OLDER_BIT : 0);
+}
+
+/* When a connection that is there already started. If nobody saw that: it was
+ * before it was first seen, which is now at the latest */
+static void conn_since(uint32_t ct_id, struct flow_entry *f)
 {
 	const struct conn_entry *e = conn_get(ct_id);
-	uint32_t start = 0;
+	const struct track_entry *t = track_get(ct_id);
 
-	return e && e->start ? e->start : track_get(ct_id, &start) ? start : 0;
+	if (e && (!e->older || !t)) flow_since(f, e->start, e->older);
+	else if (t) flow_since(f, t->ts, t->older);
+	else flow_since(f, mono_now(), true);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2199,7 +2210,7 @@ static void sni_learned(const struct sni_entry *e)
 	for (uint32_t i = 0; i < ring_count && i < SNI_LOOK_BACK; i++) {
 		struct flow_entry *f = &ring[(ring_head - 1 - i) & ring_mask];
 
-		if (f->start + 60 < e->ts) break;
+		if (!(f->result & FLOW_LATE_BIT) && f->start + 60 < e->ts) break;
 		if (f->sport != e->sport || f->dport != 443 || f->proto != IPPROTO_TCP || f->family != e->family ||
 		    f->end || f->result & FLOW_BLOCKED || memcmp(f->src, e->src, 16) || memcmp(f->dst, e->dst, 16))
 			continue;
@@ -2411,11 +2422,16 @@ static int ct_data_cb(const struct nlmsghdr *nlh, void *data)
 	if (type == IPCTNL_MSG_CT_DELETE)
 		sni_forget(&f, 0);
 
-	f.start = now;
+	if (type == IPCTNL_MSG_CT_NEW && !ct_dumping)
+		f.start = now;
+	else
+		conn_since(ct.ct_id, &f);
 	if (type == IPCTNL_MSG_CT_NEW) {
 		conn_opened(ct.ct_id, &f);
+		if (f.start != now)
+			f.result |= FLOW_LATE_BIT;
 		if (record_mode == MODE_ALL)
-			track_put(ct.ct_id, ring_write(&f), now);
+			track_put(ct.ct_id, ring_write(&f), f.start, f.result & FLOW_OLDER_BIT);
 	} else if (type == IPCTNL_MSG_CT_DELETE) {
 		uint32_t ridx, start_ts;
 
@@ -2439,6 +2455,8 @@ static int ct_data_cb(const struct nlmsghdr *nlh, void *data)
 		}
 
 		f.end = now;
+		if (f.start != now)
+			f.result |= FLOW_LATE_BIT;
 		ring_write(&f);
 	}
 
@@ -2804,11 +2822,15 @@ static void *flow_to_blob(const struct flow_entry *f, int64_t offset,
 		(f->result & FLOW_BLOCKED) ? "blocked" : "allowed");
 	if (f->name_idx && f->name_idx <= name_count)
 		blobmsg_add_string(&b, "rule", name_table[f->name_idx]);
+	/* "before": nobody saw it start, only that it was open by then */
 	if (f->start) {
-		blobmsg_add_u32(&b, "start", mono_to_wall(f->start, offset));
+		bool older = f->result & FLOW_OLDER_BIT;
+
+		blobmsg_add_u32(&b, older ? "before" : "start", mono_to_wall(f->start, offset));
 		if (f->end && !is_live) {
 			blobmsg_add_u32(&b, "end", mono_to_wall(f->end, offset));
-			blobmsg_add_u32(&b, "dur", f->end - f->start);
+			if (!older)
+				blobmsg_add_u32(&b, "dur", f->end - f->start);
 		}
 	}
 	if (f->result & FLOW_OFFLOAD_BIT)
@@ -3329,6 +3351,7 @@ static unsigned flow_misses(const struct flow_entry *f, const struct flow_filter
 #define CHECK(col, on, ok) \
 	do { if ((on) && !(ok) == !(ff->not & 1u << (col))) miss |= 1u << (col); } while (0)
 
+	/* one whose start is not known counts where it is shown: when it was first seen */
 	if (ff->impossible || f->start < ff->since_mono || f->start >= ff->before_mono)
 		return 1u << FF_OTHER;
 	if (ff->search && ff->search[0] && !search_matches(f, ff))
@@ -3408,9 +3431,10 @@ static int handle_status(struct ubus_context *ctx, struct ubus_object *obj,
 
 	uint32_t oldest = 0;
 	if (ring_count > 0) {
-		uint32_t oidx = (ring_count >= ring_cap)
-			? (ring_head & ring_mask) : 0;
-		oldest = mono_to_wall(ring[oidx].start, offset);
+		uint32_t seq = ring_first();
+
+		while (seq != ring_head - 1 && ring[seq & ring_mask].result & FLOW_LATE_BIT) seq++;
+		oldest = mono_to_wall(ring[seq & ring_mask].start, offset);
 	}
 
 	blob_buf_init(&b, 0);
@@ -3812,6 +3836,7 @@ struct watch {
 	struct cmap delta;	/* of all columns */
 	uint32_t head, low;	/* history: the next record; the oldest one on the page */
 	uint32_t round;		/* live: conn_round of its picture */
+	int64_t woff;		/* the time of day of its rows */
 	struct flow_entry *rows;
 	uint32_t *ids, *gone;
 	uint32_t n_rows, n_gone;
@@ -3908,6 +3933,7 @@ static bool watch_set(struct watch *w, const struct flow_filter *ff, bool live)
 	w->ff.search = w->search;
 	w->names_lost = dns_names_lost;
 	w->low = 0;
+	w->woff = wall_offset();
 	cmap_init(&w->delta, WATCH_KEYS, WATCH_KEYS);
 	/* nobody lists all destinations unless asked to */
 	if (w->ff.cols == (1u << NUM_COLS) - 1) w->ff.cols &= ~(1u << COL_DST);
@@ -4081,6 +4107,7 @@ static void conn_keep(struct conn_entry *e, const struct flow_entry *f)
 	e->in_idx = f->in_idx;
 	e->out_idx = f->out_idx;
 	e->start = f->start;
+	e->older = !!(f->result & FLOW_OLDER_BIT);
 }
 
 /* f as the pages were told */
@@ -4096,7 +4123,7 @@ static struct flow_entry conn_told(const struct conn_entry *e, const struct flow
 	o.dst_mac = e->dst_mac;
 	o.in_idx = e->in_idx;
 	o.out_idx = e->out_idx;
-	o.start = e->start;
+	flow_since(&o, e->start, e->older);
 	o.end = 0;
 	return o;
 }
@@ -4109,8 +4136,9 @@ static void conn_opened(uint32_t ct_id, const struct flow_entry *f)
 	if (!conn_tbl) return;
 	if ((e = conn_get(ct_id))) {
 		/* a list had it before its event came: now its start is known */
-		if (e->start || !f->start) return;
+		if (!e->older || f->result & FLOW_OLDER_BIT) return;
 		e->start = f->start;
+		e->older = false;
 		struct flow_entry o = conn_told(e, f);
 		for_each_watch(w, true)
 			if (e->round >= w->round && flow_matches(&o, &w->ff)) {
@@ -4289,7 +4317,8 @@ static void news_send(struct watch *w)
 	if (more) blobmsg_add_u32(&b, "more", more);
 	/* records older than this one are gone */
 	if (!w->live && !w->ff.keep) blobmsg_add_u32(&b, "first", ring_first());
-	if (w->again) blobmsg_add_u8(&b, "again", true);
+	/* the router's clock was set: every time on the page is another one now */
+	if (w->again || llabs(woff - w->woff) > 2) blobmsg_add_u8(&b, "again", true);
 	/* a name was forgotten: its flows count by their address now, which nobody is told */
 	if (w->names_lost != dns_names_lost) blobmsg_add_u8(&b, "stale", true);
 
@@ -4342,7 +4371,7 @@ static int live_dump_cb(const struct nlmsghdr *nlh, void *data)
 		return MNL_CB_OK;
 
 	flow_enrich(&f);
-	f.start = conn_start(ct.ct_id);
+	conn_since(ct.ct_id, &f);
 
 	struct conn_entry *e = conn_get(ct.ct_id);
 	if (e) {
