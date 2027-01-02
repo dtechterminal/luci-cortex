@@ -28,6 +28,12 @@ eq([ global.NEWS, signal('TERM') ], [ [ [ 'cortex.changed', { what: 'update' } ]
 ok(signal('INT') !== 'default', 'news: a handler somebody else has is left alone');
 signal('INT', 'default');
 
+/* the flash: room for the settings stays */
+const vfs = (blocks, free) => ({ frsize: 4096, blocks: blocks, bavail: free });
+eq([ common.flash_room('/', 4096, vfs(10000, 129)), common.flash_room('/', 4096, vfs(10000, 128)) ], [ true, false ], 'flash: 512 KB stay free');
+eq([ common.flash_room('/', 4096, vfs(100, 26)), common.flash_room('/', 4096, vfs(100, 25)) ], [ true, false ], 'flash: a quarter of a small one');
+ok(common.flash_room(tmp, 1), 'flash: a real folder');
+
 /* router_seed over a fixture /sys/class/net */
 const nd = `${tmp}/net`;
 fs.mkdir(nd);
