@@ -1,8 +1,9 @@
 /* Chromium by its DevTools protocol, over Node's own WebSocket: no npm packages. */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gone } from '../../pages/cdp.mjs';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -121,9 +122,8 @@ export async function launch(bin) {
 		async close() {
 			await Promise.race([ send('Browser.close').catch(() => {}), sleep(5000) ]);
 			proc.kill();
-			/* it writes into its folder until it has ended, and its children a moment longer */
 			for (let i = 0; i < 100 && proc.exitCode === null && proc.signalCode === null; i++) await sleep(50);
-			rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+			await gone(dir);
 		}
 	};
 }
