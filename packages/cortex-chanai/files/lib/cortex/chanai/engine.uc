@@ -7,11 +7,13 @@
 // rate limit) runs on fixtures.
 //
 // env: now(), localtime(t), seed(), config() -> { settings, radios },
-//   radios() -> [{ name, up, band, ifnames, phy, sta, uci_channel, htmode, plan }]
+//   radios() -> [{ name, up, band, ifnames, phy, sta, uci_channel, htmode, plan, cac }]
 //               (sta: the radio also runs a station, a WiFi uplink, which
-//               sets its channel; Channel AI leaves such a radio alone),
+//               sets its channel; Channel AI leaves such a radio alone;
+//               cac: { channel, freq, seconds, left } while WiFi listens for
+//               radar before it starts, else null),
 //   phy(r) -> { band, name, freqs, radar_widths, dfs_region, country,
-//               ap_scan } (also for a radio that is off),
+//               ap_scan, tested, trial } (also for a radio that is off),
 //   iface_state(r) -> { status, freq, width, center_freq1, beacon_int,
 //                       stations: { key: { rx, tx } } } | null,
 //   survey(r) -> [{ freq, in_use, time, busy, tx, rx, bss_rx, noise }],
@@ -60,7 +62,7 @@ export function create(env, saved) {
 			last_sta: null, last_sta_t: 0, steady: {}, plan: null, job: null,
 			last_run: null, last_request: null, phy: null, phy_t: 0, next_sample: 0,
 			cur: null, info: null, scan: null, banned: {}, radar_t: 0,
-			scan_refused: null
+			scan_refused: null, cac: null, radar: null
 		};
 
 		return S.radios[name];
@@ -119,13 +121,16 @@ export function create(env, saved) {
 		return ai.block_for(band, ai.freq2chan(c.freq), w, hint);
 	}
 
-	function cand_ctx(r, info, block) {
+	/* show: for the status, which also names the channels with radar
+	 * detection that 160 MHz may use. Channel AI itself never moves to one:
+	 * that takes a minute without WiFi, which a channel switch cannot do. */
+	function cand_ctx(r, info, block, show) {
 		const p = phy_of(r, info) ?? {};
 
 		return {
 			band: block.band, width: block.width, freqs: p.freqs ?? [],
 			radar_widths: p.radar_widths ?? [], dfs_region: p.dfs_region ?? 0,
-			country: p.country, plan: info.plan ?? [], dfs: S.cfg.dfs,
+			country: p.country, plan: info.plan ?? [], dfs: S.cfg.dfs || (show && ai.dfs_at(p, block.width)),
 			overlap_2g: S.cfg.overlap_2g, banned: r.banned, now: env.now()
 		};
 	}
@@ -136,9 +141,13 @@ export function create(env, saved) {
 	 * (mt7615) without firmware offload, mac80211 leaves it out because
 	 * the driver drops hw_scan only after registering. -> { supported:
 	 * true | false | null (unknown), reason: null | "no_ap_scan" (the phy
-	 * says so) | "refused" (a scan was refused as unsupported), detail }
+	 * says so) | "refused" (a scan was refused as unsupported) |
+	 * "radar_channel" (the radio has to listen for radar on its channel all
+	 * the time), detail }
 	 */
 	function scan_cap(r, info) {
+		if (length(ai.radar_chans(r.phy, r.cur ? cur_block(r, info) : null)))
+			return { supported: false, reason: 'radar_channel', detail: null };
 		if (r.scan_refused)
 			return { supported: false, reason: 'refused', detail: r.scan_refused.error, t: r.scan_refused.t };
 
@@ -211,6 +220,67 @@ export function create(env, saved) {
 			r.samples = slice(r.samples, -ai.SAMPLE_RING);
 
 		return smp;
+	}
+
+	/* --------------------------------------------------------------
+	 * radar: what was heard, and where hostapd moved the radio
+	 * ----------------------------------------------------------- */
+
+	const at = (c) => c ? `channel ${c.channel}${c.width ? ` at ${c.width} MHz` : ''}` : '-';
+
+	function radar_heard(r, info, e) {
+		const now = env.now();
+		const ch = ai.freq2chan(e.freq);
+		const b = ai.block_for(ai.band_of(e.freq), ch, e.width ?? 20);
+		const rc = ai.radar_chans(phy_of(r, info), b);
+		/* the event names the whole width; the radar is on one of its
+		 * channels with radar detection, and all of those are closed now */
+		const hit = length(rc) ? rc : (ch ? [ ch ] : []);
+		const span = length(hit) > 1 ? `${hit[0]}-${hit[length(hit) - 1]}` : `${hit[0] ?? '?'}`;
+		const mine = !r.cur || r.cur.freq == e.freq || r.cac?.freq == e.freq;
+
+		r.radar_t = e.t ?? now;
+
+		for (let c in hit)
+			r.banned['' + c] = now + ai.RADAR_BAN;
+
+		r.radar = { t: now, channels: span, from: { channel: ch, width: e.width }, to: null, until: now + ai.RADAR_BAN, waiting: mine };
+		log(`${info.name}: radar heard on channel ${span}, WiFi was on ${at(r.radar.from)} and has to leave; closed for ${ai.RADAR_BAN / 60} minutes`);
+		event({ t: now, radio: info.name, band: ai.band_of(e.freq), type: 'radar', trigger: 'radar',
+			to: { channel: ch, width: e.width }, channels: span, result: 'detected', reason: 'radar detected' });
+	}
+
+	/* after a radar: where the radio sends now. Also while Channel AI is off. */
+	function radar_follow(r, info) {
+		const m = r.radar;
+
+		if (!m?.waiting || info.cac) return;
+
+		const st = env.iface_state(info);
+
+		if (!st?.freq || st.status != 'ENABLED') {
+			if (env.now() - m.t > 600) m.waiting = false;
+
+			return;
+		}
+
+		const to = { channel: ai.freq2chan(st.freq), width: st.width };
+
+		/* still there: the switch takes a few seconds */
+		if (to.channel == m.from.channel && to.width == (m.from.width ?? to.width)) {
+			if (env.now() - m.t > 120) m.waiting = false;
+
+			return;
+		}
+
+		m.to = to;
+		m.waiting = false;
+		log(`${info.name}: after the radar WiFi is on ${at(to)}`);
+		event({ t: env.now(), radio: info.name, band: ai.band_of(st.freq), type: 'radar', trigger: 'radar',
+			from: m.from, to: to, result: 'ok', reason: 'radar detected' });
+
+		if (r.cur)
+			r.cur = { ...r.cur, freq: st.freq, channel: to.channel, width: st.width, center_freq1: st.center_freq1, status: st.status };
 	}
 
 	function last_sample(r) {
@@ -351,6 +421,10 @@ export function create(env, saved) {
 		if (r.job && r.job.kind != 'confirm')
 			return { ok: false, error: 'busy' };
 
+		/* before the first beacon: a scan would begin the minute again */
+		if (info.cac)
+			return { ok: false, error: 'radar_wait', deferred: true };
+
 		if (!r.cur) sample(r, info);
 
 		const block = cur_block(r, info);
@@ -365,11 +439,13 @@ export function create(env, saved) {
 		 * check, no failed run in the history, no flash write) */
 		phy_of(r, info, !r.job);
 
-		if (scan_cap(r, info).supported === false) {
+		const cap = scan_cap(r, info);
+
+		if (cap.supported === false) {
 			r.job = null;
 			r.state = r.plan ? 'proposed' : 'idle';
 
-			return { ok: false, error: 'scan_unsupported' };
+			return { ok: false, error: cap.reason == 'radar_channel' ? cap.reason : 'scan_unsupported' };
 		}
 
 		const why = blocked(r, nightly, force);
@@ -747,6 +823,13 @@ export function create(env, saved) {
 		const r = req.radio ? R(req.radio) : null;
 		let res;
 
+		/* the chip's tested widths have changed ("cortex-chanai trial") */
+		if (req.cmd == 'recheck') {
+			if (info) phy_of(r, info, true);
+
+			return { ok: !!info };
+		}
+
 		if (!S.cfg.enabled)
 			res = { ok: false, error: 'disabled' };
 		else if (!info || !r)
@@ -918,25 +1001,25 @@ export function create(env, saved) {
 		let b = info?.up ? cur_block(r, info) : null;
 		let chans = null, dfs = null, bd = null;
 
-		if (!b && info && !info.up && p) {
+		if (!b && info && (!info.up || info.cac) && p) {
 			const band = info.band ?? p.band;
 
 			b = { band: band, width: ai.htmode_width(info.htmode) ?? (band == '2g' ? 20 : 80) };
 		}
 
 		if (b && p) {
-			const c = ai.candidates(cand_ctx(r, info, b));
+			const c = ai.candidates(cand_ctx(r, info, b, true));
 
 			chans = c.channels;
 			dfs = c.dfs;
 			bd = c.band_default;
 		}
 
-		const sc = info?.up ? cur_score(r, info) : null;
+		const sc = info?.up && !info.cac ? cur_score(r, info) : null;
 		const s = last_sample(r);
 		const aa = ai.auto_allowed(S.history, name, env.now());
 		const pl = r.plan && r.plan.expires >= env.now() ? r.plan : null;
-		const state = !info?.up ? 'disabled' : (!info.enabled_ai ? 'excluded' : (pl && r.state == 'idle' ? 'proposed' : r.state));
+		const state = info?.cac ? 'cac' : !info?.up ? 'disabled' : (!info.enabled_ai ? 'excluded' : (pl && r.state == 'idle' ? 'proposed' : r.state));
 		const out = {
 			name: name, band: info?.band ?? (p?.band), up: !!info?.up, enabled_ai: !!info?.enabled_ai,
 			/* left out because it carries a WiFi uplink */
@@ -944,15 +1027,20 @@ export function create(env, saved) {
 			state: state,
 			/* a job is running: the UI offers no Optimize Now meanwhile */
 			busy: !!r.job || (state in ai.BUSY_STATES),
+			/* WiFi listens for radar before it starts; until: router time */
+			cac: info?.cac ? { channel: info.cac.channel, seconds: info.cac.seconds, left: info.cac.left, until: env.now() + info.cac.left } : null,
+			/* the last radar since the daemon started */
+			radar: r.radar ? { t: r.radar.t, channels: r.radar.channels, from: r.radar.from, to: r.radar.to, until: r.radar.until } : null,
 			reason: r.reason, ifname: info?.ifnames?.[0], phy: info?.phy,
-			channel: r.cur?.channel, freq: r.cur?.freq, center_freq1: r.cur?.center_freq1,
-			/* a radio that is off: its configured width */
-			width: r.cur?.width ?? (info?.up ? null : b?.width),
+			channel: info?.cac ? info.cac.channel : r.cur?.channel, freq: info?.cac ? info.cac.freq : r.cur?.freq,
+			center_freq1: info?.cac ? null : r.cur?.center_freq1,
+			/* a radio that does not send: its configured width */
+			width: info?.cac ? b?.width : r.cur?.width ?? (info?.up ? null : b?.width),
 			htmode: info?.htmode, uci_channel: info?.uci_channel, country: p?.country,
 			phy_name: p?.name,
 			dfs: dfs ?? (p ? ai.dfs_state(p, r.cur?.width ?? 80, S.cfg.dfs) : null),
 			band_default: bd,
-			scan: info?.up ? scan_cap(r, info) : null,
+			scan: info?.up && !info.cac ? scan_cap(r, info) : null,
 			dfs_region: p ? ai.DFS_REGIONS[+(p.dfs_region ?? 0)] ?? 'unset' : null,
 			radar_widths: p?.radar_widths,
 			width160: p ? ai.width160_state(p) : null,
@@ -1050,18 +1138,8 @@ export function create(env, saved) {
 			for (let name, info in infos) {
 				if (!(e.ifname in (info.ifnames ?? []))) continue;
 
-				const r = R(name);
-
-				if (e.type == 'radar') {
-					r.radar_t = e.t ?? now;
-
-					const ch = ai.freq2chan(e.freq);
-
-					if (ch) r.banned['' + ch] = now + ai.RADAR_BAN;
-
-					event({ t: now, radio: name, band: ai.band_of(e.freq), type: 'radar', trigger: 'radar',
-						to: { channel: ch, width: e.width }, result: 'detected', reason: 'radar detected' });
-				}
+				if (e.type == 'radar')
+					radar_heard(R(name), info, e);
 			}
 		}
 
@@ -1069,6 +1147,30 @@ export function create(env, saved) {
 			const r = R(name);
 
 			r.info = info;
+
+			/* no survey, no scan and no move before WiFi sends; a move that
+			 * ran ended with the radar */
+			if (info.cac) {
+				if (r.cac?.channel != info.cac.channel)
+					log(`${name}: WiFi starts on channel ${info.cac.channel} after ${info.cac.seconds} seconds of listening for radar`);
+
+				r.cac = info.cac;
+				r.plan = null;
+				r.last_survey = null;
+
+				if (r.job) {
+					if (r.job.kind == 'move')
+						move_done(r, 'failed', 'radar detected');
+					r.job = null;
+				}
+
+				r.state = 'idle';
+				continue;
+			}
+
+			r.cac = null;
+
+			if (info.up) radar_follow(r, info);
 
 			if (!S.cfg.enabled || !info.up || !info.enabled_ai) {
 				if (r.job) {
@@ -1116,7 +1218,12 @@ export function create(env, saved) {
 		let next = now + 60;
 
 		for (let name, r in S.radios) {
-			if (!infos[name]?.up) continue;
+			const cac = infos[name]?.cac;
+
+			/* when the listening ends, and soon after a radar */
+			if (cac) next = min(next, now + max(1, min(cac.left + 1, 15)));
+			if (r.radar?.waiting) next = min(next, now + 3);
+			if (!infos[name]?.up || cac) continue;
 			if (r.next_sample && r.next_sample < next) next = r.next_sample;
 			if (r.job?.next && r.job.next < next) next = r.job.next;
 		}

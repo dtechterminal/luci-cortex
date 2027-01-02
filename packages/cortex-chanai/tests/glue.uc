@@ -132,6 +132,47 @@ eq(length(p.freqs), length(phy.freqs), 'phy: freqs from wiphy 1 only');
 eq(p.freqs[0].max_power, 23, 'phy: the most power of a channel, whole dBm');
 
 /* a radio that is off still gets its phy readout (DFS, 160 MHz, channels) */
+/* which chip it is, and which widths it was tested for: the firmware's file,
+ * or for the test itself the one in RAM */
+eq([ p.chip, p.tested, p.trial ], [ null, [], false ], 'no vendor and device in sysfs: no chip, nothing tested');
+
+for (let i, id in [ '0x7603', '0x7906' ]) {
+	fs.writefile(`${SYSFS}/phy${i}/device/vendor`, '0x14c3\n');
+	fs.writefile(`${SYSFS}/phy${i}/device/device`, `${id}\n`);
+}
+
+const TF = `${TMP}/wifi-tested`, envt = sys.create({ ubus: ubus, run: `${TMP}/sys`, persist: `${TMP}/sys/persist.jsonl`, keeper: KEEPER, sysfs: SYSFS, tested: TF });
+const pt = () => { const x = envt.phy(r1); return [ x.chip, x.tested, x.trial ]; };
+
+eq(pt(), [ '14c3:7906', [], false ], 'the chip by its PCI ids; without the file nothing is tested');
+fs.writefile(TF, '# passed\n14c3:7663 80\n14c3:7906 160\n');
+eq(pt(), [ '14c3:7906', [ 160 ], false ], 'the firmware names it');
+fs.writefile(TF, '14c3:7663 160\n');
+eq(pt(), [ '14c3:7906', [], false ], 'another chip passed: not this one');
+fs.writefile(`${TMP}/sys/${ai.TRIAL}`, '14c3:7906 160\n');
+eq(pt(), [ '14c3:7906', [ 160 ], true ], 'the switch for the test');
+fs.writefile(TF, '14c3:7906 160\n');
+eq(pt(), [ '14c3:7906', [ 160 ], false ], 'passed since: no trial any more');
+fs.unlink(`${TMP}/sys/${ai.TRIAL}`);
+fs.unlink(TF);
+
+/* hostapd listens for radar before it starts WiFi: no object of the interface yet */
+const HG = `hostapd.${IF} get_status`, hsave = global.STUB.ubus[HG];
+delete global.STUB.ubus[HG];
+global.STUB.ubus['hostapd status'] = { interfaces: {
+	'phy0-ap0': { wiphy: 'phy0', running: true, state: 'ENABLED', cac: null },
+	[IF]: { wiphy: 'phy1', running: false, pending: false, state: 'DFS', cac: { freq: 5180, op_class: 129, channel: 36, cac_seconds: 60, cac_elapsed: 13 } } } };
+const rc = filter(env.radios(), (r) => r.name == 'radio1')[0];
+eq([ rc.up, rc.phy, rc.cac ], [ true, 'phy1', { channel: 36, freq: 5180, seconds: 60, left: 47 } ], 'listening for radar: how long it still takes');
+global.STUB.ubus['network.wireless status'].radio1.up = false;
+global.STUB.ubus['network.wireless status'].radio1.pending = true;
+eq(filter(env.radios(), (r) => r.name == 'radio1')[0].cac?.left, 47, 'also while netifd still calls it pending');
+global.STUB.ubus['network.wireless status'].radio1.up = true;
+delete global.STUB.ubus['network.wireless status'].radio1.pending;
+delete global.STUB.ubus['hostapd status'];
+eq(filter(env.radios(), (r) => r.name == 'radio1')[0].cac, null, 'hostapd says nothing: no listening');
+global.STUB.ubus[HG] = hsave;
+
 const p0 = env.phy(filter(radios, (r) => r.name == 'radio0')[0]);
 
 eq([ p0?.name, p0?.band, length(p0?.freqs ?? []) > 0 ], [ 'phy0', '2g', true ], 'phy of a radio that is off, by name');
@@ -251,7 +292,7 @@ stub.fire({ cmd: 88, msg: { dev: IF, wiphy_freq: 5745, channel_width: 3 } });
 stub.fire({ cmd: 88, msg: { wiphy_freq: 5745 } });
 eq(map(nq, (e) => [ e.type, e.ifname, e.freq, e.width ]), [ [ 'radar', IF, 5260, 20 ], [ 'csa', IF, 5745, 80 ] ],
 	'radar (only NL80211_RADAR_DETECTED) and channel switch queued');
-eq(woke, 1, 'radar wakes the daemon');
+eq(woke, 2, 'radar wakes the daemon, and so does the start of the listening before WiFi starts');
 eq(length(calls('subscribe')), 0, 'no hostapd subscription');
 
 /* ------------------------------------------------------------------ */

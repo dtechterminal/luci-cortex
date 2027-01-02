@@ -193,6 +193,11 @@ const methods = {
 			st.default_2g ??= ai.DEFAULT_2G;
 			st.blocks_5g ??= ai.BLOCKS_5G;
 
+			/* the daemon wrote how long it still takes a moment ago */
+			for (let r in st.radios ?? [])
+				if (r.cac)
+					r.cac.left = max(0, r.cac.until - time());
+
 			if (!st.running) {
 				st.nightly = s.nightly;
 				st.window = st.window ?? { start: s.window_start, end: s.window_end, slot: null };
@@ -203,6 +208,10 @@ const methods = {
 			 * (channels, DFS, 160 MHz) stays */
 			if (!st.running || !st.enabled)
 				for (let r in st.radios ?? []) {
+					/* the listening for radar is WiFi's own, whatever Channel AI does */
+					if (r.state == 'cac' && r.cac?.left) continue;
+
+					r.cac = null;
 					r.state = !r.up ? 'disabled' : (!st.enabled ? 'off' : 'stopped');
 					r.reason = null;
 					r.plan = null;
@@ -351,8 +360,10 @@ const methods = {
 
 			if (r.job || r.state in ai.BUSY_STATES)
 				return { ok: false, error: 'busy' };
+			if (r.cac)
+				return { ok: false, error: 'radar_wait' };
 			if (r.scan?.supported === false)
-				return { ok: false, error: 'scan_unsupported' };
+				return { ok: false, error: r.scan.reason == 'radar_channel' ? 'radar_channel' : 'scan_unsupported' };
 			if (call_seen(st))
 				return { ok: false, error: 'call_active' };
 

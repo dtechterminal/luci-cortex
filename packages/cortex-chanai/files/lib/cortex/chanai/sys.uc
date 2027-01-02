@@ -44,6 +44,8 @@ const NL = nl80211.const;
 const SCAN_FLAG_AP = 1 << 2;
 const FEATURE_AP_SCAN = 1 << 8;		/* NL80211_FEATURE_AP_SCAN */
 const RADAR_DETECTED = 0;		/* NL80211_RADAR_DETECTED */
+/* the listening before WiFi starts: NL80211_RADAR_CAC_FINISHED, _ABORTED, _STARTED */
+const RADAR_CAC = { '1': true, '2': true, '5': true };
 const CMD_RADAR_DETECT = NL.NL80211_CMD_RADAR_DETECT ?? 94;
 const CMD_CH_SWITCH_NOTIFY = NL.NL80211_CMD_CH_SWITCH_NOTIFY ?? 88;
 const QUEUE_MAX = 64;
@@ -77,13 +79,22 @@ export function seed() {
  * uses export), so a guarded require would always fall back to this. */
 const ASTERISK_BIN = '/usr/sbin/asterisk';
 
+/* the chip of a phy as TESTED and TRIAL name it, "<vendor>:<device>" (PCI), or null */
+export function chip_of(phy, sysfs) {
+	const d = `${sysfs ?? '/sys/class/ieee80211'}/${phy}/device`;
+	const id = map([ 'vendor', 'device' ], (f) => replace(lc(trim(fs.readfile(`${d}/${f}`) ?? '')), /^0x/, ''));
+
+	return phy && match(join(':', id), /^[0-9a-f]{4}:[0-9a-f]{4}$/) ? join(':', id) : null;
+}
+
 /*
  * nl80211 radar and channel-switch events, in-process (the mlme multicast
  * group, which the ucode module's event socket joins), into the engine's
  * event queue: { type: "radar" | "csa", ifname, freq, width, t }. Only
  * NL80211_RADAR_DETECTED counts as radar (not CAC started / finished /
- * aborted, nor NOP finished). wake(ev) runs on radar. -> the listener, or
- * null (nl80211.error() says why).
+ * aborted, nor NOP finished). wake() runs on radar and when the listening
+ * before a start (CAC) begins or ends, so that the page shows it at once.
+ * -> the listener, or null (nl80211.error() says why).
  */
 export function listen(queue, wake) {
 	return nl80211.listener((ev) => {
@@ -96,6 +107,9 @@ export function listen(queue, wake) {
 			e = { type: 'radar', ifname: m.dev, freq: m.wiphy_freq, width: ai.nl_width(m.channel_width), t: time() };
 		else if (ev.cmd == CMD_CH_SWITCH_NOTIFY)
 			e = { type: 'csa', ifname: m.dev, freq: m.wiphy_freq, width: ai.nl_width(m.channel_width), t: time() };
+
+		else if (ev.cmd == CMD_RADAR_DETECT && RADAR_CAC['' + m.radar_event])
+			wake?.();
 
 		if (!e) return;
 
@@ -112,7 +126,7 @@ export function listen(queue, wake) {
 /*
  * The env for cortex.chanai.engine. opts: { ubus (connection), run: dir,
  * persist: file, keeper: command, events: [] (queue the daemon fills), log: fn,
- * sysfs: /sys/class/ieee80211 }.
+ * sysfs: /sys/class/ieee80211, tested: TESTED }.
  */
 export function create(opts) {
 	const ubus = opts.ubus;
@@ -121,6 +135,7 @@ export function create(opts) {
 	const keeper = opts.keeper ?? [ KEEPER ];
 	const queue = opts.events ?? [];
 	const sysfs = opts.sysfs;
+	const tested = opts.tested ?? ai.TESTED;
 
 	fs.mkdir(run);
 	fs.mkdir(`${run}/req`);
@@ -138,6 +153,22 @@ export function create(opts) {
 		const r = nl80211.request(NL.NL80211_CMD_GET_INTERFACE, 0, { dev: ifname });
 
 		return type(r) == 'object' ? r : null;
+	}
+
+	/* hostapd listens for radar before it starts WiFi on one of these
+	 * interfaces: { channel, freq, seconds, left }, or null. Until it is done
+	 * there is no object hostapd.<ifname>. */
+	function cac_of(ifnames) {
+		const all = call('hostapd', 'status').reply?.interfaces;
+
+		for (let ifn in ifnames) {
+			const c = all?.[ifn]?.cac;
+
+			if (c?.cac_seconds)
+				return { channel: c.channel, freq: c.freq, seconds: c.cac_seconds, left: max(0, c.cac_seconds - (c.cac_elapsed ?? 0)) };
+		}
+
+		return null;
 	}
 
 	return {
@@ -178,9 +209,9 @@ export function create(opts) {
 					if (i.config?.mode == 'sta' && !i.config?.disabled) sta = true;
 				}
 
-				const up = !!d.up && !d.disabled && length(ifnames) > 0;
+				let up = !!d.up && !d.disabled && length(ifnames) > 0;
 				const dev = c.get_all('wireless', name) ?? {};
-				let phy = null;
+				let phy = null, cac = null;
 
 				if (up) {
 					const hs = call(`hostapd.${ifnames[0]}`, 'get_status').reply;
@@ -188,12 +219,17 @@ export function create(opts) {
 					phy = hs?.phy;
 				}
 
+				if (!phy && !d.disabled && (d.up || d.pending) && length(ifnames)) {
+					cac = cac_of(ifnames);
+					up ||= !!cac;
+				}
+
 				/* off: the phy is still there, found from the device path */
 				phy ??= phy_by_config({ path: dev.path ?? d.config?.path, macaddr: dev.macaddr ?? d.config?.macaddr,
 					phy: dev.phy ?? d.config?.phy }, sysfs);
 
 				push(out, {
-					name: name, up: up, band: d.config?.band ?? dev.band, ifnames: ifnames, phy: phy, sta: sta,
+					name: name, up: up, band: d.config?.band ?? dev.band, ifnames: ifnames, phy: phy, sta: sta, cac: cac,
 					uci_channel: c.get('wireless', name, 'channel') ?? d.config?.channel,
 					htmode: c.get('wireless', name, 'htmode') ?? d.config?.htmode,
 					country: c.get('wireless', name, 'country') ?? d.config?.country,
@@ -231,6 +267,10 @@ export function create(opts) {
 						max_power: f.max_tx_power == null ? null : int(f.max_tx_power / 100)	/* mBm */
 					});
 
+			const chip = chip_of(w.wiphy_name, sysfs);
+			const passed = ai.tested_widths(fs.readfile(tested), chip);
+			const trial = filter(ai.tested_widths(fs.readfile(`${run}/${ai.TRIAL}`), chip), (x) => !(x in passed));
+
 			let reg = nl80211.request(NL.NL80211_CMD_GET_REG, 0, { wiphy: w.wiphy });
 
 			if (type(reg) != 'object' || reg.reg_alpha2 == null)
@@ -241,6 +281,7 @@ export function create(opts) {
 				wiphy: w.wiphy, name: w.wiphy_name,
 				freqs: freqs, radar_widths: ai.radar_widths(w.interface_combinations),
 				dfs_region: +(reg?.dfs_region ?? 0), country: reg?.reg_alpha2,
+				chip: chip, tested: [ ...passed, ...trial ], trial: length(trial) > 0,
 				/* mac80211 refuses a scan on a beaconing AP without it */
 				ap_scan: w.feature_flags != null ? !!(+w.feature_flags & FEATURE_AP_SCAN) : null
 			};

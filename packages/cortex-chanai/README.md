@@ -23,9 +23,9 @@ radio is disabled.
     `no_160mhz`);
   - DFS only when the phy reports `radar_detect_widths` for the width (from
     the nl80211 interface combinations), the regulatory domain has a DFS
-    region, and the user opts in. On the G-2425G's MT7663 the driver reports
-    no radar widths and the IN regdb entry is DFS-UNSET, so DFS channels are
-    never used;
+    region, and the user opts in, which is choosing 160 MHz: every narrower
+    width has channels without radar detection. On the G-2425G's MT7663 the
+    driver reports no radar widths, so DFS channels are never used;
   - under country IN, no block above 5875 MHz, so never 160 MHz at centre 163;
   - the user's channel plan (see below).
 
@@ -35,6 +35,12 @@ radio is disabled.
   not overlap. Leaving channels out only narrows that choice: a plan of 1-11
   still means 1, 6 and 11. Overlapping channels are used only when the user
   turns on `overlap_2g`, or leaves none of 1, 6 and 11 on in the plan.
+- 160 MHz is offered only on a WiFi chip that passed a test on a router (see
+  "160 MHz" below).
+- On a channel with radar detection it does not scan at all, and it never moves
+  a radio to one: a scan would stop the listening for radar, and a move needs a
+  minute of listening first, which a channel switch cannot do. hostapd itself
+  leaves such a channel when it hears a radar.
 - Off-channel scans need the phy to support scanning from a beaconing AP
   (`NL80211_FEATURE_AP_SCAN`). mac80211 refuses the scan otherwise
   (`EOPNOTSUPP`). On MT7663 (mt7615) without scan-offload firmware mac80211
@@ -121,7 +127,8 @@ RAM.
 The daemon subscribes to no hostapd object, because a subscriber makes
 hostapd send a ubus notification for every probe request. Radar and
 channel-switch events come in-process from an nl80211 listener instead:
-- `NL80211_CMD_RADAR_DETECT` with `NL80211_RADAR_DETECTED`;
+- `NL80211_CMD_RADAR_DETECT` with `NL80211_RADAR_DETECTED`, and the begin and
+  end of the listening before WiFi starts (they only wake the daemon);
 - `NL80211_CMD_CH_SWITCH_NOTIFY`.
 
 Both arrive on the mlme multicast group and are matched to a radio by
@@ -208,6 +215,33 @@ rpcd checks argument types strictly:
 - `min_gain`, `stay_bonus` and `min_sta_ratio` are strings such as `"0.2"`,
   because JSON `1.0` would arrive as an integer.
 
+### 160 MHz
+
+Which chips passed the test is a fact of the router, so its firmware has the
+file `/lib/cortex/wifi-tested`, one line per chip:
+
+```
+# vendor:device as in /sys/class/ieee80211/phy1/device, then the widths in MHz
+14c3:7906 160
+```
+
+Without the file, or without the chip in it, `width160` says `not_verified` and
+no page offers 160 MHz. For that test there is a switch in RAM, which is gone
+after a restart. No page and no rpcd method has it:
+
+```
+cortex-chanai trial radio1 160     # status: width160.available, width160.trial
+cortex-chanai trial radio1 off
+```
+
+Radar, at 160 MHz:
+- WiFi on that radio starts after a minute of listening. `status` has `cac`
+  meanwhile (from `ubus call hostapd status`), state `cac`.
+- When a radar is heard, hostapd moves the radio: to another 160 MHz block (and
+  listens there first), or to a narrower one. `status.radar` and the history say
+  what was heard and where the radio went; so does the system log. This also
+  works while Channel AI is off. The radio does not go back by itself.
+
 ### `status { radio? }`
 
 This is the daemon's `status.json`, plus `running`. `running` is false when
@@ -229,6 +263,7 @@ radio that is up with `state` `stopped` or `off`, with no `plan`, `job` or
     uplink,                     // also runs a station (a WiFi uplink): left out
     state: "disabled" | "excluded" | "idle" | "deferred" | "scanning" |
            "confirming" | "proposed" | "applying" | "checking" | "rollback" |
+           "cac" |                 // listens for radar before WiFi starts
            "off" | "stopped",      // set by rpcd: Channel AI off / daemon not running
     reason: null | "call_active" | "clients_busy" | "possible_call" |
             "many_clients" | "daily_limit",
@@ -236,15 +271,19 @@ radio that is up with `state` `stopped` or `off`, with no `plan`, `job` or
     htmode, uci_channel ("auto" | "36" ...), country ("IN"),
     dfs: { available, capable?, reason: null | "no_radar_detection" |
            "width_not_covered" | "dfs_region_unset" | "off" },
+    cac: null | { channel, seconds, left, until },   // left: seconds from now
+    radar: null | { t, channels: "52-64", from: { channel, width },
+             to: null | { channel, width }, until },   // the last one; closed until
     dfs_region: "unset" | "fcc" | "etsi" | "jp",
     radar_widths: [ MHz... ],                 // [] on MT7663
     phy_name: "phy1",                         // also while the radio is off
     band_default: bool | null,                // 2.4 GHz: the 1/6/11 rule applies
     scan: null | { supported: true | false | null, reason: null |
-                   "no_ap_scan" | "refused", detail },
+                   "no_ap_scan" | "refused" | "radar_channel", detail },
     width160: { available, blocks: [ "36-64", ... ], reasons: [ ... ],
                 reason: null | "band" | "regdb" |
-                "no_radar_detection" | "not_verified" },
+                "no_radar_detection" | "dfs_region_unset" | "not_verified",
+                trial? },                     // for its test only
     score: 0.31 | null,                       // current channel cost, lower is better
     score_basis: "scan" | "sample",
     ext_busy: 0..1 | null, noise: dBm | null, stations: n | null,
@@ -408,6 +447,8 @@ the neighbours from the last scan (RAM only), strongest first, at most 64.
 | `csa_failed` | hostapd refused the channel switch |
 | `scan_failed` | the scan failed |
 | `scan_unsupported` | the radio cannot scan off-channel while it beacons (no `NL80211_FEATURE_AP_SCAN`, or the kernel refused with `EOPNOTSUPP`) |
+| `radar_channel` | the radio has to listen for radar on its channel, so it does not scan |
+| `radar_wait` | WiFi is listening for radar and has not started yet |
 | `width_unsupported` | the radio runs 80+80 |
 | `radio_not_ready` | hostapd is not `ENABLED` |
 | `dfs_target` | the target is a DFS channel (never sent) |
@@ -482,7 +523,10 @@ The engine tests check:
   `EOPNOTSUPP`): no scan, no flash write, `scan_unsupported`;
 - a nightly proposal lasting 24 h, a manual one 2 h;
 - the 2.4 GHz 1/6/11 rule with a narrowed plan;
-- the phy readout of a radio that is off.
+- the phy readout of a radio that is off;
+- 160 MHz: only for a tested chip, no scan and no move on a channel with radar
+  detection, the minute before WiFi starts, and a radar from the hit to the
+  new channel.
 
 The glue tests also check:
 - the nl80211 radar and channel-switch listener, and that the daemon

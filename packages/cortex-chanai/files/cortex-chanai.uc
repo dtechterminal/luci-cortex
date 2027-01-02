@@ -6,6 +6,8 @@
 //   cortex-chanai optimize RADIO [--force 1]
 //   cortex-chanai apply RADIO PLAN_ID [--force 1]
 //   cortex-chanai dismiss RADIO PLAN_ID
+//   cortex-chanai trial RADIO MHZ|off  a width whose test this WiFi chip has not
+//                                     passed, for that test, until the next restart
 //
 // The daemon samples the current channel of every running radio once a
 // minute (nl80211 survey and station counters, in-process), listens for
@@ -17,13 +19,14 @@
 // RAM: /var/run/cortex-chanai/{status,history,state}.json.
 // Flash: the store "chanai" (KEEPER) and, with "Remember channel",
 // wireless.<radio>.channel; together at most once per 10 minutes.
-// Test options: --run DIR, --persist FILE, --keeper COMMAND, --sysfs DIR (/sys/class/ieee80211).
+// Test options: --tested FILE, --run DIR, --persist FILE, --keeper COMMAND, --sysfs DIR (/sys/class/ieee80211).
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
 import * as fs from 'fs';
 import * as uloop from 'uloop';
 import * as libubus from 'ubus';
+import * as ai from 'cortex.chanai';
 import * as sys from 'cortex.chanai.sys';
 import * as engine from 'cortex.chanai.engine';
 
@@ -70,7 +73,7 @@ function daemon() {
 	}
 
 	const queue = [];
-	const env = sys.create({ ubus: ubus, run: opt.run, persist: opt.persist, keeper: split(opt.keeper, ' '), events: queue, sysfs: opt.sysfs });
+	const env = sys.create({ ubus: ubus, run: opt.run, persist: opt.persist, keeper: split(opt.keeper, ' '), events: queue, sysfs: opt.sysfs, tested: opt.tested });
 	const st = sys.read_json(`${opt.run}/state.json`);
 	const eng = engine.create(env, type(st) == 'object' ? st : null);
 
@@ -114,6 +117,30 @@ function daemon() {
 	uloop.run();
 }
 
+/* only for whoever tests: no page and no rpcd method switches this on */
+function trial(radio, width) {
+	const ubus = libubus.connect();
+	const env = ubus ? sys.create({ ubus: ubus, run: opt.run, sysfs: opt.sysfs, tested: opt.tested }) : null;
+	const r = filter(env?.radios() ?? [], (x) => x.name == radio)[0];
+	const chip = r ? sys.chip_of(r.phy, opt.sysfs) : null;
+	const file = `${opt.run}/${ai.TRIAL}`;
+
+	if (!chip)
+		return { ok: false, error: 'this radio was not found, or its chip is not known' };
+	if (width != 'off' && width != '160')
+		return { ok: false, error: 'the width is 160 or off' };
+
+	if (width == 'off')
+		fs.unlink(file);
+	else if (!sys.write_atomic(file, `${chip} ${width}\n`))
+		return { ok: false, error: `cannot write ${file}` };
+
+	request('recheck', radio);
+	ubus.event('cortex.chanai.wake', {});
+
+	return { ok: true, radio: radio, chip: chip, trial: width == 'off' ? null : +width };
+}
+
 const cmd = args[0];
 
 if (cmd == 'daemon')
@@ -124,7 +151,9 @@ else if (cmd == 'optimize')
 	out(request('optimize', args[1]));
 else if (cmd == 'apply' || cmd == 'dismiss')
 	out(request(cmd, args[1], args[2]));
+else if (cmd == 'trial')
+	out(trial(args[1], args[2]));
 else {
-	warn('usage: cortex-chanai daemon | status | optimize RADIO [--force 1] | apply RADIO PLAN_ID [--force 1] | dismiss RADIO PLAN_ID\n');
+	warn('usage: cortex-chanai daemon | status | optimize RADIO [--force 1] | apply RADIO PLAN_ID [--force 1] | dismiss RADIO PLAN_ID | trial RADIO 160|off\n');
 	exit(2);
 }
