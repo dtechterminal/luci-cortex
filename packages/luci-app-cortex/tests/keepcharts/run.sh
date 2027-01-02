@@ -77,6 +77,13 @@ boot; want "nothing to keep, nothing to bring back" "$(go 2>&1; go restore 2>&1)
 # the order at the start and at the stop
 n() { sed -n "s/^$1=//p" "$pkg/$2"; }
 want "before collectd and the probes" "$([ "$(n START root/etc/init.d/cortex-charts)" -lt 79 ] && echo yes)" yes
+# an update of Cortex switches on no start script that is new: each one that came after the first firmware
+# that can take this Cortex (level 2: v2027.1.4) has to do it in uci-defaults
+for i in "$pkg"/root/etc/init.d/*; do
+	n=${i##*/}
+	case $n in cortex-block|cortex-doh|cortex-flow-history|cortex-live) continue ;; esac
+	want "$n is switched on by an update" "$(cat "$pkg"/root/etc/uci-defaults/* | grep -cx "/etc/init.d/$n enable")" 1
+done
 grep -qx /etc/cortex/charts.tgz "$pkg/root/lib/upgrade/keep.d/luci-app-cortex" && echo "ok   kept over an update" || { echo "FAIL keep.d"; fail=1; }
 for f in root/usr/libexec/cortex-keep/charts root/usr/libexec/cortex-keep/health root/etc/init.d/cortex-charts; do [ -x "$pkg/$f" ] || { echo "FAIL $f: not executable"; fail=1; }; done
 exit $fail
