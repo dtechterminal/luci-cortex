@@ -60,7 +60,7 @@ const KEEP_PATH = /^\/(sys\/class\/net|usr\/share\/nlbwmon)\//;
    answers are not used after it (tests/net knows them all) */
 const READ = /\.(get\w*|status|list|info|board|dump|histor(y|ies)|read|stat|changes|access|call_log|fxs|logo|wans|scan|temperature|txpowerlist|countrylist|query|live|counts|kept)$/;
 /* not reads, but nothing a page shows changes with them */
-const ASIDE = new Set([ 'cortex.live.watch', 'cortex.live.page', 'cortex.live.sample', 'cortex.update.check', 'cortex.voice.call_log_seen' ]);
+const ASIDE = new Set([ 'cortex.live.watch', 'cortex.live.page', 'cortex.live.sample', 'cortex.update.check', 'cortex.voice.call_log_seen', 'cortex.pagereports.add' ]);
 const COUNTERS = 'network.device.status';	/* asked for each time */
 /* asked by the page's frame, not by a view: the "Unsaved Changes" mark (LuCI)
    and whether the setup wizard opens (menu-cortex.js) */
