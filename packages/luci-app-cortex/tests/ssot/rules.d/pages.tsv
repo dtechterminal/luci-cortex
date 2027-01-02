@@ -9,3 +9,4 @@ c\.retries \* 100|available \?\? m\.free\) / m\.total\) \* 100	a share in percen
 _\('Broadcasting APs'\)|_\('IP Leases'\)	the columns of the WiFi and network tables: cortex/settables.js wifi(), networks()	cortex/settables.js	ui	[ _('IP Leases'), (s) => this.pool(s) ]
 No peak-rate history yet	peak use, latency and provider of an Internet connection: cortex/wancells.js	cortex/wancells.js	ui	cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.')
 'mac', _\('Devices'\)	what an object can hold: cortex/netlists.js KINDS	cortex/netlists.js	ui	const KINDS = [ [ 'mac', _('Devices') ] ]
+'u-pmap'	the block of sockets and its legend: cortex/sockets.js map()	cortex/sockets.js	ui	E('div', { 'class': 'u-pmap' }, ports)

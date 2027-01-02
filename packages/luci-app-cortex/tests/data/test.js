@@ -162,6 +162,9 @@ if (process.argv[5]) {
 		L, B, { sections: () => [ { '.name': 'radio0', hwmode: '11g' }, { '.name': 'radio1', hwmode: '11a' } ] }, { declare: () => () => Promise.resolve(null) }, mod, {}, ch, (s) => s, () => ({}));
 	const modes = [ 'HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'VHT160' ];
 	eq(radio.widths(modes, 'VHT80', false), [ '20', '40', '80' ], 'widths'); eq(radio.widths(modes, 'VHT160', false), [ '20', '40', '80', '160' ], 'widths keeps current');
+	const ax = [ 'HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'HE20', 'HE40', 'HE80', 'HE160' ];
+	eq([ radio.famOf(ax, 'HE80'), radio.famOf(ax, 'VHT80'), radio.famOf(ax), radio.famOf([ 'HT20' ], 'HE20') ], [ 'HE', 'VHT', 'HE', 'HT' ], 'a new width keeps the WiFi standard');
+	eq([ radio.widths(ax, 'HE80', false), radio.widths(ax, 'HE80', true) ], [ [ '20', '40', '80' ], [ '20', '40', '80', '160' ] ], 'widths of a WiFi 6 radio');
 	eq(radio.widths(modes, null, true), [ '20', '40', '80', '160' ], 'widths 160'); eq(radio.widths([ 'HT20', 'HT40' ], 'HT40', true), [ '20', '40' ], 'widths HT');
 	eq(radio.devices().map((d) => d.band), [ '2g', '5g' ], 'devices band'); eq(radio.BAND, mod.BAND, 'radio BAND');
 	/* the power: choices are saved as choices, numbers stay numbers */

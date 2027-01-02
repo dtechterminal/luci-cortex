@@ -85,15 +85,14 @@ return baseclass.extend({
 			dom.content(rows_box, [ table, add ]);
 		};
 
-		const modeSel = E('select', { 'class': 'cbi-input-select', 'aria-label': _('WAN Mode'), 'change': (ev) => { mode = ev.target.value; draw(); } },
-			[ [ 'failover', _('Failover Only') ], [ 'balance', _('Load Balance') ], [ 'off', _('Off (primary WAN only)') ] ].map(([ v, t ]) =>
-				E('option', { 'value': v, 'selected': v == mode ? '' : null }, [ t ])));
+		const modeSel = E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': _('WAN Mode') },
+			[ [ 'failover', _('Failover Only'), _('One WAN at a time, by priority.') ], [ 'balance', _('Load Balance'), _('New connections are shared by weight; a connection stays on its WAN.') ], [ 'off', _('Off'), _('The primary WAN only.') ] ].map(([ v, t, tip ]) =>
+				E('label', { 'class': 'u-fcheck', 'data-tip': tip }, [ E('input', { 'type': 'radio', 'name': 'u-mwan-mode', 'value': v, 'checked': v == mode ? '' : null, 'change': () => { mode = v; draw(); } }), E('span', {}, [ t ]) ])));
 		const targets = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': st.targets.join(', '), 'aria-label': _('Health Check Targets') });
 		const interval = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Check Every') },
 			intervals.map((s) => E('option', { 'value': s, 'selected': s == st.interval ? '' : null }, [ _('%d seconds').format(s) ])));
 		const rows_box = E('div', {});
-		const row = (label, ctl, help) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]),
-			E('div', { 'class': 'u-fctl' }, [ ctl, help ? E('div', { 'class': 'u-fhelp' }, [ help ]) : '' ]) ]);
+		const row = (label, ctl, help, cls) => set.row(label, [ ctl, help ? E('div', { 'class': 'u-fhelp' }, [ help ]) : '' ], null, cls);
 
 		let state;
 		/* a WAN with Use off carries nothing for the LAN (IPv4 or IPv6), even
@@ -135,10 +134,10 @@ return baseclass.extend({
 		draw();
 
 		dom.content(root, [
-			E('div', { 'class': 'u-sinfo' }, [ data.icon(state[0]), E('span', {}, [ state[1] ]) ]),
 			E('div', { 'class': 'u-form' }, [
-				row(_('WAN Mode'), modeSel, _('Failover: one WAN at a time, by priority. Load Balance: new connections are shared by weight; a connection stays on its WAN. IPv4 only; IPv6 follows the WAN metrics, but never goes out through a WAN with Use off.')),
-				row(_('WANs'), rows_box),
+				set.row(_('WAN Mode'), [ modeSel, E('div', { 'class': `u-mw-now${state[0] == 'triangle-alert' ? ' warn' : ''}` }, [ data.icon(state[0]), E('span', {}, [ state[1] ]) ]) ],
+					_('IPv4 only; IPv6 follows the WAN metrics, but never goes out through a WAN with Use off.'), 'widest'),
+				set.row(_('WANs'), rows_box, null, 'widest'),
 				row(_('Health Check Targets'), targets, _('Pinged through every WAN. A WAN that answers none of them %d times in a row is taken out until it answers again.').format(st.down)),
 				row(_('Check Every'), interval),
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ save, msg ]) ])

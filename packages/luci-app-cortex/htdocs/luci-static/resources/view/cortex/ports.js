@@ -7,6 +7,7 @@
 'require cortex.clientlist as cl';
 'require cortex.vlansum as vui';
 'require cortex.wans as wans';
+'require cortex.sockets as sockets';
 'require cortex.e as E';
 
 /*
@@ -42,7 +43,7 @@ return view.extend({
 				'checked': this.table.selected == p.device ? '' : null, 'click': stop,
 				'change': (ev) => ev.target.checked ? this.open(p.device) : this.panel?.close() }) },
 			{ key: 'idx', w: 264, title: _('Port'), fixed: true, phone: true, action: true, cls: 'u-c-port', render: (p) => E('span', { 'class': 'u-pname' }, [
-				E('i', { 'class': `u-port ${wans.tone(p)}` }, [ p.role == 'wan' || p.device == this.snap.uplink?.port ? data.icon('globe') : '' ]),
+				sockets.glyph(p, this.snap),
 				E('span', { 'class': 'u-pname-n' }, [ p.fibre ? '' : String(p.idx) ]), cui.glyph('gateway'),
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ host ]), E('span', { 'class': 'u-sub' }, [ [ p.label, p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
 			{ key: 'name', w: 94, title: _('Name'), value: (p) => p.label },
@@ -130,27 +131,12 @@ return view.extend({
 		const vm = vui.fromSnap(snap);
 
 		this.snap = snap;
-		this.ports = wans.sockets(snap).map((p, i) => ({ ...p,
+		this.ports = sockets.all(snap).map((p, i) => ({ ...p,
 			idx: p.fibre ? 99 : +(String(p.label).match(/\d+/) || [ i + 1 ])[0], vlan: p.fibre ? null : vui.summary(vm, p.device), stats: p.stats || {},
-			wan: p.role == 'wan' ? wans.at(p, snap) : null,
 			conn: p.clients.map((c) => c.display).join(', ') || null }));
 	},
 
-	/* who is at the other end: the provider, or the client, and how many more */
-	connection(p) {
-		if (p.wan && p.up) {
-			const i = wans.isp(p.wan, this), img = data.ispLogo(i?.asn);
-
-			return E('a', { 'class': 'u-via', 'href': L.url('admin/settings/internet'), 'click': stop }, [
-				img ? E('img', { 'src': img, 'alt': '', 'width': 16, 'height': 16, 'loading': 'lazy', 'referrerpolicy': 'no-referrer', 'error': (ev) => ev.currentTarget.remove() }) : '',
-				E('span', {}, [ wans.name(p.wan, this) ]) ]);
-		}
-
-		const c = p.up && p.clients[0], n = p.clients.length - 1;
-
-		return c ? E('a', { 'class': 'u-via', 'href': data.clientUrl(c.mac), 'click': stop, 'data-tip': n ? p.conn : null }, [
-			cui.client(c, 20), E('span', {}, [ n ? _('%s and %d more').format(c.display, n) : c.display ]) ]) : null;
-	},
+	connection(p) { return sockets.connection(p, this); },
 
 	/* the live rates and counters of the ports */
 	counters() {

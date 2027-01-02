@@ -1277,7 +1277,7 @@ function passthrough(w, st, o) {
 	const words = (n) => n == null ? '' : typeof n == 'object' ? (Array.isArray(n) ? n : [].concat(n.kids ?? [])).map(words).join('') : String(n);
 	const dom = { content: (n, kids) => { n.kids = [].concat(kids); } };
 	const ui = { showModal: (title, nodes) => { p.title = title; p.modal = nodes; const b = nodes[nodes.length - 1].kids; p.go = b[2]; }, hideModal: () => { p.modal = null; } };
-	const set = Object.assign({}, w.set, { Form: d.Form, pending: () => Promise.resolve(p.pending), info: (x) => E('div', {}, [ x ]), status: (up, x) => E('span', { up }, [ x ]),
+	const set = Object.assign({}, w.set, { Form: d.Form, pending: () => Promise.resolve(p.pending), info: (x) => E('div', {}, [ x ]), status: (up, x) => E('span', { up }, [ x ]), row: (label, x) => E('div', {}, [ label ].concat(x)),
 		links: (l) => { p.links = l.filter(Boolean); return ''; }, box: (title, icon, body) => E('box', {}, body) });
 	const data = Object.assign({}, w.data, { icon: () => '', follow: (fn, s, o) => { p.poll = fn; p.every = s; p.feed = o.feed; } });
 
@@ -1439,11 +1439,12 @@ function internetPage(w, st) {
 	const none = new Proxy(function() {}, { get: (o, k) => k == Symbol.toPrimitive ? () => '' : k == Symbol.iterator ? function*() {} : k == 'then' ? undefined : none, apply: () => null });
 	const E = (tag, attrs, kids) => ({ tag, attrs, kids: [].concat(kids ?? []), dataset: {}, append() {} });
 	const out = {};
-	const set = Object.assign({}, w.set, { status: (up, x) => x, info: (x) => x, links: () => '',
+	const set = Object.assign({}, w.set, { status: (up, x) => x, row: () => '', check: () => '', info: (x) => x, links: () => '',
 		table: (cols, rows, click) => { if (click) Object.assign(out, { rows: rows.map((r) => Object.fromEntries(cols.map((c) => [ c[0], c[1](r) ]))), click: (i) => click(rows[i]) }); else out.ports = rows.map((r) => [ r.device, cols[1][1](r) ]); return ''; },
 		box: (title, icon, body, links) => { if (!title && links) out.links = links.filter(Boolean).map((l) => l[0]); return ''; } });
 	const data = Object.assign({}, w.data, { icon: () => '', devStatus: () => Promise.resolve(null) });
 	const mods = { view: { extend: (x) => x }, dom: { content() {} }, uci: w.uci, data, set, wan: w.wan, usbport: { away: () => [] }, wanform: { portLabel: (d) => data.portLabel(d) },
+		sockets: { all: (x) => x.ports, map: () => [], glyph: () => '', state: () => '', connection: () => '' }, cells: { ip4: (k, n) => (k.live[n]?.['ipv4-address'] || [])[0]?.address, ip6: () => null, uptime: () => '', provider: () => null, peak: () => 'peak', latency: () => '1 ms' },
 		wifiwan: { uplink: () => null }, repeater: { find: () => null }, bridge: w.br, brui: { box: () => { out.bridgeBox = true; } },
 		ptui: Object.assign({}, p.ui, { box: () => { out.box = true; }, stop: () => { out.stop = true; } }) };
 	const src = fs.readFileSync(path.join(RES, 'view/cortex/set/internet.js'), 'utf8');
@@ -1464,12 +1465,12 @@ t('passthrough: the Internet page offers it only when the router has it', () => 
 
 t('passthrough: the Internet page shows it as a row of its own, not a WAN to edit', () => {
 	const p = internetPage(pworld(), RUN);
-	const r = p.rows.find((x) => x.Name == 'WAN');
+	const r = p.rows.find((x) => x.Name.kids[0] == 'WAN');
 
 	eq([ p.links, p.box, p.bridgeBox ], [ [ 'Create New' ], true, undefined ], 'the box, no other mode');
 	eq([ p.rows.length, r.ISP, r.Interface, r['IPv4 Address'], r['IPv6 Address'], r.Port, r['Peak Util.'], r.Latency ],
 		[ 2, null, 'PPPoE passthrough', '203.0.113.9', '2001:db8:5:6::/64', 'Fibre (VLAN 100) → LAN 1 (VLAN 100)', null, null ], 'the row');
-	eq(p.ports.map((x) => x[1]), [ 'Passthrough (WAN)', null, 'VoIP, Passthrough (WAN)' ], 'the ports');
+	eq(p.ports.map((x) => x[1]), [ 'Passthrough (WAN)', 'Unassigned', 'VoIP, Passthrough (WAN)' ], 'the ports');
 	p.click(p.rows.indexOf(r));
 	eq(p.stop, true, 'a click offers to stop it');
 	eq(internetPage(pworld(), null).rows.length, 2, 'without an answer of the router');

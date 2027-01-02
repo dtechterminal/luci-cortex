@@ -157,7 +157,7 @@ export function router(id) {
 	];
 
 	const wifi = (n, band, channel, ssids) => ({ up: true, disabled: false, config: { band, channel, htmode: band == '5g' ? 'HE80' : 'HE20', country: 'IN' },
-		iwinfo: { txpower: 20, hwmodes_text: band == '5g' ? 'ac/ax/n' : 'ax/b/g/n', htmodes: [ 'HT20', 'HE20', 'HE40', 'HE80' ], channel, frequency: band == '5g' ? 5180 : 2437, phy: `phy${n}` },
+		iwinfo: { txpower: 20, hwmodes_text: band == '5g' ? 'ac/ax/n' : 'ax/b/g/n', htmodes: band == '5g' ? [ 'HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'HE20', 'HE40', 'HE80' ] : [ 'HT20', 'HT40', 'HE20', 'HE40' ], channel, frequency: band == '5g' ? 5180 : 2437, phy: `phy${n}` },
 		interfaces: ssids.map((ssid, i) => ({ section: `ap${n}${i}`, ifname: `phy${n}-ap${i}`, config: { ssid, mode: 'ap', network: [ i ? 'guest' : 'lan' ], encryption: 'psk2' } })) });
 	const radios = { radio0: wifi(0, '2g', 6, [ 'Home', 'Guests' ]), radio1: wifi(1, '5g', 36, [ 'Home' ]) };
 	const sta = (mac, signal, rx, tx) => ({ mac, signal, noise: -92, inactive: 10, connected_time: 4000, rx: { rate: 520000, bytes: rx, mhz: 80, he: true }, tx: { rate: 720000, bytes: tx, mhz: 80, he: true } });
@@ -224,7 +224,7 @@ export function router(id) {
 	const longer = R.phone ? [ '1w', '1m' ] : [];
 	const answers = {
 		'cortex.voice.status': R.phone ? voice : { ...voice, voice: { installed: false }, lines: [], accounts: [] }, 'cortex.voice.call_log': calls, 'cortex.voice.webphone_login': { ok: false },
-		'cortex.passthrough.status': R.uplink == 'passthrough' ? { configured: true, up: true, session: true, device: wanDev, downstream: 'lan1.4051', address: '203.0.113.20', prefix: '2001:db8:2::/56', prefix_client: 'fe80::1', lease: { mac: '02:00:5e:00:00:50', hostname: 'gateway' }, uptime: 80000, offloaded: true } : { configured: false, candidate: R.uplink == 'fibre' ? { iface: 'wan', device: wanDev } : null },
+		'cortex.passthrough.status': R.uplink == 'passthrough' ? { configured: true, up: true, session: 'up', device: wanDev, downstream: 'lan1.4051', address: '203.0.113.20', prefix: '2001:db8:2::/56', prefix_client: { prefix: '2001:db8:2::/56' }, lease: { mac: '02:00:5e:00:00:50', hostname: 'gateway' }, uptime: 80000, offloaded: true } : { configured: false, candidate: R.uplink == 'fibre' ? { iface: 'wan', device: wanDev } : null },
 		'system.board': { hostname: 'Router', model: R.model, board_name: R.board, kernel: '6.18.1', system: 'MIPS', release: { distribution: 'OpenWrt', version: 'SNAPSHOT', revision: 'r1', target: 'econet/en7528', description: 'OpenWrt SNAPSHOT' } },
 		'system.info': { uptime: 90000, localtime: NOW(), load: [ 20000, 18000, 15000 ], memory: { total: 243269632, free: 9e7, available: 12e7, buffered: 1e6, cached: 3e7, shared: 1e6 }, root: { total: 30000, free: 20000, used: 10000, avail: 20000 }, tmp: { total: 120000, free: 100000, used: 20000, avail: 100000 } },
 		'network.interface.dump': { interface: dump },
