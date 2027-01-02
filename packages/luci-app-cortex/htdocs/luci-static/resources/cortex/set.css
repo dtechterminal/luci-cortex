@@ -393,6 +393,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-card-tick .cx-icon { width: 11px; height: 11px; stroke-width: 3; }
 .u-card:has(> input:checked) .u-card-tick { display: grid; }
 @media (max-width: 600px) { .u-cards { grid-template-columns: minmax(0, 1fr); } }
+/* a window is narrow */
+.modal .u-cards { grid-template-columns: minmax(0, 1fr); }
 
 /* WAN editor (cortex/wanform.js): string lists with an add line, Dynamic DNS */
 .u-wlist-items:not(:empty) { display: grid; gap: 4px; margin-bottom: 6px; }
@@ -522,7 +524,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-wp-checks .ok .cx-icon { color: var(--u-green, #2fa252); }
 .u-wp-checks .warn .cx-icon { color: var(--u-orange, #f3b744); }
 
-/* Settings > Storage: disk space bar */
+/* Settings > USB: disk space bar */
 .u-nas-use { display: flex; flex-direction: column; gap: .25rem; min-width: 9rem; }
 .u-nas-bar { height: 6px; border-radius: 3px; background: rgba(127,127,127,.2); overflow: hidden; }
 .u-nas-bar > span { display: block; height: 100%; background: var(--u-blue, #37f); }

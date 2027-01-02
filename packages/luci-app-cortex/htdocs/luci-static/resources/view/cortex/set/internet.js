@@ -13,6 +13,7 @@
 'require cortex.latency as latency';
 'require cortex.chart as chart';
 'require cortex.multiwan as multiwan';
+'require cortex.usbport as usbport';
 'require cortex.wifiwan as wifiwan';
 'require cortex.wifiwanui as wwui';
 'require cortex.repeater as repeater';
@@ -70,10 +71,11 @@ return view.extend({
 		return Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'network', 'firewall', 'system', 'dhcp' ]),
 			set.loadOpt([ 'cortex-multiwan', 'wireless' ]), wanform.load() ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ set.GPON_ID_CONF, 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf(set.GPON_ID_CONF) >= 0 || null),
-			data.isp(null), multiwan.status(), ptui.status() ]);
+			data.isp(null), multiwan.status(), ptui.status(), usbport.status() ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp, mwan, pts ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp, mwan, pts, usb ]) {
+		this.usb = usb;
 		this.pts = pts;
 		this.isp = isp;
 		this.mwan = mwan;
@@ -91,7 +93,7 @@ return view.extend({
 		this.gidConf = !!gid;
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
-		renew.page(this, { on: 'net wans speed latency', draw: this.list, every: 30,
+		renew.page(this, { on: 'net wans speed latency usb', draw: this.list, every: 30,
 			feed: () => ({ wan: this.mwan && 'multiwan', fibre: this.gst && 'gpon' })[this.tab] || [],
 			uci: [ 'network', 'firewall', 'system', 'dhcp', 'sqm', 'wireless', 'cortex-multiwan' ], load: this.ask });
 		this.ports = ports.map((p) => p.device).filter(Boolean);
@@ -115,15 +117,15 @@ return view.extend({
 
 		return Promise.all([ set.ifaces(), or(data.load(true, { bandwidth: false }), this.snap), t == 'fibre' ? or(hw.gponStatus(), this.gst) : this.gst,
 			wan || t == 'speed' ? or(latency.status(), this.lat) : this.lat, t == 'speed' ? or(speedtest.history(20), this.hist) : this.hist,
-			t == 'speed' ? or(hw.offload(), this.off) : this.off, wan && this.mwan ? or(multiwan.status(), this.mwan) : this.mwan, wan ? or(ptui.status(), this.pts) : this.pts
-		]).then(([ ifaces, snap, gst, lat, hist, off, mwan, pts ]) => {
-			Object.assign(this, { snap, gst, lat, hist, off, mwan, pts, live: Object.fromEntries(ifaces.map((i) => [ i.interface, i ])) });
+			t == 'speed' ? or(hw.offload(), this.off) : this.off, wan && this.mwan ? or(multiwan.status(), this.mwan) : this.mwan, wan ? or(ptui.status(), this.pts) : this.pts, wan ? or(usbport.status(), this.usb) : this.usb
+		]).then(([ ifaces, snap, gst, lat, hist, off, mwan, pts, usb ]) => {
+			Object.assign(this, { snap, gst, lat, hist, off, mwan, pts, usb, live: Object.fromEntries(ifaces.map((i) => [ i.interface, i ])) });
 		});
 	},
 
 	/* WAN staging lives in cortex/wan.js (shared with the setup wizard) */
 	wanZone: () => wan.wanZone(),
-	wans: () => wan.wans(),
+	wans() { const away = usbport.away(this.usb); return wan.wans().filter((s) => !away.includes(s['.name'])); },
 	bridge: () => wan.bridge(),
 
 	/*
@@ -384,7 +386,7 @@ return view.extend({
 				!pt && ptui.candidate(this.pts) ? [ _('Passthrough'), () => ptui.turnOn(this.snap) ] : null ]),
 			/* failover / load balance (package cortex-multiwan) */
 			this.mwan ? E('div', { 'id': 'u-multiwan' }, set.box(_('WAN Mode'), 'split', multiwan.settings(set, this.mwan,
-				() => multiwan.status().then((m) => { this.mwan = m; this.list(); })), null, 'internet-multiwan')) : '',
+				() => multiwan.status().then((m) => { this.mwan = m; this.list(); }), usbport.away(this.usb)), null, 'internet-multiwan')) : '',
 			E('div', { 'class': 'u-it-ports' }, [
 				set.table([
 					[ _('Port'), (p) => p.label ],

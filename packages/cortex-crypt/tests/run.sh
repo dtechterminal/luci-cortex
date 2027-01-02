@@ -9,7 +9,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CRYPT_ROOT=$T CRYPT_UCI=$T/uci.json CRYPT_TOOL=$here/bin/tool CRYPT_NAS=$T/bin/cortex-nas
 mkdir -p "$T/bin" "$T/lib/cortex" "$T/dev" "$T/proc" "$T/mnt" "$T/etc" "$T/var/run" "$T/sys/class/block"
 for n in modprobe logger block mount umount mke2fs cortex-nas; do ln -s "$here/bin/any" "$T/bin/$n"; done
-for f in "$pkg/files/lib/cortex/crypt.uc" "$top/packages/cortex-nas/files/lib/cortex/nas.uc" "$top/packages/cortex-common/files/lib/cortex/common.uc"; do ln -s "$f" "$T/lib/cortex/"; done
+for f in "$pkg/files/lib/cortex/crypt.uc" "$top/packages/cortex-nas/files/lib/cortex/nas.uc" "$top/packages/cortex-common/files/lib/cortex/common.uc" "$top/packages/cortex-common/files/lib/cortex/job.uc"; do ln -s "$f" "$T/lib/cortex/"; done
 echo 'export function news(w) {};' > "$T/lib/cortex/news.uc"
 PATH=$T/bin:$PATH; export PATH
 fail=0
@@ -19,7 +19,7 @@ is() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "$2, not $3"; }
 uc() { LD_LIBRARY_PATH="$H/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$UCODE" -L "$here/stubs/*.uc" -L "$T/lib/*.uc" -L "$H/lib/ucode/*.so" "$@" 2>&1; }
 ask() { uc -e "import * as k from 'cortex.crypt'; print($1);"; }
 # as rpcd hands it over: on standard input
-job() { printf %s "$1" | uc -S "$pkg/files/cortex-crypt" job; ask 'k.job().error ?? "done"'; }
+job() { printf %s "$1" | uc -S "$pkg/files/cortex-crypt" job; ask 'k.jobs.last().error ?? "done"'; }
 plug() { uc -S "$pkg/files/cortex-crypt" plug; }
 drive() { ask "join(' ', map(k.look().drives, (d) => \`\${d.name}:\${d.device ?? '-'}:\${d.open ? 'open' : 'locked'}:\${d.mount ? 'mounted' : '-'}:\${d.remembered ? 'remembered' : '-'}\`))"; }
 disk() {	# disk NAME [usb]: a drive that is plugged in

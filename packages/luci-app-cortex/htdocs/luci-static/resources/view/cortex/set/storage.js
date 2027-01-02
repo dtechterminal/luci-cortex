@@ -7,12 +7,13 @@
 'require cortex.renew as renew';
 'require cortex.flowdrive as drive';
 'require cortex.cryptdrive as crypt';
+'require cortex.usbport as usbport';
 'require cortex.set as set';
 'require cortex.e as E';
 
 /*
- * Settings > Storage: USB disks on the router's USB port (package
- * cortex-nas). Every mounted partition (ext4, exFAT, FAT, NTFS) is shared on
+ * Settings > USB: what the port is used for (cortex/usbport.js), and the
+ * settings of that use only. Storage: USB disks (package cortex-nas). Every mounted partition (ext4, exFAT, FAT, NTFS) is shared on
  * the LAN over SMB, named after its label, with a password or as guest.
  * Changes apply at once (rpc cortex.nas set): sharing never touches the
  * network configuration. Flow History: cortex.flows set_history, on a drive
@@ -36,36 +37,40 @@ const ACCESS = { password: _('Password'), guest: _('Anyone on the LAN (no passwo
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status() ]);
+		return Promise.all([ set.useStyles(), set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status(), usbport.status() ]);
 	},
 
-	render([ , st, flows, enc ]) {
+	render([ , st, flows, enc, usb ]) {
 		this.root = E('div', { 'class': 'u-set' });
-		this.show(st, flows, enc);
+		this.show(st, flows, enc, usb);
 		/* a disk that comes or goes; the space on it now and then */
-		renew.page(this, { on: 'disks services', draw: () => this.show(this.st, this.flowst, this.enc), load: () => Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status() ]).then(([ s, f, e ]) => { this.st = s?.disks ? s : this.st; this.flowst = f ?? this.flowst; this.enc = e ?? this.enc; }) });
+		renew.page(this, { on: 'disks services usb net', draw: () => this.show(this.st, this.flowst, this.enc, this.usb), load: () => Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status(), usbport.status() ]).then(([ s, f, e, u ]) => { this.st = s?.disks ? s : this.st; this.flowst = f ?? this.flowst; this.enc = e ?? this.enc; this.usb = u ?? this.usb; }) });
 
 		return this.root;
 	},
 
 	reload() {
-		return Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status() ]).then(([ st, flows, enc ]) => this.show(st, flows, enc));
+		return Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status(), usbport.status() ]).then(([ st, flows, enc, usb ]) => this.show(st, flows, enc, usb));
 	},
 
-	show(st, flows, enc) {
-		if (!st || !st.disks) {
-			dom.content(this.root, set.box(_('Storage'), 'hard-drive', [ set.info(_('The storage service is not running.')) ]));
+	show(st, flows, enc, usb) {
+		const again = () => this.reload(), down = !st?.disks;
+		/* nothing plugged in: what is still set for a drive that is away */
+		const files = !usb || usbport.used(usb, 'storage'), empty = usb?.port && !usb.devices.length;
+
+		if (down) {
+			dom.content(this.root, [ usb && usbport.box(usb, again), files && set.box(_('Storage'), 'hard-drive', [ set.info(_('The storage service is not running.')) ]) ].filter(Boolean));
 			return;
 		}
-		this.st = st;
-		this.flowst = flows;
-		this.enc = enc;
+		Object.assign(this, { st, flowst: flows, enc, usb });
 		dom.content(this.root, [
-			set.box(_('USB Disks'), 'hard-drive', this.disks(st, enc), null, 'storage-disks'),
-			crypt.box(enc, st, () => this.reload()),
-			set.box(_('File Sharing'), 'network', this.sharing(st), null, 'storage-sharing'),
+			usb && usbport.box(usb, again),
+			usb && usbport.used(usb, 'internet') && usbport.internet(usb),
+			files && set.box(_('USB Disks'), 'hard-drive', this.disks(st, enc), null, 'storage-disks'),
+			(files || empty && enc?.drives?.length) && crypt.box(enc, st, again),
+			files && set.box(_('File Sharing'), 'network', this.sharing(st), null, 'storage-sharing'),
 			/* a router without a USB port, or whose recorder is older, has none */
-			...(flows?.history?.usable || flows?.history?.on ? [ set.box(_('Flow History'), 'history', this.history(st, flows), null, 'storage-flows') ] : [])
+			(files && flows?.history?.usable || (files || empty) && flows?.history?.on) && set.box(_('Flow History'), 'history', this.history(st, flows), null, 'storage-flows')
 		].filter(Boolean));
 	},
 

@@ -30,8 +30,9 @@ const LIMITS_OLD = { intervals: [ 5, 10, 20, 30, 60 ], max_targets: 4, weight_de
 return baseclass.extend({
 	status: () => Promise.resolve(callStatus()).catch(() => null),
 
-	/* set: the cortex.set module; st: status(); reload(): called after a save */
-	settings(set, st, reload) {
+	/* set: the cortex.set module; st: status(); reload(): called after a save; away:
+	   names of WANs that are not shown now (the USB port has another use), and stay as they are */
+	settings(set, st, reload, away = []) {
 		const lim = Object.assign({}, LIMITS_OLD, st.limits);
 		/* the current interval is always one of the choices */
 		const intervals = [ ...new Set((lim.intervals || []).concat(st.interval ? [ st.interval ] : [])) ].sort((a, b) => a - b);
@@ -62,7 +63,7 @@ return baseclass.extend({
 					'click': () => { wans.splice(i, 1); draw(); } }, [ data.icon('trash-2') ]);
 
 				return { w, i, up, down, weight, on, del };
-			});
+			}).filter((r) => !away.includes(r.w.name));
 
 			const table = set.table([
 				[ _('Priority'), (r) => String(r.i + 1) ],
@@ -74,7 +75,7 @@ return baseclass.extend({
 				[ '', (r) => E('span', { 'style': 'display:inline-flex;gap:4px;white-space:nowrap' }, [ r.up, r.down, r.del ]), 'u-tr' ]
 			].filter(Boolean), rows, null, _('No WAN is a member yet.'));
 
-			const extra = st.candidates.filter((n) => !wans.some((w) => w.name == n));
+			const extra = st.candidates.filter((n) => !away.includes(n) && !wans.some((w) => w.name == n));
 			const add = extra.length ? E('select', { 'class': 'cbi-input-select', 'aria-label': _('Add a WAN'), 'change': (ev) => {
 				if (!ev.target.value) return;
 				wans.push({ name: ev.target.value, weight: lim.weight_default, enabled: true, exists: true, up: false, healthy: null });

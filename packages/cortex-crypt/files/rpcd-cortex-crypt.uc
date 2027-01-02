@@ -11,26 +11,15 @@
 // Licensed to the public under the Apache License 2.0.
 'use strict';
 
-import { popen } from 'fs';
 import * as crypt from 'cortex.crypt';
 
-// the password goes through a pipe, and the service has it before this returns
 function begin(what, a) {
 	a = { ...a, what };
 	delete a.ubus_rpc_session;
 
-	const error = crypt.refused(a) ?? (crypt.job()?.state == 'running' ? 'running' : null);
+	const error = crypt.refused(a) ?? crypt.jobs.begin(a);
 
-	if (error)
-		return { ok: false, error };
-
-	crypt.begun();
-
-	const p = popen(`{ ${crypt.PROGRAM} job <&3 >/dev/null 2>&1 & } 3<&0`, 'w'), text = sprintf('%J', a);
-	const n = p?.write(text);
-
-	p?.close();
-	return n == length(text) ? { ok: true } : { ok: false, error: 'failed' };
+	return error ? { ok: false, error } : { ok: true };
 }
 
 const method = (what, args) => ({ args, call: (req) => begin(what, req.args) });

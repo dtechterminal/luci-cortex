@@ -1,6 +1,6 @@
 #!/bin/sh /etc/rc.common
 # The history of Insights > Flows on a USB drive. Runs only when a drive has
-# been chosen for it (Settings > Storage), and writes only while it is on.
+# been chosen for it (Settings > USB), and writes only while it is on.
 
 START=97
 STOP=9

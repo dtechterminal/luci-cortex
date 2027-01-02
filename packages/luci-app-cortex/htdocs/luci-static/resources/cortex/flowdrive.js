@@ -5,7 +5,7 @@
 
 /*
  * The history of Insights > Flows on a USB drive, in words: for the Flows page
- * and Settings > Storage. What it can be and is comes from the router
+ * and Settings > USB. What it can be and is comes from the router
  * (cortex.flows status, history). Licensed to the public under the Apache
  * License 2.0.
  */

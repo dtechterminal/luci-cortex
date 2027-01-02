@@ -1,5 +1,5 @@
 /*
- * Settings > Storage > Encrypted Drives in a real browser (Chromium): which drive
+ * Settings > USB > Encrypted Drives in a real browser (Chromium): which drive
  * is erased is named and asked for, a wrong password is said in the window, and
  * no password stays in the page's storage.
  *   node crypt.mjs <chromium>
@@ -86,7 +86,7 @@ test('unlock, lock and the key of the router', 'g2425g', PATH, async (p, is, s) 
 	clearInterval(t);
 });
 
-test('a firmware without it', 'rh821', PATH, async (p, is) => {
+test('a firmware without it', 'mt41p', PATH, async (p, is) => {
 	is(await has(p, 'USB Disks'), 'the page is there');
 	is(!(await text(p, '#view')).includes('Encrypted Drives'), 'without a word of encrypted drives');
 	await sleep(100);

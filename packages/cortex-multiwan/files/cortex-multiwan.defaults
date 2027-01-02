@@ -1,6 +1,6 @@
 #!/bin/sh
 # First boot (and upgrades from images without it): the "usb" WAN on the
-# usbwan device (named by the net hotplug script), in the wan firewall
+# usbwan device (named by cortex-usb), in the wan firewall
 # zone, after the fibre WAN by metric, plus its IPv6 side.
 
 uci -q get network.usb >/dev/null || {

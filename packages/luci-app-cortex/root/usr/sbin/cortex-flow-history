@@ -1,6 +1,6 @@
 #!/usr/bin/ucode -S
 // cortex-flow-history: keeps the connections of Insights > Flows on a USB
-// drive, when somebody has chosen one (Settings > Storage). Asks the recorder
+// drive, when somebody has chosen one (Settings > USB). Asks the recorder
 // (ubus cortex-flowd) for its new records every few minutes, writes them, and
 // answers for the time that is no longer in the router's memory. What it does
 // with the drive, and when: cortex/flowhistory.uc.

@@ -188,7 +188,7 @@
 		}
 	},
 	"admin/settings/storage": {
-		"title": "Storage",
+		"title": "USB",
 		"order": 8,
 		"action": {
 			"type": "view",
