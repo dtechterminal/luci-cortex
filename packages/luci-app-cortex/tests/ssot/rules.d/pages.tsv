@@ -19,4 +19,7 @@ _\('Active Clients'\)	the table of VPN servers: cortex/wg.js serverTable()	corte
 object: 'cortex\.flows', method: 'set_mode'|declare\('set_mode'	what Flows records and how it is changed: cortex/flowdrive.js MODE, MODE_NOTE, setMode()	cortex/flowdrive.js	ui	setMode: declare('set_mode', [ 'mode' ])
 _\('Blocked Only'\)	the names of what Flows records: cortex/flowdrive.js MODE	cortex/flowdrive.js	ui	blocked: _('Blocked Only')
 'u-sc'|'u-split'	the cards at the left of a settings page: cortex/set.js cards()	cortex/set.js	ui	E('div', { 'class': 'u-split' }, [ tabs, body ])
+'u-tbl-pagesize'	the pages of a long list, and how many rows one has: cortex/ui.js pagerNode(), SIZES	cortex/ui.js	ui	E('label', { 'class': 'u-tbl-pagesize' }, [ _('Rows per page') ])
+'u-pt-side'	the filter column beside a table of the settings: cortex/sidefilter.js	cortex/sidefilter.js	ui	E('div', { 'class': 'u-pt-side' }, [ search ])
+'start_time', _\(	the schedule of a policy: cortex/fw.js sched()	cortex/fw.js	ui	f.input('start_time', _('From'), r.start_time)
 => .*\b[a-z] !== (s|host|own)\b	uci.sections() gives copies: compare a section by its '.name'	-	ui	const used = list().filter((x) => x !== s);

@@ -135,7 +135,7 @@ function quiet(p, fallback) {
  * their usual spelling, longer names as they are. The one place for it:
  * tests/ssot fails on another "length <= 4 ? ... toUpperCase" rule. */
 /* wwan: a WiFi uplink (cortex/wifiwan.js NET, as LuCI's Join Network names it) */
-const NETNAMES = { voip: 'VoIP', iot: 'IoT', wwan: 'WiFi WAN', usb: _('USB tethering') };
+const NETNAMES = { voip: 'VoIP', iot: 'IoT', wwan: 'WiFi WAN', usb: _('USB tethering'), ptlan: _('Passthrough'), ptwan: _('Passthrough') };
 
 function netLabel(n) {
 	const s = String(n ?? '');

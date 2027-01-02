@@ -2,7 +2,6 @@ location.href = `${L.url('admin/clients')}#client=${mac}`;
 observe: (mac) => { location.href = `${L.url('admin/clients')}#view=observability&of=${mac}`; },
 { label: _('Download'), cls: 'down', arrow: '↓' }
 (info.load || []).map((l) => (l / 65536).toFixed(2))
-const ONLINE = _('Online'), OFFLINE = _('Offline');
 [ _('Broadcasting APs'), (l) => 1 ]
 cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.')
 const KINDS = [ [ 'mac', _('Devices') ] ]
@@ -16,4 +15,7 @@ st['flow-control'].negotiated.length
 const setMode = rpc.declare({ object: 'cortex.flows', method: 'set_mode', params: [ 'mode' ] });
 const M = { off: _('Off'), blocked: _('Blocked Only') };
 E('div', { 'class': 'u-sc', 'role': 'tablist' }, tabs)
+E('label', { 'class': 'u-tbl-pagesize' }, [ select ])
+E('aside', { 'class': 'u-pt-side' }, filters)
+f.input('start_time', _('Start'), '');
 uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h !== host)

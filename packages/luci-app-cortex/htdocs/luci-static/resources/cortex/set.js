@@ -553,6 +553,13 @@ return baseclass.extend({
 	long: (text) => text ? E('span', { 'class': 'u-clip', 'data-tip': text.length > 28 ? text : null }, [ text ]) : null,
 
 	chip: data.chip,
+	/* the first of several values as chips, the others behind "+3". A value: a text or [ text, tooltip ] */
+	few(all, most = 2) {
+		const l = all.map((v) => [].concat(v));
+
+		return E('span', { 'class': 'u-chips-ro' }, [ ...l.slice(0, most).map(([ t, tip ]) => data.chip(t, 'plain', { 'data-tip': tip ?? (t.length > 24 ? t : null) })),
+			l.length > most ? data.chip(`+${l.length - most}`, 'plain', { 'data-tip': l.slice(most, most + 20).map((v) => v[0]).join(', ') }) : '' ]);
+	},
 
 	/*
 	 * A setting that is made elsewhere, or that this router does not have: its

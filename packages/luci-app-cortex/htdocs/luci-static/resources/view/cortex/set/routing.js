@@ -8,6 +8,7 @@
 'require cortex.renew as renew';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
+'require cortex.sidefilter as sf';
 'require cortex.e as E';
 
 /*
@@ -24,9 +25,11 @@
 /* routes through these count as VPN routes: set.VPN_PROTO. GRE and VXLAN
    are plain tunnels, not VPNs (owner, 2026-12-08). */
 const VPN = set.VPN_PROTO;
+const REFUSE = /^(unreachable|blackhole|prohibit|throw)$/;
 const SKIP = /^(local|broadcast|anycast|multicast|nat)$/;
-const TYPES = [ [ 'all', _('All Routes') ], [ 'connected', _('Connected') ], [ 'static', _('Static') ], [ 'pbr', _('Policy Based') ], [ 'vpn', _('VPN') ] ];
+const TYPES = [ [ 'all', _('All Routes') ], [ 'connected', _('Connected') ], [ 'dhcp', _('DHCP') ], [ 'static', _('Static') ], [ 'pbr', _('Policy Based') ], [ 'vpn', _('VPN') ] ];
 const TNAME = Object.fromEntries(TYPES);
+const FACETS = [ [ 'fam', _('IP Version') ], [ 'dest', _('Destination') ], [ 'via', _('Next Hop') ], [ 'iface', _('Interface') ], [ 'state', _('Route State') ] ];
 
 const v6 = (a) => String(a).indexOf(':') >= 0;
 const norm = (d) => d == 'default' ? null : d.indexOf('/') >= 0 ? d : `${d}/${v6(d) ? 128 : 32}`;
@@ -50,7 +53,7 @@ function target(s) {
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load('network'), ...this.ask() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), ...this.ask() ]);
 	},
 
 	/* the interfaces, and the kernel's routes */
@@ -67,12 +70,14 @@ return view.extend({
 
 	render([ , , ...routes ]) {
 		this.take(routes);
-		this.type = 'all';
-		this.sel = { fam: new Set(), iface: new Set(), state: new Set() };
 		this.pg = {};
-		this.root = E('div', { 'class': 'u-set u-pt' });
+		this.main = E('div', { 'class': 'u-pt-main' });
+		this.filter = new sf.SideFilter({ id: 'rt', search: _('Search Routing Table'), create: [ _('Create New Route'), () => this.edit(null) ], types: TYPES, facets: FACETS, vals: this.vals,
+			name: (k, v) => ({ label: v }), order: (a, b) => v6(a.label) - v6(b.label) || a.label.localeCompare(b.label, undefined, { numeric: true }),
+			text: (r) => [ r.dest, r.via, r.iface, TNAME[r.type], r.desc ].join(' '), redraw: () => { this.pg.page = 0; this.list(); } });
+		this.root = E('div', { 'class': 'u-set u-full u-pt' }, [ this.filter.node, this.main ]);
 		this.list();
-		renew.page(this, { on: 'net wans', draw: this.list, uci: [ 'network' ], load: () => Promise.all(this.ask()).then((r) => this.take(r)) });
+		renew.page(this, { on: 'net wans', draw: this.list, keep: () => true, uci: [ 'network', 'firewall' ], load: () => Promise.all(this.ask()).then((r) => { this.take(r); this.list(); }) });
 
 		const h = location.hash;
 		const sid = /^#route=(.+)$/.exec(h);
@@ -88,7 +93,11 @@ return view.extend({
 	/* `ip route show table all` -> [{ dest, via, dev, table, metric, proto }] */
 	parse(text, six) {
 		return text.split('\n').map((l) => l.trim().split(/\s+/)).filter((t) => t[0] && !SKIP.test(t[0])).map((t) => {
-			const r = { dest: t[0] };
+			/* "unreachable 2001:db8::/56 ...": a route that refuses */
+			const refuse = REFUSE.test(t[0]);
+			if (refuse || t[0] == 'unicast') t.shift();
+
+			const r = { dest: t[0], refuse };
 
 			for (let i = 1; i < t.length - 1; i++)
 				if (/^(via|dev|table|metric|proto|from)$/.test(t[i])) r[t[i]] = t[++i];
@@ -129,9 +138,9 @@ return view.extend({
 			/* a route in a table of its own: policy based */
 			const pbr = !data.isMainTable(r.table);
 
-			return { dest: r.dest, via: r.via || '', iface: ifc ? data.netLabel(ifc.interface) : data.devName(r.dev), metric: r.metric || '', s: st, installed: true,
-				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : pbr ? 'pbr' : 'connected',
-				desc: st?.name || (pbr ? _('Table %s').format(r.table) : '') };
+			return { dest: r.dest, via: r.via || '', iface: r.refuse ? '' : ifc ? data.netLabel(ifc.interface) : data.devName(r.dev), metric: r.metric || '', s: st, installed: true,
+				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : pbr ? 'pbr' : r.via && /^dhcp/.test(ifc?.proto || '') ? 'dhcp' : 'connected',
+				desc: st?.name || (r.refuse ? _('Refused: no network uses these addresses') : pbr ? _('Table %s').format(r.table) : '') };
 		});
 
 		statics.filter((s) => !seen.has(s['.name'])).forEach((s) => rows.push({ dest: target(s), via: s.gateway || '', iface: data.netLabel(s.interface || ''),
@@ -140,51 +149,40 @@ return view.extend({
 		return rows;
 	},
 
+	vals(r, k) {
+		const v = k == 'fam' ? v6(r.dest) ? 'IPv6' : 'IPv4' : k == 'state' ? r.installed ? _('Installed') : _('Not Installed') : r[k];
+
+		return v ? [ v ] : [];
+	},
+
+	/* where traffic comes in, who decides, and where it goes */
+	about() {
+		const node = (icon, name, text) => E('div', { 'class': 'u-rd-n' }, [ data.icon(icon), E('strong', {}, [ name ]), E('span', {}, [ text ]) ]);
+		const way = (t) => E('div', { 'class': 'u-rd-l' }, [ E('span', {}, [ t ]) ]);
+		const names = (l) => [ ...new Set(l.map((s) => data.netLabel(s['.name']))) ].join(', ') || '-';
+
+		return set.box(_('Routing'), null, [
+			E('p', { 'class': 'u-zd-t' }, [ _('The router looks up every destination in this table and takes the line that fits it best. Most lines come from the connections, networks and VPNs by themselves.') ]),
+			E('div', { 'class': 'u-rd' }, [ node('globe', _('Internet'), names(set.wans())), way(_('Default Route')),
+				node('router', _('Gateway'), _('Routes traffic between networks')), way(_('Internal Routes')), node('network', _('Internal Networks'), names(set.lans())) ])
+		], null, 'routing-about');
+	},
+
 	list() {
-		const all = this.rows();
-		const vals = { fam: (r) => v6(r.dest) ? 'IPv6' : 'IPv4', iface: (r) => r.iface, state: (r) => r.installed ? _('Installed') : _('Not Installed') };
-		const typed = all.filter((r) => this.type == 'all' || r.type == this.type);
-		const pass = (r, skip) => Object.keys(vals).every((k) => k == skip || !this.sel[k].size || this.sel[k].has(vals[k](r)));
-		const rows = typed.filter((r) => pass(r));
-		const redraw = () => { this.pg.page = 0; this.list(); };
-		const n = (t) => all.filter((r) => t == 'all' || r.type == t).length;
-		const facet = (k, title) => {
-			const cnt = new Map();
+		const rows = this.filter.apply(this.rows()).sort((a, b) => v6(a.dest) - v6(b.dest) || a.dest.localeCompare(b.dest, undefined, { numeric: true }));
+		const [ shown, foot ] = fw.pager(rows, this.pg, () => this.list(), cui.SIZES[0]);
 
-			typed.filter((r) => pass(r, k)).forEach((r) => cnt.set(vals[k](r), (cnt.get(vals[k](r)) || 0) + 1));
-			this.sel[k].forEach((v) => cnt.has(v) || cnt.set(v, 0));
-
-			return cnt.size ? cui.group(`rt-${k}`, title, [ ...cnt.keys() ].sort().map((v) => cui.check(v, cnt.get(v), this.sel[k].has(v), (c) => {
-				c ? this.sel[k].add(v) : this.sel[k].delete(v);
-				redraw();
-			}))) : '';
-		};
-		const [ shown, foot ] = fw.pager(rows.sort((a, b) => v6(a.dest) - v6(b.dest) || a.dest.localeCompare(b.dest, undefined, { numeric: true })), this.pg, () => this.list(), 25);
-
-		dom.content(this.root, [
-			E('div', { 'class': 'u-pt-side' }, [
-				E('button', { 'type': 'button', 'class': 'btn u-pt-new', 'click': () => this.edit(null) }, [ _('Create New Route') ]),
-				E('div', { 'class': 'u-pt-types', 'role': 'radiogroup', 'aria-label': _('Route Type') }, TYPES.map(([ k, t ]) => E('label', { 'class': `u-check${n(k) || k == 'all' ? '' : ' u-fdis'}` }, [
-					E('input', { 'type': 'radio', 'name': 'u-rtype', 'checked': this.type == k ? '' : null, 'disabled': n(k) || k == 'all' ? null : '',
-						'change': () => { this.type = k; redraw(); } }), E('span', {}, [ `${t} (${n(k)})` ]) ]))),
-				facet('fam', _('IP Version')),
-				facet('iface', _('Interface')),
-				facet('state', _('Route State')),
-				E('button', { 'type': 'button', 'class': 'u-link u-pt-clear', 'disabled': Object.values(this.sel).some((s) => s.size) ? null : '',
-					'click': () => { Object.values(this.sel).forEach((s) => s.clear()); redraw(); } }, [ _('Clear Filters') ])
-			]),
-			E('div', { 'class': 'u-pt-main' }, [
-				set.table([
-					[ _('Destination'), (r) => E('span', { 'class': r.installed ? null : 'u-muted' }, [ r.dest ]) ],
-					[ _('Next Hop'), (r) => r.via || '-' ],
-					[ _('Interface'), (r) => r.iface || '-' ],
-					[ _('Type'), (r) => TNAME[r.type] ],
-					[ _('Metric'), (r) => String(r.metric || '-') ],
-					[ _('Description'), (r) => r.desc || '-' ]
-				], shown, (r) => r.s ? this.edit(r.s) : null, _('No matching routes.')),
-				foot,
-				set.info(_('Static routes open their editor; the others come from the interfaces and VPNs. BGP and OSPF need a routing daemon (bird2 or FRR), which this firmware does not include.'))
-			])
+		dom.content(this.main, [
+			this.about(),
+			set.table([
+				[ _('Destination'), (r) => E('span', { 'class': r.installed ? null : 'u-muted' }, [ r.dest ]) ],
+				[ _('Next Hop'), (r) => r.via || '-' ],
+				[ _('Interface'), (r) => r.iface || '-' ],
+				[ _('Type'), (r) => TNAME[r.type] ],
+				[ _('Metric'), (r) => String(r.metric || '-') ],
+				[ _('Description'), (r) => r.desc || '-' ]
+			], shown, (r) => r.s ? this.edit(r.s) : null, _('No matching routes.')),
+			foot
 		]);
 	},
 

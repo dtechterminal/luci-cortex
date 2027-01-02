@@ -16,7 +16,7 @@ const SHOWN = 100;		/* values on show at a time; the search finds the others */
 const PLAIN = 8;		/* up to so many need no box around them */
 
 /* One filter: Include or Exclude (with exclude), a search, what is picked, the values.
- * opts: { title, options() -> [ { value, label, n, node } ], values() -> [ value ],
+ * opts: { title, options() -> [ { value, label, n, node, cap (a heading above the first of them) } ], values() -> [ value ],
  * pick([ value ], on), and if it has them: excluded(), exclude(on), typed(text) ->
  * option or null, room([ value ]) -> false when that many are too many } */
 const FilterBox = baseclass.extend({
@@ -82,7 +82,7 @@ const FilterBox = baseclass.extend({
 		this.head.setAttribute('aria-expanded', String(this.open));
 		this.head.disabled = !on.length;
 		dom.content(this.picked, this.open && !plain ? all.filter((o) => on.includes(o.value)).map((o) => this.check(o, true)) : []);
-		dom.content(this.list, l.slice(0, SHOWN).map((o) => this.check(o, on.includes(o.value)))
+		dom.content(this.list, l.slice(0, SHOWN).flatMap((o, i) => [ o.cap && o.cap != l[i - 1]?.cap ? E('div', { 'class': 'u-fb-cap' }, [ o.cap ]) : null, this.check(o, on.includes(o.value)) ]).filter(Boolean)
 			.concat(l.length > SHOWN ? E('div', { 'class': 'u-fl-note' }, [ _('%d more: use the search').format(l.length - SHOWN) ]) :
 				!l.length ? E('div', { 'class': 'u-fl-note' }, [ this.query ? _('Nothing found') : _('None in this view') ]) : []));
 		this.list.scrollTop = top;
