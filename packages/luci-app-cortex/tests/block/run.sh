@@ -15,18 +15,31 @@ trap 'rm -rf "$w"' EXIT
 
 "$UCODE" -S -L "$here/stubs/*.uc" -L "$pkg/root/usr/share/ucode/*.uc" -L "$top/packages/cortex-common/files/lib/*.uc" -L "$UCODE_HOST/lib/ucode/*.so" "$here/test.uc"
 
-# the waiting: a clock of its own that sleep moves on
+# the waiting: a clock of its own that sleep moves on. Started as rc.common does,
+# with the lock of the service on 1000, which it must not keep while it waits.
+# bash, as the shell of the router: dash knows no number above 9
 mkdir "$w/bin"
 echo 1000 > "$w/now"
 printf '#!/bin/sh\ncat "$W/now"\n' > "$w/bin/date"
 printf '#!/bin/sh\necho "sleep $1" >> "$W/log"\necho $(($(cat "$W/now") + $1)) > "$W/now"\n' > "$w/bin/sleep"
-printf '#!/bin/sh\necho "look $(cat "$W/now")" >> "$W/log"\nread -r n < "$W/turns" || exit 0\nsed -i 1d "$W/turns"\n[ "$n" = - ] || echo "$n"\n' > "$w/block"
+printf '#!/bin/sh\necho "look $(cat "$W/now")" >> "$W/log"\n[ ! -e /proc/self/fd/1000 ] || echo locked >> "$W/log"\nread -r n < "$W/turns" || exit 0\nsed -i 1d "$W/turns"\n[ "$n" = - ] || echo "$n"\n' > "$w/block"
 chmod +x "$w/bin/"* "$w/block"
 printf '100\n-\n' > "$w/turns"
-W=$w CORTEX_BLOCK=$w/block PATH="$w/bin:$PATH" sh -c '. "$1"; watch' sh "$pkg/root/etc/init.d/cortex-block"
+W=$w CORTEX_BLOCK=$w/block PATH="$w/bin:$PATH" bash -c 'exec 1000> "$W/lock"; . "$1"; watch' bash "$pkg/root/etc/init.d/cortex-block"
 got=$(tr '\n' ' ' < "$w/log")
 [ "$got" = 'look 1000 sleep 60 sleep 41 look 1101 ' ] || { echo "FAIL the waiting: $got"; exit 1; }
-echo 'ok   it waits for the next time, and ends without one'
+echo 'ok   it waits for the next time without the lock of the service, and ends without one'
+
+# a start with new rules must end the one that waits. procd does that when the
+# command or the environment is another one, not for other data
+started() {
+	sh -c 'procd_open_instance() { :; }; procd_close_instance() { :; }
+		procd_set_param() { case $1 in command|env) echo "$*";; esac; }
+		. "$1"; start_service' sh "$pkg/root/etc/init.d/cortex-block"
+}
+one=$(started); sleep 0.1
+[ -n "$one" ] && [ "$one" != "$(started)" ] || { echo "FAIL a second start leaves the first one waiting: $one"; exit 1; }
+echo 'ok   a start with new rules ends the one that waits'
 
 # how often each policy matched: the numbers of a table in the kernel of this PC, in a network of its own
 cat > "$w/fw4.nft" <<'N'
