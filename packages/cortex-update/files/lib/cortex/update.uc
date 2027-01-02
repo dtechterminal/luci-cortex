@@ -139,6 +139,23 @@ export function classify(installed, latest) {
 	return c < 0 ? 'upgrade' : c == 0 ? 'current' : 'newer';
 }
 
+/* when this image was built (epoch), or null */
+export function built(file) {
+	const m = match(fs.readfile(file ?? '/usr/lib/os-release') ?? '', /OPENWRT_BUILD_DATE="?([0-9]+)/);
+
+	return m ? +m[1] : null;
+}
+
+/* is the release worth offering? A newer v-tag; over a test or dev build, whose
+   name says nothing, one that was published after it was built: never an older one */
+export function offered(cmp, published, built_at) {
+	if (cmp != 'unknown') return cmp == 'upgrade';
+
+	const m = match(published ?? '', /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z$/);
+
+	return !built_at || (m != null && timegm({ year: +m[1], mon: +m[2], mday: +m[3], hour: +m[4], min: +m[5], sec: +m[6] }) > built_at);
+}
+
 /* /etc/g2425g-release: RELEASE=... FLAVOUR=... (shell syntax, maybe quoted;
    the firmware's ci/build.sh writes it unquoted) */
 export function parse_release_file(text) {

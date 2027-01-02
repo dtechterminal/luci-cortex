@@ -36,6 +36,13 @@ eq(up.classify('v2026.12.2', 'v2026.12.2'), 'current', 'classify current');
 eq(up.classify('v2026.12.3', 'v2026.12.2'), 'newer', 'classify newer');
 eq(up.classify('dev-0123456789', 'v2026.12.2'), 'unknown', 'classify dev');
 eq(up.classify(null, 'v2026.12.2'), 'unknown', 'classify unstamped');
+/* a test image: only what was published after it was built */
+const BUILT = timegm({ year: 2027, mon: 1, mday: 2, hour: 9, min: 34, sec: 46 });
+eq(up.offered('unknown', '2026-12-31T20:26:25Z', BUILT), false, 'offered: never an older release over a test image');
+eq(up.offered('unknown', '2027-01-02T12:00:00Z', BUILT), true, 'offered: a later one');
+eq(up.offered('unknown', null, BUILT), false, 'offered: one without a day');
+eq(up.offered('unknown', '2026-12-31T20:26:25Z', null), true, 'offered: an image that does not say when it was built, as before');
+eq(up.offered('upgrade', null, BUILT) && !up.offered('current', '2027-02-01T00:00:00Z', BUILT) && !up.offered('newer', null, null), true, 'offered: with a tag, by the tag');
 eq(up.classify('v2026.12.1', null), 'none', 'classify no release');
 
 /* /etc/g2425g-release */
