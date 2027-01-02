@@ -16,7 +16,7 @@
  */
 
 /* host: { know() -> { snap, isp, isps }, port(dev), rate(dev) -> [ down, up ] in bit/s,
-   connection(port) -> node, moved(dev, tab), closed(), saved() } */
+   connection(port) -> node, level(score) -> [ , word, class ], errors(port), moved(dev, tab), closed(), saved() } */
 class PortPanel {
 	constructor(host) {
 		Object.assign(this, { host, forms: {}, charts: {}, logs: {} });
@@ -102,7 +102,8 @@ class PortPanel {
 					[ _('Native VLAN'), p.vlan?.native ],
 					[ _('Tagged VLANs'), p.vlan?.tagged ],
 					[ _('Speed'), p.up && p.speed ? E('span', { 'class': 'u-ok' }, [ data.linkSpeed(p.speed) ]) : null ],
-					[ _('Duplex'), p.up ? duplex : null ]
+					[ _('Duplex'), p.up ? duplex : null ],
+					[ _('Connected Since'), p.up && p.sound?.up ? data.fmtDateTime(p.sound.up) : null ]
 				]),
 				more,
 				...cui.kv([
@@ -112,16 +113,29 @@ class PortPanel {
 			]),
 			p.clients.length > 1 ? cui.section(_('Connected'), p.clients.map((c) => E('a', { 'class': 'u-kv u-row-link', 'href': data.clientUrl(c.mac) }, [
 				E('span', { 'class': 'u-name' }, [ cui.client(c, 16), c.display ]), E('span', {}, [ c.ip || c.mac ]) ])), { id: 'port.clients' }) : '',
+			this.sound(p),
 			this.history(p),
 			cui.section(_('Activity Log'), [ log.node ], { id: 'port.log' }),
 			cui.section(_('Counters'), cui.kv([
 				[ _('Download'), data.fmtBytes(p.role == 'wan' ? st.rx_bytes : st.tx_bytes) ],
 				[ _('Upload'), data.fmtBytes(p.role == 'wan' ? st.tx_bytes : st.rx_bytes) ],
 				[ _('Packets Sent / Received'), two(st.tx_packets, st.rx_packets) ],
-				[ _('Errors Sent / Received'), two(st.tx_errors, st.rx_errors) ],
+				[ _('Errors Sent / Received'), two(st.tx_errors, p.sound?.total ?? st.rx_errors) ],
 				[ _('Drops Sent / Received'), two(st.tx_dropped, st.rx_dropped) ]
 			]), { id: 'port.stats', open: false })
 		];
+	}
+
+	/* its last 24 hours: 0 is a link as it should be */
+	sound(p) {
+		const s = p.sound, word = (n) => { const l = this.host.level(n); return E('span', { 'class': l[2] }, [ l[1] ]); };
+		const how = (n, one, many) => n == 1 ? one : many.format(data.fmtCount(n));
+
+		return !s ? '' : cui.section(_('24h Anomaly Score'), [
+			...cui.kv([ [ _('Cable'), word(s.cable) ], [ _('Link Stability'), word(s.link) ] ]),
+			cui.note([ how(s.errors, _('1 damaged packet arrived'), _('%s damaged packets arrived')), how(s.downs, _('the link went down once'), _('the link went down %s times')) ].join(', ') +
+				`${_(' since %s.').format(data.fmtDateTime(s.since))} ${s.cable >= 40 ? _('Try another cable or port.') : ''}`)
+		], { extra: E('span', { 'class': this.host.level(s.score)[2] }, [ ` ${s.score}` ]) });
 	}
 
 	/* its traffic (collectd), kept across refreshes */

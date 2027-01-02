@@ -29,3 +29,4 @@ mdns_repeater	mDNS between networks: view/cortex/set/networks.js writes the swit
 \.usage\.tip|ident\.day\b	bytes of 24 hours in a list: cortex/data.js usageCell(), clientDay()	cortex/data.js	ui	render: (d) => E('span', { 'data-tip': d.usage.tip }, [ data.fmtBytes(d.usage.bytes) ])
 object: 'cortex\.clientid', method: 'air'|'u-air	a WiFi client's 24 hours: cortex/air.js	cortex/air.js	ui	const air = rpc.declare({ object: 'cortex.clientid', method: 'air', params: [ 'mac' ] });
 AP-STA-\(?(DIS|CONN)	the log lines of a WiFi client: cortex/logwords.js	cortex/logwords.js,cortex/logevents.js,cortex/clientid.js	ui	if (/AP-STA-CONNECTED/.test(l)) up++;
+object: 'cortex\.clientid', method: 'links'|rx_crc_errors|carrier_down_count	how sound a port's link is (damaged packets, lost links, score): cortex-clientid links.uc, shown by view/cortex/ports.js	cortex/ports.js,clientid/links.uc	all	const n = readfile('/sys/class/net/lan1/statistics/rx_crc_errors');

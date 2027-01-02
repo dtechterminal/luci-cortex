@@ -3,7 +3,7 @@
 		"description": "Grant access to client identification, aliases and device icons",
 		"read": {
 			"ubus": {
-				"cortex.clientid": [ "list", "schema", "history", "get_settings", "get_override", "search_devices" ]
+				"cortex.clientid": [ "list", "schema", "history", "air", "links", "get_settings", "get_override", "search_devices" ]
 			}
 		},
 		"write": {

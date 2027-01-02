@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require rpc';
 'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.net as net';
@@ -19,6 +20,13 @@
 const IN_USE = _('In Use'), IDLE = _('Not Connected');
 const COUNTS = [ 'down', 'up' ];	/* the columns that Stats shows */
 
+/* how sound each link was in the last 24 hours (cortex.clientid.links) */
+const callLinks = rpc.declare({ object: 'cortex.clientid', method: 'links', expect: { ports: {} } });
+const LINKS_EVERY = 60000;
+/* 0 is a link as it should be, 100 the worst */
+const LEVELS = [ [ 20, _('Excellent'), 'u-ok' ], [ 40, _('Good'), 'u-ok' ], [ 60, _('Fair'), 'u-warn' ], [ 101, _('Poor'), 'u-bad' ] ];
+const level = (score) => LEVELS.find((l) => score < l[0]);
+
 const speed = (p) => p.up && p.speed ? data.linkSpeed(p.speed) : null;
 const stop = (ev) => ev.stopPropagation();
 const sum = (p, what) => (p.stats[`rx_${what}`] || 0) + (p.stats[`tx_${what}`] || 0);
@@ -32,6 +40,7 @@ return view.extend({
 	render(snap) {
 		this.rates = {};
 		this.query = '';
+		this.links = {};
 		this.take(snap);
 
 		const host = snap.board?.hostname || _('Router'), fold = (k, d) => cui.store(`cortex.ports.${k}`) ?? d;
@@ -47,6 +56,7 @@ return view.extend({
 				E('span', { 'class': 'u-pname-n' }, [ p.fibre ? '' : String(p.idx) ]), cui.glyph('gateway'),
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ host ]), E('span', { 'class': 'u-sub' }, [ [ p.label, p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
 			{ key: 'name', w: 94, title: _('Name'), value: (p) => p.label },
+			{ key: 'score', w: 90, title: _('Anomaly'), value: (p) => p.sound?.score, render: (p) => p.sound ? E('span', { 'class': level(p.sound.score)[2], 'data-tip': this.sound(p) }, [ String(p.sound.score) ]) : null },
 			{ key: 'conn', w: 182, title: _('Connection'), phone: true, render: (p) => this.connection(p) },
 			{ key: 'role', w: 100, title: _('Operation'), render: (p) => p.role == 'wan' ? _('Internet') : _('Switching') },
 			{ key: 'speed', w: 100, title: _('Speed'), render: (p) => ok(speed(p), p.speed > 1000 ? 'u-down' : 'u-ok') },
@@ -62,13 +72,14 @@ return view.extend({
 			{ key: 'duplex', title: _('Duplex'), hidden: true, render: (p) => p.up ? p.duplex : null },
 			{ key: 'tx', live: true, title: _('Total ↓'), hidden: true, value: (p) => this.total(p, 0), render: (p) => data.fmtBytes(this.total(p, 0)) },
 			{ key: 'rx', live: true, title: _('Total ↑'), hidden: true, value: (p) => this.total(p, 1), render: (p) => data.fmtBytes(this.total(p, 1)) },
-			{ key: 'err', title: _('Errors'), hidden: true, value: (p) => sum(p, 'errors'), render: (p) => ok(sum(p, 'errors'), sum(p, 'errors') ? 'u-bad' : '') },
+			{ key: 'err', title: _('Errors'), hidden: true, value: (p) => this.errors(p), render: (p) => ok(this.errors(p), this.errors(p) ? 'u-bad' : '') },
 			{ key: 'drops', title: _('Drops'), hidden: true, value: (p) => sum(p, 'dropped') }
 		], { id: 'ports', rowKey: 'device', noun: _('Ports'), sort: { key: 'idx', dir: 1 }, onclick: (p) => this.open(p.device),
 			noData: [ _('No ports available'), _('The router did not report any network ports.') ] });
 
 		this.filters = new cl.Filters('ports', [
 			{ id: 'status', title: _('Status'), of: (p) => p.up ? IN_USE : IDLE, fixed: [ IN_USE, IDLE ] },
+			{ id: 'score', title: _('24h Anomaly Score'), of: (p) => p.sound && level(p.sound.score)[1], fixed: [] },
 			{ id: 'native', title: _('Native VLAN'), of: (p) => p.vlan?.native },
 			{ id: 'speed', title: _('Link Speed'), of: speed },
 			{ id: 'role', title: _('Operation'), of: (p) => p.role == 'wan' ? _('Internet') : _('Switching') }
@@ -114,11 +125,13 @@ return view.extend({
 		data.follow(() => data.load(true, { bandwidth: false, counters: true }).then((s) => {
 			this.take(s);
 			this.draw();
+			this.ask();
 			if (!this.timeline.node.hidden) this.timeline.load();
 			this.panel?.refresh();
 			this.counters();
 		}), 5, { rest: 30 });
 		this.counters();
+		this.ask();
 		wans.ask(snap)?.then((r) => { this.isps = r; this.draw(); this.panel?.refresh(); });
 
 		return E('div', { 'class': 'u-list u-ports' }, [ side, this.timeline.node, E('div', { 'class': 'u-ports-main' }, [ this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]) ]);
@@ -132,9 +145,32 @@ return view.extend({
 
 		this.snap = snap;
 		this.ports = sockets.all(snap).map((p, i) => ({ ...p,
-			idx: p.fibre ? 99 : +(String(p.label).match(/\d+/) || [ i + 1 ])[0], vlan: p.fibre ? null : vui.summary(vm, p.device), stats: p.stats || {},
+			idx: p.fibre ? 99 : +(String(p.label).match(/\d+/) || [ i + 1 ])[0], vlan: p.fibre ? null : vui.summary(vm, p.device), sound: p.fibre ? null : this.links[p.device], stats: p.stats || {},
 			conn: p.clients.map((c) => c.display).join(', ') || null }));
 	},
+
+	/* the router counts once a minute */
+	ask() {
+		if (Date.now() - (this.asked || 0) < LINKS_EVERY)
+			return;
+		this.asked = Date.now();
+		L.resolveDefault(callLinks(), {}).then((l) => {
+			this.links = l;
+			this.ports.forEach((p) => { p.sound = p.fibre ? null : l[p.device]; });
+			this.draw();
+			this.panel?.refresh();
+		});
+	},
+
+	/* what the score is made of, in words */
+	sound(p) {
+		const s = p.sound;
+
+		return [ _('Since %s').format(data.fmtDateTime(s.since)), _('Damaged packets: %d').format(s.errors), _('Lost links: %d').format(s.downs) ].join('\n');
+	},
+
+	/* the switch counts damaged packets where only cortex.clientid looks */
+	errors: (p) => p.sound ? p.sound.total + (p.stats.tx_errors || 0) : sum(p, 'errors'),
 
 	connection(p) { return sockets.connection(p, this); },
 
@@ -193,7 +229,7 @@ return view.extend({
 
 	open(dev, tab) {
 		return (this.coming ??= L.require('cortex.portpanel').then((m) => this.panel = new m.PortPanel({
-			know: () => this, port: (d) => this.port(d), rate: (d) => this.rates[d], connection: (p) => this.connection(p), moved: (d, t) => this.moved(d, t),
+			know: () => this, level, errors: (p) => this.errors(p), port: (d) => this.port(d), rate: (d) => this.rates[d], connection: (p) => this.connection(p), moved: (d, t) => this.moved(d, t),
 			closed: () => { this.mark(null); if (/port=/.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search); },
 			saved: () => data.load(false, { bandwidth: false }).then((s) => { this.take(s); this.draw(); })
 		}))).then((p) => {

@@ -259,6 +259,7 @@ export function router(id) {
 			return { step: 300, start, aps: [ me, me == 'phy0-ap0' ? 'phy1-ap0' : 'phy0-ap0' ], signal: pick((i) => Math.round(-58 - 10 * Math.sin(i / 23) - 3 * Math.sin(i * 7) - (far(i) ? 12 : 0))),
 				retries: pick((i) => Math.max(0, Math.round(200 * (.08 + .05 * Math.sin(i / 9) + .03 * Math.sin(i * 5) + (far(i) ? .15 : 0))) / 200)), ap: pick((i) => far(i) ? 1 : 0), minutes: pick(() => 5) };
 		},
+		'cortex.clientid.links': { ports: Object.fromEntries(R.ports.map((p) => [ p, { since: NOW() - 86000, packets: 4e7, errors: 0, downs: 2, total: 0, up: NOW() - 41000, cable: 0, link: 0, score: 0 } ])) },
 		'cortex.clientid.history': (a) => { const step = { '1w': 3600, '1m': 21600 }[a.range] ?? 60, n = { '1w': 168, '1m': 120 }[a.range] ?? 60; return { range: a.range, step, start: NOW() - n * step, span: step, rx: Array(n).fill(4e6), tx: Array(n).fill(3e5), longer }; },
 		'cortex.flows.kept': (a) => ({ longer, ...(!longer.length ? {} : a.kind == 'ports' ? { hours: Array.from({ length: 700 }, (x, i) => [ Math.floor(NOW() / 3600) * 3600 - (700 - i) * 3600, 3e6, 2e5, 9e6, 6e5 ]) } :
 			a.kind == 'usage' ? { columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'tx_bytes' ], data: [ [ Object.keys(who)[0], 'TCP', 443, null, 9e9, 8e8 ], [ '00:00:00:00:00:00', '-', 0, null, 1e6, 1e6 ] ] } : {}) }),

@@ -12,6 +12,7 @@ import * as oui from 'cortex.clientid.oui';
 import * as cls from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as air from 'cortex.clientid.air';
+import * as links from 'cortex.clientid.links';
 import * as fp from 'cortex.clientid.fingerprint';
 import * as presence from 'cortex.clientid.presence';
 import * as st from 'cortex.clientid.state';
@@ -584,6 +585,44 @@ section('history');
 		eq(length(filter(air.query(a, C).signal, (v) => v != null)), 1, 'air: a clock set back begins anew');
 		for (let i = 0; i < 40; i++) go(60 + i, C, 'x' + i, -40, 1, 1);
 		eq([ length(a.aps), air.query(a, C).ap[287] ], [ 31, 31 ], 'air: more access points than names');
+	}
+
+	/* ports: damaged packets and lost links of a day */
+	{
+		const l = links.create(), H0 = T0 - T0 % 3600, go = (t, packets, errors, downs, ups) => links.sample(l, H0 + t, { lan1: { packets, errors, downs, ups: ups ?? downs } }), q = () => links.query(l).lan1;
+
+		eq(links.query(l), {}, 'links: nothing yet');
+		go(0, 5000000, 700, 30);
+		eq(q(), { since: H0, packets: 0, errors: 0, downs: 0, total: 700, up: null, cable: 0, link: 0, score: 0 }, 'links: what was before does not count');
+		go(60, 5999991, 709, 40);
+		eq([ q().errors, q().downs, q().score, q().up ], [ 9, 10, 0, H0 + 60 ], 'links: a few say nothing, nor a computer that sleeps');
+		go(120, 5999991, 709, 40);
+		eq(q().up, H0 + 60, 'links: up since then');
+		go(180, 6999900, 800, 45);
+		eq([ q().cable, q().link, q().score ], [ 29, 20, 29 ], 'links: a cable with errors, the worse of both counts');
+		go(240, 100, 0, 45);
+		eq([ q().packets, q().errors, q().total ], [ 2000000, 100, 0 ], 'links: counters that begin anew');
+		go(300, 200, 5000, 200);
+		eq([ q().cable, q().link ], [ 63, 100 ], 'links: no more than 100');
+		go(25 * 3600, 300, 5000, 200);
+		eq([ q().errors, q().downs, q().score, q().since ], [ 0, 0, 0, H0 + 2 * 3600 ], 'links: nothing older than a day');
+		go(3600, 300, 5000, 200);
+		eq(q().since, H0 + 3600, 'links: a clock set back begins anew');
+		links.sample(l, H0 + 3700, {});
+		eq(links.query(l), {}, 'links: a port that is gone');
+
+		const root = fs.mkdtemp('/tmp/cortex-links-test-XXXXXX'), put = (f, v) => { let d = root; for (let x in slice(split(f, '/'), 0, -1)) fs.mkdir(d += '/' + x); fs.writefile(`${root}/${f}`, v); };
+
+		for (let d in [ 'lan1', 'phy0-ap0', 'br-lan' ]) {
+			put(`sys/class/net/${d}/statistics/rx_packets`, '900\n');
+			put(`sys/class/net/${d}/statistics/rx_errors`, '0\n');
+			put(`sys/class/net/${d}/statistics/rx_crc_errors`, '12\n');
+			put(`sys/class/net/${d}/carrier_down_count`, '3\n');
+			if (d != 'br-lan') put(`sys/class/net/${d}/device/x`, '');
+		}
+		put('sys/class/net/phy0-ap0/phy80211/x', '');
+		eq(links.read(root), { lan1: { packets: 900, errors: 12, downs: 3, ups: 0 } }, 'links: sockets only, and the errors the switch counts');
+		system([ 'rm', '-r', root ]);
 	}
 
 	/* the running sum is what the slots hold, also over gaps and past 24 hours */
