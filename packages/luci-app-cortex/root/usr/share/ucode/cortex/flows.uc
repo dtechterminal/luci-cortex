@@ -5,6 +5,7 @@
 
 import * as uci from 'uci';
 import * as fs from 'fs';
+import { in_network, network } from 'cortex.common';
 
 /* the names in the leases, by address, or by MAC */
 export function dhcp_hosts(by_mac) {
@@ -31,25 +32,6 @@ function oui_vendor(mac) {
 	return r ? r.vendor : null;
 }
 
-/* "192.0.2.0/24" or "2001:db8::/48" -> { net: [bytes], bits }, or null */
-export function parse_cidr(s) {
-	const m = match(type(s) == 'string' ? s : '', /^([0-9a-fA-F.:]+)\/([0-9]{1,3})$/);
-	const net = m ? iptoarr(m[1]) : null;
-
-	return net && +m[2] <= length(net) * 8 ? { net, bits: +m[2] } : null;
-};
-
-function in_net(addr, c) {
-	if (!addr || !c || length(addr) != length(c.net))
-		return false;
-	for (let i = 0, left = c.bits; left > 0; i++, left -= 8) {
-		const mask = left >= 8 ? 0xff : (0xff << (8 - left)) & 0xff;
-		if ((addr[i] & mask) != (c.net[i] & mask))
-			return false;
-	}
-	return true;
-}
-
 /* What the firmware's g2425g-passthrough has set up, as it writes it down for
  * itself (its module g2425g.passthrough: STATE_DIR, lease_file(), parse_lease();
  * tests/flows/passthrough.uc holds this against it). Not asked over ubus:
@@ -74,9 +56,9 @@ export function passthrough_client() {
 	if (!s) return null;
 
 	const cidrs = [ s.x + (index(s.x, ':') < 0 ? '/32' : '/128') ];
-	if (parse_cidr(s.prefix)) push(cidrs, s.prefix);
+	if (network(s.prefix)) push(cidrs, s.prefix);
 
-	return { address: s.x, mac: s.mac, vendor: oui_vendor(s.mac), prefix: s.prefix, cidrs, nets: map(cidrs, parse_cidr), near: s.downstream, far: s.ppp };
+	return { address: s.x, mac: s.mac, vendor: oui_vendor(s.mac), prefix: s.prefix, cidrs, nets: map(cidrs, network), near: s.downstream, far: s.ppp };
 };
 
 /* The networks that are up: { name, zone, dev, nets, own, wan4, wan6 }.
@@ -97,11 +79,11 @@ function networks(bus) {
 		if (!i.up || i.interface == 'loopback') continue;
 		const e = { name: i.interface, zone: zones[i.interface], dev: i.l3_device ?? i.device, nets: [], own: {} };
 		for (let a in [ ...(i['ipv4-address'] ?? []), ...(i['ipv6-address'] ?? []) ]) {
-			push(e.nets, parse_cidr(`${a.address}/${a.mask}`));
+			push(e.nets, network(`${a.address}/${a.mask}`));
 			e.own[a.address] = true;
 		}
 		for (let p in i['ipv6-prefix-assignment'] ?? [])
-			push(e.nets, parse_cidr(`${p.address}/${p.mask}`));
+			push(e.nets, network(`${p.address}/${p.mask}`));
 		for (let r in i.route ?? []) {
 			if (r.mask != 0) continue;
 			if (r.target == '0.0.0.0') e.wan4 = true;
@@ -140,7 +122,7 @@ function network_of(nets, dev, addr, remote) {
 	let best = null, bits = -1;
 	for (let n in nets)
 		for (let c in n.nets)
-			if (c && c.bits > bits && in_net(a, c)) {
+			if (c && c.bits > bits && in_network(a, c)) {
 				best = n;
 				bits = c.bits;
 			}
@@ -149,7 +131,7 @@ function network_of(nets, dev, addr, remote) {
 
 function is_passthrough(pt, addr) {
 	const a = iptoarr(addr ?? '');
-	return pt && a && length(filter(pt.nets, (c) => in_net(a, c))) > 0;
+	return pt && a && length(filter(pt.nets, (c) => in_network(a, c))) > 0;
 }
 
 /* What is known about the addresses of this router's side: -> (addr) -> {

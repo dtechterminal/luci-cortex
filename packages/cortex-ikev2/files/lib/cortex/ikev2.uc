@@ -16,6 +16,7 @@ import { access, chmod, lsdir, mkdir, open, popen, readfile, readlink, rename, r
 import * as ubus from 'ubus';
 import * as uci from 'uci';
 import * as common from 'cortex.common';
+import { quote } from 'cortex.common';
 import * as ipsec from 'cortex.ipsec';
 import { listen } from 'cortex.vici';
 
@@ -48,10 +49,6 @@ const SID = /^[a-z0-9_]{1,32}$/;
 const IKE = [ 'aes256-sha256-ecp256-x25519-modp3072-modp2048', 'aes256gcm16-prfsha256-ecp256-x25519-modp3072' ];
 const ESP = [ 'aes128-sha256-ecp256-x25519-modp3072-modp2048-modpnone', 'aes256-sha256-ecp256-x25519-modp3072-modp2048-modpnone',
 	'aes256gcm16-ecp256-x25519-modp3072-modpnone' ];
-
-function quote(s) {
-	return `'${replace(`${s}`, "'", "'\\''")}'`;
-}
 
 // { code, out } of a program; no shell reads the arguments
 function run(args, input) {
@@ -154,7 +151,7 @@ export function settings() {
 };
 
 export function network(address, bits) {
-	return ipsec.net(`${address}/${bits}`).text;
+	return common.network(`${address}/${bits}`).text;
 };
 
 // "2001:db8:1:2" of an address; cortex-ip6share writes prefixes the same way
@@ -577,10 +574,10 @@ export function site(name) {
 	if (!t || problem(c, net, t) in [ 'nets', 'overlap_self', 'overlap_own', 'overlap_other' ])
 		return null;
 
-	const mine = (r) => filter(map(net.own, (o) => split(o[0], '/')[0]), (a) => length(ipsec.net(a).a) == length(r.a) &&
-		length(filter(t.local, (l) => ipsec.overlap(ipsec.net(l), ipsec.net(a)))))[0];
+	const mine = (r) => filter(map(net.own, (o) => split(o[0], '/')[0]), (a) => length(common.network(a).a) == length(r.a) &&
+		length(filter(t.local, (l) => ipsec.overlap(common.network(l), common.network(a)))))[0];
 
-	return { ifid: IFID + ipsec.number_of(name), mtu: t.mtu, routes: map(t.remotes, (r) => [ ipsec.net(r).text, mine(ipsec.net(r)) ]) };
+	return { ifid: IFID + ipsec.number_of(name), mtu: t.mtu, routes: map(t.remotes, (r) => [ common.network(r).text, mine(common.network(r)) ]) };
 };
 
 // the VPN is off: what was there for the daemon goes

@@ -9,9 +9,9 @@
 
 import { connect } from 'ubus';
 import * as uci from 'uci';
-import { dhcp_hosts, interfaces, merge, parse_cidr, passthrough_client, surroundings } from 'cortex.flows';
+import { dhcp_hosts, interfaces, merge, passthrough_client, surroundings } from 'cortex.flows';
 import * as history from 'cortex.flowhistory';
-import { drive_ranges } from 'cortex.common';
+import { drive_ranges, network } from 'cortex.common';
 
 function daemon_call(method, args) {
 	const c = connect();
@@ -159,7 +159,7 @@ function recorder_args(a) {
 
 	/* for flows recorded before the recorder knew an address of ours */
 	const locals = uniq([ ...(pt?.cidrs ?? []),
-		...filter(type(a.locals) == 'array' ? a.locals : [], (s) => parse_cidr(s) && !match(s, /^fe80/i)) ]);
+		...filter(type(a.locals) == 'array' ? a.locals : [], (s) => index(s, '/') > 0 && network(s) && !match(s, /^fe80/i)) ]);
 	if (length(locals)) p.locals = slice(locals, 0, 64);
 
 	const src = text('src', 2048), dst = text('dst', 2048);

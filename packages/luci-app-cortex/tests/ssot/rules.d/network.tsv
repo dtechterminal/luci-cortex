@@ -1,0 +1,2 @@
+# network: one function reads a network ("192.0.2.0/24"), for every ucode service.
+0xff *<< *\(|\\/\(\[0-9\]\{1,3\}\)	cortex.common network(), in_network() (packages/cortex-common/files/lib/cortex/common.uc)	packages/cortex-common/files/lib/cortex/common.uc	packages/*.uc	const mask = (0xff << (8 - left)) & 0xff;

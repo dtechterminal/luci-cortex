@@ -13,6 +13,7 @@
 'use strict';
 
 import { readfile } from 'fs';
+import { network as net, in_network } from 'cortex.common';
 
 export const PROTO = 'ipsec', PREFIX = 'ipsec', MAX = 16;
 const NAME = /^ipsec[0-9]{1,3}$/, TAG = /^[0-9a-f]{16}$/;
@@ -46,30 +47,9 @@ export const words = (v) => type(v) == 'array' ? v : filter(split(v ?? '', /[ \t
 
 // --- networks ----------------------------------------------------------------
 
-// { a: bytes, bits, text } of "192.0.2.0/24", "192.0.2.1" or "2001:db8::/48"; null when it is none
-export function net(s) {
-	const m = match(s ?? '', /^([0-9A-Fa-f:.]+)(\/([0-9]{1,3}))?$/), a = m && iptoarr(m[1]);
-
-	if (!a)
-		return null;
-
-	const bits = m[3] != null ? +m[3] : length(a) * 8;
-
-	if (bits > length(a) * 8)
-		return null;
-	for (let i = 0; i < length(a); i++) {
-		const n = bits - 8 * i;
-
-		a[i] &= n >= 8 ? 0xff : n <= 0 ? 0 : 0xff & (0xff << (8 - n));
-	}
-	return { a, bits, text: `${arrtoip(a)}/${bits}` };
-};
-
 // have they addresses in common?
 export function overlap(x, y) {
-	const bits = min(x.bits, y.bits);
-
-	return length(x.a) == length(y.a) && net(`${arrtoip(x.a)}/${bits}`).text == net(`${arrtoip(y.a)}/${bits}`).text;
+	return x.bits <= y.bits ? in_network(y.a, x) : in_network(x.a, y);
 };
 
 // --- the settings ------------------------------------------------------------
