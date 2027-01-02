@@ -266,7 +266,7 @@ return baseclass.extend({
 	},
 
 	/* a peer's latest handshake (Unix time) as text */
-	handshake: (t) => +(t || 0) ? _('%t ago').format(Math.max(0, Date.now() / 1000 - +t)) : _('Never'),
+	handshake: (t) => data.ago(+t, _('Never')),
 
 	/* addresses in the server's subnet already taken (router and peers) */
 	used(srv) {

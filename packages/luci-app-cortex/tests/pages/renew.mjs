@@ -26,19 +26,20 @@ test('fibre: the light level', 'g2425g', `${SET}internet#fibre`, async (p, is, s
 	/* from here on: a slow computer may still be loading the page before this */
 	const n = p.calls.filter((c) => c.call == 'cortex.gpon.status').length;
 	a.rx_power_dbm = -27.43;
+	a.voltage_v = 3.19;
 	s.tell('gpon');
 	is(await has(p, '-27.4'), 'the new one');
-	is(await p.eval(() => [ ...document.querySelectorAll('#view details') ].some((d) => d.open && d.textContent.includes('-27.4'))), 'in the details somebody has opened');
+	is(await p.eval(() => [ ...document.querySelectorAll('#view details') ].some((d) => d.open && d.textContent.includes('3.19 V'))), 'in the details somebody has opened');
 	is(p.calls.filter((c) => c.call == 'cortex.gpon.status').length == n, 'from the stream, without a question');
 });
 
 test('VPN: a handshake', 'g2425g', `${SET}vpn#server`, async (p, is, s) => {
 	await wants(s, 'wg');
 	const peer = s.router.answers['luci.wireguard.getWgInstances'].wg0.peers[0];
-	is(await has(p, '2h'), 'the last one');
+	is(await has(p, '2 hours ago'), 'the last one');
 	peer.latest_handshake = Math.floor(Date.now() / 1000);
 	s.tell('wg');
-	is(await gone(p, '2h'), 'a new one');
+	is(await gone(p, '2 hours ago'), 'a new one');
 }, { change: (r) => { r.answers['luci.wireguard.getWgInstances'].wg0.peers[0].latest_handshake = Math.floor(Date.now() / 1000) - 7300; } });
 
 test('storage: a disk comes and goes', 'mt41p', `${SET}storage`, async (p, is, s) => {

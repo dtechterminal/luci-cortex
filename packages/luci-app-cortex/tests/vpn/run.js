@@ -433,7 +433,8 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 
 		eq(wg.handshake(0), 'Never', 'never');
 		eq(wg.handshake(null), 'Never', 'none');
-		eq(/^[0-9]+s ago$/.test(wg.handshake(Date.now() / 1000 - 30)), true, 'ago');
+		eq(wg.handshake(Date.now() / 1000 - 30), 'just now', 'now');
+		eq(/2 hours ago/.test(wg.handshake(Date.now() / 1000 - 7300)), true, 'ago');
 	});
 
 	await t('AmneziaWG names: the router\'s rule, and a zone name\'s length', () => {
