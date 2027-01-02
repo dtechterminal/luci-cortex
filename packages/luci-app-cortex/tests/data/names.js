@@ -24,7 +24,7 @@ const eq = (a, b, w) => { if (a !== b) { bad++; console.log(`FAIL ${w}: "${a}", 
 	await d.learnNames();
 	for (const [ dev, want ] of Object.entries({
 		pon0: 'Fibre', 'pon0.4052': 'Fibre, VLAN 4052', voice: 'Fibre, VLAN 830', lan1: 'LAN 1', 'lan4.7': 'LAN 4, VLAN 7', 'lan1.4051': 'LAN 1 to the router behind it, VLAN 4051', wan: 'WAN',
-		'br-lan': 'Home network', 'br-lan.30': 'Guest network', 'br-lan.99': 'Home network, VLAN 99', 'br-things': 'IoT network', 'br-other': 'Other network',
+		'br-lan': 'LAN', 'br-lan.30': 'Guest network', 'br-lan.99': 'LAN, VLAN 99', 'br-things': 'IoT network', 'br-other': 'Other network',
 		'pppoe-wan': 'Internet (PPPoE over fibre)', 'pppoept-wan': 'Internet (PPPoE over fibre)', 'pppoe-wanb': 'WANB (PPPoE over LAN 4)', 'pppoe-second': 'Second (PPPoE over LAN 3)', 'pppoe-gone': 'GONE (PPPoE)', ppp0: 'Internet (PPPoE)',
 		eth0: 'Ethernet', eth1: 'Ethernet 2', 'eth0.7': 'Ethernet, VLAN 7', usb0: 'USB tethering', usbwan: 'USB tethering', wwan0: 'Mobile modem',
 		'phy0-ap0': 'Home (WiFi 2.4 GHz)', 'phy1-ap0': 'Home (WiFi 5 GHz)', 'phy0-sta0': 'WiFi uplink Upstairs (WiFi 2.4 GHz)', ra0: 'WiFi 5 GHz', wlan0: 'WiFi', 'phy9-ap3': 'WiFi',
@@ -43,7 +43,7 @@ const eq = (a, b, w) => { if (a !== b) { bad++; console.log(`FAIL ${w}: "${a}", 
 	eq(d.netLabel('kidsTV'), 'kidsTV', 'a name as somebody wrote it');
 	eq(d.netLabel('wan2'), 'WAN2', 'networks with a number as before');
 	eq(d.plainText('Connect: pppoe-wan <--> pon0.4052, br-lan: port 1(lan1), phy1-ap0: AP-STA, ifb4pppoe-wan'),
-		'Connect: Internet (PPPoE over fibre) <--> Fibre, VLAN 4052, Home network: port 1(LAN 1), Home (WiFi 5 GHz): AP-STA, Smart Queues', 'a log line');
+		'Connect: Internet (PPPoE over fibre) <--> Fibre, VLAN 4052, LAN: port 1(LAN 1), Home (WiFi 5 GHz): AP-STA, Smart Queues', 'a log line');
 	eq(d.plainText('wan is up, lan too; plan2 island1 stays'), 'wan is up, lan too; plan2 island1 stays', 'words stay');
 	console.log(bad ? `names: ${bad} failed` : 'names: ok');
 	process.exit(bad ? 1 : 0);

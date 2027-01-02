@@ -88,7 +88,7 @@ function uplinkDev(s) {
 	if (s.lan && up.length == 1)
 		return { name: up[0].device, label: data.netLabel(s.lan.interface), facing: false };
 	if (s.lan)
-		return { name: s.lan.l3_device || s.lan.device, label: _('Home network'), facing: true };
+		return { name: s.lan.l3_device || s.lan.device, label: data.netLabel(s.lan.interface), facing: true };
 
 	return null;
 }

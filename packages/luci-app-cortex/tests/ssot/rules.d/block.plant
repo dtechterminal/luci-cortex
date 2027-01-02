@@ -1,1 +1,2 @@
 const f = fs.open('/proc/net/nf_conntrack', 'w');
+label: _('Home network')
