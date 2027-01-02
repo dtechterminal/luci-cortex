@@ -251,7 +251,6 @@ for (let u in [ 'https://192.0.2.1/x.png', 'https://[::1]/x.png', 'https://local
                 'https://example.com/a\nb', 'https://intranet/x.png' ])
 	eq(lat.safe_url(u), null, `unsafe URL ${sprintf('%J', u)}`);
 
-eq(lat.sh_quote("it's"), "'it'\\''s'", 'shell quoting');
 
 /* ---- live probes against the fake servers ---- */
 

@@ -54,7 +54,7 @@ else ok 'the scripts read the state directory from env.sh'; fi
 
 if [ -x "$UCODE" ]; then
 	L=$(dirname "$(dirname "$UCODE")")/lib
-	out=$(cd "$f" && LD_LIBRARY_PATH="$L${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$UCODE" -L "$here/stubs/*.uc" -L "$L/ucode/*.so" -e "
+	out=$(cd "$f" && LD_LIBRARY_PATH="$L${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$UCODE" -L "$here/stubs/*.uc" -L "$top/packages/cortex-common/files/lib/*.uc" -L "$L/ucode/*.so" -e "
 		const m = loadfile('$rpcd')()['cortex.tailscale'];
 		const ip = (a) => m.set_ip.call({ args: { ipv4: a } }).error == 'Add a Tailscale API access token first.' ? 'in' : 'out';
 		print(join(',', map([ '100.64.0.0', '100.127.255.255', '100.128.0.0', '100.63.255.255', '198.51.100.1', 'x' ], ip)), '|',

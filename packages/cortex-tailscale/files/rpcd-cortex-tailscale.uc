@@ -24,6 +24,7 @@
 
 import { readfile, writefile, popen, access, unlink } from 'fs';
 import { cursor } from 'uci';
+import { quote as q } from 'cortex.common';
 
 /* paths: /usr/share/cortex-tailscale/env.sh (TS_BIN, TS_DAEMON,
    TS_INSTALLER, TS_KEEPER, TS_JOB) says the same; tests/run.sh checks */
@@ -66,8 +67,6 @@ function in_cidr4(ip, cidr) {
 	const c = split(cidr, '/'), n = ip4n(ip), net = ip4n(c[0]), size = 1 << (32 - +c[1]);
 	return n != null && net != null && int(n / size) == int(net / size);
 }
-
-function q(s) { return "'" + replace(`${s}`, "'", "'\\''") + "'"; }
 
 function sh(cmd) {
 	const p = popen(`${cmd} 2>&1`, 'r');

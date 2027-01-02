@@ -24,16 +24,13 @@ import * as uloop from 'uloop';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as mw from 'cortex.multiwan';
+import { quote as sh_quote } from 'cortex.common';
 import { news } from 'cortex.news';
 
 const RUN = mw.RUN_DIR;
 const CMD = ARGV[0] ?? 'once';
 /* once: decide and report, change nothing */
 const DRY = (CMD == 'once');
-
-function sh_quote(s) {
-	return "'" + replace('' + s, "'", "'\\''") + "'";
-}
 
 function run(cmd) {
 	const p = fs.popen(cmd + ' 2>&1', 'r');
