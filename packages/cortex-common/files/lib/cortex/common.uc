@@ -2,6 +2,7 @@
 //
 //   router_seed, spread   per-router schedule offsets (cortex-speedtest,
 //                         cortex-update; update salts its seed with 'update-')
+//   phy_by_config         the phy of a wifi-device (Channel AI, transmit power)
 //   parse_time            HH:MM (one-digit hours allowed) -> [ h, m ]
 //   CRONTAB_LOCK,         the one lock directory every writer of root's
 //   crontab_merge,        crontab takes, and the locked rewrite
@@ -37,6 +38,43 @@ export function spread(seed, n) {
 		h = ((h * 33) ^ ord(seed, i)) & 0x7fffffff;
 
 	return h % n;
+}
+
+/*
+ * The phy of a wifi-device from its config, read-only, the way wifi-scripts'
+ * find_phy() matches it (path, then macaddr, then the phy option), but
+ * without renaming anything. Works while the radio is off. sysfs: the
+ * /sys/class/ieee80211 directory (tests pass a fixture).
+ */
+export function phy_by_config(cfg, sysfs) {
+	sysfs ??= '/sys/class/ieee80211';
+
+	const phys = fs.lsdir(sysfs) ?? [];
+	const idx = (p) => +trim(fs.readfile(`${sysfs}/${p}/index`) ?? '0');
+
+	for (let path in (type(cfg?.path) == 'array' ? cfg.path : [ cfg?.path ])) {
+		if (!path) continue;
+
+		const parts = split(path, '+');
+		let m = filter(phys, (p) => {
+			const rp = fs.realpath(`${sysfs}/${p}/device`) ?? '';
+
+			return rp != '' && substr(rp, -length(parts[0])) == parts[0];
+		});
+
+		m = sort(m, (a, b) => idx(a) - idx(b));
+
+		if (m[+(parts[1] ?? 0)]) return m[+(parts[1] ?? 0)];
+	}
+
+	if (cfg?.macaddr)
+		for (let p in phys)
+			if (trim(fs.readfile(`${sysfs}/${p}/macaddress`) ?? '') == lc(cfg.macaddr)) return p;
+
+	if (cfg?.phy && cfg.phy in phys)
+		return cfg.phy;
+
+	return null;
 }
 
 /* 'H:MM' or 'HH:MM', 00:00-23:59 -> [ h, m ], else null */

@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require uci';
+'require rpc';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.chanai as chanai';
@@ -25,11 +26,12 @@ const on = (v) => v == '1' || v === true;
    UniFi default when the box is ticked */
 const RSSI_DEF = -80;
 
-/* Transmit power presets, as steps below the radio's maximum from
-   iwinfo's txpowerlist: High = maximum, Medium = 6 dB less, Low = 12 dB
-   less (each the nearest listed level at or below). Auto leaves txpower
-   unset (the driver's regulatory maximum). */
-const STEP = { high: 0, medium: 6, low: 12 };
+/* what each radio may send and what it does, in dBm. The router works it out
+   (cortex.wifipower): High is the most the radio may use on its channel, Medium
+   and Low a step below that. -> { far, radios: { <name>: { max, top, now,
+   choice, levels, saved, uncalibrated, ... } } } */
+const callPower = rpc.declare({ object: 'cortex.wifi', method: 'status', expect: { '': {} } });
+const CHOICES = [ [ 'high', _('High') ], [ 'medium', _('Medium') ], [ 'low', _('Low') ] ];
 
 /* the htmode family a radio is configured in: VHT when iwinfo lists it, else HT */
 function famOf(modes) {
@@ -53,24 +55,43 @@ function widths(modes, htmode, w160) {
 	return out.sort((a, b) => a - b);
 }
 
-function level(powers, preset) {
-	const max = Math.max.apply(null, powers.map((p) => +p.dbm));
-	const want = max - STEP[preset];
-	const fit = powers.map((p) => +p.dbm).filter((d) => d <= want).sort((a, b) => b - a)[0];
+/* what a radio's power is set to: 'off', 'auto', 'high', 'medium', 'low', or
+   'custom' for a number. A number that an older version saved for High, Medium
+   or Low cannot be told from one that a person typed, so it shows as a number. */
+function presetOf(d) {
+	if (on(d.disabled)) return 'off';
+	if (d.txpower != null && d.txpower !== '') return 'custom';
 
-	return fit ?? Math.min.apply(null, powers.map((p) => +p.dbm));
+	return CHOICES.some(([ k ]) => k == d.txpower_choice) ? d.txpower_choice : 'auto';
 }
 
-/* the preset a saved txpower matches, or 'custom' */
-function presetOf(powers, d) {
-	if (on(d.disabled)) return 'off';
-	if (d.txpower == null || d.txpower === '') return 'auto';
-	if (!powers.length) return 'custom';
+/* the two options of a choice, or of a number in dBm */
+function powerOf(v) {
+	const dbm = /^\d+$/.test(v || '');
 
-	for (const k of [ 'high', 'medium', 'low' ])
-		if (String(level(powers, k)) == String(d.txpower)) return k;
+	return { txpower: dbm ? String(v) : null, txpower_choice: !dbm && CHOICES.some(([ k ]) => k == v) ? v : null };
+}
 
-	return 'custom';
+/* "High (27 dBm)" */
+const withDbm = (label, dbm) => dbm == null ? label : _('%s (%d dBm)').format(label, dbm);
+
+/* is this number far below what Auto gives? */
+const isFar = (power, p, dbm) => p?.max != null && +dbm > 0 && +dbm <= p.max - power.far;
+
+/* what is wrong with a radio's power, in plain words, or null */
+function trouble(d, power) {
+	const p = power?.radios?.[d['.name']];
+	const band = data.BAND[d.band] || d['.name'];
+
+	if (!p || on(d.disabled)) return null;
+	if (p.uncalibrated)
+		return _('%s WiFi is very weak: it can use only %d dBm, because this router\'s own WiFi calibration was not found. The power setting cannot change that. Please send a problem report.').format(band, p.max ?? p.top ?? 3);
+	if (isFar(power, p, d.txpower))
+		return _('%s WiFi is set to %d dBm. Auto would give %d dBm, which reaches further.').format(band, d.txpower, p.max);
+	if (p.max != null && p.top != null && p.max <= p.top - power.far)
+		return _('%s WiFi may use at most %d dBm on channel %d in this country. Other channels allow up to %d dBm.').format(band, p.max, p.channel, p.top);
+
+	return null;
 }
 
 return baseclass.extend({
@@ -78,23 +99,46 @@ return baseclass.extend({
 	widthOf: widthOf,
 	famOf: famOf,
 	widths: widths,
+	presetOf: presetOf,
+	powerOf: powerOf,
+	trouble: trouble,
+
+	/* -> Promise of the power of every radio; {} when the router did not say */
+	power: () => L.resolveDefault(callPower(), {}).then((r) => r || {}),
+
+	/* the choices of a radio's power: [ value, label ], Auto as '' */
+	powerChoices(power, name) {
+		const p = power?.radios?.[name];
+
+		return [ [ '', withDbm(_('Auto'), p?.max) ] ].concat(CHOICES.map(([ k, t ]) => [ k, withDbm(t, p?.levels?.[k]) ]));
+	},
+
+	/* what Auto gives, beside a number: rows of form f while number(v) is one */
+	beside(f, power, name, number, cls) {
+		const p = power?.radios?.[name];
+
+		if (p?.max == null) return;
+		f.text('', _('Auto gives %d dBm here.').format(p.max), { cls, show: (v) => +number(v) > 0 && !isFar(power, p, number(v)) });
+		f.text('', E('span', { 'class': 'u-warn' }, [ _('Auto gives %d dBm here. This number is far below that, so WiFi does not reach as far.').format(p.max) ]),
+			{ cls, show: (v) => isFar(power, p, number(v)) });
+	},
 
 	/* every wifi-device with its band (wireless must be loaded) */
 	devices(rinfo) {
 		return uci.sections('wireless', 'wifi-device').map((d) => Object.assign({}, d, { band: data.bandOf(d, rinfo) }));
 	},
 
-	/* -> Promise of { name: { freqs, powers } } for every radio */
+	/* -> Promise of { name: { freqs, powers, power } } for every radio */
 	load(devs) {
-		return Promise.all(devs.map((d) => Promise.all([ set.freqs(d['.name']), set.powers(d['.name']) ])))
-			.then((r) => devs.reduce((o, d, i) => (o[d['.name']] = { freqs: r[i][0] || [], powers: r[i][1] || [] }, o), {}));
+		return Promise.all([ this.power() ].concat(devs.map((d) => Promise.all([ set.freqs(d['.name']), set.powers(d['.name']) ]))))
+			.then(([ power, ...r ]) => devs.reduce((o, d, i) => (o[d['.name']] = { freqs: r[i][0] || [], powers: r[i][1] || [], power }, o), {}));
 	},
 
 	/*
 	 * Adds one radio's rows to form f under a band heading; keys are
 	 * prefixed with the radio name. -> a save(values) function that stages
 	 * the changes (set.put leaves unchanged options alone).
-	 * ctx: { rinfo (getWirelessDevices), ai (chanai.status()), lists ({ freqs, powers }) }
+	 * ctx: { rinfo (getWirelessDevices), ai (chanai.status()), lists ({ freqs, powers, power }) }
 	 */
 	rows(f, d, ctx) {
 		const name = d['.name'];
@@ -118,7 +162,10 @@ return baseclass.extend({
 		if (d.channel && d.channel != 'auto' && !chans.some((c) => c[0] == String(d.channel)))
 			chans.push([ String(d.channel), String(d.channel) ]);
 
-		const preset = presetOf(powers, d);
+		const preset = presetOf(d);
+		const power = ctx.lists?.power;
+		const own = power?.radios?.[name];
+		const wrong = trouble(d, power);
 		const rssi = d.rssi_reject_assoc_rssi;
 
 		f.head(data.BAND[d.band] || name, { cls: 'u-rad-band' });
@@ -126,21 +173,26 @@ return baseclass.extend({
 			f.chips(k('width'), _('Channel Width'), curW || ws[0], ws.map((w) => [ w, w ]), { cls: 'u-rad-w', show: (v) => v[k('tx')] != 'off' });
 		f.select(k('channel'), _('Channel'), d.channel || 'auto', chans, { cls: ws.length > 1 ? 'u-rad-ch' : null, show: (v) => v[k('tx')] != 'off' });
 		f.chips(k('tx'), _('Transmit Power'), preset, [
-			[ 'auto', _('Auto') ], [ 'high', _('High') ], [ 'medium', _('Medium') ], [ 'low', _('Low') ], [ 'custom', _('Custom') ], [ 'off', _('Disabled') ]
-		].filter(([ v ]) => powers.length || [ 'auto', 'custom', 'off' ].indexOf(v) >= 0), {
+			[ 'auto', _('Auto') ], ...CHOICES, [ 'custom', _('Custom') ], [ 'off', _('Disabled') ]
+		], {
 			cls: 'u-rad-tx',
-			help: d.band == '5g' ? _('Auto uses the most the radio rules allow on the channel.') : null, helpPopover: true
+			help: [ _('Auto and High use the most the radio may use on its channel. Medium and Low stay below that, also when the channel or the country changes.'),
+				own?.levels ? _('Now: High %d, Medium %d, Low %d dBm.').format(own.levels.high, own.levels.medium, own.levels.low) : null ].filter(Boolean).join(' '), helpPopover: true
 		});
-		f.input(k('dbm'), '', preset == 'custom' ? (d.txpower || '') : String(powers.length ? level(powers, 'high') : ''), {
+		f.input(k('dbm'), '', preset == 'custom' ? (d.txpower || '') : String(own?.max ?? ''), {
 			type: 'number', cls: 'u-rad-dbm', placeholder: 'dBm',
 			show: (v) => v[k('tx')] == 'custom',
 			validate: (v, all) => {
 				if (all[k('tx')] != 'custom') return null;
 				if (!/^\d+$/.test(v)) return _('Enter the power in dBm.');
-				const max = powers.length ? Math.max.apply(null, powers.map((p) => +p.dbm)) : 30;
+				const max = Math.max(own?.top ?? 0, ...powers.map((p) => +p.dbm)) || 30;
 				return +v >= 1 && +v <= max ? null : _('Enter 1-%d dBm.').format(max);
 			}
 		});
+		this.beside(f, power, name, (v) => v[k('tx')] == 'custom' ? v[k('dbm')] : null);
+		/* the number's own warning is the row above */
+		if (wrong && preset != 'custom')
+			f.text('', E('span', { 'class': 'u-warn' }, [ wrong ]), { show: (v) => v[k('tx')] != 'off' });
 		f.check(k('rssi'), '', rssi != null && rssi !== '', E('span', { 'data-tip': _('Devices with a weaker signal than this are refused, so they join a closer access point instead.') }, [ _('Minimum RSSI') ]), {
 			show: (v) => v[k('tx')] != 'off'
 		});
@@ -161,7 +213,9 @@ return baseclass.extend({
 			if (v[k('width')] != null)
 				put('htmode', v[k('width')] == curW ? d.htmode : `${fam}${v[k('width')]}`);
 			put('channel', v[k('channel')]);
-			put('txpower', tx == 'auto' ? null : tx == 'custom' ? v[k('dbm')] : String(level(powers, tx)));
+			const p = powerOf(tx == 'custom' ? v[k('dbm')] : tx);
+			put('txpower', p.txpower);
+			put('txpower_choice', p.txpower_choice);
 			put('rssi_reject_assoc_rssi', v[k('rssi')] ? v[k('rssiv')] : null);
 		};
 	}

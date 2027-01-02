@@ -1,0 +1,6 @@
+#!/bin/sh
+# The service behind the WiFi power choices Medium and Low: an update of Cortex
+# leaves a start script that is new off (see 87_luci-cortex-charts).
+/etc/init.d/cortex-txpower enable
+
+exit 0

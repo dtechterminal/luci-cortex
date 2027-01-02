@@ -223,6 +223,10 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
 	phase('wifi');
 	section('wireless (netifd)', call('network.wireless', 'status'));
 	section('iwinfo', run('iwinfo; for i in $(iwinfo | sed -n "s/^\\([^ ]*\\) .*ESSID.*/\\1/p"); do echo "--- $i stations: $(iwinfo $i assoclist 2>/dev/null | grep -c dBm)"; done'));
+	/* how strong: what each radio may send, what it does, what was chosen, and
+	 * where this unit's calibration came from (only the source, no values) */
+	section('WiFi power', call('cortex.wifi', 'status') + '\n' +
+		run('uci -q show wireless | grep -E "\\.(band|channel|htmode|country|txpower|txpower_choice)="; iw reg get | grep country; iw dev | grep -E "Interface|channel|txpower"; logread | grep -E "wifi-(cal|power)" | tail -n 5; [ -r /lib/g2425g/wifi-cal.sh ] && . /lib/g2425g/wifi-cal.sh && command -v wifical_source >/dev/null && for b in 2g 5g; do echo "calibration $b: $(wifical_source $b)"; done'));
 	section('channel AI', call('cortex.chanai', 'status'));
 
 	phase('offload');

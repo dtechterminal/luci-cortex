@@ -158,12 +158,22 @@ if (process.argv[5]) {
 	const cui = { BAND: mod.BAND, ago: mod.ago, fmtBytes: mod.fmtBytes };
 	const ch = new Function('L', 'baseclass', 'rpc', 'ui', 'cui', '_', 'E', fs.readFileSync(process.argv[5], 'utf8'))(
 		L, B, { declare: () => () => Promise.resolve(null) }, {}, cui, (s) => s, () => ({}));
-	const radio = new Function('L', 'baseclass', 'uci', 'data', 'set', 'chanai', '_', 'E', fs.readFileSync(process.argv[4], 'utf8'))(
-		L, B, { sections: () => [ { '.name': 'radio0', hwmode: '11g' }, { '.name': 'radio1', hwmode: '11a' } ] }, mod, {}, ch, (s) => s, () => ({}));
+	const radio = new Function('L', 'baseclass', 'uci', 'rpc', 'data', 'set', 'chanai', '_', 'E', fs.readFileSync(process.argv[4], 'utf8'))(
+		L, B, { sections: () => [ { '.name': 'radio0', hwmode: '11g' }, { '.name': 'radio1', hwmode: '11a' } ] }, { declare: () => () => Promise.resolve(null) }, mod, {}, ch, (s) => s, () => ({}));
 	const modes = [ 'HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'VHT160' ];
 	eq(radio.widths(modes, 'VHT80', false), [ '20', '40', '80' ], 'widths'); eq(radio.widths(modes, 'VHT160', false), [ '20', '40', '80', '160' ], 'widths keeps current');
 	eq(radio.widths(modes, null, true), [ '20', '40', '80', '160' ], 'widths 160'); eq(radio.widths([ 'HT20', 'HT40' ], 'HT40', true), [ '20', '40' ], 'widths HT');
 	eq(radio.devices().map((d) => d.band), [ '2g', '5g' ], 'devices band'); eq(radio.BAND, mod.BAND, 'radio BAND');
+	/* the power: choices are saved as choices, numbers stay numbers */
+	eq([ {}, { txpower: '20' }, { txpower_choice: 'medium' }, { txpower: '20', txpower_choice: 'low' }, { txpower_choice: 'x' }, { disabled: '1' } ].map(radio.presetOf),
+		[ 'auto', 'custom', 'medium', 'custom', 'auto', 'off' ], 'presetOf');
+	eq([ '', 'auto', 'high', '20' ].map(radio.powerOf), [ [ null, null ], [ null, null ], [ null, 'high' ], [ '20', null ] ].map(([ a, b ]) => ({ txpower: a, txpower_choice: b })), 'powerOf');
+	const pw = (o) => ({ far: 6, radios: { r: { max: 27, top: 27, channel: 36, uncalibrated: false, ...o } } });
+	const wrong = (d, o) => (radio.trouble({ '.name': 'r', band: '5g', ...d }, pw(o)) || '').slice(0, 22);
+	eq([ wrong({}, {}), wrong({ txpower: '22' }, {}), wrong({ txpower: '20', disabled: '1' }, {}), radio.trouble({ '.name': 'r' }, {}) ], [ '', '', '', null ], 'trouble: none');
+	eq(wrong({ txpower: '20' }, {}), '5 GHz WiFi is set to 2', 'trouble: a number far below Auto');
+	eq(wrong({}, { max: 3, top: 3, uncalibrated: true }), '5 GHz WiFi is very wea', 'trouble: no calibration');
+	eq(wrong({}, { max: 14, top: 23, channel: 149 }), '5 GHz WiFi may use at ', 'trouble: a weak channel');
 	eq(ch.BAND, mod.BAND, 'chanai BAND'); eq(ch.default2g({ default_2g: [ 1, 5, 9, 13 ] }), [ 1, 5, 9, 13 ], 'default2g'); eq(ch.default2g(null), [ 1, 6, 11 ], 'default2g fallback');
 	eq(ch.edge({ band_edge: null, country: 'IN' }), null, 'edge: daemon says none'); eq(ch.edge({ country: 'IN' }), 5875, 'edge: old daemon'); eq(ch.edge(null, 'IN'), 5875, 'edge: no daemon');
 	eq(ch.w160Ok({ width160: { available: true } }, [ 'VHT80' ]), false, 'w160 not listed'); eq(ch.w160Ok({ width160: { available: true } }, null), true, 'w160 no htmodes');
