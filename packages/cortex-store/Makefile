@@ -40,9 +40,11 @@ define Build/Compile
 endef
 
 define Package/cortex-store/install
-	$(INSTALL_DIR) $(1)/usr/lib/ucode/cortex $(1)/lib/upgrade/keep.d
+	$(INSTALL_DIR) $(1)/usr/lib/ucode/cortex $(1)/lib/upgrade/keep.d $(1)/etc/init.d
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/store.so $(1)/usr/lib/ucode/cortex/store.so
 	$(INSTALL_DATA) ./files/cortex-store.keep $(1)/lib/upgrade/keep.d/cortex-store
+	$(INSTALL_DATA) ./files/cortex-store.upgrade $(1)/lib/upgrade/cortex-store.sh
+	$(INSTALL_BIN) ./files/cortex-store.init $(1)/etc/init.d/cortex-store
 endef
 
 $(eval $(call BuildPackage,cortex-store))

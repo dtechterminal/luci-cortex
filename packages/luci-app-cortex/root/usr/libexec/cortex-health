@@ -9,15 +9,19 @@
 // written only once it has a line already (it was in use), so an unused
 // repeater uplink does not show as an outage. A WAN in Bridge mode has
 // no address to ping from and is skipped (cortex.health measurable()).
-// Hours without a line are the hours the router was off. 31 days are kept (a few kB on flash, rewritten
-// once an hour); the file is kept over firmware updates.
+// Hours without a line are the hours the router was off. 31 days are kept in
+// memory, and once a day on the flash (cortex.healthstore), also over upgrades.
 //   cortex-health [--force]   measure now (--force: even if this hour has a line)
+//   cortex-health --load      only bring the log into memory
+//   cortex-health --save      only write what is new to the flash
 'use strict';
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import { LOG, TARGET, format, parse, measurable } from 'cortex.health';
-const KEEP = 31 * 86400;
+import { LOG, TARGET, KEEP, format, parse, measurable } from 'cortex.health';
+import * as kept from 'cortex.healthstore';
+
+const SAVED = `${LOG}.saved`;   // the newest hour on the flash
 const now = time();
 const hour = now - now % 3600;
 const force = index(ARGV, '--force') >= 0;
@@ -30,7 +34,37 @@ function sh(cmd) {
 	return out ?? '';
 }
 
+function put(file, text) {
+	fs.writefile(`${file}.tmp`, text);
+	fs.rename(`${file}.tmp`, file);
+}
+
+const print_all = (l) => put(LOG, length(l) ? join('\n', l) + '\n' : '');
+
+/* after a start: what the flash has */
+if (fs.stat(LOG)?.type != 'file') {
+	const had = kept.load(now);
+
+	put(SAVED, `${had.saved}`);
+	print_all(map(had.lines, (f) => format(...f)));
+}
+if (index(ARGV, '--load') >= 0) exit(0);
+
 const lines = filter(split(trim(fs.readfile(LOG) ?? ''), '\n'), (l) => parse(l));
+
+/* -> the exit code. A log without a new hour writes nothing */
+function save(all) {
+	const why = kept.save(map(all, parse), now);
+
+	if (why != null) {
+		warn(`cortex-health: not saved: ${why}\n`);
+		return 1;
+	}
+	if (length(all)) put(SAVED, `${parse(all[-1])[0]}`);
+	return 0;
+}
+if (index(ARGV, '--save') >= 0) exit(save(lines));
+
 const seen = {};
 for (let l in lines) {
 	const f = parse(l);
@@ -74,6 +108,6 @@ const keep = filter(lines, (l) => {
 	const f = parse(l);
 	return f[0] > now - KEEP && !(force && f[0] == hour && index(map(add, (a) => parse(a)[1]), f[1]) >= 0);
 });
-fs.mkdir('/etc/cortex');
-fs.writefile(`${LOG}.tmp`, join('\n', [ ...keep, ...add ]) + '\n');
-fs.rename(`${LOG}.tmp`, LOG);
+const all = [ ...keep, ...add ];
+print_all(all);
+if (kept.due(+trim(fs.readfile(SAVED) ?? '0'), hour)) exit(save(all));

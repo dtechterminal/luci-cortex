@@ -1,0 +1,4 @@
+# sysupgrade: what Cortex keeps in memory for a day goes to the flash before the
+# settings are packed (/etc/init.d/cortex-store)
+cortex_store_save() { /etc/init.d/cortex-store stop >/dev/null 2>&1; return 0; }
+sysupgrade_init_conffiles="$sysupgrade_init_conffiles cortex_store_save"

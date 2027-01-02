@@ -1,12 +1,16 @@
 // The hourly Internet health check under the dashboard chart, one place
 // for the probe (/usr/libexec/cortex-health) and the rpcd plugin
-// (cortex.health): the log file, its line format and the probe target.
-// lib/upgrade/keep.d/luci-app-cortex keeps LOG (checked by tests/health).
+// (cortex.health): the log, its line format and the probe target.
+// LOG is in memory; once a day it goes to the flash (cortex.healthstore).
+// LOG_OLD is where it was before: read as well while it has hours to show, and
+// left alone, so that an older version finds it (keep.d, tests/health).
 //
 // A line: <start of the hour, epoch> <interface> <average ms | down>
 'use strict';
 
-export const LOG = '/etc/cortex/health.log';
+export const LOG = '/var/run/cortex-health.log';
+export const LOG_OLD = '/etc/cortex/health.log';
+export const KEEP = 31 * 86400;
 
 // whom each WAN pings, and how often per check; the dashboard names it
 // from cortex.health status (target)

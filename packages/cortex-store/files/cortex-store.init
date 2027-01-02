@@ -1,0 +1,15 @@
+#!/bin/sh /etc/rc.common
+# What Cortex only writes to the flash once a day is written before a restart,
+# too: each script of /usr/libexec/cortex-keep saves one kind. Before an
+# upgrade: /lib/upgrade/cortex-store.sh
+
+START=99
+STOP=12
+
+boot() { :; }
+start() { :; }
+stop() {
+	for s in /usr/libexec/cortex-keep/*; do
+		[ -x "$s" ] && "$s" 2>&1 | logger -t cortex-store
+	done
+}

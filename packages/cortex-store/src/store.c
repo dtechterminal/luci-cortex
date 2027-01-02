@@ -118,10 +118,15 @@ static const struct col SPEEDTEST[] = {
 	{ "error", T_TEXT, false }, { "detail", T_TEXT, false },
 };
 
+static const struct col HEALTH[] = {
+	{ "time", T_INT, false }, { "wan", T_TEXT, false }, { "ms", T_REAL, false },
+};
+
 #define COLS(c) c, sizeof(c) / sizeof(c[0])
 static const struct def DEFS[] = {
 	{ "flows", P_DRIVE, "start", true, 0, COLS(FLOWS) },
 	{ "speedtest", P_FLASH, "time", false, 100, COLS(SPEEDTEST) },
+	{ "health", P_FLASH, "time", false, 3000, COLS(HEALTH) },
 };
 #define COLS_MAX 32
 
