@@ -57,7 +57,7 @@ const GRACE = 4000;		/* ms that the stream may be away before the page asks by i
 const CALM = 5000;		/* ms between two new orders of the filter lists, and two looks at the clock in Live */
 const DEEP = 5;			/* answers of EXPORT rows asked again for a list that is scrolled */
 const TRIM = 600;		/* rows of History kept while its top is on show */
-const PHONE = '(max-width: 768px)';
+const PHONE = '(max-width: 768px), (max-height: 500px) and (pointer: coarse)';	/* also one held sideways; as in app.css */
 
 const SERVICES = {
 	21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'SMTP', 53: 'DNS', 80: 'HTTP', 110: 'POP3', 123: 'NTP',
@@ -192,13 +192,15 @@ const FlowTable = cui.Table.extend({
 	},
 
 	build(cols) {
-		const sum = cols.reduce((n, c) => n + c.w, 0);
+		/* p: px on a phone, where the table is moved sideways */
+		const sum = cols.reduce((n, c) => n + c.w, 0), slim = cols.reduce((n, c) => n + (c.p ?? c.w), 0);
 		this.node.style.setProperty('--fl-min', `${sum}px`);
+		this.node.style.setProperty('--fl-min-p', `${slim}px`);
 
 		this.lines = new Map();		/* id -> { r, tr } */
 		this.body = E('tbody');
 		dom.content(this.content, E('table', { 'class': 'u-tbl u-fl-t' }, [
-			E('thead', {}, [ E('tr', {}, cols.map((c) => E('th', { 'scope': 'col', 'class': `u-fl-c-${c.key}${c.phone ? ' u-ph' : ''}` }, [
+			E('thead', {}, [ E('tr', {}, cols.map((c) => E('th', { 'scope': 'col', 'class': `u-fl-c-${c.key}`, 'style': `--w: ${(c.w / sum * 100).toFixed(2)}%; --wp: ${((c.p ?? c.w) / slim * 100).toFixed(2)}%` }, [
 				E('span', { 'class': 'u-fl-h' }, [ E('span', {}, [ c.title ]), c.menu ? E('button', {
 					'type': 'button', 'class': `u-fl-f${this.opts.active(c.menu) ? ' active' : ''}`, 'data-filter': c.menu,
 					'aria-label': _('Filter by %s').format(c.title), 'aria-haspopup': 'true', 'aria-pressed': String(!!this.opts.active(c.menu)),
@@ -206,7 +208,7 @@ const FlowTable = cui.Table.extend({
 				}, [ data.icon('list-filter') ]) : '' ]) ]))) ]),
 			this.body
 		]));
-		cols.forEach((c, i) => this.content.querySelectorAll('th')[i].style.width = `${(c.w / sum * 100).toFixed(2)}%`);
+		if (this.opts.edge) this.content.append(this.opts.edge);
 	},
 
 	line(r, cols) {
@@ -216,12 +218,12 @@ const FlowTable = cui.Table.extend({
 		}, cols.map((c) => {
 			const v = c.render ? c.render(r) : r[c.key];
 
-			return E('td', { 'class': `u-fl-c-${c.key}${c.phone ? ' u-ph' : ''}` }, [ v == null || v === '' ? '-' : v ]);
+			return E('td', { 'class': `u-fl-c-${c.key}` }, [ v == null || v === '' ? '-' : v ]);
 		}));
 	},
 
-	/* the table has its own scroll bar; on a phone the page scrolls */
-	scroller() { return matchMedia(PHONE).matches ? window : this.content; },
+	/* the table has its own scroll bar; on a phone the cards and the pages move with it */
+	scroller() { return matchMedia(PHONE).matches ? this.node.parentNode : this.content; },
 
 	/* null while the first row is on show. Else a function that, after a
 	   change, scrolls so that the rows on show are where they were */
@@ -292,6 +294,8 @@ const Flows = baseclass.extend({
 		this.table = new FlowTable(this.columns(), {
 			id: 'flows', onclick: (r) => this.show(r),
 			active: (id) => this.values(id).length, running: () => this.mode == 'live', menu: (c, button) => this.openMenu(c, button),
+			edge: E('div', { 'class': 'u-fl-edge' }, [ E('button', { 'type': 'button', 'aria-label': _('More columns'), 'click': () =>
+				this.pane.scrollBy({ left: this.pane.clientWidth * .6, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) }, [ data.icon('chevron-right') ]) ]),
 			noData: [], unavailable: () => this.failed ? [ _('Flows unavailable'), _('The router did not answer. Reload this page to try again.') ] : null
 		});
 		this.cards = E('div', { 'class': 'u-fl-cards' });
@@ -300,7 +304,10 @@ const Flows = baseclass.extend({
 		this.table.node.append(this.foot);
 		this.bar = E('div', { 'class': 'u-fl-bar' });
 		this.flood = E('div', { 'class': 'u-fl-flood', 'role': 'status', 'hidden': '' }, [ _('Too many changes to show each one. The newest are here, and the list is complete again every %d seconds.').format(AGAIN.flood / 1000) ]);
-		this.node = E('div', { 'class': 'u-fl' }, [ this.bar, this.flood, this.table.node ]);
+		this.pane = E('div', { 'class': 'u-fl-pane' }, [ this.table.node ]);
+		this.pane.addEventListener('scroll', () => this.edge(), { passive: true });
+		new ResizeObserver(() => this.edge()).observe(this.pane);
+		this.node = E('div', { 'class': 'u-fl' }, [ this.bar, this.flood, this.pane ]);
 		this.news = { open: (id) => this.opened(id), take: (ev) => this.take(ev), lost: () => this.lost() };
 		this.search = cui.search(_('Search'), (q) => {
 			window.clearTimeout(this.typing);
@@ -699,8 +706,7 @@ const Flows = baseclass.extend({
 		this.last = null;
 		if (!page) this.anchor = null;
 		this.draw();
-		this.table.content.scrollTop = 0;
-		if (matchMedia(PHONE).matches) window.scrollTo({ top: 0, behavior: 'instant' });
+		this.table.scroller().scrollTop = 0;
 		if (!page && this.gap) this.refresh();
 	},
 
@@ -717,7 +723,7 @@ const Flows = baseclass.extend({
 				this.page = 0;
 				this.anchor = this.last = null;
 				this.draw();
-				this.table.content.scrollTop = 0;
+				this.table.scroller().scrollTop = 0;
 			} }, SIZES.map((n) => E('option', { 'value': n, 'selected': n == this.size ? '' : null }, [ String(n) ]))) ]) ]);
 	},
 
@@ -800,14 +806,14 @@ const Flows = baseclass.extend({
 		/* w: px at the least, and its share of the room there is beyond that */
 		return [
 			zone('src', _('Src.')),
-			{ key: 'src_name', title: _('Source'), w: 168, fixed: true, phone: true, menu: 'source', render: (r) => side(r.src, r.src_name) },
+			{ key: 'src_name', title: _('Source'), w: 168, p: 140, fixed: true, menu: 'source', render: (r) => side(r.src, r.src_name) },
 			...per('src', _('Src.')), zone('dst', _('Dst.')),
-			{ key: 'dst_name', title: _('Destination'), w: 262, fixed: true, phone: true, menu: 'destination', render: (r) => side(r.dst, r.dst_name) },
+			{ key: 'dst_name', title: _('Destination'), w: 262, p: 210, fixed: true, menu: 'destination', render: (r) => side(r.dst, r.dst_name) },
 			...per('dst', _('Dst.')),
 			{ key: 'service', title: _('Service'), w: 92, menu: 'service' },
 			{ key: 'app', title: _('Application'), w: 120, menu: 'application', render: (r) => r.app ? text(r.app) : null },
 			hide('proto', _('Protocol'), 96, null, 'protocol'),
-			{ key: 'dir', title: _('Dir.'), w: 66, phone: true, menu: 'direction', render: (r) => r.dir ? E('span', { 'class': 'u-fl-dir', 'role': 'img', 'aria-label': r.direction, 'title': r.direction }, [ data.icon(ARROW[r.dir]) ]) : null },
+			{ key: 'dir', title: _('Dir.'), w: 66, menu: 'direction', render: (r) => r.dir ? E('span', { 'class': 'u-fl-dir', 'role': 'img', 'aria-label': r.direction, 'title': r.direction }, [ data.icon(ARROW[r.dir]) ]) : null },
 			{ key: 'in', title: _('In'), w: 76, menu: 'src_net', render: (r) => r.from ? text(r.from) : null },
 			{ key: 'out', title: _('Out'), w: 76, menu: 'dst_net', render: (r) => r.to ? text(r.to) : null },
 			hide('policy', _('Policy'), 160, (r) => r.rule ? text(r.rule) : null),
@@ -1284,6 +1290,13 @@ const Flows = baseclass.extend({
 
 	/* -- table ------------------------------------------------------------ */
 
+	/* on a phone: is there more of the table to the right? */
+	edge() {
+		const p = this.pane;
+
+		p.classList.toggle('more', p.scrollLeft + p.clientWidth < p.scrollWidth - 8);
+	},
+
 	draw() {
 		const live = this.mode == 'live', st = this.status;
 
@@ -1295,10 +1308,7 @@ const Flows = baseclass.extend({
 		}
 		else this.node.classList.remove('busy');
 
-		/* the note comes and goes above the rows: a scrolled list stays in its place */
-		const scrolled = this.table.scroller() === window && this.table.place(), high = this.flood.offsetHeight;
 		this.flood.hidden = !(Date.now() - this.flooded < 3000);
-		if (scrolled && this.flood.offsetHeight != high) window.scrollBy({ top: this.flood.offsetHeight - high, behavior: 'instant' });
 		this.table.cols = this.columns();
 		this.table.opts.noData = !this.seen ? [ _('Loading…') ] :
 			st && st.mode == 'off' ? [ _('Recording Off'), _('Turn it on under Recording, the last entry of the filter column.') ] :
@@ -1309,6 +1319,7 @@ const Flows = baseclass.extend({
 		this.table.update(rows, this.seen && this.filtered() && !(st && (st.mode == 'off' || !st.running)));
 		this.last = rows.at(-1)?.id;
 		this.drawPager(rows);
+		this.edge();
 		this.drawCards();
 		this.drawReach();
 		/* the rest of this page, and for Live all there are: the kernel's list has no order */

@@ -864,7 +864,8 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 /* Insights > Flows (cortex/flows.js, cortex/flowui.js), measured against UniFi
    Network 11: the cards stay, the table scrolls under them in rows of 24 px,
    the pages are at the bottom; the filters scroll between the tabs and the
-   three links. On a phone the page scrolls. */
+   three links. On a phone the cards, the table and the pages are one pane, which
+   moves up and down and sideways. */
 body.u-flows { --fl-top: 0px; }
 body.u-flows :is(button, input, select) { font-variant-numeric: inherit; }
 body.u-flows .u-ins-page { box-sizing: border-box; height: calc(100dvh - var(--u-head-h, 0px) - var(--u-strip-h, 0px)); min-height: 520px; padding-top: 16px; padding-bottom: 0; }
@@ -958,6 +959,8 @@ body.u-flows .u-ins-side { display: flex; flex: 1; flex-direction: column; min-h
 /* the table */
 .u-fl { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .u-fl[hidden], .u-fl [hidden] { display: none; }
+.u-fl-pane { display: contents; }
+.u-fl-edge { display: none; }
 .u-fl .u-tbl-wrap { display: grid; flex: 1; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); min-height: 0; margin: 0; }
 .u-fl .u-tbl-wrap > :not(.u-colpick) { grid-column: 1; }
 .u-fl .u-tbl-wrap.u-cc-on { grid-template-columns: 180px minmax(0, 1fr); column-gap: 16px; align-items: stretch; margin: 0; }
@@ -965,7 +968,7 @@ body.u-flows .u-ins-side { display: flex; flex: 1; flex-direction: column; min-h
 .u-fl .u-colpick { grid-row: 1 / span 4; position: static; height: auto !important; min-height: 0; margin-bottom: 16px; }
 .u-fl .u-tbl-viewport { min-height: 0; max-block-size: none; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--u-n04) transparent; }
 .u-list .u-fl .u-tbl-viewport > .u-fl-t { width: 100%; min-width: var(--fl-min); table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-.u-list .u-fl-t th { position: sticky; top: var(--fl-top); z-index: 1; min-width: 0; height: 28px; padding: 0 8px; border-bottom: 1px solid var(--u-div); background: var(--u-page); overflow: hidden; }
+.u-list .u-fl-t th { position: sticky; top: var(--fl-top); z-index: 1; width: var(--w); min-width: 0; height: 28px; padding: 0 8px; border-bottom: 1px solid var(--u-div); background: var(--u-page); overflow: hidden; }
 .u-list .u-fl-t th:first-child, .u-fl-t td:first-child { padding-left: 8px; }
 .u-fl-h { display: flex; align-items: center; gap: 6px; height: 27px; }
 .u-fl-h > span { overflow: hidden; text-overflow: ellipsis; }
@@ -1028,35 +1031,40 @@ body.u-flows .u-pnl .u-kv { min-height: 28px; }
 .u-cal-at input { width: 112px; height: 32px; }
 .u-cal-act { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 12px; }
 
-/* phone: the filters come over the page like the settings navigation */
-@media (max-width: 768px) {
-	body.u-flows { --u-side-w: 0px; --fl-bar: 44px; --fl-top: calc(var(--u-head-h) + var(--u-strip-h) + var(--fl-bar)); }
+/* phone, also held sideways (cortex/flows.js PHONE): the filters come over the page like the settings navigation */
+@media (max-width: 768px), (max-height: 500px) and (pointer: coarse) {
+	body.u-flows { --u-side-w: 0px; }
 	body.u-flows.u-k-side #u-main { overflow-x: visible; }
-	body.u-flows .u-ins-page { height: auto; min-height: 0; padding: 0; overflow: visible; }
+	body.u-flows .u-ins-page { height: calc(100vh - var(--u-head-h) - var(--u-strip-h, 0px)); height: calc(100dvh - var(--u-head-h) - var(--u-strip-h, 0px)); min-height: 0; padding: 0; overflow: hidden; }
 	body.u-flows .u-fold-btn { display: none; }
 	body.u-flows #u-side { z-index: 460; width: min(300px, 86vw); box-shadow: var(--u-sh-panel); transform: translateX(-105%); visibility: hidden; transition: transform .2s var(--u-ease), visibility .2s; }
 	body.u-flows.u-fl-open #u-side { transform: none; visibility: visible; }
 	body.u-flows.u-fl-open #u-scrim { opacity: 1; visibility: visible; }
-	.u-fl-bar { position: sticky; top: calc(var(--fl-top) - var(--fl-bar)); z-index: 3; display: flex; flex: none; align-items: center; justify-content: space-between; height: var(--fl-bar); padding: 0 12px 0 8px; background: var(--u-page); }
+	.u-fl-bar { display: flex; flex: none; align-items: center; justify-content: space-between; height: 44px; padding: 0 12px 0 8px; background: var(--u-page); }
 	.u-fl-filters { gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--u-div); border-radius: 6px; background: none; color: var(--u-t1); }
 	.u-fl-filters .cx-icon { width: 16px; height: 16px; }
+	/* one pane for both directions: the table is as wide as its columns, what else is in it stays in sight */
+	.u-fl-pane { display: block; flex: 1; min-height: 0; overflow: auto; overscroll-behavior-x: contain; container-type: inline-size; scrollbar-width: thin; scrollbar-color: var(--u-n04) transparent; }
+	.u-fl .u-tbl-wrap, .u-fl .u-tbl-wrap.u-cc-on { display: block; width: max(100%, var(--fl-min-p, 0px)); }
+	.u-fl .u-tbl-wrap > :not(.u-tbl-viewport) { position: sticky; left: 0; box-sizing: border-box; width: 100vw; width: 100cqw; }
+	.u-fl .u-tbl-wrap > .u-colpick { top: auto; left: 8px; width: calc(100cqw - 16px); max-height: 60dvh; margin: 8px 0 8px 8px; }
 	/* the cards side by side, one and a bit at a time */
-	.u-fl-cards { display: flex; gap: 8px; margin: 0; padding: 4px 8px 8px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding: 8px; scrollbar-width: none; }
+	.u-fl-cards { display: flex; gap: 8px; margin: 0; padding: 4px 8px 8px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding: 8px; scrollbar-width: none; }
 	.u-fl-card { flex: none; width: min(300px, 82vw); scroll-snap-align: start; }
-	.u-fl .u-tbl-wrap, .u-fl .u-tbl-wrap.u-cc-on { display: block; }
-	.u-fl .u-colpick { margin: 8px; max-height: 60dvh; }
-	.u-fl .u-tbl-viewport { overflow: visible; }
+	.u-fl .u-tbl-viewport { display: grid; overflow: visible; }
+	.u-fl .u-tbl-viewport > * { grid-area: 1 / 1; }
 	.u-list .u-fl .u-tbl-viewport > .u-fl-t { width: 100%; min-width: 0; }
-	.u-fl-t :is(th, td):not(.u-ph) { display: none; }
-	.u-list .u-fl-t th { z-index: 2; height: 32px; padding: 0 4px; }
-	.u-fl-t td { height: 32px; padding: 0 4px; line-height: 31px; }
-	.u-fl-t th.u-fl-c-src_name { width: 38% !important; }
-	.u-fl-t th.u-fl-c-dst_name { width: auto !important; }
-	.u-fl-t th.u-fl-c-dir { width: 56px !important; }
-	/* no room for Action: the arrow of a blocked one is red */
+	.u-list .u-fl-t th { z-index: 2; width: var(--wp); height: 32px; }
+	.u-fl-t td { height: 32px; line-height: 31px; }
+	/* Action is further right: a blocked one has a red edge */
+	.u-fl-t tr.no td:first-child { box-shadow: inset 2px 0 var(--u-red); }
 	.u-fl-t tr.no .u-fl-dir { color: var(--u-red); }
+	/* there is more to the right */
+	.u-fl-pane.more .u-fl-edge { position: sticky; left: calc(100cqw - 44px); z-index: 3; display: block; justify-self: start; width: 44px; background: linear-gradient(to right, transparent, var(--u-page) 90%); pointer-events: none; }
+	.u-fl-edge > button { position: sticky; top: 0; display: grid; place-items: center; width: 44px; height: 32px; min-width: 0; min-height: 0; padding: 0 0 0 14px; border: 0; background: linear-gradient(to right, transparent, var(--u-page) 40%); color: var(--u-blue); pointer-events: auto; cursor: pointer; }
+	.u-fl-edge .cx-icon { width: 18px; height: 18px; }
 	.u-fl-foot { padding: 0 8px; }
-	.u-fl-flood { position: static; }
+	.u-fl-flood { bottom: 0; }
 	.u-fl-more { margin-right: auto; }
 	.u-fl-menu { max-width: calc(100vw - 16px); }
 	.u-fl-menu.cal .u-cal { flex-direction: column; }

@@ -99,6 +99,19 @@ export async function launch(bin) {
 					for (const type of [ 'mouseMoved', 'mousePressed', 'mouseReleased' ])
 						await s('Input.dispatchMouseEvent', { type, x, y, button: type == 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
 				},
+				/* a finger: down, along, up. Chromium itself decides what scrolls */
+				async drag(x0, y0, x1, y1) {
+					const t = (type, x, y) => s('Input.dispatchTouchEvent', { type, touchPoints: x == null ? [] : [ { x, y } ] });
+					await t('touchStart', x0, y0);
+					for (let i = 1; i <= 12; i++) { await t('touchMove', x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * i / 12); await sleep(16); }
+					await sleep(80);
+					await t('touchEnd');
+					await sleep(350);
+				},
+				async tap(x, y) {
+					await s('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [ { x, y } ] });
+					await s('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+				},
 				async type(text) { await s('Input.insertText', { text }); },
 				async shot(file) { writeFileSync(file, Buffer.from((await s('Page.captureScreenshot', { format: 'png' })).data, 'base64')); },
 				close: () => send('Target.disposeBrowserContext', { browserContextId })
