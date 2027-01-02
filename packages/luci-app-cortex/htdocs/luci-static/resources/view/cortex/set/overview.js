@@ -36,17 +36,15 @@ return view.extend({
 	/* the router's state: the snapshot has the interfaces; the leases are asked for the pools */
 	ask() {
 		return Promise.all([ data.load(!!this.snap, { bandwidth: false }), set.leases(), data.isp(null) ]).then(([ snap, leases, isp ]) => {
-			Object.assign(this, { snap, leases: leases.dhcp_leases || [], devs: snap.devices, isp, live: Object.fromEntries(snap.ifaces.map((i) => [ i.interface, i ])) });
+			Object.assign(this, { snap, pfx6: wg.lanPrefix(snap.ifaces), leases: leases.dhcp_leases || [], devs: snap.devices, isp, live: Object.fromEntries(snap.ifaces.map((i) => [ i.interface, i ])) });
 		});
 	},
 
 	/* what the Internet table shows beside that: asked when the page is there */
 	more() {
-		const or = (key, p) => p.then((r) => { if (r != null) this[key] = r; }, () => null);
-		const asked = wans.ask(this.snap);
+		const isps = wans.ask(this.snap), put = (key, p) => L.resolveDefault(p, null).then((r) => { if (r != null) this[key] = r; });
 
-		return Promise.all([ or('lat', L.require('cortex.latency').then((m) => m.status())), or('hist', L.require('cortex.speedtest').then((m) => m.history(20))),
-			asked ? or('isps', asked) : null, asked ? or('mwan', L.require('cortex.multiwan').then((m) => m.status())) : null ]);
+		return Promise.all([ put('lat', cells.ask.lat()), put('hist', cells.ask.hist()), ...isps ? [ put('isps', isps), put('mwan', cells.ask.mwan()) ] : [] ]);
 	},
 
 	render() {
@@ -59,9 +57,9 @@ return view.extend({
 	},
 
 	draw() {
-		const { live, snap } = this;
+		const { snap } = this;
 		const S = (p) => L.url('admin/settings', p), to = (p) => () => { location.href = p; };
-		const lname = data.netLabel, hasWifi = uci.sections('wireless', 'wifi-device').length > 0;
+		const hasWifi = uci.sections('wireless', 'wifi-device').length > 0;
 		const servers = wg.servers(), conns = wans.connections(snap), sets = uci.sections('firewall', 'ipset');
 		const filter = uci.get('adblock-fast', 'config'), filters = filter?.enabled == '1' ? [ filter ] : [];
 
@@ -85,16 +83,7 @@ return view.extend({
 			], conns, to(S('internet')), _('No Internet connection.')),
 			[ [ _('Create New'), `${S('internet')}#new` ], [ _('Manage'), S('internet') ] ], 'ov-wan'),
 
-			set.box(_('VPN Server'), 'monitor-check', set.table([
-				[ _('Name'), (s) => set.status(live[s['.name']]?.up, lname(s['.name'])), W.m ],
-				[ _('VPN Type'), () => 'WireGuard', W.m ],
-				[ _('Subnet'), (s) => L.toArray(s.addresses).filter((a) => !a.includes(':')).join(', ') || null, W.m ],
-				[ _('IPv6 Subnet'), (s) => long(L.toArray(s.addresses).filter((a) => a.includes(':')).join(', ')), W.m ],
-				[ _('Address'), (s) => cells.ip4(this, s['.name']), W.s ],
-				[ _('Port'), (s) => s.listen_port, W.xs ],
-				[ _('Interface'), () => _('All'), W.xs ],
-				[ _('Active Clients'), (s) => String(wg.peers(s['.name']).filter((p) => p.disabled != '1').length), W.s ]
-			], servers, to(S('vpn')), _('No VPN servers.')),
+			set.box(_('VPN Server'), 'monitor-check', set.table(tables.vpnServers(this, wg), servers, to(S('vpn')), _('No VPN servers.')),
 			[ [ _('Create New'), () => cui.drawer(_('Create New VPN Server'), (close) => this.vpnForm(close)) ], [ _('Manage'), S('vpn') ] ], 'ov-vpn'),
 
 			set.box(_('Content Filter'), 'ban', set.table([

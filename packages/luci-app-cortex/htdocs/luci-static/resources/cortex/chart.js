@@ -4,6 +4,7 @@
 'require poll';
 'require rpc';
 'require cortex.data as data';
+'require cortex.rrd as rrd';
 'require cortex.e as E';
 
 /*
@@ -54,15 +55,15 @@
 /* a full hour as the browser's language writes it: 5 PM, or 17:00 (never a bare 17) */
 const HOUR = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 ? { hour: 'numeric' } : { hour: '2-digit', minute: '2-digit' };
 
-/* time ranges: rrdtool start and resolution (s), x-label step (s), formats */
+/* time ranges: x-label step (s), formats */
 const RANGES = {
-	'1h': { label: '1h', start: '-1h', res: 60, every: 900, axis: { hour: '2-digit', minute: '2-digit' },
+	'1h': { label: '1h', every: 900, axis: { hour: '2-digit', minute: '2-digit' },
 		tip: data.TIMEOFDAY },
-	'1d': { label: '1D', start: '-1d', res: 300, every: 14400, axis: HOUR,
+	'1d': { label: '1D', every: 14400, axis: HOUR,
 		tip: data.DATETIME },
-	'1w': { label: '1W', start: '-1w', res: 2100, every: data.SPAN['1d'], axis: { weekday: 'short' },
+	'1w': { label: '1W', every: data.SPAN['1d'], axis: { weekday: 'short' },
 		tip: Object.assign({ weekday: 'short' }, data.DATETIME) },
-	'1m': { label: '1M', start: '-30d', res: 2100, every: 432000, axis: { month: 'short', day: 'numeric' },
+	'1m': { label: '1M', every: 432000, axis: { month: 'short', day: 'numeric' },
 		tip: data.DATETIME }
 };
 
@@ -555,25 +556,6 @@ const Chart = baseclass.extend({
 	}
 });
 
-const callKept = rpc.declare({ object: 'cortex.flows', method: 'kept', params: [ 'kind', 'dev', 'range' ], expect: { '': {} } });
-
-/* d: { times, cols } of rrd(). The times without a value get that of their hour:
-   hours [ [ t (s), rx, tx, rx peak, tx peak ] ], from column k on */
-function fill(d, hours, k) {
-	if (!d || !hours?.length)
-		return d;
-
-	const at = new Map(hours.map((h) => [ h[0], h ]));
-
-	d.times.forEach((t, i) => {
-		const s = t / 1000 - 1, h = at.get(s - s % 3600);
-
-		if (h && d.cols[0]?.[i] == null && d.cols[1]?.[i] == null)
-			[ 0, 1 ].forEach((c) => { (d.cols[c] ??= [])[i] = h[k + c]; });
-	});
-	return d;
-}
-
 /* bytes (both columns) since `from` (ms) in rates of rrd(), the finest first: a coarser one
    counts for the time before. -> { bytes, since: start of the first value (ms) or null } */
 function total(list, from) {
@@ -603,7 +585,6 @@ return baseclass.extend({
 	UPDOWN: UPDOWN,
 	/* for the host test (tests/data/chart.js) */
 	nice: nice,
-	fill: fill,
 	scaleTop: scaleTop,
 	tick: tick,
 	runs: runs,
@@ -705,46 +686,8 @@ return baseclass.extend({
 		return out;
 	},
 
-	/*
-	 * rrdtool fetch of a collectd file under /tmp/rrd (RAM): resolves to
-	 * { times: [ms], cols: [[value|null...] per data source] } or null.
-	 */
-	rrd(file, range, consolidation = 'AVERAGE') {
-		const read = this.rrdFile(file, range, consolidation), dev = file.match(/\/interface-([^/]+)\/if_octets\.rrd$/)?.[1];
-
-		if (!dev || (range != '1w' && range != '1m'))
-			return read;
-
-		/* collectd began anew with the router: what was before is on the USB drive, when there is one */
-		return Promise.all([ read, L.resolveDefault(callKept('ports', dev, range), null) ]).then(([ d, k ]) => fill(d, k?.hours, consolidation == 'MAX' ? 3 : 1));
-	},
-
-	rrdFile(file, range, consolidation) {
-		const R = RANGES[range];
-
-		return L.resolveDefault(data.exec('/usr/bin/rrdtool', [ 'fetch', file, consolidation, '-s', R.start, '-r', String(R.res) ]), null).then((res) => {
-			if (!res || res.code != 0)
-				return null;
-
-			const out = { times: [], cols: [] };
-
-			String(res.stdout || '').split('\n').forEach((l) => {
-				const m = l.match(/^(\d+):((?:\s+\S+)+)/);
-
-				if (!m)
-					return;
-
-				out.times.push(+m[1] * 1000);
-				m[2].trim().split(/\s+/).forEach((x, k) => {
-					const n = parseFloat(x);
-
-					(out.cols[k] ??= []).push(isFinite(n) ? n : null);
-				});
-			});
-
-			return out;
-		});
-	},
+	/* cortex/rrd.js */
+	rrd: rrd.read,
 
 	/*
 	 * A chart widget: header (title, legend chips, range switch) and the

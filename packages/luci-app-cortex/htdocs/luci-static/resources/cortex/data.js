@@ -141,7 +141,9 @@ function netLabel(n) {
 	const s = String(n ?? '');
 
 	/* a VPN that only has the name of its device (wg0) */
-	return NETNAMES[s.toLowerCase()] || (/\d$/.test(s) && VPN_DEV.test(s) && plainDev(s)) || (s.length <= 4 || /^(wan|lan)/i.test(s) ? s.toUpperCase() : s);
+	/* "guest_wifi" -> "Guest wifi"; a name with a capital letter is as somebody wrote it */
+	return NETNAMES[s.toLowerCase()] || (/\d$/.test(s) && VPN_DEV.test(s) && plainDev(s)) || (s.length <= 4 || /^(wan|lan)/i.test(s) ? s.toUpperCase() :
+		/[A-Z]/.test(s) ? s : s[0].toUpperCase() + s.slice(1).replace(/_/g, ' '));
 }
 
 /*
@@ -249,6 +251,14 @@ function devName(name) {
 		return net == 'lan' ? _('Home network') : _('%s network').format(netLabel(net));
 
 	return /^br-/.test(dev) ? _('%s network').format(netLabel(dev.slice(3))) : _('Another device');
+}
+
+/* do a port and the device at it make each other wait (pause frames)? st: netifd's status of the
+   port; null: it cannot */
+function pausing(st) {
+	const f = st?.['flow-control'];
+
+	return f?.supported?.length ? (f.negotiated ?? f.selected ?? []).length > 0 : null;
 }
 
 /* a socket: as on the router's back panel */
@@ -873,7 +883,7 @@ const blockOf = (mac) => uci.sections('firewall', 'rule').find((r) => sameMac(r,
 return baseclass.extend({
 	hostOf, blockOf,
 	/* shared facts and helpers (see the block above) */
-	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
+	pausing, IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,

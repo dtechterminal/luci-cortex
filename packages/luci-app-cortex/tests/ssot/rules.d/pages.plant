@@ -9,3 +9,7 @@ const KINDS = [ [ 'mac', _('Devices') ] ]
 E('td', {}, [ `${r.tx}x${r.rx}` ])
 const six = r.hwmodes.split('/').includes('ax');
 return E('div', { 'class': 'u-pmap', 'role': 'group' }, list)
+set.put('network', brd, 'igmp_snooping', '0');
+[ _('Active Clients'), () => 0 ]
+exec('/usr/bin/rrdtool', [ 'fetch', f ])
+st['flow-control'].negotiated.length

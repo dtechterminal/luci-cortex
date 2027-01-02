@@ -941,9 +941,7 @@ return view.extend({
 					this.ppeChange = hw;
 
 				if (this.brSid && v.igmp != null && !!v.igmp != c.igmp) {
-					set.put('network', this.brSid, 'igmp_snooping', v.igmp ? '1' : '0');
-					if (v.igmp && uci.get('network', this.brSid, 'multicast_querier') == null)
-						set.put('network', this.brSid, 'multicast_querier', '1');
+					set.putSnooping(this.brSid, v.igmp);
 				}
 
 				if (!!v.steering != c.steering) {

@@ -9,8 +9,6 @@
 'require cortex.wan as wan';
 'require cortex.wanform as wanform';
 'require cortex.hw as hw';
-'require cortex.speedtest as speedtest';
-'require cortex.latency as latency';
 'require cortex.wancells as cells';
 'require cortex.sockets as sockets';
 'require cortex.multiwan as multiwan';
@@ -71,8 +69,8 @@ return view.extend({
 		/* one request for all; no wireless config on a router without radios */
 		return Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'network', 'firewall', 'system', 'dhcp' ]),
 			set.loadOpt([ 'cortex-multiwan', 'wireless' ]), wanform.load() ]), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.loadOpt([ set.GPON_ID_CONF, 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf(set.GPON_ID_CONF) >= 0 || null),
-			data.isp(null), multiwan.status(), ptui.status(), usbport.status() ]);
+			cells.ask.sched(), cells.ask.hist(), hw.offload(), cells.ask.lat(), set.loadOpt([ set.GPON_ID_CONF, 'sqm', 'g2425g-fibre' ]).then((h) => h.indexOf(set.GPON_ID_CONF) >= 0 || null),
+			data.isp(null), multiwan.status(), ptui.status(), usbport.status(), HASH[location.hash.slice(1)]?.[0] == 'speed' ? this.tools() : null ]);
 	},
 
 	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp, mwan, pts, usb ]) {
@@ -117,7 +115,7 @@ return view.extend({
 		const or = (p, old) => L.resolveDefault(p, null).then((r) => r ?? old);
 
 		return Promise.all([ set.ifaces(), or(data.load(true, { bandwidth: false }), this.snap), t == 'fibre' ? or(hw.gponStatus(), this.gst) : this.gst,
-			wan || t == 'speed' ? or(latency.status(), this.lat) : this.lat, t == 'speed' ? or(speedtest.history(20), this.hist) : this.hist,
+			wan || t == 'speed' ? or(cells.ask.lat(), this.lat) : this.lat, t == 'speed' ? or(cells.ask.hist(), this.hist) : this.hist,
 			t == 'speed' ? or(hw.offload(), this.off) : this.off, wan && this.mwan ? or(multiwan.status(), this.mwan) : this.mwan, wan ? or(ptui.status(), this.pts) : this.pts, wan ? or(usbport.status(), this.usb) : this.usb
 		]).then(([ ifaces, snap, gst, lat, hist, off, mwan, pts, usb ]) => {
 			Object.assign(this, { snap, gst, lat, hist, off, mwan, pts, usb, live: Object.fromEntries(ifaces.map((i) => [ i.interface, i ])) });
@@ -207,14 +205,24 @@ return view.extend({
 		]);
 	},
 
+	/* what only the Speed tab needs */
+	tools() {
+		return Promise.all([ L.require('cortex.speedtest'), L.require('cortex.latency') ]).then(([ speedtest, latency ]) => { this.mods = { speedtest, latency }; });
+	},
+
 	speedTab() {
+		const { speedtest, latency } = this.mods || {};
+
+		if (!this.mods)
+			this.tools().then(() => { if (this.tab == 'speed') this.list(); });
+
 		return [
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
 			/* speed test (package cortex-speedtest): only when it is installed */
-			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
+			this.sched && speedtest ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
 				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
 			/* internet latency targets (package cortex-latency): applied at once, no Save & Apply */
-			this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
+			this.lat && latency ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
 				latency.settings(set, this.lat), [ [ _('Dashboard'), L.url('admin/dashboard') ] ], 'internet-latency')) : ''
 		];
 	},
@@ -267,20 +275,11 @@ return view.extend({
 			.concat(br && (br.lan || []).indexOf(dev) >= 0 ? [ _('Bridge mode (%s)').format(data.netLabel(br.iface)) ] : [])
 			.concat(pt && (dev == pt.port || dev == pt.device.split('.')[0]) ? [ _('Passthrough (%s)').format(data.netLabel(pt.iface)) ] : []);
 		const portRows = this.snap ? sockets.all(this.snap) : [];
-		const fc = E('span', { 'data-own': '' }, [ set.check(false) ]);
 
 		this.ispFills = [];
 		/* the provider of a line that is passed on */
 		if (pt && this.isp?.enabled && !this.ispPt)
 			this.ispPt = data.ispWans([]).then((w) => { if (w?.['@passed']) { this.isps = { ...this.isps, ...w }; this.list(); } });
-
-		/* Flow Control: Ethernet pause-frame negotiation, read from the WAN-capable ports */
-		(this.pauses ??= Promise.all(portRows.filter((p) => !p.fibre).map((p) => data.devStatus(p.device)))).then((all) => {
-			const known = all.filter((d) => d?.['flow-control']);
-			const on = known.filter((d) => d['flow-control'].autoneg).length;
-
-			dom.content(fc, [ set.check(known.length && on == known.length, known.length ? _('%d of %d ports').format(on, known.length) : _('Not reported by the ports')) ]);
-		});
 
 		const rp = repeater.find();
 
@@ -305,12 +304,45 @@ return view.extend({
 			], portRows) ], null, 'widest'),
 			/* failover / load balance (package cortex-multiwan) */
 			this.mwan ? E('div', { 'id': 'u-multiwan' }, multiwan.settings(set, this.mwan, () => multiwan.status().then((m) => { this.mwan = m; this.list(); }), usbport.away(this.usb))) : '',
-			set.row(_('Flow Control'), fc, _('Pause frames, which a port and the device at it agree on by themselves.')),
+			this.flow(portRows.filter((p) => !p.fibre).map((p) => p.device)),
 			set.row(_('Automatic Speed Test'), this.sched ? [ set.check(this.sched.enabled), set.links([ [ _('Change'), () => { this.tab = 'speed'; this.list(); this.refeed?.(); } ] ]) ] : set.check(false),
 				this.sched ? _('When it runs is set on the Speed tab.') : _('The speed test is not installed.'), 'u-inrow'),
 			wans.length || rp || br || pt ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.netLabel(gw.iface.interface)) : '' ].filter(Boolean).join(' '))
 		];
+	},
+
+	/*
+	 * Flow Control (Ethernet pause frames) of the sockets: on is the driver's own
+	 * way, a port and the device at it agree on it; off is netifd's pause and
+	 * asym_pause '0' of each port. Shown once the ports say that they can.
+	 */
+	flow(ports) {
+		const sec = (dev) => uci.sections('network', 'device').find((d) => d.name == dev && !d.type), isOn = (dev) => sec(dev)?.pause != '0';
+		const f = new set.Form(), on = ports.length > 0 && ports.every(isOn), now = E('span', {}, [ '' ]);
+
+		f.check('on', _('Flow Control'), on, now, { helpPopover: true, help: _('A port that gets more than it can pass on asks the other side to wait, instead of losing packets. Turn it off when one slow device holds up the others.') });
+		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('Every network cable pauses for a few seconds when this is applied, that of the Internet too.') ]) ]), { show: (v) => v.on != on, cls: 'wide' });
+
+		const ed = set.editor({ flat: true, form: f, back: () => this.list(), save: (v) => ports.forEach((dev) => {
+			if (isOn(dev) == v.on) return;
+			const s = sec(dev)?.['.name'] ?? uci.add('network', 'device');
+
+			set.put('network', s, 'name', dev);
+			[ 'pause', 'asym_pause' ].forEach((k) => set.put('network', s, k, v.on ? null : '0'));
+			/* nothing left in it */
+			if (v.on && !Object.keys(uci.get('network', s)).some((k) => k[0] != '.' && k != 'name')) uci.remove('network', s);
+		}) });
+
+		ed.hidden = true;
+		ed.dataset.own = '';
+		(this.pauses ??= Promise.all(ports.map((p) => data.devStatus(p)))).then((all) => {
+			const can = all.map(data.pausing).filter((x) => x != null), act = can.filter(Boolean).length;
+
+			ed.hidden = !can.length;
+			now.textContent = act ? _('In use on %d of %d ports').format(act, can.length) : _('In use on no port now');
+		});
+		return ed;
 	},
 
 	/*

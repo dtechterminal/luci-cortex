@@ -2,7 +2,9 @@
 'require baseclass';
 'require cortex.dom as dom';
 'require uci';
+'require rpc';
 'require cortex.data as data';
+'require cortex.rrd as rrd';
 'require cortex.e as E';
 
 /*
@@ -12,6 +14,21 @@
  * tests, peaks: its own cache }, n the connection's interface.
  * Licensed to the public under the Apache License 2.0.
  */
+
+const callLatency = rpc.declare({ object: 'cortex.latency', method: 'status', expect: { '': {} } });
+const callTests = rpc.declare({ object: 'cortex.speedtest', method: 'history', params: [ 'limit' ], expect: { 'results': [] } });
+const callSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'get_schedule', expect: { '': {} } });
+const callWans = rpc.declare({ object: 'cortex.multiwan', method: 'status', expect: { '': {} } });
+
+/* for the cells, asked of the router itself: a page that only shows this needs nothing else
+   of those services. null: no answer */
+const or = (p) => L.resolveDefault(p, null);
+const ask = {
+	lat: () => or(callLatency()).then((s) => Array.isArray(s?.targets) ? s : null),
+	hist: () => or(callTests(20)),
+	sched: () => or(callSchedule()),
+	mwan: () => or(callWans())
+};
 
 /* is n (or its DHCPv6 child) the router's default route */
 function isUplink(k, n) {
@@ -102,7 +119,7 @@ function peak(k, n) {
 
 		got = k.peaks[dev] = { at: Date.now(), mbit: last };
 		/* if_octets: rx, tx bytes/s; the connection's rx is the download */
-		got.read = L.require('cortex.chart').then((chart) => chart.rrd(data.rrdPath(host, dev), '1d', 'MAX')).then((r) =>
+		got.read = rrd.read(data.rrdPath(host, dev), '1d', 'MAX').then((r) =>
 			got.mbit = [ 0, 1 ].map((c) => Math.max(0, ...(r?.cols?.[c] || []).filter((v) => v != null)) * 8 / 1e6)).catch(() => got.mbit = [ 0, 0 ]);
 	}
 	if (got.mbit) fill(got.mbit);
@@ -111,4 +128,4 @@ function peak(k, n) {
 	return cell;
 }
 
-return baseclass.extend({ isUplink, provider, ip4, ip6, uptime, latency, peak });
+return baseclass.extend({ ask, isUplink, provider, ip4, ip6, uptime, latency, peak });

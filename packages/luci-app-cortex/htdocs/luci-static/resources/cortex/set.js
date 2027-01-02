@@ -681,6 +681,14 @@ return baseclass.extend({
 	zoneOf: (n) => zonesOf(n)[0],
 	dhcpsOf: dhcpsOf,
 	dhcpOf: (n) => dhcpsOf(n)[0],
+	/* IGMP/MLD snooping of a bridge. '0' when off, so the firmware's default (uci-defaults) leaves it off
+	   after an upgrade; the querier: as said, else on where nobody chose */
+	putSnooping(sid, on, querier) {
+		this.put('network', sid, 'igmp_snooping', on ? '1' : '0');
+		if (on && (querier != null || uci.get('network', sid, 'multicast_querier') == null))
+			this.put('network', sid, 'multicast_querier', querier ?? true ? '1' : '0');
+	},
+
 	/* does DHCP section d give out IPv4 addresses? */
 	dhcpOn: (d) => !!d && d.ignore != '1' && d.dhcpv4 != 'disabled',
 	wanZone: () => uci.sections('firewall', 'zone').filter((z) => z.name == WAN_ZONE)[0],
