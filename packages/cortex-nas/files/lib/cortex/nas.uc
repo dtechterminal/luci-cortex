@@ -19,14 +19,17 @@ export const USER_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 export const PW_MIN = 8, PW_MAX = 64;
 export const DEFAULTS = { enabled: true, access: 'password', username: 'nas', password: '', readonly: false };
 
-/* /proc/mounts: the USB disks (sd*), as [{ device, mount, type, ro }] */
+/* what is a USB disk: its partitions, and an encrypted one that is open (cortex.crypt) */
+export const DEVICE_RE = /^\/dev\/(sd[a-z]+[0-9]*|dm-[0-9]+)$/;
+
+/* /proc/mounts: the USB disks, as [{ device, mount, type, ro }] */
 export function parse_mounts(text) {
 	const out = [];
 
 	for (let l in split(text ?? '', '\n')) {
 		const f = split(l, ' ');
 
-		if (length(f) < 4 || !match(f[0], /^\/dev\/sd[a-z]+[0-9]*$/))
+		if (length(f) < 4 || !match(f[0], DEVICE_RE))
 			continue;
 
 		/* octal escapes (\040 = space) in mount points */

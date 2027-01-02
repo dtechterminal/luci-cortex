@@ -14,15 +14,12 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
+import { quote as q } from 'cortex.common';
 import * as nas from 'cortex.nas';
 import { news } from 'cortex.news';
 
 const RUNCONF = '/var/run/config/ksmbd';
 const LOCK = '/var/lock/cortex-nas.lock';
-
-function q(s) {
-	return "'" + replace('' + s, "'", "'\\''") + "'";
-}
 
 function run(cmd) {
 	const p = fs.popen(cmd + ' 2>&1', 'r');
@@ -99,7 +96,7 @@ function sync() {
 }
 
 function eject(dev) {
-	if (!match(dev ?? '', /^\/dev\/sd[a-z]+[0-9]*$/))
+	if (!match(dev ?? '', nas.DEVICE_RE))
 		return { ok: false, error: 'not a USB disk partition' };
 
 	const m = filter(nas.parse_mounts(fs.readfile('/proc/mounts')), (x) => x.device == dev)[0];
