@@ -9,7 +9,6 @@
 TAR=$ROOT/etc/cortex/charts.tgz
 RRD=$ROOT/tmp/rrd LAT=cortex-latency
 MAX=409600	# bytes at most
-SPARE=512	# KB that stay free on the flash
 
 host() { cat "$ROOT/proc/sys/kernel/hostname"; }
 
@@ -18,6 +17,9 @@ ours() {
 	case "$(uci -q get luci_statistics.collectd_rrdtool.DataDir)" in ''|/tmp/rrd|/tmp/rrd/) ;; *) return 1 ;; esac
 	[ "$(uci -q get luci_statistics.collectd_rrdtool.backup)" != 1 ]
 }
+
+# the settings keep their room on the flash: cortex.common says how much
+room() { ucode -e 'import { flash_room } from "cortex.common"; exit(flash_room(ARGV[0], +ARGV[1]) ? 0 : 1);' -- "$ROOT/etc/cortex" "$1" 2>/dev/null; }
 
 # the most important first: what does not fit is left out from the end
 list() {
@@ -28,15 +30,14 @@ list() {
 }
 
 save() {
-	local H n tmp=$ROOT/tmp/charts.$$ free
+	local H n tmp=$ROOT/tmp/charts.$$
 	H=$(host); list > "$tmp.list"; n=$(wc -l < "$tmp.list")
 	while [ "$n" -gt 0 ]; do
 		head -n "$n" "$tmp.list" > "$tmp.part"
 		tar czf "$tmp" -C "$ROOT/tmp" -T "$tmp.part" 2>/dev/null && [ "$(wc -c < "$tmp")" -le $MAX ] && break
 		n=$((n > 4 ? n - 4 : 0))
 	done
-	free=$(df -k "$ROOT/etc/cortex" 2>/dev/null | awk 'END { print $(NF - 2) }')
-	if [ "$n" -gt 0 ] && [ "${free:-0}" -gt $((SPARE + $(wc -c < "$tmp") / 1024)) ]; then
+	if [ "$n" -gt 0 ] && room "$(wc -c < "$tmp")"; then
 		cp "$tmp" "$TAR.new" && mv "$TAR.new" "$TAR" || { rm -f "$TAR.new"; echo "the charts' data could not be written"; }
 	elif [ "$n" -gt 0 ]; then
 		echo "no room on the flash for the charts' data"

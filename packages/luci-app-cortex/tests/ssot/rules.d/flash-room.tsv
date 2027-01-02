@@ -1,0 +1,2 @@
+# flash-room: how much of the flash stays free for the settings, one number for all who keep data there
+(SPARE|KEEP_FREE|FLASH_FREE)[ \t]*=[ \t]*[0-9]|#define[ \t]+FLASH_FREE	cortex.common flash_room(), the same number for the stores in store.c FLASH_FREE (packages/cortex-common/files/lib/cortex/common.uc)	packages/cortex-common/files/lib/cortex/common.uc,packages/cortex-store/src/store.c	all	SPARE=512 # KB that stay free on the flash
