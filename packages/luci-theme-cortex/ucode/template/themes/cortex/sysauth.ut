@@ -85,7 +85,7 @@
 <script src="{{ src }}"></script>
 {% endfor %}
 {% if (cx.scripts): %}
-<script>if (window.cxEnv) L = new LuCI(cxEnv);</script>
+<script{{ script_nonce ? ` nonce="${script_nonce}"` : '' }}>if (window.cxEnv) L = new LuCI(cxEnv);</script>
 {% endif %}
 
 {% include('footer', { blank_page: true }) %}

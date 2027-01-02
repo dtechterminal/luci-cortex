@@ -1,0 +1,3 @@
+# page-reports: what a page may load and run (the report-only header) and where what would be blocked is kept
+Content-Security-Policy	the theme's header.ut writes the one policy of every page	ucode/template/themes/cortex/header.ut	all	http.header('Content-Security-Policy', x);
+cortex-page-reports\.json	cortex.pagereports (DIR, open())	ucode/cortex/pagereports.uc	all	readfile('/var/run/cortex-page-reports.json');

@@ -176,6 +176,29 @@
 	const CX_FRAME = 'classic';
 
 	http.prepare_content('text/html; charset=UTF-8');
+
+	/* What a page may load and run, for now only reported, never blocked:
+	   cortex-page-reports on the router shows what would have been. LuCI gives
+	   every page a key of its own for its scripts (script_nonce); without one
+	   (an older firmware) there is no header. The phone page talks to another
+	   port of this router. 'unsafe-eval': LuCI loads its modules that way. */
+	const cxkey = script_nonce ? ` nonce="${script_nonce}"` : '';
+
+	if (script_nonce) {
+		const host = match(http.getenv('HTTP_HOST') ?? '', /^([A-Za-z0-9.-]+)(:[0-9]+)?$/)?.[1];
+
+		http.header('Content-Security-Policy-Report-Only', join('; ', [
+			`default-src 'self'`,
+			`script-src 'self' 'nonce-${script_nonce}' 'unsafe-eval' 'report-sample'`,
+			`style-src 'self' 'unsafe-inline'`,
+			`img-src 'self' data: blob: https://static.ui.com`,
+			`connect-src 'self'${host ? ` wss://${host}:*` : ''}`,
+			`object-src 'none'`,
+			`base-uri 'none'`,
+			`form-action 'self'`,
+			`frame-ancestors 'self'`
+		]));
+	}
 -%}
 
 <!DOCTYPE html>
@@ -186,7 +209,18 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<meta name="darkreader-lock">
 		<meta name="theme-color" content="#f4f5f6">
-		<script>
+		{% if (script_nonce): %}
+		<script{{ cxkey }}>
+			/* what the browser would block (menu-cortex.js sends it on); the page is the one it happened on */
+			window.cxBlocked = [];
+			document.addEventListener('securitypolicyviolation', function(e) {
+				var l = window.cxBlocked;
+				if (l.length < 50) l.push({ effectiveDirective: e.effectiveDirective, blockedURI: e.blockedURI, sourceFile: e.sourceFile, lineNumber: e.lineNumber, sample: e.sample, page: location.pathname });
+				if (l.told) l.told();
+			});
+		</script>
+		{% endif %}
+		<script{{ cxkey }}>
 			(function() {
 				var root = document.documentElement, pref = null;
 				try { pref = localStorage.getItem('cortex.mode'); } catch (e) {}
@@ -240,7 +274,7 @@
 		    starts now instead of after ui.js. Only GETs of versioned .js
 		    files under the resource path and of admin/menu are touched;
 		    without localStorage it still deduplicates and prefetches. -#}
-		<script>
+		<script{{ cxkey }}>
 		(function(V, P, M, MU, S, N) {
 			var ls = null, mem = {}, wait = {}, X = XMLHttpRequest.prototype, open = X.open, send = X.send;
 			var line = [], busy = 0, nav = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
@@ -357,7 +391,7 @@
 		{% if (css): %}
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
-		<script>window.TR={{ '{' + replace(join(',', tr), '</', '<\\/') + '}' }};</script>
+		<script{{ cxkey }}>window.TR={{ '{' + replace(join(',', tr), '</', '<\\/') + '}' }};</script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}${p1 == 'setup' ? ' u-wizard' : ''}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}" data-side="{{ join(' ', keys(SIDE_VIEWS)) }}">
@@ -475,7 +509,7 @@
 		    (tests/theme checks that it still comes first), and the call
 		    only leaves its settings. -#}
 		{% cx_out.scripts = [ cbijs, lucijs ]; %}
-		<script>window.LuCI = function(env) { window.cxEnv = env; };</script>
+		<script{{ cxkey }}>window.LuCI = function(env) { window.cxEnv = env; };</script>
 		<script type="text/plain">
 		{% else %}
 		{#- behind the frame, so that the first paint does not wait for it;

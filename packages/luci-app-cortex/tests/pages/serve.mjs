@@ -39,8 +39,9 @@ function menu() {
 function page(path) {
 	if (!pages.has(path))
 		pages.set(path, execFileSync(UCODE, [ '-L', join(HERE, 'mods/*.uc'), '-L', join(UCODE_SO, '*.so'), join(HERE, 'page.uc'), VIEWS[path] ?? 'cortex/dashboard', path, MENU[path]?.title ?? '' ],
-			{ env: { ...process.env, DOCUMENT_ROOT: join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), THEME_TEMPLATES: THEME }, maxBuffer: 1 << 26 }));
-	return pages.get(path);
+			{ env: { ...process.env, DOCUMENT_ROOT: join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), THEME_TEMPLATES: THEME, HTTP_HOST: '127.0.0.1' }, maxBuffer: 1 << 26 }));
+	const all = pages.get(path), n = all.indexOf(10);
+	return { headers: JSON.parse(all.subarray(0, n)), body: all.subarray(n + 1) };
 }
 
 export async function serve(id, change) {
@@ -87,7 +88,7 @@ export async function serve(id, change) {
 		const path = decodeURIComponent(new URL(q.url, 'http://x').pathname);
 		/* tests/home: LuCI itself answers, not page.uc */
 		if (s.luci && (path == '/' || /^\/cgi-bin\/luci(\/|$)/.test(path))) return s.luci(q, a);
-		const send = (body, type = 'application/json', code = 200) => { a.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); a.end(body); };
+		const send = (body, type = 'application/json', code = 200, more = {}) => { a.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...more }); a.end(body); };
 
 		if (q.method == 'POST') {
 			let text = '';
@@ -118,7 +119,10 @@ export async function serve(id, change) {
 			return send(readFileSync(file), TYPES[extname(file)] ?? 'application/octet-stream');
 		}
 		if (path == '/cgi-bin/luci/admin/menu') return send(JSON.stringify(menu()));
-		if (path.startsWith('/cgi-bin/luci/')) return send(page(path.slice(14).replace(/\/$/, '')), 'text/html; charset=UTF-8');
+		if (path.startsWith('/cgi-bin/luci/')) {
+			const p = page(path.slice(14).replace(/\/$/, ''));
+			return send(p.body, 'text/html; charset=UTF-8', 200, p.headers);
+		}
 		send('not found', 'text/plain', 404);
 	});
 

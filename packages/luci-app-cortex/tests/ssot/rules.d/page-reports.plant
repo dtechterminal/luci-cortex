@@ -1,0 +1,2 @@
+http.header('Content-Security-Policy', x);
+readfile('/var/run/cortex-page-reports.json');

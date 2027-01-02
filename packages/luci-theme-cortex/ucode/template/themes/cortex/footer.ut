@@ -8,7 +8,7 @@
 			</div>
 			<ul class="breadcrumb" id="modemenu" style="display:none"></ul>
 		</main>
-		<script>L.require('menu-cortex')</script>
+		<script{{ script_nonce ? ` nonce="${script_nonce}"` : '' }}>L.require('menu-cortex')</script>
 		{% endif %}
 	</body>
 </html>

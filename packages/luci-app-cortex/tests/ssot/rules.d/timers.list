@@ -58,3 +58,4 @@ menu-cortex.js	window.setTimeout(	draws
 header.ut	setTimeout(mods, 100, N)	loads the modules of the other pages
 view/cortex/webphone.js	set	the phone in the browser talks SIP with the phone service
 cortex/sipua.js	setTimeout(	the phone in the browser talks SIP with the phone service
+cortex/pagereports.js	timer = window.setTimeout(	collects what the browser would have blocked for a second, then sends it once

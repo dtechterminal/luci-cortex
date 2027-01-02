@@ -1,0 +1,33 @@
+#!/usr/bin/ucode -S
+// cortex-page-reports: what the browser would have blocked on the pages of the
+// web interface. They are only reported: nothing is blocked. The list is in
+// memory and empty after a restart.
+//   cortex-page-reports          show them
+//   cortex-page-reports clear    empty the list
+'use strict';
+
+import { open } from 'cortex.pagereports';
+
+const store = open(getenv('PAGE_REPORTS_DIR'));
+
+if (ARGV[0] == 'clear') {
+	store.clear();
+	exit(0);
+}
+
+if (length(ARGV)) {
+	warn('usage: cortex-page-reports [clear]\n');
+	exit(2);
+}
+
+const d = store.list(), when = (t) => { const l = localtime(t); return sprintf('%04d-%02d-%02d %02d:%02d', l.year, l.mon, l.mday, l.hour, l.min); };
+
+for (let i in d.items) {
+	printf('%s  %dx  %s: %s\n    on %s', when(i.last), i.count, i.rule, i.blocked || '?', i.page || '?');
+	if (i.source) printf(', from %s%s', i.source, i.line ? `:${i.line}` : '');
+	if (i.sample) printf('\n    %s', i.sample);
+	print('\n');
+}
+
+print(length(d.items) ? '' : 'Nothing was reported.\n');
+if (d.more) printf('%d more were not kept (the list holds %d).\n', d.more, d.max);
