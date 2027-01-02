@@ -6,7 +6,7 @@
  */
 import { sleep } from './cdp.mjs';
 import { suite } from './suite.mjs';
-import { busy, firstDay } from './dashdata.mjs';
+import { busy, firstDay, logo, restarted } from './dashdata.mjs';
 
 const { test, run } = await suite('dashboard');
 const PHONE = { page: { width: 390, height: 844, phone: true } };
@@ -144,7 +144,7 @@ test('the first half hour behind another router', 'rh821', 'admin/dashboard', as
 	const bars = await p.eval(() => [ ...document.querySelectorAll('.u-dhealth') ].map((b) => { const w = b.getBoundingClientRect().width; return [ ...b.children ].reduce((n, i) => n + i.getBoundingClientRect().width, 0) / w; }));
 	is(bars.length == 2 && bars.every((w) => w > .35 && w < .55), 'a bar for each, without holes, from the start on', bars.join());
 	is(await text(p, '.u-doff') == 'WiFi is off.Turn On WiFi' && !(await p.eval(() => !!document.querySelector('.u-dtop-c.aps, .u-dretry, .u-druler'))), 'no dead scales');
-	is(/router behind/.test(await text(p, '.u-dtop-c.clients')) && !/203\.0\.113|192\.0\.2/.test(await text(p, '.u-dtop-c.clients')), 'the router behind is no client');
+	is(await text(p, '.u-dtop-c.clients .u-tiles') == 'Router on LAN 1', 'the router behind is a client, by a name that stays', await text(p, '.u-dtop-c.clients'));
 	is(!(await p.eval(() => !!document.querySelector('.u-dcallsw'))), 'no phone without an account');
 	const tiles = await p.eval(() => [ ...document.querySelectorAll('.u-dtop-c.apps .u-tile-i') ].map((t) => `${t.textContent.trim()}:${t.querySelector('.u-appi use')?.getAttribute('href').split('#')[1] ?? t.querySelector('.u-appi').className.split(' ')[1]}`));
 	is(tiles[0] == 'YouTube:a-youtube' && tiles.includes('HHotstar:letter') && tiles.at(-1) == 'Other:i-ellipsis' && tiles.length == 12, 'applications with their icons, the rest last', tiles.join());
@@ -159,6 +159,18 @@ test('the first half hour behind another router', 'rh821', 'admin/dashboard', as
 	await p.until(() => document.querySelector('.u-dtop-c.apps .u-tile-i'), 'kinds');
 	is(await p.eval(() => [ ...document.querySelectorAll('.u-dtop-c.apps .u-tile-i') ].map((t) => t.textContent.trim()).join()) == 'HTTPS', 'no ping and no DNS among the applications');
 }, { change: firstDay });
+
+test('after two planned restarts', 'rh821', 'admin/dashboard', async (p, is) => {
+	await chart(p);
+	const r = await p.eval(() => { const l = document.querySelector('.u-plot .u-line').getBoundingClientRect(), b = document.querySelector('.u-plot').getBoundingClientRect(); return { said: document.querySelector('.u-chart-box').textContent, wide: l.width / b.width }; });
+	is(!/Needs More Data/.test(r.said) && r.wide > .85, 'the chart still shows the hour', r);
+	is(/^1[0-9]m/.test(await kv(p, 'System Uptime')), 'of a router that started a few minutes ago', await kv(p, 'System Uptime'));
+}, { change: restarted });
+
+test('a provider has its logo', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await p.until(() => document.querySelectorAll('.u-dhlbl img').length == 2 && [ ...document.querySelectorAll('.u-dhlbl img') ].every((i) => i.naturalWidth), 'before each bar', 15000);
+	is(!(await p.eval(() => !!document.querySelector('.u-dhlbl .u-dmarkl'))), 'and no letter');
+}, { ...open, page: { logo } });
 
 for (const id of [ 'g2425g', 'mt41p', 'h660', 'rh821' ])
 	for (const dark of [ false, true ])

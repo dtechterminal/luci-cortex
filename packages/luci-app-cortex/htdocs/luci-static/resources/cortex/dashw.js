@@ -120,12 +120,8 @@ const picture = (a, px) => a.app ? apps.icon(a.name, px) : apps.kind(a.name, px)
 return baseclass.extend({
 	box, radioOn,
 
-	/* who is online here: not the router that this one goes online through, nor the one its line is passed to */
-	clients(v) {
-		const behind = v.passed?.lease?.mac?.toUpperCase();
-
-		return v.snap.clients.filter((c) => c.online && !c.gateway && c.mac?.toUpperCase() != behind);
-	},
+	/* who is online here: not the router that this one goes online through, unless this one's line is passed to it */
+	clients: (v) => v.snap.clients.filter((c) => c.online && (!c.gateway || c.behind)),
 
 	/*
 	 * Start of the current bandwidth-monitor (nlbwmon) accounting period:
@@ -368,7 +364,7 @@ return baseclass.extend({
 				const here = this.clients(v), all = sum(here, bytes), list = here.map((c) => [ c, bytes(c) ]).sort((a, b) => b[1] - a[1]).slice(0, CLIENTS);
 
 				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
-					cui.client(c, 24), c.display, all ? n / all : 0)) : empty(s.passthrough?.up || s.bridge ? _('Your devices are on the router behind this one') : _('No Active Clients'));
+					cui.client(c, 24), c.display, all ? n / all : 0)) : empty(s.bridge ? _('Your devices are on the router behind this one') : _('No Active Clients'));
 			},
 			apps: () => {
 				/* what the recorder of Flows recognised, by the number of connections; else protocols, by their traffic */

@@ -325,7 +325,7 @@ const State = baseclass.extend({
 			}
 
 			if (a[0].filter((x) => x != null).length < 3)
-				return this.say(_('Needs More Data'), _('The router keeps this history in memory. It begins again with each restart.'));
+				return this.say(_('Needs More Data'), _('The chart starts when the router has measured for a few minutes.'));
 
 			const l = this.alignLat(times, probes), latLive = l.pop();
 			const c = stations ? align(times, stations.times.map((t, i) => [ t, stations.cols[0]?.[i] ])) : times.map(() => null);

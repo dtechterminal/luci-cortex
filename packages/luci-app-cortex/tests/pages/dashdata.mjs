@@ -4,6 +4,11 @@
  * the model has them, latency with a bad quarter of an hour. Made up, and the
  * same numbers each time.
  */
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname } from 'node:path';
+
 const NOW = () => Math.floor(Date.now() / 1000);
 /* a number of 0 to 1 that depends on its arguments alone */
 const rnd = (...k) => { let h = 2166136261; for (const c of k.join('/')) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); return ((h ^ h >>> 15) >>> 0) / 2 ** 32; };
@@ -145,4 +150,43 @@ export function firstDay(r) {
 		},
 		'cortex.live.sample': () => ({ t: Date.now() - t0 + 1000, period: 250, d: Object.fromEntries(Object.keys(ports).map((n) => { const s = sum[n] ??= [ 4e7, 9e6 ]; s[0] += n == 'pon0' ? 4e5 * rand('d') : 2e3; s[1] += n == 'pon0' ? 3e4 * rand('u') : 1e3; return [ n, [ Math.round(s[0]), Math.round(s[1]) ] ]; })) })
 	});
+}
+
+/* a made-up provider's logo, for the address that the page asks with its number */
+export const logo = (u) => /_101x101\.png$/.test(u.pathname) ? { type: 'image/svg+xml', body: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 101 101"><rect width="101" height="101" rx="18" fill="${/(\d+)_101/.exec(u.pathname)?.[1] % 2 ? '#c2185b' : '#00695c'}"/><circle cx="50" cy="50" r="24" fill="none" stroke="#fff" stroke-width="12"/></svg>`).toString('base64') } : null;
+
+/* The router of firstDay() after two planned restarts within the hour. What the
+   chart reads went through the router's own script each time: written at the
+   stop, gone from the memory, brought back at the start. */
+export function restarted(r) {
+	firstDay(r);
+	const a = r.answers, exec = a['file.exec'], root = mkdtempSync(`${tmpdir()}/restarted.`), keep = `${process.env.CORTEX_PACKAGES}/luci-app-cortex/root/usr/libexec/cortex-keep/charts`;
+	const now = Math.floor(NOW() / 60) * 60, file = (dev) => `${root}/tmp/rrd/Router/interface-${dev}/if_octets.rrd`, K = { pon0: [ 3e5, 3e4 ], 'br-lan': [ 2e3, 1e3 ] };
+	const sh = (...args) => execFileSync('sh', [ keep, ...args ], { env: { ...process.env, ROOT: root, PATH: `${root}/bin:${process.env.PATH}` } });
+	const tool = (n, s) => writeFileSync(`${root}/bin/${n}`, `#!/bin/sh\n${s}\n`, { mode: 0o755 });
+
+	[ 'bin', 'etc/cortex', 'proc/sys/kernel', 'tmp' ].forEach((d) => mkdirSync(`${root}/${d}`, { recursive: true }));
+	writeFileSync(`${root}/proc/sys/kernel/hostname`, 'Router\n');
+	tool('uci', 'case "$*" in *Interval) echo 60 ;; esac'); tool('rrdtool', 'head -1 "$2"'); tool('df', 'echo "overlay 7568 668 6472 9% /"');
+	/* minutes ago: on from .. to */
+	[ [ 58, 36 ], [ 34, 14 ], [ 12, 0 ] ].forEach(([ from, to ], i) => {
+		if (i) { sh(); rmSync(`${root}/tmp`, { recursive: true }); mkdirSync(`${root}/tmp`); sh('restore'); }
+		Object.entries(K).forEach(([ dev, k ]) => {
+			mkdirSync(dirname(file(dev)), { recursive: true });
+			if (!existsSync(file(dev))) writeFileSync(file(dev), 'step = 60\n');
+			for (let m = from; m >= to; m--) appendFileSync(file(dev), `${now - m * 60}: ${k.map((v, c) => (v * (.2 + rnd(dev, m, c) ** 3 * 4)).toExponential(6)).join(' ')}\n`);
+		});
+	});
+	const have = Object.fromEntries(Object.keys(K).map((d) => [ d, new Map(readFileSync(file(d), 'utf8').split('\n').slice(1).filter(Boolean).map((l) => [ +l.split(':')[0], l ])) ]));
+	rmSync(root, { recursive: true });
+	a['system.info'] = { ...a['system.info'], uptime: 740 };
+	a['cortex.passthrough.status'] = { ...a['cortex.passthrough.status'], uptime: 690 };
+	a['cortex.health.status'] = { now: NOW(), target: 'Cloudflare', wans: { [Object.keys(a['uci.get']({ config: 'network' }).values).find((n) => a['uci.get']({ config: 'network' }).values[n].proto == 'pppoept')]: [ [ now - 3900, 0 ] ] } };
+	a['file.exec'] = (q) => {
+		const c = [ q.command, ...q.params ?? [] ], dev = /rrdtool/.test(c[0]) && /interface-([^/]+)\//.exec(c[2])?.[1];
+
+		if (!have[dev] || c[5] != '-1h') return exec(q);
+		const rows = []; for (let t = now - 3540; t <= now; t += 60) rows.push(have[dev].get(t) ?? `${t}: nan nan`);
+		return { code: 0, stdout: `                 rx                  tx\n\n${rows.join('\n')}\n` };
+	};
 }
