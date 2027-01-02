@@ -330,7 +330,8 @@
 	.u-dway { flex: 1 1 auto !important; }
 	.u-dway > select { width: 100%; }
 	.u-dtop { padding-right: 0; }
-	.u-dtop-r { overflow-x: auto; padding-right: 12px; scrollbar-width: none; overscroll-behavior-x: contain; }
+	/* 8 px: a name is wider than its picture */
+	.u-dtop-r { overflow-x: auto; margin-left: -8px; padding: 0 12px 0 8px; scrollbar-width: none; overscroll-behavior-x: contain; }
 	.u-dtop-c { flex: none; }
 	.u-druler-l > span:nth-child(even) { visibility: hidden; }
 }

@@ -121,6 +121,10 @@ test('a phone: a finger moves the pictures, never the page sideways', 'g2425g', 
 	await drag('.u-dtop-r', -220, 0);
 	is(await p.eval(() => document.querySelector('.u-dtop-r').scrollLeft) > 100, 'the row of pictures moved');
 	is(await side() == '0,0', 'the page did not', await side());
+	await p.eval(() => document.querySelector('.u-dtop-r').scrollLeft = 0);
+	const cut = await p.eval(() => { const l = document.querySelector('.u-dtop-r').getBoundingClientRect().left; return [ ...document.querySelectorAll('.u-dtop-r .u-tile-l, .u-dtop-h') ].filter((e) => e.getBoundingClientRect().left < l).map((e) => e.textContent); });
+	is(!cut.length, 'no name is cut off at the left', cut);
+	is(await p.eval(() => Math.abs(document.querySelector('.u-dtop-h').getBoundingClientRect().left - document.querySelector('.u-dtop').getBoundingClientRect().left - 13) < 1.5), 'and the row begins where the others do');
 	is(await p.eval(() => innerWidth) == 390, 'the page is as wide as the screen', await p.eval(() => innerWidth));
 	for (const sel of [ '.u-chart-bar', '.u-plot', '.u-dwifi', '.u-console' ]) {
 		await drag(sel, -200, 0);
