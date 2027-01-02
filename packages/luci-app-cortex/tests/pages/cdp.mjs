@@ -6,6 +6,16 @@ import { join } from 'node:path';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* A browser's children write into its folder a moment longer than it lives, and rmSync gives up
+   at the first file that comes back. A folder that stays is no failed test. */
+export async function gone(dir, tries = 100) {
+	for (let e, i = 0; i <= tries; i++) {
+		try { return rmSync(dir, { recursive: true, force: true }); } catch (x) { e = x; }
+		if (i == tries) console.log(`  ${dir} stays (${e.code})`);
+		else await sleep(100);
+	}
+}
+
 export async function launch(bin) {
 	const dir = mkdtempSync(join(tmpdir(), 'cortex-chromium-'));
 	/* every name but this computer's own ends nowhere */
@@ -113,9 +123,8 @@ export async function launch(bin) {
 		async close() {
 			await Promise.race([ send('Browser.close').catch(() => {}), sleep(5000) ]);
 			proc.kill();
-			/* it writes into its folder until it has ended, and its children a moment longer */
 			for (let i = 0; i < 100 && proc.exitCode === null && proc.signalCode === null; i++) await sleep(50);
-			rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+			await gone(dir);
 		}
 	};
 }
