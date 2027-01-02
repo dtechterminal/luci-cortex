@@ -125,7 +125,7 @@ return view.extend({
 		this.elBack = E('button', { 'type': 'button', 'class': 'u-wp-small', 'title': _('Backspace'), 'click': () => this.press(null) }, [ data.icon('x') ]);
 
 		this.elActions = E('div', { 'class': 'u-wp-actions' });
-		this.elBanner = E('div', { 'class': 'u-wp-banner', 'hidden': '' });
+		this.elBanner = E('div', { 'class': 'u-sinfo', 'hidden': '' });
 
 		const num = this.login.extension ? E('div', { 'class': 'u-wp-ext' }, [
 			_('This web phone is extension %s. Dial %s from the phone to ring it.').format(this.login.extension, this.login.extension),
@@ -212,7 +212,7 @@ return view.extend({
 	},
 
 	banner(kind, body) {
-		this.elBanner.className = `u-wp-banner ${kind}`;
+		this.elBanner.className = `u-sinfo ${kind}`;
 		this.elBanner.hidden = false;
 		dom.content(this.elBanner, [ data.icon(kind == 'warn' ? 'triangle-alert' : 'info'), E('span', {}, body) ]);
 	},
@@ -233,7 +233,7 @@ return view.extend({
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': (ev) => this.check(ev.currentTarget) }, [ _('Check this browser') ])
 			]),
 			this.elChecks,
-			E('ul', {}, [
+			this.elCauses = E('details', { 'class': 'u-hw-details' }, [ E('summary', {}, [ _('The usual causes') ]), E('ul', {}, [
 				item(_('The browser hides its network address from calls.'),
 					_('Some browsers and privacy extensions stop WebRTC from using your home network. Calls then cannot be answered, or connect with no sound, and end with "the browser gave no network address".'), ' ',
 					_('Allow private addresses: in Helium and other ungoogled-Chromium browsers, set chrome://flags/#webrtc-ip-handling-policy to "Default public and private interfaces" and relaunch. In Brave, set Settings › Privacy and security › WebRTC IP handling policy to "Default". In uBlock Origin, untick "Prevent WebRTC from leaking local IP addresses".')),
@@ -248,7 +248,7 @@ return view.extend({
 				item(_('Incoming calls do not ring here, or callers hear nothing.'),
 					_('Keep this page open: closed or sleeping tabs do not ring. The phone line has to show "Registered" under Settings › Phone.'), ' ',
 					E('a', { 'href': L.url(data.PHONE_PAGE) }, [ _('Open Phone settings') ]))
-			])
+			]) ])
 		]) ], null, 'wp-help');
 	},
 
@@ -284,6 +284,7 @@ return view.extend({
 			_('This browser gives calls no network address: see the first item below.'));
 
 		dom.content(this.elChecks, rows);
+		if (rows.some((r) => r.className == 'warn')) this.elCauses.open = true;
 		btn.disabled = false;
 	},
 

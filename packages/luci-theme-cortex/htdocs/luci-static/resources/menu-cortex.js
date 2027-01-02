@@ -76,10 +76,12 @@ const SEP_AFTER = { overview: 1, traffic: 1 };
    not listed here joins the second section in its menu order; a page with
    pages of its own is a collapsible parent, except in the device section,
    where its pages (Hardware extensions › Phone) are listed directly. */
-const NATIVE_SECTION = { overview: 0, policy: 2, updates: 3, management: 3, hardware: 3 };
+const NATIVE_SECTION = { overview: 0, policy: 2, updates: 3, management: 3, hardware: 3, webphone: 3 };
+/* a page of ours outside admin/settings -> the one it is listed with, where there is one */
+const BESIDE = { webphone: 'settings/hardware/phone' };
 const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', networks: 'network', internet: 'globe', vpn: 'monitor-check', cybersecure: 'shield', storage: 'plug',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
-	updates: 'hard-drive-download', management: 'server-cog', phone: 'phone' };
+	updates: 'hard-drive-download', management: 'server-cog', phone: 'phone', webphone: 'phone-call' };
 const MODEL = 'cortex.model';
 
 function media() {
@@ -501,8 +503,9 @@ return baseclass.extend({
 		const path = L.env.dispatchpath || [];
 		const cats = ui.menu.getChildren(admin);
 		const pages = this.settingsPages(cats);
-		const native = pages.filter((p) => p.cat == 'settings');
-		const groups = this.groupPages(pages.filter((p) => p.cat != 'settings'));
+		const own = pages.filter((p) => p.cat == 'settings');
+		const native = own.concat(pages.filter((p) => own.some((o) => [ o ].concat(o.kids || []).some((k) => k.key == BESIDE[p.key]))));
+		const groups = this.groupPages(pages.filter((p) => !native.includes(p)));
 		const first = native[0] || (groups.length ? groups[0].pages[0] : null);
 
 		this.renderRail(cats, path, first);
@@ -721,7 +724,7 @@ return baseclass.extend({
 		};
 
 		native.forEach((p) => {
-			const name = p.key.split('/')[1];
+			const name = p.key.split('/')[1] ?? p.key;
 
 			sections[NATIVE_SECTION[name] ?? 1].push(Object.assign({ name }, p));
 		});
