@@ -46,7 +46,7 @@ test('the chart: another range, and where the data begins', 'g2425g', 'admin/das
 test('the chart: WiFi and Flows', 'g2425g', 'admin/dashboard', async (p, is, s) => {
 	await chart(p);
 	await p.click('.u-chart-bar .u-cap button', 'WiFi');
-	is(await p.eval(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join()) == 'All Radios,2.4 GHz,5 GHz', 'its radios');
+	is(await p.until(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join() == 'All Radios,2.4 GHz,5 GHz', 'the radios').catch(() => false), 'its radios');
 	is(!(await text(p, '.u-dboxes')).includes('Latency'), 'no latency of WiFi');
 	await p.click('.u-chart-bar .u-cap button', 'Flows');
 	await p.until(() => document.querySelector('.u-plot .u-bars.allowed') && document.querySelector('.u-plot .u-bars.blocked'), 'columns');

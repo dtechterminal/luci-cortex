@@ -49,7 +49,7 @@ static char *fake_ifname(unsigned i, char *name)
 	static const char *const names[] = { "lo", "br-lan", "pppoe-wan", "lan1.4051" };
 	return i < 4 ? strcpy(name, names[i]) : NULL;
 }
-/* the time of day goes with it, once serve() runs */
+/* the time of day goes with it, once the records are made */
 static long fake_day;
 static time_t fake_time(void) { return fake_day ? fake_day + fake_now : time(NULL); }
 
@@ -330,7 +330,6 @@ static int serve(void)
 	static char line[65536];
 
 	flows_obj.has_subscribers = true;
-	fake_day = time(NULL) - fake_now;
 	if (record_mode == MODE_ALL) ct_open();
 	while (fgets(line, sizeof(line), stdin)) {
 		json_object *o = json_tokener_parse(line);
@@ -409,7 +408,10 @@ int main(int argc, char **argv)
 		ct_data_cb(ct_msg(buf, IPCTNL_MSG_CT_DELETE, i), NULL);
 	}
 
-	fake_now = START + time(NULL) - (getenv("FLOWS_EPOCH") ? atol(getenv("FLOWS_EPOCH")) : time(NULL));
+	/* one reading for both clocks: a second that begins in between would move every start by one */
+	time_t day = time(NULL);
+	fake_now = START + day - (getenv("FLOWS_EPOCH") ? atol(getenv("FLOWS_EPOCH")) : day);
+	fake_day = day - fake_now;
 	if (!strcmp(argv[2], "serve"))
 		return serve();
 	const char *r = reply_to(argv[2], json_tokener_parse(argc > 3 ? argv[3] : "{}"));
