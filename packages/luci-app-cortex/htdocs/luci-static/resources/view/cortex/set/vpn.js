@@ -35,6 +35,7 @@ return view.extend({
 		const wan = ifaces.filter((i) => i.interface == 'wan' && i.up)[0];
 
 		this.live = live || {};
+		this.net = Object.fromEntries(ifaces.map((i) => [ i.interface, i ]));
 		this.pfx6 = wg.lanPrefix(ifaces);
 		/* behind CGNAT or a private WAN address nobody can reach the IPv4
 		   address: clients connect to the router's IPv6 */
@@ -48,7 +49,7 @@ return view.extend({
 	render([ , , live, ifaces ]) {
 		this.take(live, ifaces);
 		this.tab = [ 'ikev2', 'client', 's2s', 'tailscale', 'amnezia' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : ikev2.fresh() ? 'ikev2' : 'server';
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set u-grid' });
 		this.draw();
 		/* the state of the tunnels on the tab that shows: each has its own feed */
 		renew.page(this, { on: 'net', every: 30, feed: () => ({ tailscale: 'tailscaled', amnezia: 'awg', ikev2: 'ikev2', s2s: ipsec.all().length && 'ikev2' })[this.tab] || 'wg', uci: [ 'network', 'firewall' ],
@@ -60,15 +61,19 @@ return view.extend({
 	},
 
 	draw() {
-		const tabs = [ { id: 'server', label: _('VPN Server') }, { id: 'ikev2', label: _('IKEv2') }, { id: 'client', label: _('VPN Client') }, { id: 's2s', label: _('Site-to-Site VPN') },
-			{ id: 'tailscale', label: _('Tailscale') }, { id: 'amnezia', label: _('AmneziaWG') } ];
+		const tabs = [
+			{ id: 'server', label: _('VPN Server'), text: _('Accept connections from remote clients.') },
+			{ id: 'ikev2', label: _('IKEv2'), text: _('The VPN that phones and computers have built in.') },
+			{ id: 'client', label: _('VPN Client'), text: _('Route traffic through an external provider.'), way: [ _('Your devices'), '>', _('Gateway'), '>', _('VPN provider') ] },
+			{ id: 's2s', label: _('Site-to-Site VPN'), text: _('Exchange network access with a 3rd party gateway.'), way: [ _('Gateway'), '=', _('Other gateway') ] },
+			{ id: 'tailscale', label: _('Tailscale'), text: _('Reach this router and your network from anywhere, without an open port.') },
+			{ id: 'amnezia', label: _('AmneziaWG'), text: _('WireGuard for networks that block VPNs.') }
+		];
 		if (this.tab != 'tailscale') tailscale.stop();
 
-		dom.content(this.root, [
-			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); this.refeed?.(); }, 'u-stabs'),
-			...(this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
-				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'ikev2' ? ikev2.render(this) : this.tab == 's2s' ? ipsec.render(this, this.wire()) : this.clientTab())
-		]);
+		dom.content(this.root, [ set.cards(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); this.refeed?.(); },
+			this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
+				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'ikev2' ? ikev2.render(this) : this.tab == 's2s' ? ipsec.render(this, this.wire()) : this.clientTab()) ]);
 	},
 
 	handshake(iface, key) {
@@ -83,22 +88,14 @@ return view.extend({
 
 		return [
 			set.box(_('VPN Server'), 'monitor-check', [
-				E('p', { 'class': 'u-muted' }, [ _('Accept connections from remote clients.') ]),
-				set.table([
-					[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], data.netLabel(s['.name'])) ],
-					[ _('VPN Type'), () => 'WireGuard' ],
-					[ _('Subnet'), (s) => wg.net(wg.v4(s)) || '-' ],
-					[ _('IPv6 Subnet'), (s) => s.cortex_ip6share == '1' ? (this.pfx6 ? `${this.pfx6}::/64 (${_('LAN')})` : _('LAN /64 (no prefix now)')) : (wg.v6(s) || '-') ],
-					[ _('Port'), (s) => s.listen_port ],
-					[ _('Clients'), (s) => String(wg.peers(s['.name']).length) ]
-				], servers, (s) => this.editServer(s), _('No VPN servers yet.'))
+				set.table(wg.serverTable({ live: this.net, pfx6: this.pfx6 }), servers, (s) => this.editServer(s), _('No VPN servers yet.'))
 			], [ [ _('Create New'), () => this.editServer(null) ] ]),
 			servers.length ? set.box(_('Clients'), 'users', [
 				set.table([
-					[ _('Name'), (r) => set.status(r.p.disabled != '1', r.p.description || _('Unnamed')) ],
-					[ _('VPN Server'), (r) => data.netLabel(r.srv) ],
-					[ _('Address'), (r) => L.toArray(r.p.allowed_ips).join(', ') || '-' ],
-					[ _('Preshared Key'), (r) => r.p.preshared_key ? _('On') : _('Off') ],
+					[ _('Name'), (r) => set.status(r.p.disabled != '1', r.p.description || _('Unnamed')), set.W.m ],
+					[ _('VPN Server'), (r) => data.netLabel(r.srv), set.W.m ],
+					[ _('Address'), (r) => set.long(L.toArray(r.p.allowed_ips).join(', ')), set.W.l ],
+					[ _('Preshared Key'), (r) => r.p.preshared_key ? _('On') : _('Off'), set.W.s ],
 					[ _('Last Handshake'), (r) => this.handshake(r.srv, r.p.public_key) ]
 				], peers, (r) => this.editPeer(r.srv, r.p), _('No clients yet. Add one to get its configuration.'))
 			], [ [ _('Create New'), () => this.editPeer(servers[0]['.name'], null) ] ]) : ''
@@ -120,7 +117,6 @@ return view.extend({
 
 	clientTab() {
 		return [ set.box(_('VPN Client'), 'globe', [
-			E('p', { 'class': 'u-muted' }, [ _('Route traffic through an external provider.') ]),
 			set.table([
 				[ _('Name'), (s) => this.nameOf(s) ],
 				[ _('VPN Type'), () => 'WireGuard' ],

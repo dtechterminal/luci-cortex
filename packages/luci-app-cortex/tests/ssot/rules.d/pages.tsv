@@ -13,6 +13,7 @@ No peak-rate history yet	peak use, latency and provider of an Internet connectio
 hwmodes(_text)?[^;]*\.(split|includes|match)\(	the WiFi generation of a radio: cortex/data.js radioGen()	cortex/data.js	ui	r.hwmodes.includes('ax') ? 6 : 5
 'u-pmap'	the block of sockets and its legend: cortex/sockets.js map()	cortex/sockets.js	ui	E('div', { 'class': 'u-pmap' }, ports)
 'igmp_snooping',	the switch for multicast snooping: cortex/set.js putSnooping()	cortex/set.js	ui	put('network', sid, 'igmp_snooping', '1');
-_\('Active Clients'\)	the table of VPN servers: cortex/settables.js vpnServers()	cortex/settables.js	ui	[ _('Active Clients'), (s) => String(wg.peers(s['.name']).length) ]
+_\('Active Clients'\)	the table of VPN servers: cortex/wg.js serverTable()	cortex/wg.js	ui	[ _('Active Clients'), (s) => String(wg.peers(s['.name']).length) ]
 /usr/bin/rrdtool	what collectd wrote down: cortex/rrd.js read()	cortex/rrd.js,cortex/net.js,acl.d/luci-app-cortex.json	ui	data.exec('/usr/bin/rrdtool', [ 'fetch', file ])
 \['flow-control'\]	does a port use pause frames: cortex/data.js pausing()	cortex/data.js	ui	ds['flow-control'].autoneg ? _('Auto') : _('Off')
+'u-sc'|'u-split'	the cards at the left of a settings page: cortex/set.js cards()	cortex/set.js	ui	E('div', { 'class': 'u-split' }, [ tabs, body ])

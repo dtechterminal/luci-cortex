@@ -22,7 +22,7 @@
 
 const CONF = [ 'network', 'dhcp', 'firewall', 'wireless', 'system' ], OPT = [ 'sqm', 'adblock-fast' ];
 
-const { W, long } = tables;
+const { W, long } = set;
 
 return view.extend({
 	/* cortex/net.js */
@@ -83,7 +83,7 @@ return view.extend({
 			], conns, to(S('internet')), _('No Internet connection.')),
 			[ [ _('Create New'), `${S('internet')}#new` ], [ _('Manage'), S('internet') ] ], 'ov-wan'),
 
-			set.box(_('VPN Server'), 'monitor-check', set.table(tables.vpnServers(this, wg), servers, to(S('vpn')), _('No VPN servers.')),
+			set.box(_('VPN Server'), 'monitor-check', set.table(wg.serverTable(this), servers, to(S('vpn')), _('No VPN servers.')),
 			[ [ _('Create New'), () => cui.drawer(_('Create New VPN Server'), (close) => this.vpnForm(close)) ], [ _('Manage'), S('vpn') ] ], 'ov-vpn'),
 
 			set.box(_('Content Filter'), 'ban', set.table([
