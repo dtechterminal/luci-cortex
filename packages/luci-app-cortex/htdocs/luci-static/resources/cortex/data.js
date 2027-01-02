@@ -878,7 +878,7 @@ return baseclass.extend({
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
 	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
-	clientUrl, fmtShare, fmtLoad, SPAN,
+	clientUrl, fmtShare, fmtLoad,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
 	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, genName, radioGen, fmtMimo, widthOf, chanText,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,

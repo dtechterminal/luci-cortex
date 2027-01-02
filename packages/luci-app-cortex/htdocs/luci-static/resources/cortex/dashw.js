@@ -354,7 +354,7 @@ return baseclass.extend({
 			clients: () => {
 				const here = this.clients(v), all = sum(here, bytes), list = here.map((c) => [ c, bytes(c) ]).sort((a, b) => b[1] - a[1]).slice(0, CLIENTS);
 
-				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
+				return list.length ? list.map(([ c, n ]) => tile(data.clientUrl(c.mac), `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
 					cui.client(c, 24), c.display, all ? n / all : 0)) : empty(s.bridge ? _('Your devices are on the router behind this one') : _('No Active Clients'));
 			},
 			apps: () => {
@@ -426,7 +426,7 @@ return baseclass.extend({
 				return E('div', { 'class': 'u-ddens' }, [
 					E('div', { 'class': 'u-ddens-h', 'data-tip': at.length ? _('Median signal %d dBm').format(med) : null }, at.length ? [ E('span', { 'class': cls }, [ cui.icon(cls == 'u-dok' ? 'circle-check' : 'triangle-alert') ]), E('span', { 'class': cls }, [ _('WiFi Signal is %s').format(word) ]) ] : [ N.signal ]),
 					E('div', { 'class': 'u-druler' }, [
-						E('div', { 'class': 'u-druler-p' }, at.map((c) => E('a', { 'href': L.url('admin/clients') + `#client=${c.mac}`, 'class': experience(c.signal)[0], 'aria-label': c.display,
+						E('div', { 'class': 'u-druler-p' }, at.map((c) => E('a', { 'href': data.clientUrl(c.mac), 'class': experience(c.signal)[0], 'aria-label': c.display,
 							'style': `left:${(Math.max(0, Math.min(1, (c.signal - WEAK) / (STRONG - WEAK))) * 100).toFixed(1)}%`, 'data-tip': `${c.display} · ${c.signal} dBm` }, [ cui.client(c, 14) ]))),
 						E('div', { 'class': 'u-druler-b' }), E('div'),
 						E('div', { 'class': 'u-druler-l' }, Array.from({ length: (STRONG - WEAK) / 5 + 1 }, (x, i) => E('span', {}, [ String(WEAK + i * 5) ]))) ]),

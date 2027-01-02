@@ -13,7 +13,7 @@
 
 /* -- calendar -------------------------------------------------------------- */
 
-const DAY = 86400000;
+const DAY = data.SPAN['1d'] * 1000;
 const midnight = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d; };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const hm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -38,7 +38,7 @@ const Calendar = baseclass.extend({
 		this.ok = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => this.opts.apply(+this.from, +this.to) }, [ _('Apply') ]);
 
 		const now = Date.now(), quick = [
-			[ _('Last Hour'), now - 3600000 ], [ _('Today'), +midnight(now) ], [ _('Last 24 Hours'), now - DAY ],
+			[ _('Last Hour'), now - data.SPAN['1h'] * 1000 ], [ _('Today'), +midnight(now) ], [ _('Last 24 Hours'), now - DAY ],
 			[ _('Last 7 Days'), now - 7 * DAY ], [ _('Last 30 Days'), now - 30 * DAY ]
 		];
 
