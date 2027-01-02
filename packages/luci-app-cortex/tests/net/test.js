@@ -15,7 +15,7 @@ function tab(store, sid, answer, live) {
 		const calls = JSON.parse(opt.content(xhr));
 
 		sent.push(calls.map((c) => `${c.params[1]}.${c.params[2]}`));
-		const text = JSON.stringify(calls.map((c) => ({ jsonrpc: '2.0', id: c.id, result: [ 0, answer(c.params[1], c.params[2]) ] })));
+		const text = JSON.stringify(calls.map((c) => ({ jsonrpc: '2.0', id: c.id, result: [ 0, answer(c.params[1], c.params[2], c.params[3]) ] })));
 
 		return wait().then(() => ({ status: 200, text: () => text }));
 	} };

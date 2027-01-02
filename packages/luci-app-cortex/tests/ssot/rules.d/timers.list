@@ -15,6 +15,7 @@ view/cortex/insights.js	net.fed('usage')	the feed brings the totals
 view/cortex/logs.js	net.fed('log')	the feed brings the lines
 view/cortex/dashboard.js	this.runPoll	the traffic chart, from the stream's counters
 cortex/slot.js	data.poll(() => ask()	a router without the feed of the slots
+cortex/flows.js	this.timer = window.setTimeout	the refresh interval that the person chose, or of a page without the stream; else only the durations are drawn
 cortex/speedtest.js	window.setTimeout(() => this.poll()	a running test; ten times as slow with the feed
 cortex/tailscale.js	this.timer = setTimeout	a router without the feed of Tailscale
 # -- asks once more, a moment later
@@ -23,6 +24,8 @@ cortex/tailscale.js	wait(n - 1)	the address of a login that is being made
 cortex/tailscale.js	this.refresh(), 4000	after the service was turned on or off
 cortex/update.js	window.setTimeout(r, ms)	waits for a router that restarts: it has no stream then
 cortex/slot.js	ui.awaitReconnect(window	waits for the version before to start: it has no stream then
+cortex/flows.js	this.soon = window.setTimeout	the full question after a gap in the news, or five minutes
+cortex/flows.js	if (this.alone) window.setTimeout	after recording was turned on: the recorder starts, so can the feed
 cortex/passthroughui.js	setTimeout(ok, s * 1000)	waits for the WAN that a click restarts
 cortex/update.js	window.setInterval(look, 300000)	the page itself, after Cortex was updated: asked of the web server, five minutes apart
 cortex/reset.js	window.setTimeout(look, ASK * 1000)	a router that erases its settings and restarts: its stream ends
@@ -36,6 +39,10 @@ view/cortex/set/management.js	ui.awaitReconnect()	a router that restarts has no 
 cortex/data.js	return poll.add(	data.poll() itself
 cortex/data.js	poll.add(() => Date.now() - t0 < 2000 || net.live()	data.follow() itself
 cortex/net.js	window.set	the stream: joins questions, opens it again, notices that it ended
+cortex/flows.js	this.grace ??=	so long the stream may be away
+cortex/flows.js	this.typing =	the end of typing
+cortex/flows.js	this.calm =	draws
+cortex/flows.js	this.next(), 0	more of the list, when its end is on show
 cortex/latency.js	window.setTimeout(res, 0)	joins questions
 view/cortex/topology.js	this.size_()	draws
 view/cortex/devices.js	this.open()	draws

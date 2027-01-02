@@ -338,7 +338,7 @@ const Flows = baseclass.extend({
 		if (this.interval || !net.feed('flows', this.news) || this.alone) this.goAlone();
 	},
 
-	setInterval(s) {
+	setEvery(s) {
 		this.interval = s;
 		cui.store('cortex.ins.every', s);
 		if (!s) {
@@ -1012,7 +1012,7 @@ const Flows = baseclass.extend({
 					'click': (ev) => this.openCalendar(ev.currentTarget) }, [ data.icon('calendar-days') ]) ]),
 			(this.reached = null, this.reach = E('div', { 'class': 'u-fl-reach' })),
 			E('div', { 'class': 'u-fl-cap', 'id': 'u-fl-int' }, [ _('Refresh Interval') ]),
-			cui.cap(INTERVALS.map((s) => ({ id: s, label: s ? `${s}s` : _('Now') })), this.interval, (s) => this.setInterval(s), 'u-fl-seg'),
+			cui.cap(INTERVALS.map((s) => ({ id: s, label: s ? `${s}s` : _('Now') })), this.interval, (s) => this.setEvery(s), 'u-fl-seg'),
 			...(live ? [] : [
 				E('div', { 'class': 'u-fl-quick' }, [
 					btn(status == 'allowed', _('Allowed'), 'circle-check', () => this.pick('status', [ 'allowed' ], status != 'allowed', true)),
