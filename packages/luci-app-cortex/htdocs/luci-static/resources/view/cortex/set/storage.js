@@ -41,7 +41,7 @@ return view.extend({
 	},
 
 	render([ , st, flows, enc, usb ]) {
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set u-usb u-fold' });
 		this.show(st, flows, enc, usb);
 		/* a disk that comes or goes; the space on it now and then */
 		renew.page(this, { on: 'disks services usb net', draw: () => this.show(this.st, this.flowst, this.enc, this.usb), load: () => Promise.all([ set.quiet(callStatus(), null), set.quiet(drive.status(), null), crypt.status(), usbport.status() ]).then(([ s, f, e, u ]) => { this.st = s?.disks ? s : this.st; this.flowst = f ?? this.flowst; this.enc = e ?? this.enc; this.usb = u ?? this.usb; }) });

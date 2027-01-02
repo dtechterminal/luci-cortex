@@ -523,4 +523,13 @@ test('settings: management, old links find their part', 'g2425g', 'admin/setting
 	is(await p.eval(() => { const b = document.querySelector('[data-sec=controls]').getBoundingClientRect(); return b.top < innerHeight && b.bottom > 0; }), 'the part is in sight');
 }, home);
 
+test('settings: USB on a phone, every action in sight', 'g2425g', 'admin/settings/storage', async (p, is) => {
+	await p.until(() => document.querySelector('.u-usb .u-stbl .btn'), 'the drives');
+	const out = () => p.eval(() => [ ...document.querySelectorAll('.u-usb .u-stbl .btn') ].filter((b) => b.getBoundingClientRect().right > innerWidth).length);
+	is(await p.eval(() => [ ...document.querySelectorAll('.u-usb .u-stbl tbody tr') ].every((r) => r.getBoundingClientRect().height < 40)), 'wide: one line each');
+	await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+	await sleep(300);
+	is(await out() == 0 && await p.eval(() => [ ...document.querySelectorAll('.u-usb .u-stbl .btn') ].some((b) => /Eject/.test(b.textContent))), 'Eject too', await out());
+}, home);
+
 await run();

@@ -36,7 +36,7 @@ return view.extend({
 		this.st = st;
 		this.slots = slots;
 		this.model = board?.model || _('This router');
-		this.root = E('div', { 'class': 'u-set u-upds' });
+		this.root = E('div', { 'class': 'u-set u-upds u-fold' });
 		this.draw();
 		renew.page(this, { on: 'update', draw: this.draw, rest: 600, every: 300, load: () => upd.status().then((s) => { this.st = s || this.st; }) });
 

@@ -494,15 +494,25 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-upds .u-stbl { table-layout: fixed; margin-bottom: 8px; }
 .u-upds .u-stbl td { overflow: hidden; text-overflow: ellipsis; }
 .u-upds .u-hw-details { margin-top: 4px; }
+/* u-fold, on a page or a box: on a phone each row is a card, with the heads beside the values and nothing to the side of the screen */
 @media (max-width: 900px) {
-	/* a card for each, nothing to the side of the screen */
-	.u-upds .u-stbl, .u-upds .u-stbl :is(tbody, td) { display: block; }
-	.u-upds .u-stbl thead { display: none; }
-	.u-upds .u-stbl tr { display: grid; grid-template-columns: 1fr auto; padding: 6px 0; border-bottom: 1px solid var(--u-div); }
-	.u-upds .u-stbl td { height: auto; min-height: 32px; padding: 6px 0; border: 0; box-sizing: border-box; }
-	.u-upds .u-stbl td:nth-child(3) { display: none; }
-	.u-upds .u-stbl td:nth-child(5) { justify-self: end; }
+	.u-fold .u-stbl, .u-fold .u-stbl tbody { display: block; }
+	.u-fold .u-stbl thead { display: none; }
+	.u-fold .u-stbl tr { display: block; padding: 6px 0; border-bottom: 1px solid var(--u-div); }
+	.u-fold .u-stbl td { display: flex; align-items: center; gap: 8px; height: auto; min-height: 30px; padding: 2px 0; border: 0; box-sizing: border-box; white-space: normal; }
+	.u-fold .u-stbl td:empty { display: none; }
+	.u-fold .u-stbl td[data-h]:not(:first-child)::before { content: attr(data-h); flex: 0 0 112px; color: var(--u-t3); }
 }
+/* Settings > USB: one line for each device, its actions as links at the end */
+.u-usb .u-stbl td > div:not(.u-nas-use) { display: flex; align-items: center; gap: 8px; }
+.u-usb .u-stbl td > div > div { display: inline-flex; align-items: center; gap: 4px; }
+.u-usb .u-stbl .cx-icon { width: 16px; height: 16px; }
+.u-usb .u-stbl .btn { min-width: 0; height: 24px; padding: 0; border: 0; background: none; color: var(--u-blue); line-height: 24px; }
+.u-usb .u-stbl .btn + .btn { margin-left: 8px; }
+.u-usb .u-stbl .btn:hover { text-decoration: underline; }
+.u-usb .u-nas-use { flex: 1; flex-direction: row; align-items: center; gap: 8px; }
+.u-usb .u-nas-bar { flex: 0 1 160px; min-width: 60px; }
+@media (min-width: 901px) { .u-usb .u-stbl .u-tr { width: 1%; text-align: right; } .u-usb .u-stbl .u-tr > div { justify-content: flex-end; } }
 .u-upd-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 4px; }
 .u-mgmt > .u-form + .u-form { margin-top: 8px; }
 .u-bk-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 6px; }

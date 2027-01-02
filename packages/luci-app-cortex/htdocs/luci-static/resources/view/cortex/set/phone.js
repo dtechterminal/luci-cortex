@@ -91,8 +91,8 @@ return view.extend({
 		dom.content(this.root, [
 			vs ? this.tabBar(tabs, tab) : '',
 			vs ? voice.bar() : '',
-			/* first here while the port does not work yet */
-			vs && f?.devices?.length ? '' : hwBox(),
+			/* first here while the port does not work yet; not before the service has answered: it may go again */
+			this.asking || vs && f?.devices?.length ? '' : hwBox(),
 			/* without this the SIP, line and web phone boxes just vanish
 			 * when cortex.voice fails, and the page looks half built */
 			vs ? '' : set.box(_('Phone Service'), 'power', [

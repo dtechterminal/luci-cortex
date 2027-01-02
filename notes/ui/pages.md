@@ -195,7 +195,12 @@ Left out of these pages, and what each would take:
 
 ## Ours without a counterpart
 
-Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup
+**USB** (`view/cortex/set/storage.js`): one line for each device and drive, the
+actions as links at its end; on a phone each row is a card (`u-fold` in
+`set.css`, for every table that needs it). **Phone**: the port's hardware comes
+when the phone service has answered, not before, so nothing moves.
+
+Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup
 assistant: they get the same parts and sizes.
 
 ## UniFi's without one of ours
