@@ -1,0 +1,7 @@
+#!/bin/sh
+# The start script that brings the charts' data back after a planned restart.
+# An image switches on every start script; an update of Cortex leaves one that
+# the router did not have before off (default_postinst), so this does it.
+/etc/init.d/cortex-charts enable
+
+exit 0

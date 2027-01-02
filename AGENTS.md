@@ -163,6 +163,10 @@ sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, d
   (DTTOS-wrt-main `configs/files/lib/cortex/base`), or the release waits for
   that firmware. Better: do without it when it is missing, and keep level 1.
   A new rpcd method needs its ACL entry in `root/usr/share/rpcd/acl.d`.
+- An update of Cortex leaves a start script that the router did not have before
+  switched off, and so the service stays away after the next restart. A new one
+  switches itself on: in the package's `postinst`, or in `root/etc/uci-defaults`
+  for luci-app-cortex (`tests/keepcharts` looks).
 - ucode notes:
   - Use ES modules.
   - No `\s \d \w` inside `[...]`.
