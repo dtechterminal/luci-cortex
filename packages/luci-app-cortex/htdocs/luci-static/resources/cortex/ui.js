@@ -97,11 +97,14 @@ const Table = baseclass.extend({
 		}
 	},
 
-	/* the rows in the order of the sorted column */
+	/* the rows in the order of the sorted column; one with `pin` (the sum of all) stays on top */
 	order(rows) {
 		const s = this.sort, c = s.key && this.cols.find((x) => x.key == s.key);
 
 		return !c ? rows : rows.slice().sort((a, b) => {
+			if (a.pin || b.pin)
+				return !!b.pin - !!a.pin;
+
 			const x = this.value(c, a), y = this.value(c, b);
 
 			if (x == null || y == null)
@@ -200,7 +203,7 @@ const Table = baseclass.extend({
 				const openable = this.opts.onclick && (!this.opts.canOpen || this.opts.canOpen(r));
 
 				return E('tr', {
-					'class': [ openable ? 'u-click' : '', this.selected == r[key] ? 'sel' : '', r.online === false ? 'off' : '' ].join(' '),
+					'class': [ openable ? 'u-click' : '', this.selected == r[key] ? 'sel' : '', r.online === false ? 'off' : '', r.pin ? 'pin' : '' ].join(' '),
 					'data-key': r[key],
 					'click': openable ? () => this.opts.onclick(r) : null
 				}, cols.map((c) => {
@@ -232,7 +235,7 @@ const Table = baseclass.extend({
 
 		/* a list that fits on the smallest page needs no pager */
 		this.foot.hidden = list.length <= SIZES[0];
-		const range = _('%d-%d of %d').format(start + 1, end, list.length);
+		const sums = list[0].pin ? 1 : 0, range = _('%d-%d of %d').format(Math.max(1, start + 1 - sums), end - sums, list.length - sums);
 		const caption = [ range, this.opts.noun ].filter(Boolean).join(' ');
 
 		if (this.range.textContent !== caption)

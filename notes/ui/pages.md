@@ -88,6 +88,14 @@ second tab where it is installed. Ours:
 - Avg. Interference is Channel AI's measurement; without it there is none.
 - Left out: Avg. Airtime (the driver of these radios does not count its own share apart), Roaming (one router), the small Channel Plan in the filters (a link to the one on Settings > WiFi), and MIMO of a radio, which only its clients tell.
 
+**Insights > Activity** (`view/cortex/insights.js`; Flows is the dashboard's
+branch). Anchor by Clients lists the clients and the table shows their
+applications; by Applications the other way round, as in UniFi. Picked clients
+have a chart of their own (up to 8 added up). Ours:
+- The table covers the accounting period, the chart its range: nlbwmon books a month, not each hour. A USB drive adds 7 and 30 days. Sums of any range take a record of each application per hour.
+- An application is known by its port here, so most are HTTPS and QUIC.
+- Protocol and Vendor filters, the download and the hidden columns are extra.
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup

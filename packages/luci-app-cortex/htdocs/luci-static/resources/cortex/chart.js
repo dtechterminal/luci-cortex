@@ -67,6 +67,7 @@ const RANGES = {
 };
 
 /* data.js has the one copy of these */
+const callClient = rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
 /* the series of every traffic chart */
 const UPDOWN = [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ];
 const store = data.store, svgEl = data.svgEl;
@@ -615,6 +616,21 @@ return baseclass.extend({
 			const t = total(l, Date.now() - 86400000);
 
 			return t.since == null ? null : { bytes: t.bytes, tip: _('Since %s').format(data.fmtDateTime(t.since / 1000)) };
+		});
+	},
+
+	/* a client's traffic (cortex.clientid): { longer: ranges a USB drive adds, data: { times, values: [ down, up ] in bit/s } or null } */
+	client(mac, range) {
+		return L.resolveDefault(callClient(mac, range), null).then((h) => {
+			const longer = h?.longer || [];
+
+			if (h?.start == null || !Array.isArray(h.rx))
+				return { longer, data: null };
+
+			const n = h.rx.length, span = (i) => (i == n - 1 && h.span > 0 && h.span < h.step) ? h.span : h.step;
+			const rate = (a) => a.map((v, i) => v == null ? null : v * 8 / span(i));
+
+			return { longer, data: { times: h.rx.map((v, i) => (h.start + i * h.step + span(i)) * 1000), values: [ rate(h.rx), rate(h.tx) ] } };
 		});
 	},
 

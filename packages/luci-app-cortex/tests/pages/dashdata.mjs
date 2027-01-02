@@ -52,7 +52,7 @@ function probes(id, span, step) {
 	return out;
 }
 
-const APPS = [ [ 'TCP', 443, 'HTTPS', 41 ], [ 'UDP', 443, 'QUIC', 32 ], [ 'TCP', 80, 'HTTP', 9 ], [ 'TCP', 993, 'IMAPS', 3 ], [ 'UDP', 3478, 'STUN', 2.5 ], [ 'TCP', 22, 'SSH', 2 ], [ 'UDP', 51820, 'WireGuard', 1.8 ],
+export const APPS = [ [ 'TCP', 443, 'HTTPS', 41 ], [ 'UDP', 443, 'QUIC', 32 ], [ 'TCP', 80, 'HTTP', 9 ], [ 'TCP', 993, 'IMAPS', 3 ], [ 'UDP', 3478, 'STUN', 2.5 ], [ 'TCP', 22, 'SSH', 2 ], [ 'UDP', 51820, 'WireGuard', 1.8 ],
 	[ 'TCP', 5223, 'Apple Push', 1.1 ], [ 'UDP', 53, 'DNS', .6 ], [ 'TCP', 8883, 'MQTT', .5 ], [ 'UDP', 123, 'NTP', .1 ], [ 'TCP', 853, 'DNS over TLS', .1 ] ];
 
 export function busy(r) {
@@ -146,7 +146,7 @@ export function firstDay(r) {
 				for (let t = end - SPAN[range] + step; t <= end; t += step) rows.push(`${t}: ${t < NOW() - up + 90 ? 'nan nan' : k.map((v, i) => (v * (.2 + rnd(dev, t, i) ** 3 * 4)).toExponential(6)).join(' ')}`);
 				return { code: 0, stdout: `                 rx                  tx\n\n${rows.join('\n')}\n` };
 			}
-			if (/nlbw/.test(c[0]) && c.includes('download')) return { code: 0, stdout: JSON.stringify({ columns: [ 'proto', 'port', 'conns', 'rx_bytes', 'rx_pkts', 'tx_bytes', 'tx_pkts' ], data: [ [ 'ICMP', 0, 3, 9e4, 1, 9e4, 1 ], [ 'IP', 0, 3, 8e4, 1, 9e4, 1 ], [ 'UDP', 53, 9, 9e4, 1, 9e4, 1 ], [ 'TCP', 443, 9, 7e4, 1, 9e4, 1 ] ] }) };
+			if (/nlbw/.test(c[0]) && c.includes('download') && !c.includes('mac,proto,port')) return { code: 0, stdout: JSON.stringify({ columns: [ 'proto', 'port', 'conns', 'rx_bytes', 'rx_pkts', 'tx_bytes', 'tx_pkts' ], data: [ [ 'ICMP', 0, 3, 9e4, 1, 9e4, 1 ], [ 'IP', 0, 3, 8e4, 1, 9e4, 1 ], [ 'UDP', 53, 9, 9e4, 1, 9e4, 1 ], [ 'TCP', 443, 9, 7e4, 1, 9e4, 1 ] ] }) };
 			return /nlbw/.test(c[0]) ? { code: 0, stdout: JSON.stringify({ columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'rx_pkts', 'tx_bytes', 'tx_pkts' ], data: [] }) } : exec(q);
 		},
 		'cortex.live.sample': () => ({ t: Date.now() - t0 + 1000, period: 250, d: Object.fromEntries(Object.keys(ports).map((n) => { const s = sum[n] ??= [ 4e7, 9e6 ]; s[0] += n == 'pon0' ? 4e5 * rand('d') : 2e3; s[1] += n == 'pon0' ? 3e4 * rand('u') : 1e3; return [ n, [ Math.round(s[0]), Math.round(s[1]) ] ]; })) })

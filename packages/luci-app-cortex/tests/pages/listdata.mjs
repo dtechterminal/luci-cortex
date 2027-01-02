@@ -4,7 +4,7 @@
  * one name, a blocked one, fixed addresses, and a system log about a phone.
  * Made up; the addresses are those for documentation.
  */
-import { busy } from './dashdata.mjs';
+import { APPS, busy } from './dashdata.mjs';
 
 export const mac = (i) => `02:00:5E:00:00:${(16 + i).toString(16).toUpperCase().padStart(2, '0')}`;
 export const PHONE = mac(3), BLOCKED = mac(17), AWAY = '02:00:5E:00:00:70';
@@ -28,11 +28,18 @@ export function lists(r) {
 		[ 900, `daemon.info dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.10 ${mac(0).toLowerCase()} desk-pc` ], [ 600, 'daemon.notice netifd: Network device \'lan3\' link is down' ] ]
 		.map(([ t, l ]) => `${at(t)} ${l}\n`).join('');
 
+	/* what each has used of each application; no two alike */
+	const traffic = { columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'rx_pkts', 'tx_bytes', 'tx_pkts' ], data: Object.keys(ids).flatMap((m, i) => APPS.filter((x, k) => (i * 7 + k * 5) % 4 || k < 2).map(([ p, port, , n ], k) => {
+		const b = n * 4e7 * (1 + (i * 13 + k * 7) % 11);
+
+		return [ m, p, port, 20 + i + k, Math.round(b), 1e4, Math.round(b * (.04 + (i + k) % 5 * .05)), 1e4 ];
+	})) };
+
 	Object.assign(a, {
 		'uci.get': (q) => { const v = typeof uci == 'function' ? uci(q) : uci; return more[q.config] && v?.values ? { values: { ...v.values, ...more[q.config] } } : v; },
 		'cortex.clientid.list': { ...list, clients: ids },
 		'iwinfo.assoclist': (q) => ({ results: assoc(q).results.map((s, i) => { const n = s.mac == mac(12) || s.mac == mac(15) ? 1 : 2; return { ...s, rx: { ...s.rx, nss: n }, tx: { ...s.tx, nss: n } }; }) }),
 		'cortex.chanai.status': { running: true, enabled: true, radios: [ { name: 'radio0', band: '2g', channel: 6, state: 'idle', ext_busy: .31, noise: -91 }, { name: 'radio1', band: '5g', channel: 36, state: 'idle', ext_busy: .08, noise: -95 } ] },
-		'file.exec': (q) => { const x = typeof exec == 'function' ? exec(q) : exec; return /logread/.test([ q.command, ...q.params ?? [] ].join(' ')) ? { code: 0, stdout: (x?.stdout ?? '') + log } : x; }
+		'file.exec': (q) => { const x = typeof exec == 'function' ? exec(q) : exec; if ([ q.command, ...q.params ?? [] ].join(' ').includes('download -g mac,proto,port')) return { code: 0, stdout: JSON.stringify(traffic) }; return /logread/.test([ q.command, ...q.params ?? [] ].join(' ')) ? { code: 0, stdout: (x?.stdout ?? '') + log } : x; }
 	});
 }
