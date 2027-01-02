@@ -150,7 +150,21 @@ width; Allow Return is blue; a search over the policies. Ours:
 - The default policy of a pair can be changed under the matrix.
 - No order of the zones and no "Manage" for several at once.
 
-Left out of these three, and what each would take:
+- Where only answers may pass there are two lines, as in UniFi: one that allows them (fw4 does that before any policy) and one that refuses the rest.
+
+**Policy Table, Routing Table** (`view/cortex/set/policytable.js`,
+`routing.js`, `cortex/sidefilter.js`). One filter column for both, with a
+search and a list for each facet; the page is new without losing it. Ours:
+- "Policy Based" are routes in a table of their own (phone, several Internet connections), with the number of the table.
+- A route that refuses (the unused part of a provider's IPv6 prefix) is there too, in words.
+- On a phone the filters are folded and the drawing is gone.
+
+**Objects** (`view/cortex/set/objects.js`, `cortex/netlists.js`). A list with an
+editor in the side panel; UniFi has the editor as a page. "No Internet", always
+or at set times, makes a policy of its own. Ours:
+- It refuses new connections. One that is open already goes on until it ends.
+
+Left out of these pages, and what each would take:
 
 | UniFi has | Needs |
 |---|---|
@@ -158,6 +172,11 @@ Left out of these three, and what each would take:
 | Intrusion Prevention | Snort 3: about 8 MB of flash and more memory than these routers have; all traffic past hardware NAT |
 | Honeypot | A small program that listens on an unused address and writes to the log |
 | Block Page | A web server that answers for every blocked name; HTTPS pages would show a certificate error all the same |
+| BGP, OSPF | `bird2` or FRR (1 to 5 MB), one or more processes, pages for them |
+| Objects: local quarantine | A rule for each pair of zones. Devices on one network reach each other through the switch, past the firewall |
+| Objects: apps, domains, regions | Names of apps are known by port and DNS only; domains take dnsmasq's nft sets (`dnsmasq-full`); regions the lists of region blocking |
+| Objects: route over a chosen connection or VPN | A rule of cortex-multiwan with the object as its source; it takes addresses, not devices |
+| Objects: speed limit and priority for a device | `tc` classes for each device; hardware NAT has to be off for them |
 | Hits and Last Hit of a policy | fw4 counts hits already, so an rpcd method can read them. The last hit takes a look at the counters now and then |
 
 ## Ours without a counterpart
