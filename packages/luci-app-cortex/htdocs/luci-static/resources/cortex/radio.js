@@ -77,7 +77,7 @@ function powerOf(v) {
 /* "High (27 dBm)" */
 const withDbm = (label, dbm) => dbm == null ? label : _('%s (%d dBm)').format(label, dbm);
 
-/* is this number far below what Auto gives? */
+/* is this number far below what Auto allows? */
 const isFar = (power, p, dbm) => p?.max != null && +dbm > 0 && +dbm <= p.max - power.far;
 
 /* what is wrong with a radio's power, in plain words, or null */
@@ -89,7 +89,7 @@ function trouble(d, power) {
 	if (p.uncalibrated)
 		return _('%s WiFi is very weak: it can use only %d dBm, because this router\'s own WiFi calibration was not found. The power setting cannot change that. Please send a problem report.').format(band, p.max ?? p.top ?? 3);
 	if (isFar(power, p, d.txpower))
-		return _('%s WiFi is set to %d dBm. Auto would give %d dBm, which reaches further.').format(band, d.txpower, p.max);
+		return _('%s WiFi is set to %d dBm. Auto would allow %d dBm.').format(band, d.txpower, p.max);
 	if (p.max != null && p.top != null && p.max <= p.top - power.far)
 		return _('%s WiFi may use at most %d dBm on channel %d in this country. Other channels allow up to %d dBm.').format(band, p.max, p.channel, p.top);
 
@@ -115,13 +115,13 @@ return baseclass.extend({
 		return [ [ '', withDbm(_('Auto'), p?.max) ] ].concat(CHOICES.map(([ k, t ]) => [ k, withDbm(t, p?.levels?.[k]) ]));
 	},
 
-	/* what Auto gives, beside a number: rows of form f while number(v) is one */
+	/* what Auto allows, beside a number: rows of form f while number(v) is one */
 	beside(f, power, name, number, cls) {
 		const p = power?.radios?.[name];
 
 		if (p?.max == null) return;
-		f.text('', _('Auto gives %d dBm here.').format(p.max), { cls, show: (v) => +number(v) > 0 && !isFar(power, p, number(v)) });
-		f.text('', E('span', { 'class': 'u-warn' }, [ _('Auto gives %d dBm here. This number is far below that, so WiFi does not reach as far.').format(p.max) ]),
+		f.text('', _('Auto allows %d dBm here.').format(p.max), { cls, show: (v) => +number(v) > 0 && !isFar(power, p, number(v)) });
+		f.text('', E('span', { 'class': 'u-warn' }, [ _('Auto allows %d dBm here. This number is far below that.').format(p.max) ]),
 			{ cls, show: (v) => isFar(power, p, number(v)) });
 	},
 

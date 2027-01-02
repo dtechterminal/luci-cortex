@@ -369,7 +369,7 @@ const to = (p) => p.proposed ? (p.proposed.primary < 100 ? 'low' : 'high') : nul
 let q = power_plan(DE, 36, 0.4, 0.1);
 
 eq([ to(q), q.pub_current.power, q.pub_best.power ], [ null, 23, 23 ], 'DE: a quieter 149 with 9 dB less is no reason to leave 36');
-eq(q.held, 'Ch 149 is quieter, but this router may send only 14 dBm there, 9 dB less than on ch 36, so it would not reach as far.', 'DE: and it says so');
+eq(q.held, 'Ch 149 is quieter, but this router may send only 14 dBm there, 9 dB less than on ch 36.', 'DE: and it says so');
 q = power_plan(DE, 36, 0.9, 0.02);
 eq([ to(q), q.held ], [ 'high', null ], 'DE: 36 nearly full and 149 empty is one');
 ok(match(q.reason, /88% less outside airtime\. It is that much better although this router may send only 14 dBm there, 9 dB less than on ch 36\.$/), `DE: the reason names the price: ${q.reason}`);

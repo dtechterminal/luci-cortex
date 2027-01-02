@@ -34,7 +34,8 @@ export const W_EXT = 0.45, W_NEIGH = 0.25, W_NOISE = 0.15, W_CAP = 0.10, W_RADAR
 /* A channel where the radio may send only weaker than on the best one of the
  * choice: 12 dB less counts W_POWER, which is as much as two thirds of the airtime
  * taken by others, and fewer dB in proportion. Germany allows 23 dBm on 36-48
- * and 14 on 149-165: 9 dB, so 149 has to be far quieter. India allows the same on both. */
+ * and 14 on 149-165: 9 dB, so 149 has to be far quieter. India allows the same on both.
+ * This is what the rules allow, not what was measured on the air. */
 export const W_POWER = 0.30, POWER_SPAN = 12;
 
 export const DEFAULTS = {
@@ -812,7 +813,7 @@ function held_line(cur, ranked, pays) {
 
 	if (!q || q.power == null || cur.power == null || q.power >= cur.power || !pays(bare(q), bare(cur))) return null;
 
-	return `Ch ${q.channel} is quieter, but this router may send only ${q.power} dBm there, ${cur.power - q.power} dB less than on ch ${cur.channel}, so it would not reach as far.`;
+	return `Ch ${q.channel} is quieter, but this router may send only ${q.power} dBm there, ${cur.power - q.power} dB less than on ch ${cur.channel}.`;
 }
 
 /*

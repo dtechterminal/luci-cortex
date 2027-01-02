@@ -15,6 +15,10 @@
 //   keep()    one look of cortex-txpower: sets Medium and Low again where the
 //             radio runs at another level
 //
+// These are the numbers that the driver asks for. The MT7663 (5 GHz of the Nokia
+// G-2425G, H660GM-A and RH821) does not use them with today's mt76 and sends with its
+// calibrated power: DTTOS-wrt-main notes/research/wifi.md, "How strong 5 GHz is".
+//
 // All of it from nl80211 and UCI. Only keep() sets anything, and only a level
 // below what the driver would use by itself.
 // Licensed to the public under the Apache License 2.0.

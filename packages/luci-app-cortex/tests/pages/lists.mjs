@@ -296,8 +296,8 @@ test('radios: each one, and what it does', 'g2425g', 'admin/radios', async (p, i
 
 test('radios: one that is set far too weak says so', 'g2425g', 'admin/radios', async (p, is) => {
 	await some(p);
-	const tip = (k) => p.eval((id) => document.querySelector(`#view tr[data-key="${id}"] .u-warn[data-tip*="Auto would give"]`)?.dataset.tip ?? null, k);
-	is(await p.until(() => document.querySelector('#view tr[data-key="radio0"] .u-warn[data-tip*="Auto would give"]'), 'the warning', 5000).then(() => true, () => false), 'beside the power', await tip('radio0'));
+	const tip = (k) => p.eval((id) => document.querySelector(`#view tr[data-key="${id}"] .u-warn[data-tip*="Auto would allow"]`)?.dataset.tip ?? null, k);
+	is(await p.until(() => document.querySelector('#view tr[data-key="radio0"] .u-warn[data-tip*="Auto would allow"]'), 'the warning', 5000).then(() => true, () => false), 'beside the power', await tip('radio0'));
 	is(await tip('radio1') == null, 'not beside the other radio');
 }, { change: (r) => { r.answers['luci-rpc.getWirelessDevices'].radio0.config.txpower = 8; } });
 
