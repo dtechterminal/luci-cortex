@@ -147,8 +147,8 @@ export const SENSITIVE = regexp('^(password|passwd|pass|key|psk|sae_password|sec
 	'cr_username|cr_password|ca_cert|client_cert|priv_key|wpa_psk|key[0-9]|' +
 	'domain|param_enc|param_opt|update_url|rpc_secret|clientid|vendorid|reqopts)$');
 
-/* configs where "name" names a device (dhcp hosts, client aliases) */
-export const NAME_IS_PRIVATE = [ 'dhcp', 'cortex-clientid', 'cortex' ];
+/* configs where "name" names a device (dhcp hosts, client aliases, encrypted drives) */
+export const NAME_IS_PRIVATE = [ 'dhcp', 'cortex-clientid', 'cortex', 'cortex-crypt' ];
 
 /* values that are too generic to replace everywhere (they stay, masked only
  * in the UCI dump itself) */

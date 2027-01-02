@@ -9,14 +9,49 @@ const NOW = () => Math.floor(Date.now() / 1000);
 
 /* uplink: how this one reaches the Internet */
 export const ROUTERS = {
-	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, ike: true, sites: true, uncounted: 'some', optics: 'ux3320' },
+	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, ike: true, sites: true, crypt: 'used', uncounted: 'some', optics: 'ux3320' },
 	mt41p: { board: 'gxgroup,mt41p', model: 'GX Group MT41P', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'port', wg: true, ike: 'shared', uncounted: 'all' },
-	h660: { board: 'dasan,h660gm-a-airtel', model: 'DASAN H660GM-A', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'dhcp', ike: 'new', uncounted: 'some' },
+	h660: { board: 'dasan,h660gm-a-airtel', model: 'DASAN H660GM-A', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'dhcp', ike: 'new', crypt: 'new', uncounted: 'some' },
 	rh821: { board: 'richerlink,rh821gwv-dg', model: 'Richerlink RH821GWV-DG', ports: [ 'lan1', 'lan2' ], pon: true, uplink: 'passthrough', uncounted: 'some', optics: 'en7571' }
 };
 
 const sec = (type, name, o) => ({ '.type': type, '.name': name, '.anonymous': false, ...o });
 const conf = (...list) => ({ values: Object.fromEntries(list.map((s, i) => [ s['.name'], { '.index': i, ...s } ])) });
+
+/* encrypted USB drives; the password of each is 'correct horse'. A job is over at the second look */
+function cryptdrives(kind) {
+	if (!kind) return { 'cortex.crypt.status': null };
+
+	const U = (n) => `00000000-0000-4000-8000-00000000000${n}`, two = { pw_min: 12, pw_max: 128, name_max: 16, name_re: '^[A-Za-z0-9][A-Za-z0-9 _-]*$' };
+	const st = { available: true, ...two, job: null, drives: kind == 'new' ? [] : [
+		{ uuid: U(1), name: 'Backup', device: 'sdb', size: 500e9, version: 2, open: true, volume: '/dev/dm-0', mount: '/mnt/dm-0', remembered: true, listed: true },
+		{ uuid: U(2), name: 'Papers', device: 'sdc', size: 32e9, version: 2, open: false, volume: null, mount: null, remembered: false, listed: true },
+		{ uuid: U(3), name: 'Travel', device: null, open: false, volume: null, mount: null, remembered: false, listed: true } ],
+	disks: [ { device: 'sda', size: 64 * GIB, model: 'Example Flash', encrypted: false, system: false, mounts: [ '/dev/sda1' ] },
+		...kind == 'new' ? [] : [ { device: 'sdc', size: 32e9, model: 'Example Mini', encrypted: true, system: false, mounts: [] }, { device: 'sdd', size: 16e9, model: 'Example Apps', encrypted: false, system: true, mounts: [ '/dev/sdd1' ] } ] ] };
+	let looks = 0, end = null;
+	const drive = (a) => st.drives.find((d) => d.uuid == a.uuid);
+	const job = (what, fn) => (a) => {
+		st.job = null; looks = 0;
+		end = () => {
+			const error = 'password' in a && what != 'encrypt' && (what != 'auto' || a.on) && a.password != 'correct horse' ? 'wrong' : fn(a) ?? null;
+			st.job = { what, uuid: a.uuid, device: a.device, name: a.name, state: error ? 'failed' : 'done', error };
+		};
+		st.job = { what, uuid: a.uuid, device: a.device, name: a.name, state: 'running' };
+		return { ok: true };
+	};
+	const open = (d, on) => { Object.assign(d, { open: on, volume: on ? '/dev/dm-1' : null, mount: on ? '/mnt/dm-1' : null }); };
+
+	return {
+		'cortex.crypt.status': () => { if (end && ++looks > 1) { end(); end = null; } return st; },
+		'cortex.crypt.encrypt': job('encrypt', (a) => { st.drives.push({ uuid: U(4), name: a.name, device: a.device, size: a.size, version: 2, remembered: a.auto, listed: true }); open(st.drives.at(-1), true); st.disks.shift(); }),
+		'cortex.crypt.unlock': job('unlock', (a) => { open(drive(a), true); drive(a).remembered ||= a.auto; }),
+		'cortex.crypt.lock': job('lock', (a) => open(drive(a), false)),
+		'cortex.crypt.password': job('password', () => null),
+		'cortex.crypt.auto': job('auto', (a) => { drive(a).remembered = a.on; }),
+		'cortex.crypt.forget': job('forget', (a) => { st.drives = st.drives.filter((d) => d != drive(a)); })
+	};
+}
 
 export function router(id) {
 	const R = ROUTERS[id], voip = R.uplink == 'fibre';
@@ -28,6 +63,7 @@ export function router(id) {
 	const wg = R.wg ? [ sec('interface', 'wg0', { proto: 'wireguard', private_key: 'x', listen_port: '51820', addresses: [ '198.51.100.1/24' ] }),
 		sec('wireguard_wg0', 'peer1', { description: 'Phone', public_key: 'AAAA', allowed_ips: [ '198.51.100.2/32' ] }) ] : [];
 	const made = {};	// IKEv2 profiles that wait for their download
+	const crypt = cryptdrives(R.crypt);
 	const ikeUp = R.ike && R.ike != 'new';
 	const ike = ikeUp ? [ sec('interface', 'ikev2', { proto: 'ikev2', addresses: [ '198.51.100.129/25' ], cortex_ip6share: '1', ...R.ike == 'shared' ? {} : { cortex_endpoint: 'home.example.net' } }),
 		sec('ikev2_ikev2', 'ikev2_phone_0a1b', { description: 'Phone', type: 'apple', address: '198.51.100.130', cortex_v6_id: '1' }),
@@ -197,7 +233,9 @@ export function router(id) {
 		'cortex.chanai.status': { running: true, enabled: true, radios: { radio0: { name: 'radio0', ifname: 'phy0-ap0', band: '2g', channel: 6, state: 'idle', supported: true }, radio1: { name: 'radio1', ifname: 'phy1-ap0', band: '5g', channel: 36, state: 'idle', supported: true } } },
 		'cortex.chanai.get_settings': { enabled: true, nightly: true, nightly_apply: false, window_start: '03:00', window_end: '05:00', radios: { radio0: true, radio1: true }, limits: {} },
 		'cortex.chanai.history': { events: [ { t: NOW() - 4000, radio: 'radio1', type: 'applied', from: 36, to: 44, gain: 0.3 }, { t: NOW() - 9000, radio: 'radio0', type: 'scan' } ] },
-		'cortex.nas.status': { enabled: true, access: 'password', username: 'share', password: 'x', readonly: false, running: true, hostname: 'router', address: '192.0.2.1', disks: [ { device: '/dev/sda1', label: 'USB', type: 'ext4', mount: '/mnt/sda1', ro: false, size: 64 * GIB, used: 30 * GIB, avail: 34 * GIB, share: 'usb' } ] },
+		'cortex.nas.status': { enabled: true, access: 'password', username: 'share', password: 'x', readonly: false, running: true, hostname: 'router', address: '192.0.2.1', disks: [ { device: '/dev/sda1', label: 'USB', type: 'ext4', mount: '/mnt/sda1', ro: false, size: 64 * GIB, used: 30 * GIB, avail: 34 * GIB, share: 'usb' },
+			...R.crypt == 'used' ? [ { device: '/dev/dm-0', label: 'Backup', type: 'ext4', mount: '/mnt/dm-0', ro: false, size: 490e9, used: 120e9, avail: 370e9, share: 'backup' } ] : [] ] },
+		...crypt,
 		'cortex.report.status': { state: 'idle', phase: null, ready: false, busy: false, repo: 'dtechterminal/g2425g-openwrt', file: '/tmp/cortex-report/report.txt', sip_trace_seconds: 60 },
 		'cortex.tailscale.status': { installed: true, version: '1.90', latest: '1.90', running: true, enabled: true, job: null, api_key: false, backend: { BackendState: 'Running', Self: { HostName: 'router', DNSName: 'router.example.net.', TailscaleIPs: [ '198.51.100.9' ], Online: true }, Peer: {} }, prefs: {}, formats: {} },
 		'cortex.ikev2.status': () => R.ike ? { installed: true, types: [ 'apple', 'windows', 'android', 'other' ], max: 32, ports: [ 500, 4500 ], running: ikeUp, ready: ikeUp, error: null, shared: R.ike != true, server: R.ike == true ? '203.0.113.20' : null, ipsec,

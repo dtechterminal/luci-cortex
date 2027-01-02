@@ -1,0 +1,4 @@
+# Encrypted USB drives: cortex-crypt (module cortex.crypt) and its page cortex/cryptdrive.js.
+/etc/cortex-crypt|/var/run/cortex-crypt|/usr/libexec/cryptdrive	the paths of the encrypted USB drives: cortex/crypt.uc KEYS, RUN, TOOL (the service lists the keys for an upgrade: cortex-crypt keys)	cortex-crypt/files/lib/cortex/crypt.uc	all	cat /etc/cortex-crypt/*.key
+pw_(min|max): *1[0-9]|PW_(MIN|MAX) *= *1[0-9]	the password rule of an encrypted drive: cortex/crypt.uc PW_MIN, PW_MAX; the page has it from status	cortex-crypt/files/lib/cortex/crypt.uc	packages/cortex-crypt/files/*,packages/luci-app-cortex/htdocs/*	const LIMITS = { pw_min: 12, pw_max: 128 };
+aes-xts|[Aa]rgon2(i|id)	what an encrypted drive is made with: the firmware's packages/cryptdrive/src/cryptdrive.c	-	packages/cortex-crypt/files/*,packages/luci-app-cortex/htdocs/*,packages/luci-app-cortex/root/*	const CIPHER = 'aes-xts-plain64';

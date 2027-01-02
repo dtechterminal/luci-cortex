@@ -1,0 +1,36 @@
+#!/usr/bin/ucode -S
+// cortex-crypt: encrypted USB drives (cortex.crypt has all of it).
+//
+//   cortex-crypt plug     after a drive came or went, and at the start of the router
+//   cortex-crypt job      what the page asked for, as JSON on standard input: it can
+//                         hold a password
+//   cortex-crypt keys     the files that an upgrade takes along (lib/upgrade)
+//
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import { access, lsdir, stdin } from 'fs';
+import * as crypt from 'cortex.crypt';
+import { news } from 'cortex.news';
+
+const changed = () => news('disks');
+
+switch (ARGV[0]) {
+case 'plug':
+	if (access(crypt.TOOL))
+		crypt.plug(changed);
+	break;
+
+case 'job':
+	exit(crypt.work(json(stdin.read('all')), changed) ? 1 : 0);
+
+case 'keys':
+	for (let f in lsdir(crypt.KEYS) ?? [])
+		if (match(f, /\.key$/))
+			print(`${crypt.KEYS}/${f}\n`);
+	break;
+
+default:
+	warn('usage: cortex-crypt plug|job|keys\n');
+	exit(2);
+}
