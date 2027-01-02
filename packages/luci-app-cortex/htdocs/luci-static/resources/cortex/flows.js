@@ -3,6 +3,7 @@
 'require cortex.dom as dom';
 'require rpc';
 'require cortex.modal as ui';
+'require cortex.apps as apps';
 'require cortex.country as ccountry';
 'require cortex.data as data';
 'require cortex.flowdrive as drive';
@@ -257,6 +258,9 @@ const asset = (name) => L.Request.get(`${L.resource('cortex/' + name)}?v=${L.env
 	.then((res) => res.ok ? res.json() : Promise.reject(new Error(`${name}: ${res.status}`)))
 	.catch((e) => { console.warn('cortex.flows:', e); return null; });
 
+/* an application: its icon and name */
+const appTag = (name) => E('span', { 'class': 'u-fl-side' }, [ apps.icon(name), E('span', { 'title': name }, [ name ]) ]);
+
 const isAddr = (v) => /^[\d.]+(,|$)|:/.test(v);
 /* a network as the other pages call it; the one of a passthrough's port has the port's name */
 let through = null;
@@ -276,7 +280,6 @@ const Flows = baseclass.extend({
 		this.size = SIZES.includes(+cui.store('cortex.ins.fsize')) ? +cui.store('cortex.ins.fsize') : 100;
 		this.page = 0;
 		this.anchor = null;	/* on a further page: the first row of the list, as it was then */
-		this.apps = [];
 		this.query = '';
 		this.filters = {};	/* id -> [ value ] */
 		this.not = new Set();	/* the ids of those that leave out what they name */
@@ -339,7 +342,7 @@ const Flows = baseclass.extend({
 		});
 
 		/* the page does not wait for these */
-		asset('applications.json').then((r) => { this.apps = r || []; this.draw(); });
+		apps.load().then(() => this.draw());
 		asset('map.json').then((r) => { this.world = r || false; this.drawMap(); });
 	},
 
@@ -767,14 +770,8 @@ const Flows = baseclass.extend({
 		if (known.self) return { name: this.snap.board?.hostname || _('This router'), client: { kind: 'gateway' } };
 		const mac = known.mac ? { mac: known.mac, vendor: known.vendor } : {};
 		/* the router behind a passthrough port: its maker and the end of its MAC */
-		if (known.behind && known.mac) return { name: `${known.vendor || _('Device')} ${known.mac.slice(-5).toLowerCase()}`, client: { kind: 'router' }, ...mac };
+		if (known.behind && known.mac) return { name: `${known.vendor || _('Device')} ${known.mac.slice(-5).toLowerCase()}`, client: this.clients[known.mac.toLowerCase()] ?? { kind: 'router' }, ...mac };
 		return known.name ? { name: known.name, client: {}, ...mac } : mac;
-	},
-
-	app(host) {
-		const h = `.${host || ''}`;
-
-		return host ? this.apps.find((r) => h.endsWith(r.s)) : null;
 	},
 
 	row(e) {
@@ -794,7 +791,7 @@ const Flows = baseclass.extend({
 			/* a connection keeps its two ends, and its number */
 			id: [ e.proto, e.src, e.sport, e.dst, e.dport, e.i ].join(' '),
 			e, src, dst, src_name: label(src), dst_name: label(dst),
-			action: e.result == 'blocked' ? _('Block') : _('Allow'), blocked: e.result == 'blocked', app: e.app || this.app(e.hostname)?.a,
+			action: e.result == 'blocked' ? _('Block') : _('Allow'), blocked: e.result == 'blocked', app: e.app || apps.of(e.hostname),
 			from: place(src, e['in']), to: place(dst, e.out),
 			service: service(e.dport, e.proto), rule: e.rule, direction: DIRECTION[e.dir], dir: e.dir,
 			start, before: e.before, get dur() { return e.dur ?? (live && start ? Math.max(0, now() - start) : null); },
@@ -826,22 +823,20 @@ const Flows = baseclass.extend({
 			{ key: 'dst_name', title: _('Destination'), w: 262, p: 210, fixed: true, menu: 'destination', render: (r) => side(r.dst, r.dst_name) },
 			...per('dst', _('Dst.')),
 			{ key: 'service', title: _('Service'), w: 92, menu: 'service' },
-			{ key: 'app', title: _('Application'), w: 120, menu: 'application', render: (r) => r.app ? text(r.app) : null },
+			{ key: 'app', title: _('Application'), w: 120, menu: 'application', render: (r) => r.app ? appTag(r.app) : null },
 			hide('proto', _('Protocol'), 96, null, 'protocol'),
 			{ key: 'dir', title: _('Dir.'), w: 66, menu: 'direction', render: (r) => r.dir ? E('span', { 'class': 'u-fl-dir', 'role': 'img', 'aria-label': r.direction, 'title': r.direction }, [ data.icon(ARROW[r.dir]) ]) : null },
 			{ key: 'in', title: _('In'), w: 76, menu: 'src_net', render: (r) => r.from ? text(r.from) : null },
 			{ key: 'out', title: _('Out'), w: 76, menu: 'dst_net', render: (r) => r.to ? text(r.to) : null },
 			hide('policy', _('Policy'), 160, (r) => r.rule ? text(r.rule) : null),
 			{ key: 'action', title: _('Action'), w: 82, menu: this.mode == 'history' ? 'status' : null },
-			hide('category', _('Category'), 130, (r) => this.category(r.app), null),
+			hide('category', _('Category'), 130, (r) => apps.category(r.app), null),
 			hide('family', _('IP Version'), 90, null, null),
 			hide('dur', _('Duration'), 90, lasted, null),
 			{ key: 'start', title: _('Date / Time'), w: 160, render: (r) => r.start ? began(r) : r.before ? E('span', { 'title': _('It was open before the router began to watch it.') }, [ began(r) ]) : null }
 		/* a recorder from before "before": without one known start it would be a row of dashes */
 		].filter((c) => c.key != 'start' || this.mode == 'history' || this.rows.some((r) => r.start || r.before));
 	},
-
-	category(app) { return app && this.apps.find((r) => r.a == app)?.c; },
 
 	/* -- filters ---------------------------------------------------------- */
 
@@ -896,6 +891,7 @@ const Flows = baseclass.extend({
 		case 'country': l = list(countryName).map((o) => Object.assign(o, { node: () => country(o.value) })); break;
 		case 'service': l = merge(list((k) => +k ? SERVICES[k] || null : 'ICMP')); break;
 		case 'protocol': l = list((k) => k == 'other' ? _('Other') : k.toUpperCase()); break;
+		case 'application': l = list((k) => k).map((o) => Object.assign(o, { node: () => appTag(o.value) })); break;
 		default: l = list((k) => k);
 		}
 		this.values(id).forEach((v, i, on) => {
@@ -1120,14 +1116,14 @@ const Flows = baseclass.extend({
 			const d = card.id == 'app' ? {} : this.device(k, known[k]), label = d.name || k, o = by.get(label);
 
 			if (o) o.n += counts[k];
-			else by.set(label, { label, n: counts[k], client: d.client });
+			else by.set(label, { label, n: counts[k], client: d.client, app: card.id == 'app' ? k : null });
 		}
 		return Array.from(by.values()).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label)).slice(0, max);
 	},
 
 	lines(list) {
 		return list.map((o) => E('div', { 'class': 'u-fl-line' }, [
-			E('span', { 'class': 'u-fl-side' }, [ o.icon ? data.icon(o.icon) : o.client?.kind ? cui.client(o.client, 16) : '', E('span', { 'title': o.label }, [ o.label ]) ]), E('span', {}, [ o.text ?? amount(o.n) ]) ]));
+			E('span', { 'class': 'u-fl-side' }, [ o.app ? apps.icon(o.app) : o.icon ? data.icon(o.icon) : o.client?.kind ? cui.client(o.client, 16) : '', E('span', { 'title': o.label }, [ o.label ]) ]), E('span', {}, [ o.text ?? amount(o.n) ]) ]));
 	},
 
 	drawCards() {
@@ -1389,7 +1385,7 @@ const Flows = baseclass.extend({
 			cui.section(null, cui.kv([
 				[ _('Action'), r.action ], [ _('Policy'), r.rule ], [ _('Policy Type'), r.rule ? _('Firewall') : null ],
 				[ _('Direction'), r.dir ? E('span', { 'class': 'u-fl-side' }, [ data.icon(ARROW[r.dir]), E('span', {}, [ r.direction ]) ]) : null ],
-				[ _('Service'), r.service ], [ _('Application'), r.app ], [ _('Category'), this.category(r.app) ],
+				[ _('Service'), r.service ], [ _('Application'), r.app ? appTag(r.app) : null ], [ _('Category'), apps.category(r.app) ],
 				[ _('Incoming Network / Interface'), r.from ], [ _('Outgoing Network / Interface'), r.to ]
 			])),
 			side(_('Source'), r.src, 'fl.src'), side(_('Destination'), r.dst, 'fl.dst'),

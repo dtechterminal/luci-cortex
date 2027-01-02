@@ -75,5 +75,14 @@ want "31 days are shown" "$(wc -l < "$log" | tr -d ' ')" 1
 # a damaged store is no reason to stop
 for f in $(find "$tmp/root" -name health.db); do echo junk > "$f"; done
 rm "$log.saved"; check $((H0 + 60 * 86400 + 3605)); want "a damaged store begins anew" "$(wc -l < "$log" | tr -d ' ')" 2
+# behind another router: the line that is passed on is connected or not, and this router's own way out is pinged
+mkdir "$tmp/pt"; PT=$((H0 + 90 * 86400)); rm -f "$log" "$log.saved"
+printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\nbr-lan\t00000000\t010200C0\t0003\t0\t0\t0\t00000000\n' > "$tmp/route"
+sed -i "s#'/proc/net/route'#'$tmp/route'#" "$tmp/check"
+sed -i "s/() => 'dhcp'/(c, n) => n == 'wan' ? 'pppoept' : 'dhcp'/" "$tmp/lib/uci.uc"
+echo '#!/bin/sh
+echo "{\"interface\":[{\"interface\":\"wan\",\"up\":${UP:-true},\"l3_device\":\"pppoept-wan\"},{\"interface\":\"wanb\",\"up\":false},{\"interface\":\"lan\",\"up\":true,\"l3_device\":\"br-lan\"}]}"' > "$tmp/bin/ubus"
+check $((PT + 5)); want "a passed line is connected, the LAN is pinged" "$(tail -n2 "$log" | tr '\n' ' ')" "$PT wan 0.0 $PT lan 12.3 "
+UP=false check $((PT + 3605)); want "a passed line that went down" "$(tail -n2 "$log" | head -n1)" "$((PT + 3600)) wan down"
 echo "     the store on the flash: $(find "$tmp/root" -name health.db -exec stat -c %s {} +) bytes"
 exit $fail

@@ -20,6 +20,7 @@
 'require cortex.brand as brand';
 'require cortex.radio as radio';
 'require cortex.nlbw as nlbw';
+'require cortex.apps as apps';
 'require cortex.e as E';
 
 /*
@@ -36,7 +37,10 @@
  * network.device status read every 500 ms while there are none; only
  * while the tab is visible. The
  * source is the connection's own device: the WAN device, or on a router that
- * reaches the Internet through its LAN, the one LAN port that is up.
+ * reaches the Internet through its LAN, the one LAN port that is up. A line that
+ * is passed to a router behind (passthrough, Bridge mode) is a connection of its
+ * own, the first one: it has the home's traffic. Its source is the whole fibre
+ * port, the only counter that sees what the hardware forwards there.
  * Those counters come from the hardware (switch MIB, frame-engine GDM),
  * so flows the PPE forwards are included; the bridge (br-lan) only counts
  * what reaches the CPU. Licensed to the public under the Apache License 2.0.
@@ -44,6 +48,8 @@
 
 /* SSL certificates of the Dynamic DNS names (Settings › Internet) */
 const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
+/* connections per application, which the recorder of Flows counts in every mode */
+const callApps = rpc.declare({ object: 'cortex.flows', method: 'apps', expect: { '': {} } });
 /* STREAM: cortex-live's period until its first sample names it (older routers do not) */
 const LIVE = 500, STREAM = 250, SPAN = 20000;
 /* ms without a pushed sample before the page asks itself */
@@ -62,7 +68,7 @@ function chainItem(icon, n, label) {
 
 const upLong = (s) => data.fmtDuration(s, { long: true });
 /* the uplink's short name: Fibre, WiFi Repeater (cortex/repeater.js), or its network */
-const upName = (u) => u.kind == 'fibre' ? _('Fibre') : u.kind == 'repeater' ? _('WiFi Repeater') : data.netLabel(u.iface?.interface);
+const upName = (u) => u.kind == 'fibre' || u.passed ? _('Fibre') : u.kind == 'repeater' ? _('WiFi Repeater') : data.netLabel(u.iface?.interface);
 
 /* the device whose counters a WAN has: on fibre that of its PPP session, if any */
 const wanDev = (w) => /^pon\d/.test(w.device || '') ? w.l3_device || w.device : w.device || w.l3_device;
@@ -77,8 +83,11 @@ function uplinkDev(s) {
 		return { name: u.device, label: data.wayName(u.device), facing: false };
 	if (w)
 		return { name: wanDev(w), label: data.wayName(w.l3_device || w.device), facing: false };
+	/* the line that is passed on goes through this port as well: only the LAN's own counter is this router's */
+	if (s.lan && up.length == 1 && s.passthrough?.port == up[0].device)
+		return { name: s.lan.l3_device || s.lan.device, label: data.netLabel(s.lan.interface), facing: false };
 	if (s.lan && up.length == 1)
-		return { name: up[0].device, label: _('LAN uplink'), facing: false };
+		return { name: up[0].device, label: data.netLabel(s.lan.interface), facing: false };
 	if (s.lan)
 		return { name: s.lan.l3_device || s.lan.device, label: _('Home network'), facing: true };
 
@@ -111,8 +120,10 @@ return view.extend({
 		if (!dashw.layout().includes('calls'))
 			return Promise.resolve();
 
-		return voice.calls(5).then((r) => {
-			const c = r?.ok && r.enabled ? { calls: r.calls || [], missed: r.missed || 0 } : null;
+		return voice.calls(5).then((r) => r?.enabled && !r.calls?.length && this.phone == null ?
+			/* no call yet: is there an account to make one with? */
+			L.resolveDefault(voice.status(), null).then((st) => { this.phone = !st || !!st.accounts?.length; return r; }) : r).then((r) => {
+			const c = r?.ok && r.enabled && (r.calls?.length || this.phone) ? { calls: r.calls || [], missed: r.missed || 0 } : null;
 
 			if (JSON.stringify(c) == JSON.stringify(this.calls ?? null))
 				return;
@@ -200,6 +211,7 @@ return view.extend({
 		this.uptime();
 		this.loadApps().then(() => dashw.draw(this));
 		this.loadCalls();
+		this.loadUsage();
 		this.startLive();
 
 		data.follow(() => data.load(true).then((s) => {
@@ -214,6 +226,11 @@ return view.extend({
 		}), 30);
 		data.poll(() => this.chart.load(), 120);
 		data.poll(() => this.loadApps().then(() => dashw.draw(this)), 120);
+		data.poll(() => this.loadUsage(), 120);
+		if (snap.passthrough) {
+			this.loadPassed();
+			data.follow(() => this.loadPassed(), 60, { on: 'net', rest: 120 });
+		}
 		data.follow(() => this.loadCalls(), 60, { on: 'calls', rest: 60 });
 		if (this.chanai)
 			data.follow(() => dashw.layout().includes('channels') ? chanai.status().then((r) => { this.chanai = r ?? this.chanai; dashw.draw(this); }) : Promise.resolve(), 60, { on: 'chanai', rest: 300 });
@@ -237,11 +254,27 @@ return view.extend({
 
 	/* -- the Internet connections -- */
 
-	/* each WAN once: not the IPv6 companion of another one, nor one that was switched off */
+	/* the line that is passed to a router behind; each WAN once, not the IPv6 companion of another
+	   one nor one that was switched off; and the LAN, where this router goes online through it */
 	connections() {
-		const names = new Set(this.snap.wans.map((w) => w.interface));
+		const s = this.snap, names = new Set(s.wans.map((w) => w.interface)), p = s.passthrough ?? s.bridge, own = s.uplink?.iface;
 
-		return this.snap.wans.filter((w) => !names.has(w.interface.replace(/_?6$/, '')) || !/6$/.test(w.interface)).filter((w) => w.up || w.autostart !== false);
+		return [
+			...(p ? [ { interface: p.iface, passed: p, up: p.up, device: (p.pon ?? p.device).split('.')[0] } ] : []),
+			...s.wans.filter((w) => !names.has(w.interface.replace(/_?6$/, '')) || !/6$/.test(w.interface)).filter((w) => w.up || w.autostart !== false),
+			...(own && !names.has(own.interface) ? [ own ] : [])
+		];
+	},
+
+	/* what the router knows of the line that is passed on: addresses, name servers, since when */
+	loadPassed() {
+		return L.require('cortex.passthroughui').then((m) => m.status()).then((st) => {
+			if (JSON.stringify(st) == JSON.stringify(this.passed))
+				return;
+			this.passed = st;
+			this.draw();
+			this.chart.bars();
+		});
 	},
 
 	isUplink(w) {
@@ -254,14 +287,14 @@ return view.extend({
 
 	/* the provider of a WAN: { asn, name } or null */
 	wanIsp(w) {
-		const isp = this.isUplink(w) ? this.isp?.enabled && this.isp : [ w.interface, `${w.interface}_6`, `${w.interface}6` ].map((n) => this.isps?.[n]).find((x) => x?.name);
+		const isp = w.passed ? null : this.isUplink(w) ? this.isp?.enabled && this.isp : [ w.interface, `${w.interface}_6`, `${w.interface}6` ].map((n) => this.isps?.[n]).find((x) => x?.name);
 
 		return isp?.name ? isp : null;
 	},
 
 	/* the provider's name; with the network's where two have the same provider */
 	wanName(w) {
-		const name = this.wanIsp(w)?.name, own = this.isUplink(w) ? upName(this.snap.uplink) : data.netLabel(w.interface);
+		const name = this.wanIsp(w)?.name, own = this.isUplink(w) ? upName(this.snap.uplink) : w.passed ? upName(w) : data.netLabel(w.interface);
 
 		return !name ? own : this.connections().some((x) => x.interface != w.interface && this.wanIsp(x)?.name == name) ? _('%s (%s)').format(name, own) : name;
 	},
@@ -270,7 +303,7 @@ return view.extend({
 	wanShort(w) {
 		const name = this.wanIsp(w)?.name;
 
-		return name && this.connections().every((x) => x.interface == w.interface || this.wanIsp(x)?.name != name) ? name : data.netLabel(w.interface);
+		return name && this.connections().every((x) => x.interface == w.interface || this.wanIsp(x)?.name != name) ? name : w.passed ? upName(w) : data.netLabel(w.interface);
 	},
 
 	/* its logo, or its first letter */
@@ -290,18 +323,18 @@ return view.extend({
 		this.isUplink(w) ? this.ispPanel() : window.location.assign(L.url('admin/settings/internet'));
 	},
 
-	/* the connection of the chosen tab: the one in use until another one is picked */
+	/* the connection of the chosen tab; until one is picked the home's: the one that is passed on, else the one in use */
 	wan() {
 		const list = this.connections();
 
-		return list.find((w) => w.interface == this.tab) ?? list.find((w) => this.isUplink(w)) ?? list[0] ?? null;
+		return list.find((w) => w.interface == this.tab) ?? list.find((w) => w.passed || this.isUplink(w)) ?? list[0] ?? null;
 	},
 
 	/* the throughput row's counters */
 	lineOf() {
 		const w = this.wan();
 
-		return !w || this.isUplink(w) || !this.snap.uplink && !this.tab ? this.dev : { name: this.wanDev(w), label: this.wanName(w), facing: false };
+		return !w || this.isUplink(w) || !w.passed && !this.snap.uplink && !this.tab ? this.dev && { ...this.dev, label: w ? this.wanName(w) : this.dev.label } : { name: this.wanDev(w), label: this.wanName(w), facing: false };
 	},
 
 	follow() {
@@ -321,6 +354,7 @@ return view.extend({
 		this.follow();
 		this.counters();
 		this.draw();
+		this.loadUsage();
 	},
 
 	/* a speed test goes out by the connection in use: it borrows that tab's throughput */
@@ -330,10 +364,12 @@ return view.extend({
 
 	/* the providers of the other connections; the router may have to look them up first */
 	ispsLoad(n = 0) {
-		if (this.connections().length < 2)
+		const list = this.connections().filter((w) => !w.passed);
+
+		if (list.length < 2)
 			return;
 
-		return data.ispWans(this.connections().flatMap((w) => [ w.interface, `${w.interface}_6`, `${w.interface}6` ])).then((r) => {
+		return data.ispWans(list.flatMap((w) => [ w.interface, `${w.interface}_6`, `${w.interface}6` ])).then((r) => {
 			if (!r)
 				return;
 
@@ -655,15 +691,50 @@ return view.extend({
 			this.ispEl.className = pct == null ? '' : pct >= HEALTHY_PCT ? 'u-dok' : 'u-dwarn';
 			this.ispEl.dataset.tip = pct == null ? '' : full ? _('Share of latency probes answered in the last 24 hours') :
 				_('Share of latency probes answered in the last %s (the history starts again after each reboot)').format(range);
-			dom.content(this.ispEl, pct == null ? '' : full ? `${pct.toFixed(2)}%` : [ `${pct.toFixed(2)}%`, E('span', { 'class': 'u-muted' }, [ ` · ${range}` ]) ]);
+			dom.content(this.ispEl, pct == null ? '' : `${+pct.toFixed(2)}%`);
 
 			return pct == null ? null : { pct, span, full, range };
 		});
 	},
 
-	/* Top Apps and the Application card: the bandwidth monitor's totals per
-	   protocol and port, download (rx of the local hosts) and upload */
+	/* bytes of the chosen connection since the month began, from its recorded traffic: for a
+	   line whose devices the bandwidth monitor does not see */
+	loadUsage() {
+		const w = this.wan(), dev = this.lineOf()?.name, host = this.snap.board?.hostname;
+
+		if (!dev || !host || (!w?.passed && this.snap.clients.some((c) => c.rx_bytes != null)))
+			return Promise.resolve();
+
+		const now = new Date(), from = this.monthly && this.periodStart || new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+		return Promise.all([ '1h', '1d', '1w', '1m' ].map((r) => L.resolveDefault(chart.rrd(data.rrdPath(host, dev), r), null))).then((l) => {
+			this.usage = { dev, from, ...chart.total(l, from) };
+			this.draw();
+		});
+	},
+
+	/* the row with it: [ name, value ] */
+	usageRow(dev) {
+		const u = this.usage?.dev == dev ? this.usage : null, day = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+		const part = u?.since - u?.from > 3 * 3600000;
+
+		return [ part ? _('Data Usage since %s').format(day(u.since)) : _('Monthly Data Usage'),
+			!u ? WAIT : u.since == null ? '-' : E('span', { 'data-tip': _('Recorded since %s').format(data.fmtDateTime(u.since / 1000)) }, [ data.fmtBytes(u.bytes) ]) ];
+	},
+
+	/* Top Apps: the applications that the recorder of Flows recognised. Without them, and for the
+	   Application card, the bandwidth monitor's totals per
+	   protocol and port, download (rx of the local hosts) and upload. Only
+	   what an application sends: no ping, no names and addresses being asked for */
 	loadApps() {
+		L.resolveDefault(callApps(), {}).then((r) => apps.load().then(() => {
+			const list = Object.entries(r?.apps || {}).map(([ name, n ]) => ({ name, n, app: true })).sort((a, b) => b.n - a.n);
+
+			/* only if it knows one: a list of nothing but "Other" is no list */
+			this.topApps = list.length ? list.concat(r.other ? [ { name: apps.OTHER, n: r.other, app: true } ] : []) : null;
+			dashw.draw(this);
+		}));
+
 		return nlbw.run([ 'download', '-g', 'proto,port', '-o', '-rx_bytes' ]).then((j) => {
 			if (!j || !Array.isArray(j.columns)) {
 				this.apps = null;
@@ -675,6 +746,10 @@ return view.extend({
 			j.columns.forEach((c, i) => col[c] = i);
 			(j.data || []).forEach((r) => {
 				const proto = r[col.proto], port = r[col.port];
+
+				if (!nlbw.isApp(proto, port))
+					return;
+
 				const name = this.names[nlbw.key(proto, port)] || [ proto, port || null ].filter(Boolean).join('/');
 
 				const a = by[name] ||= { name, rx: 0, tx: 0 };
@@ -706,13 +781,13 @@ return view.extend({
 	draw() {
 		const s = this.snap;
 		const b = s.board || {};
-		const online = s.clients.filter((c) => c.online);
-		const aps = s.radios.filter((r) => !r.disabled).length;
+		const online = dashw.clients(this);
+		const aps = s.radios.filter(dashw.radioOn).length;
 		const usage = s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0);
 		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
 		const wan = this.wan(), wans = this.connections();
 		/* the connection of the tab: the one in use, or another one (main: false) */
-		const main = !wan || this.isUplink(wan) || (!s.uplink && !this.tab), ui = main ? s.uplink?.iface : wan;
+		const main = !wan || this.isUplink(wan) || (!wan.passed && !s.uplink && !this.tab), ui = main ? s.uplink?.iface : wan;
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
 		const ip6 = this.uplinkIp6(s, ui);
 		const dns = ui?.['dns-server']?.[0];
@@ -728,6 +803,8 @@ return view.extend({
 			!u?.latest && u?.last_check ? _('No newer release is published.') : u?.error || null;
 		const rel = b.release || {};
 		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
+		/* a build between two releases of OpenWrt has no number that says something: its day */
+		const built = /snapshot/i.test(rel.version || '') && +rel.builddate ? new Date(rel.builddate * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
 		const isp = ui ? main ? this.isp?.enabled && this.isp.name ? this.isp : null : this.wanIsp(ui) : null;
 		const usageWord = this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage');
 		const widths = (r) => {
@@ -738,7 +815,7 @@ return view.extend({
 
 			return E('div', { 'class': 'u-wspeed' }, [ E('span', { 'class': 'u-wspeed-b' }, [ r.band.replace(/\s*GHz/, ' GHz') ]),
 				...(five ? [ '20', '40', '80', '160' ] : [ '20', '40' ]).map((w) => E('span', {
-					'class': `u-wspeed-w${w == cur ? ' on' : ''}${r.disabled ? ' off' : ''}${w == '160' && !w160 ? ' na' : ''}`,
+					'class': `u-wspeed-w${w == cur ? ' on' : ''}${dashw.radioOn(r) ? '' : ' off'}${w == '160' && !w160 ? ' na' : ''}`,
 					'data-tip': w == '160' && !w160 ? _('160 MHz is not available on this radio') : null }, [ w ])),
 				five ? E('span', { 'class': `u-wspeed-w dfs${dfs ? '' : ' na'}`, 'data-tip': dfs ? _('DFS channels in use') : _('DFS channels are not available on this radio') }, [ 'DFS' ]) : '' ]);
 		};
@@ -763,33 +840,29 @@ return view.extend({
 					[ _('System Uptime'), this.uptimeEl ],
 					[ `Cortex ${u?.installed?.release || ''}`.trim(),
 						E('a', { 'class': `u-dfw${fwNew ? ' new' : ''}`, 'href': L.url('admin/settings/updates'), 'data-tip': fwTip }, [ fwState ]) ],
-					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ]
+					[ `${rel.distribution || 'OpenWrt'} ${built ? '' : rel.version || ''}`.trim(), E('span', { 'data-tip': rel.description || rel.revision || null }, [ built ? _('Built %s').format(built) : owRev || '-' ]) ]
 				])),
 				wans.length > 1 ? E('div', { 'class': 'u-dtabs', 'role': 'tablist', 'aria-label': _('Internet connections') }, wans.map((w) => E('button', { 'type': 'button', 'role': 'tab',
-					'aria-selected': String(w === wan), 'data-tip': this.wanName(w), 'click': () => this.pick(w.interface) },
+					'aria-selected': String(w.interface == wan?.interface), 'data-tip': this.wanName(w), 'click': () => this.pick(w.interface) },
 					[ E('i', { 'class': w.up ? '' : 'off' }), E('span', {}, [ this.wanShort(w) ]) ]))) : '',
-				E('div', {}, cui.kv([
+				wan?.passed ? E('div', {}, cui.kv(this.passedRows(wan))) : E('div', {}, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (ui && main) { ev.preventDefault(); this.ispPanel(); } },
 						'data-tip': ui && isp ? `${main ? s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : upName(s.uplink) : data.netLabel(ui.interface)} · AS${+isp.asn}` : null },
 						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (main ? upName(s.uplink) : data.netLabel(ui.interface)) : _('Internet') ]),
-						/* Bridge mode (cortex/bridge.js) and passthrough: the router behind it is online, not this one */
-						!main ? this.checksPct(ui) : ui ? this.ispEl : s.bridge || s.passthrough?.up ? _('Passed to the router behind') : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
-					s.bridge ? [ _('Bridge Mode'), E('a', { 'class': 'u-dlong', 'href': L.url('admin/settings/internet') }, [ data.bridgeText(s.bridge) ]) ] : null,
-					s.passthrough ? [ _('Passthrough'), E('a', { 'class': 'u-dlong', 'href': L.url('admin/settings/internet') }, [ s.passthrough.up ? data.passthroughText(s.passthrough) :
-						E('span', { 'class': 'u-bad' }, [ _('Not connected') ]) ]) ] : null,
+						!main ? this.checksPct(ui) : ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), ip6 ? this.addr(ip6, 6, true) : null ],
 					[ _('Primary DNS'), dns ? E('span', { 'class': 'u-ip6', 'data-tip': ui['dns-server'].join('\n') }, [ dns ]) : null ],
-					[ wans.length > 1 ? _('%s (All)').format(usageWord) : usageWord,
-						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : s.late ? WAIT : '-' ],
+					haveNlbw || s.late ? [ wans.filter((w) => !w.passed).length > 1 ? _('%s (All)').format(usageWord) : usageWord,
+						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : WAIT ] : this.usageRow(this.line?.name),
 					this.inTest() ? [ _('Speed Test'), this.speed.values ] :
 						[ _('Throughput'), E('span', { 'data-tip': this.line ? _('Live, from the counters of: %s').format(this.line.label) : null }, [ this.liveEl ]) ]
 				])),
 				this.line || this.inTest() ? this.sparkEl : '',
 				this.inTest() ? this.speed.info : '',
-				main ? this.latency.bar : '',
-				main ? E('div', { 'class': 'u-dbtns' }, [ this.speed.node, this.chanai && !this.inTest() ? E('a', { 'class': 'u-dbtn', 'href': L.url('admin/settings/wifi/chanai'), 'data-tip': _('How busy the WiFi channels are, and the best ones') },
+				main && !wan?.passed ? this.latency.bar : '',
+				main || this.chanai ? E('div', { 'class': 'u-dbtns' }, [ main ? this.speed.node : '', this.chanai && !this.inTest() ? E('a', { 'class': 'u-dbtn', 'href': L.url('admin/settings/wifi/chanai'), 'data-tip': _('How busy the WiFi channels are, and the best ones') },
 					[ cui.icon('wand-sparkles'), _('Channel AI') ]) : '' ]) : ''
 			]),
 			s.radios.length ? E('section', { 'class': 'u-box u-console' }, [
@@ -803,6 +876,23 @@ return view.extend({
 		]);
 
 		dashw.draw(this);
+	},
+
+	/* the rows of the line that is passed on: its addresses are the router's behind */
+	passedRows(w) {
+		const p = w.passed, st = this.passed, wait = st === undefined && this.snap.passthrough ? WAIT : null, go = L.url('admin/settings/internet');
+		const to = Array.from(new Set((p.lan ?? [ p.port ]).filter(Boolean).map((x) => data.portLabel(x)))).join(', ');
+
+		return [
+			[ E('a', { 'class': 'u-dwan', 'href': go }, [ cui.icon('globe'), upName(w) ]), w.up ? E('span', { 'class': 'u-dok', 'data-tip': st?.uptime ? _('Connected for %s').format(upLong(st.uptime)) : null }, [ _('Connected') ]) :
+				E('span', { 'class': 'u-bad' }, [ _('Not connected') ]) ],
+			[ _('Passed to'), E('a', { 'href': go, 'data-tip': this.snap.bridge ? data.bridgeText(p) : data.passthroughText(p) }, [ to || '-' ]) ],
+			[ _('IPv4 Address'), st?.address ?? wait ],
+			[ _('IPv6 Prefix'), st?.prefix ? E('span', { 'class': 'u-ip6', 'data-tip': st.prefix }, [ st.prefix ]) : null ],
+			[ _('Primary DNS'), st?.dns?.[0] ? E('span', { 'class': 'u-ip6', 'data-tip': st.dns.join('\n') }, [ st.dns[0] ]) : wait ],
+			this.usageRow(w.device),
+			[ _('Throughput'), E('span', { 'data-tip': _('Live: everything on the fibre, for the router behind and for this one') }, [ this.liveEl ]) ]
+		];
 	},
 
 	/* the uplink's global IPv6: its own address, else its dynamic _6 companion, else the router's

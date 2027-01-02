@@ -16,7 +16,7 @@ that was looked at. Biggest visible difference first; built in this order.
 | 8 | Left column 280 px, gaps of 8 px, 13 px type, rows of 28 px | 300 px, 10 px | The same | |
 | 9 | One tab per Internet connection, each with its address, DNS, traffic | Only the one in use | The same. The DNS row is new | Data of the month is counted for all connections together, and says so. Latency to three services: only of the connection in use |
 | 10 | The column folds away with a small handle | No | The same; kept in the browser | |
-| 11 | Top APs, Clients, Apps: pictures of 40 px, the share as a ring, as many as fit | Six clients, seven apps, every ring full | The same; the ring is the share of all traffic. On a phone the row moves with a finger | One access point only, so its radios stand there. Apps are protocols and ports: the router does not look into connections for app names, and we have no logos for them |
+| 11 | Top APs, Clients, Apps: pictures of 40 px, the share as a ring, as many as fit | Six clients, seven apps, every ring full | The same; the ring is the share of all traffic. On a phone the row moves with a finger | One access point only, so its radios stand there. Apps have their own icons (Simple Icons, CC0; some of Bootstrap Icons, MIT), or a tile with the first letter where there is no free one. Their ring is the share of connections, not of data: hardware NAT leaves no bytes per connection |
 | 12 | Repeated frames: access points on a scale of six parts | Clients on seven parts | Six parts | Ours counts clients, since each one connected |
 | 13 | Association, Authentication, DHCP, DNS | The same four; DNS always empty, association always 100 % | Authentication and DHCP of the devices that are connected now | Failed tries to join, and DNS answers per device, are not counted. Two figures that say nothing are gone |
 | 14 | "AP Density": how loud access points hear each other | The same words for the clients' signal | The same ruler, called "WiFi Signal", with the clients on it | Density needs a second access point |
@@ -48,3 +48,23 @@ after that. It goes through the connections in its memory once, as for the Flows
 page, and needs 3.2 KB for the answer's columns while it counts.
 
 Not measured on a router: the seconds of processor time of these reads.
+
+Top Apps: the recorder (cortex-flowd) counts the connections of each application
+by the hour, for 24 hours, in its memory: 24 x 142 numbers, 14 KB. No single
+connection is kept for it, and it goes on while only blocked connections are
+recorded; then the kernel tells it about new connections, and not about their ends.
+
+The charts' data is written to the flash once before a planned restart and once
+before an update, 400 KB at most, and never in between.
+
+## The first day, and a router that passes its line on
+
+Made after an owner looked at it on a bridge with the radios off, half an hour
+after an update. tests/pages/dash.mjs opens that page ("first half hour").
+
+- A line that is passed on to another router is a connection like the others: a
+  tab, a bar, and the traffic of the fibre port, which counts what the hardware
+  forwards too. Its provider and latency are not known here, so it is "Fibre".
+- With less than a quarter of a day of data the chart starts with 1h.
+- What is off or not there takes one line (WiFi), or no room at all (Phone Calls).
+- The router behind this one is no client.

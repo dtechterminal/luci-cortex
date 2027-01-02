@@ -20,3 +20,5 @@ node "$here/latency.js" "$res/latency.js"
 node "$here/logs.js" "$res/ui.js" "$res/../view/cortex/logs.js"
 # names of ports and devices, for every router's kernel names
 node "$here/names.js" "$res/data.js"
+# applications: each has its icon or a tile; which traffic is one
+node "$here/apps.js" "$res"

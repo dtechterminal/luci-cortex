@@ -8,7 +8,9 @@
 // "down": the WAN is down or nothing answered. A WAN that is down is
 // written only once it has a line already (it was in use), so an unused
 // repeater uplink does not show as an outage. A WAN in Bridge mode has
-// no address to ping from and is skipped (cortex.health measurable()).
+// no address to ping from and is skipped (cortex.health measurable()). One in
+// passthrough is written as connected or down. A router that goes online
+// through its LAN (behind another one) pings through that.
 // Hours without a line are the hours the router was off. 31 days are kept in
 // memory, and once a day on the flash (cortex.healthstore), also over upgrades.
 //   cortex-health [--force]   measure now (--force: even if this hour has a line)
@@ -18,7 +20,7 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import { LOG, TARGET, KEEP, format, parse, measurable } from 'cortex.health';
+import { LOG, TARGET, KEEP, format, parse, measurable, passed, default_dev } from 'cortex.health';
 import * as kept from 'cortex.healthstore';
 
 const SAVED = `${LOG}.saved`;   // the newest hour on the flash
@@ -79,12 +81,18 @@ let wans = [];
 c.foreach('firewall', 'zone', (z) => {
 	if (z.name == 'wan')
 		for (let n in (type(z.network) == 'array' ? z.network : split(z.network ?? '', /\s+/)))
-			if (length(n) && !match(n, /6$/) && measurable(c.get('network', n, 'proto'))) push(wans, n);
+			if (length(n) && !match(n, /6$/) && (measurable(c.get('network', n, 'proto')) || passed(c.get('network', n, 'proto')))) push(wans, n);
 });
 
 const dump = json(sh('ubus call network.interface dump 2>/dev/null') || '{}')?.interface ?? [];
 const state = {};
 for (let i in dump) state[i.interface] = i;
+
+const through = default_dev(fs.readfile('/proc/net/route'));
+const mine = through && filter(dump, (i) => i.up && (i.l3_device ?? i.device) == through)[0];
+
+if (mine && !(mine.interface in wans) && !length(filter(wans, (n) => state[n]?.up && measurable(c.get('network', n, 'proto')))))
+	push(wans, mine.interface);
 
 const add = [];
 for (let n in wans) {
@@ -93,7 +101,9 @@ for (let n in wans) {
 	const dev = i?.up ? (i.l3_device ?? i.device) : null;
 	let ms = null;
 
-	if (dev && match(dev, /^[A-Za-z0-9_.@-]+$/)) {
+	if (passed(c.get('network', n, 'proto')))
+		ms = i?.up ? 0 : null;
+	else if (dev && match(dev, /^[A-Za-z0-9_.@-]+$/)) {
 		const out = sh(sprintf('ping -q -c %d -W 2 -I %s %s 2>/dev/null', TARGET.count, dev, TARGET.host));
 		const m = match(out, /= *[0-9.]+\/([0-9.]+)\//);
 		if (m) ms = +m[1];

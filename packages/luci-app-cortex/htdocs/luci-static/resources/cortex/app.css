@@ -911,6 +911,11 @@ body.u-flows .u-ins-side { display: flex; flex: 1; flex-direction: column; min-h
 /* flags: 20 in a row of the sprite; the order is FLAGS in cortex/flows.js */
 .u-flag { flex: none; display: inline-block; width: 16px; height: 12px; margin: 0 2px; border-radius: 1px; background: url(flags.png) 0 0 / 320px 156px no-repeat; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); vertical-align: middle; }
 .u-flag-txt { background: var(--u-t4); color: var(--u-card); font-size: 8px; font-weight: 600; line-height: 12px; text-align: center; }
+/* the picture of an application (cortex/apps.js) */
+.u-appi { display: inline-block; flex: none; vertical-align: middle; }
+.u-appi.letter { display: inline-grid; place-items: center; border-radius: 22%; color: #fff; font-weight: 600; line-height: 1; }
+.u-appi.line { display: inline-grid; place-items: center; color: var(--u-t2); }
+.u-appi.line > .cx-icon { width: 100%; height: 100%; margin: 0; }
 .u-fl-side { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .u-fl-side > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :is(.u-fl-t, .u-fl-line, .u-fb) :is(.u-glyph, img.u-dimg) { flex: none; width: 16px; height: 16px; margin: 0 2px; }

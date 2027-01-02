@@ -159,6 +159,7 @@ export function router(id) {
 		'cortex.clientid.history': (a) => { const step = { '1w': 3600, '1m': 21600 }[a.range] ?? 60, n = { '1w': 168, '1m': 120 }[a.range] ?? 60; return { range: a.range, step, start: NOW() - n * step, span: step, rx: Array(n).fill(4e6), tx: Array(n).fill(3e5), longer }; },
 		'cortex.flows.kept': (a) => ({ longer, ...(!longer.length ? {} : a.kind == 'ports' ? { hours: Array.from({ length: 700 }, (x, i) => [ Math.floor(NOW() / 3600) * 3600 - (700 - i) * 3600, 3e6, 2e5, 9e6, 6e5 ]) } :
 			a.kind == 'usage' ? { columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'tx_bytes' ], data: [ [ Object.keys(who)[0], 'TCP', 443, null, 9e9, 8e8 ], [ '00:00:00:00:00:00', '-', 0, null, 1e6, 1e6 ] ] } : {}) }),
+		'cortex.flows.apps': { since: NOW() - 86400, other: 40, apps: { YouTube: 90, WhatsApp: 60, Netflix: 20 } },
 		'cortex.setup.status': { done: true, how: 'completed', flavour: 'release', password_set: true, features: { chanai: true, update: true, speedtest: true, adblock: true, upnp: true, dropbear: true }, ppe: { driver: true, active: true, next: 'on', recovered: false } },
 		'cortex.brand.logo': { file: null },
 		'cortex.isp.status': { enabled: true, asn: 64496, name: 'Example Net', country: 'IN', time: NOW(), error: null, pending: false },

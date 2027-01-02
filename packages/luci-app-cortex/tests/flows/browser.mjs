@@ -206,6 +206,23 @@ test('filter icons', 'history', async (p, is) => {
 	}
 });
 
+test('pictures of applications and devices', 'history', async (p, is) => {
+	await p.until(() => [ ...document.querySelectorAll('.u-fl-t tbody use') ].some((u) => u.getBoundingClientRect().width > 8), 'an icon that is drawn');
+	const r = await p.eval(() => {
+		const col = [ ...document.querySelectorAll('.u-fl-t th') ].findIndex((th) => th.textContent == 'Application');
+		const row = [ ...document.querySelectorAll('.u-fl-t tbody tr') ].map((tr) => tr.cells[col]).filter((c) => c?.querySelector('.u-fl-side'));
+		const pic = (e) => e.querySelector('.u-appi use')?.getAttribute('href').split('#')[1] ?? (e.querySelector('.u-appi.letter') ? 'letter' : null);
+		const card = [ ...document.querySelectorAll('.u-fl-card') ].find((c) => c.textContent.startsWith('Top Apps'));
+		return { rows: row.map((c) => [ c.textContent, pic(c) ]), card: [ ...card.querySelectorAll('.u-fl-line') ].map(pic), youtube: row.filter((c) => c.textContent == 'YouTube').map(pic),
+			devices: [ ...document.querySelectorAll('.u-fl-t tbody tr') ].filter((tr) => tr.cells.length > 2 && !tr.querySelector('.u-fl-side :is(img, .cx-icon, svg)')).length };
+	});
+	is(r.rows.length > 5 && r.rows.every(([ , i ]) => i), 'every application has a picture', r.rows.filter(([ , i ]) => !i));
+	is(r.youtube.length && r.youtube.every((i) => i == 'a-youtube'), 'YouTube its own', r.youtube);
+	is(r.card.length == 5 && r.card.every(Boolean), 'and those of Top Apps', r.card);
+	is(!r.devices, 'every row has the picture of its device', r.devices);
+	if (process.env.SHOT) await p.shot(process.env.SHOT);
+});
+
 test('cards', 'history', async (p, is, s) => {
 	const c = await cards(p), blocked = PAST.filter((f) => f.blocked).length;
 	is(same(Object.keys(c), [ 'Flow Summary', 'Top Destinations', 'Top Clients', 'Top Apps' ]), 'four cards', Object.keys(c));

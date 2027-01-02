@@ -25,6 +25,25 @@ export function measurable(proto) {
 	return proto != 'none' && proto != 'pppoept';
 };
 
+// a line that is passed on: nothing here can ping through it, but whether it is
+// connected is known. A connected hour is written with 0 ms
+export function passed(proto) {
+	return proto == 'pppoept';
+};
+
+// the device of the default route (/proc/net/route, the lowest metric), or null
+export function default_dev(text) {
+	let best = null;
+
+	for (let l in split(text ?? '', '\n')) {
+		const f = split(trim(l), /\s+/);
+
+		if (length(f) > 7 && f[1] == '00000000' && f[7] == '00000000' && (!best || +f[6] < best[1]))
+			best = [ f[0], +f[6] ];
+	}
+	return best?.[0];
+};
+
 // a log line; ms null = down
 export function format(hour, iface, ms) {
 	return sprintf('%d %s %s', hour, iface, ms == null ? 'down' : sprintf('%.1f', ms));

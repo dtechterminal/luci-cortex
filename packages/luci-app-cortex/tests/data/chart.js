@@ -63,3 +63,10 @@ ok(!/C/.test(mod.linear([ [ 0, 1 ], [ 1, 5 ], [ 2, 1 ] ])), 'no curves');
 
 if (!process.exitCode)
 	console.log('chart.js: ok');
+
+/* bytes of a month from several files: the fine one first, a coarse one for the time before it */
+const MIN = 60000, fine = { times: [ 9 * MIN, 10 * MIN ], cols: [ [ 10, 10 ], [ 0, 5 ] ] }, coarse = { times: [ 5 * MIN, 10 * MIN, 15 * MIN ], cols: [ [ 2, 2, null ], [ null, 0, null ] ] };
+eq(mod.total([ fine, coarse ], 0), { bytes: 25 * 60 + 2 * 180 + 2 * 300, since: 0 }, 'total: nothing counts twice');
+eq(mod.total([ fine, coarse ], 4 * MIN).bytes, 25 * 60 + 2 * 180 + 2 * 60, 'total: from the beginning of the month on');
+eq(mod.total([ null, { times: [ MIN, 2 * MIN ], cols: [ [ null, null ], [ null, null ] ] } ], 0), { bytes: 0, since: null }, 'total: no data is not 0 bytes since some day');
+ok(mod.RANGES['1d'].axis.hour12 !== undefined || mod.RANGES['1d'].axis.minute || new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12, 'a full hour is 5 PM or 17:00, not 17');

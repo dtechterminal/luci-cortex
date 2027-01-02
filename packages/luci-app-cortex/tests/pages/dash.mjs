@@ -6,7 +6,7 @@
  */
 import { sleep } from './cdp.mjs';
 import { suite } from './suite.mjs';
-import { busy } from './dashdata.mjs';
+import { busy, firstDay } from './dashdata.mjs';
 
 const { test, run } = await suite('dashboard');
 const PHONE = { page: { width: 390, height: 844, phone: true } };
@@ -130,6 +130,35 @@ test('a phone: a finger moves the pictures, never the page sideways', 'g2425g', 
 	await drag('.u-plot', 0, -200);
 	is(await p.eval(() => scrollY) != top, 'over the chart the page still moves up and down');
 }, { ...open, ...PHONE });
+
+test('the first half hour behind another router', 'rh821', 'admin/dashboard', async (p, is, s) => {
+	await chart(p);
+	await p.until(() => document.querySelector('.u-dtop-c.apps .u-appi') && document.querySelectorAll('.u-dhealth i').length > 1 && /B$/.test([ ...document.querySelectorAll('.u-dcol .u-kv') ].find((r) => /^(Monthly Data|Data) Usage/.test(r.textContent))?.lastChild.textContent), 'the cards');
+	is(await p.eval(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join()) == 'Fibre,Example Net', 'the line that is passed on first, and no sum', await p.eval(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join()));
+	is(await p.eval(() => [ ...document.querySelectorAll('.u-dtabs button') ].map((b) => b.textContent).join()) == 'Fibre,Example Net', 'the same names on the tabs');
+	is(await p.eval(() => document.querySelector('.u-drange .active').textContent) == '1h', 'an hour, while there is no more to see');
+	is(await kv(p, 'Passed to') == 'LAN 1' && await kv(p, 'Primary DNS') == '203.0.113.53' && await kv(p, 'IPv4 Address') == '203.0.113.20', 'what it is passed to, and its addresses');
+	is(/^Built /.test(await kv(p, 'OpenWrt')) && !/r0/.test(await text(p, '.u-dcol')), 'a day, not r0');
+	const rows = await p.eval(() => [ ...document.querySelectorAll('.u-dcol .u-console:first-child .u-kv') ].map((r) => Math.round(r.getBoundingClientRect().height)));
+	is(new Set(rows).size == 1 && rows[0] == 28, 'every row one line', rows.join());
+	const bars = await p.eval(() => [ ...document.querySelectorAll('.u-dhealth') ].map((b) => { const w = b.getBoundingClientRect().width; return [ ...b.children ].reduce((n, i) => n + i.getBoundingClientRect().width, 0) / w; }));
+	is(bars.length == 2 && bars.every((w) => w > .35 && w < .55), 'a bar for each, without holes, from the start on', bars.join());
+	is(await text(p, '.u-doff') == 'WiFi is off.Turn On WiFi' && !(await p.eval(() => !!document.querySelector('.u-dtop-c.aps, .u-dretry, .u-druler'))), 'no dead scales');
+	is(/router behind/.test(await text(p, '.u-dtop-c.clients')) && !/203\.0\.113|192\.0\.2/.test(await text(p, '.u-dtop-c.clients')), 'the router behind is no client');
+	is(!(await p.eval(() => !!document.querySelector('.u-dcallsw'))), 'no phone without an account');
+	const tiles = await p.eval(() => [ ...document.querySelectorAll('.u-dtop-c.apps .u-tile-i') ].map((t) => `${t.textContent.trim()}:${t.querySelector('.u-appi use')?.getAttribute('href').split('#')[1] ?? t.querySelector('.u-appi').className.split(' ')[1]}`));
+	is(tiles[0] == 'YouTube:a-youtube' && tiles.includes('HHotstar:letter') && tiles.at(-1) == 'Other:i-ellipsis' && tiles.length == 12, 'applications with their icons, the rest last', tiles.join());
+	await p.click('.u-dtabs button:last-child');
+	is(await p.eval(() => !!document.querySelector('.u-dcol .u-dlat')) && await kv(p, 'Example Net') == '100%', 'this router\'s own way out has latency', await kv(p, 'Example Net'));
+	await p.click('.u-chart-bar .u-cap button', 'Flows');
+	await p.until(() => /Nothing Blocked Yet/.test(document.querySelector('.u-chart-box').textContent), 'what is recorded');
+	is(await p.eval(() => !!document.querySelector('.u-chart-box a[href$="admin/insights"]')), 'and the way to the setting');
+	/* an older recorder: kinds of traffic, and only what is an application */
+	s.router.answers['cortex.flows.apps'] = {};
+	await p.send('Page.reload'); await sleep(300);
+	await p.until(() => document.querySelector('.u-dtop-c.apps .u-tile-i'), 'kinds');
+	is(await p.eval(() => [ ...document.querySelectorAll('.u-dtop-c.apps .u-tile-i') ].map((t) => t.textContent.trim()).join()) == 'HTTPS', 'no ping and no DNS among the applications');
+}, { change: firstDay });
 
 for (const id of [ 'g2425g', 'mt41p', 'h660', 'rh821' ])
 	for (const dark of [ false, true ])

@@ -50,6 +50,8 @@ const CALM = 2000;
 const short = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}K` : String(Math.round(n));
 const saved = (key, list, dflt) => { const v = cui.store(key); return list.includes(v) ? v : dflt; };
 
+const median = (l) => l.slice().sort((a, b) => a - b)[l.length >> 1] ?? 0;
+
 /* several files of one range as one: { times, cols } of each, added up */
 function add(list) {
 	const have = list.filter((d) => d?.times?.length);
@@ -82,7 +84,10 @@ const State = baseclass.extend({
 
 		this.v = v;
 		this.view = saved('cortex.dash.source-view', Object.keys(VIEWS), 'internet');
-		this.range = saved('cortex.dash.range', Object.keys(chart.RANGES), '1d');
+		this.range = saved('cortex.dash.range', Object.keys(chart.RANGES), null);
+		/* until one is chosen: a day, or an hour while there is not more to see */
+		this.free = !this.range;
+		this.range ??= '1d';
 		this.boxes = Object.assign({ lat: true, loss: true, conn: true, allowed: true, blocked: true }, cui.store('cortex.dash.boxes'));
 		this.time = new Intl.DateTimeFormat(undefined, data.DATETIME);
 		this.request = 0;
@@ -123,13 +128,9 @@ const State = baseclass.extend({
 				this.restart();
 			}),
 			this.pick, E('span', { 'class': 'u-dfill' }), this.ways, this.checks,
-			cui.cap(Object.entries(chart.RANGES).map(([ id, r ]) => ({ id, label: r.label })), this.range, (id) => {
-				this.range = id;
-				cui.store('cortex.dash.range', id);
-				this.boxesDraw();
-				this.load();
-			}, 'u-drange')
+			this.ranges = E('span', {})
 		]);
+		this.rangesDraw();
 		this.node = E('section', { 'class': 'u-box u-chart-card' }, [ this.bar, this.body, this.health ]);
 
 		/* three tenths of the window, as much as there is on a small one */
@@ -141,14 +142,27 @@ const State = baseclass.extend({
 		this.update();
 	},
 
+	rangesDraw() {
+		const cap = cui.cap(Object.entries(chart.RANGES).map(([ id, r ]) => ({ id, label: r.label })), this.range, (id) => {
+			this.range = id;
+			this.free = false;
+			cui.store('cortex.dash.range', id);
+			this.boxesDraw();
+			this.load();
+		}, 'u-drange');
+
+		this.ranges.replaceWith(cap);
+		this.ranges = cap;
+	},
+
 	/* what can be chosen now; true: it is another list than before */
 	update() {
 		const s = this.v.snap, list = new Map();
 
 		if (this.view == 'internet') {
-			const up = this.v.dev && !this.v.dev.facing ? [ this.v.dev ] : [];
-			const wans = this.v.connections().map((w) => ({ name: this.v.wanDev(w), label: this.v.wanName(w), facing: false }));
-			const lan = s.lan && { name: s.lan.l3_device || s.lan.device, label: _('Home network'), facing: true };
+			const up = this.v.dev && !this.v.dev.facing && !this.v.connections().some((w) => this.v.wanDev(w) == this.v.dev.name) ? [ this.v.dev ] : [];
+			const wans = this.v.connections().map((w) => ({ name: this.v.wanDev(w), label: this.v.wanName(w), facing: this.v.isUplink(w) && !!this.v.dev?.facing }));
+			const lan = s.lan && { name: s.lan.l3_device || s.lan.device, label: data.netLabel(s.lan.interface), facing: true };
 
 			/* the connection in use, or a name that is not among them (a repeater) */
 			[ ...wans, ...up, ...(wans.length || up.length || !lan ? [] : [ lan ]) ].forEach((w) => { if (w.name && !list.has(w.name)) list.set(w.name, [ w ]); });
@@ -167,10 +181,11 @@ const State = baseclass.extend({
 		this.catalog = catalog;
 		this.sources = list;
 
-		const all = this.view == 'wifi' ? _('All Radios') : _('All Connections');
+		/* a line that is passed on and this router's own way out through the router behind: no sum, it would count twice */
+		const all = this.view == 'wifi' ? _('All Radios') : this.v.connections().some((w) => w.passed) ? null : _('All Connections');
 		const was = cui.store(`cortex.dash.source.${this.view}`);
 
-		dom.content(this.pick, [ ...(list.size > 1 ? [ [ 'all', all ] ] : []), ...[ ...list ].map(([ id, l ]) => [ id, l[0].label ]) ]
+		dom.content(this.pick, [ ...(list.size > 1 && all ? [ [ 'all', all ] ] : []), ...[ ...list ].map(([ id, l ]) => [ id, l[0].label ]) ]
 			.map(([ id, label ]) => E('option', { 'value': id }, [ label ])));
 		if (list.has(was))
 			this.pick.value = was;
@@ -204,7 +219,10 @@ const State = baseclass.extend({
 	},
 
 	boxesDraw() {
-		const lat = !this.v.latSt ? _('Internet latency is not measured.') : !this.probed() ? _('Latency is measured on the connection in use.') :
+		this.pick.title = this.picked().some((s) => this.v.connections().some((w) => w.passed && w.device == s.name)) ?
+			_('Everything on the fibre, for the router behind and for this one') : this.pick.selectedOptions[0]?.text ?? '';
+
+		const lat = !this.v.latSt ? _('Internet latency is not measured.') : !this.probed() ? _('Latency is measured on the connection that this router uses itself.') :
 			!this.latRange() ? _('A week and a month of latency are kept with a history on a USB drive (Settings › Storage).') : null;
 		const total = (k) => this.totals ? E('span', { 'class': 'u-dbox-n' }, [ this.totals[k].toLocaleString() ]) : '';
 		const box = (id, label, cls, off, extra) => E('button', { 'type': 'button', 'class': 'u-dbox', 'role': 'checkbox', 'aria-checked': String(!!this.boxes[id] && !off), 'aria-label': label,
@@ -273,7 +291,7 @@ const State = baseclass.extend({
 		const host = this.v.snap.board?.hostname, from = this.picked();
 
 		if (!from.length || !host) {
-			this.view == 'wifi' ? this.say(_('No WiFi'), _('Turn on a WiFi radio to see its traffic and devices.')) :
+			this.view == 'wifi' ? this.say(_('WiFi Is Off'), _('Turn it on to see its traffic and devices.'), E('a', { 'href': L.url('admin/settings/wifi') }, [ _('WiFi Settings') ])) :
 				this.say(_('Needs More Data'), _('The router has no interface with traffic counters.'));
 			return Promise.resolve();
 		}
@@ -292,6 +310,19 @@ const State = baseclass.extend({
 			const times = avg?.times ?? [], at = new Map((max?.times ?? []).map((t, i) => [ t, i ]));
 			const bits = (d, k, idx) => times.map((t, i) => { const x = d?.cols[k]?.[idx ? idx.get(t) : i]; return x == null ? null : x * 8; });
 			const a = [ 0, 1 ].map((k) => bits(avg, k)), m = [ 0, 1 ].map((k) => bits(max, k, at));
+
+			/* under a quarter of a day: the hour says more */
+			if (this.free && range == '1d') {
+				const from = a[0].findIndex((x) => x != null);
+
+				if (from < 0 || from > times.length * .75) {
+					this.free = false;
+					this.range = '1h';
+					this.rangesDraw();
+					this.boxesDraw();
+					return this.load();
+				}
+			}
 
 			if (a[0].filter((x) => x != null).length < 3)
 				return this.say(_('Needs More Data'), _('The router keeps this history in memory. It begins again with each restart.'));
@@ -425,7 +456,8 @@ const State = baseclass.extend({
 			this.totals = { allowed: sum(b.allowed), blocked: sum(b.blocked) };
 			this.boxesDraw();
 			if (!this.totals.allowed && !this.totals.blocked)
-				return this.say(_('No Flows Yet'), null, open);
+				return st.mode == 'blocked' ? this.say(_('Nothing Blocked Yet'), _('This router records only the connections that it blocks.'), E('a', { 'href': L.url('admin/insights') }, [ _('Choose What Is Recorded') ])) :
+					this.say(_('No Flows Yet'), null, open);
 			this.flows.update({ times, labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)), since: this.since(oldest * 1000),
 				values: [ st.mode == 'blocked' ? times.map(() => null) : known(b.allowed), known(b.blocked) ] });
 			this.put(this.flows);
@@ -439,7 +471,9 @@ const State = baseclass.extend({
 	 * the latency probes (a point each 1 or 5 minutes), the others, and hours
 	 * without probes, the hourly check (a few pings through each WAN). Green,
 	 * yellow above latency.GOOD or with lost probes, red without an answer;
-	 * nothing where the router did not look.
+	 * nothing where the router did not look. A line that is passed on answers
+	 * nobody here: its bar says when it was connected, also by the hour, and
+	 * from the start of its session on.
 	 */
 	bars() {
 		if (!this.got)
@@ -450,9 +484,12 @@ const State = baseclass.extend({
 		const wans = this.v.connections();
 		const parts = (wan) => {
 			const out = [], probes = new Map();
+			/* the targets are asked one after the other, seconds apart: one round has one place */
+			const step = Math.min(3600 * 6, Math.max(...(lists || []).map((r) => median((r?.points || []).slice(1).map((p, i) => p[0] - r.points[i][0]))), 1));
 
 			if (wan == cur)
-				(lists || []).forEach((r) => (r?.points || []).forEach(([ t, avg, , max, loss ]) => {
+				(lists || []).forEach((r) => (r?.points || []).forEach(([ at, avg, , max, loss ]) => {
+					const t = Math.round(at / step) * step;
 					const o = probes.get(t) ?? { avg: null, max: null, loss: 100 };
 
 					/* the target that answers best: one that is down is not the connection's fault */
@@ -460,21 +497,29 @@ const State = baseclass.extend({
 						probes.set(t, { avg: avg ?? o.avg, max: max ?? o.max, loss: Math.min(o.loss, +loss || 0) });
 				}));
 
-			const ts = [ ...probes.keys() ].sort((a, b) => a - b), step = Math.min(3600 * 6, ...ts.slice(1).map((t, i) => t - ts[i]));
+			const ts = [ ...probes.keys() ].sort((a, b) => a - b);
 			const kind = (ms, loss) => ms == null || loss >= 100 ? 'bad' : ms > latency.GOOD || loss >= LOSSY ? 'warn' : 'good';
 
-			ts.forEach((t) => { const p = probes.get(t); out.push({ a: t - step, b: t, kind: kind(p.avg, p.loss), ...p, probes: true }); });
+			/* a round that came late leaves no hole */
+			ts.forEach((t, i) => { const p = probes.get(t); out.push({ a: t - ts[i - 1] <= 2 * step ? ts[i - 1] : t - step, b: t, kind: kind(p.avg, p.loss), ...p, probes: true }); });
+			/* the next round is on its way */
+			if (ts.length && end - ts.at(-1) < 2.5 * step) out.at(-1).b = end;
 
-			const first = ts.length ? ts[0] - step : Infinity;
+			const mine = this.v.passed?.up && this.v.passed.uptime > 0 && wans.some((w) => w.passed && w.interface == wan) ? end - this.v.passed.uptime : null;
+
+			if (mine != null)
+				for (let a = mine, n = (end - from) / PIECES; a < end; a = Math.max(from, a) + n) out.push({ a, b: Math.max(from, a) + n, kind: 'good', avg: 0, loss: 0, probes: true });
+
+			const first = mine ?? (ts.length ? ts[0] - step : Infinity);
 
 			(h?.wans?.[wan] ?? []).forEach(([ t, ms ]) => { if (t < first) out.push({ a: t, b: Math.min(t + 3600, first), kind: kind(ms, 0), avg: ms, loss: ms == null ? 100 : 0 }); });
 			return out.map((p) => ({ ...p, a: Math.max(from, p.a), b: Math.min(end, p.b) })).filter((p) => p.b > p.a).sort((a, b) => a.a - b.a);
 		};
 		const WHAT = { good: _('Good'), warn: _('High Latency'), bad: _('No Internet') };
-		const tip = (p) => [ p.kind == 'warn' && p.loss >= LOSSY ? _('Packet Loss') : WHAT[p.kind], this.time.formatRange ? this.time.formatRange(p.a * 1000, p.b * 1000) : data.fmtDateTime(p.a),
+		const tip = (p, passed) => passed ? [ p.kind == 'bad' ? _('Not connected') : _('Connected'), this.time.formatRange ? this.time.formatRange(p.a * 1000, p.b * 1000) : data.fmtDateTime(p.a) ].join('\n') : [ p.kind == 'warn' && p.loss >= LOSSY ? _('Packet Loss') : WHAT[p.kind], this.time.formatRange ? this.time.formatRange(p.a * 1000, p.b * 1000) : data.fmtDateTime(p.a),
 			p.avg != null ? `${_('Avg. Latency')}: ${data.fmtMs(p.avg)}` : null, p.max != null ? `${_('Max. Latency')}: ${data.fmtMs(p.max)}` : null, p.loss && p.avg != null ? `${_('Packet Loss')}: ${+p.loss.toFixed(1)}%` : null,
 			p.probes ? null : h?.target ? _('Hourly check to %s').format(h.target) : _('Hourly check') ].filter(Boolean).join('\n');
-		const rows = wans.map((w) => [ w, parts(w.interface) ]).filter(([ , p ]) => p.length);
+		const rows = wans.map((w) => [ w, parts(w.interface) ]);
 
 		this.health.hidden = !rows.length;
 		dom.content(this.health, rows.map(([ w, list ]) => {
@@ -493,7 +538,7 @@ const State = baseclass.extend({
 
 			return E('div', { 'class': 'u-dhrow' }, [
 				E('span', { 'class': 'u-dhlbl', 'title': name, 'role': 'img', 'aria-label': name }, [ this.v.wanMark(w) ]),
-				E('div', { 'class': 'u-dhealth' }, out.map((p) => E('i', { 'class': p.kind, 'style': `left:${share(p.a - from)}%;width:${share(p.b - p.a)}%`, 'data-tip': tip(p) }))),
+				E('div', { 'class': 'u-dhealth' }, out.map((p) => E('i', { 'class': p.kind, 'style': `left:${share(p.a - from)}%;width:${share(p.b - p.a)}%`, 'data-tip': tip(p, w.passed) }))),
 				E('button', { 'type': 'button', 'class': 'u-dhmore', 'aria-label': _('Details of %s').format(name), 'click': () => this.v.wanPanel(w) }, [ cui.icon('chevron-right') ])
 			]);
 		}));

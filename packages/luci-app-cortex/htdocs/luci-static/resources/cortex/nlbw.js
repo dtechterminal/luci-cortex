@@ -26,11 +26,16 @@ function parseNames(text) {
 	return out;
 }
 
+/* ports of devices that look for each other, for names and for addresses: every network has them, no application does */
+const CHATTER = new Set([ 53, 67, 68, 137, 138, 546, 547, 1900, 5353, 5355 ]);
+/* something a person uses: ping and its like have no port */
+const isApp = (proto, port) => [ PNUM.TCP, PNUM.UDP ].includes(PNUM[String(proto).toUpperCase()] ?? +proto) && +port > 0 && !CHATTER.has(+port);
+
 /* an app's key in the name map: a protocol (name or number) and a port */
 const key = (proto, port) => `${PNUM[String(proto).toUpperCase()] ?? proto} ${port}`;
 
 return baseclass.extend({
-	ACTION, PROTOCOLS, PNUM, parseNames,
+	ACTION, PROTOCOLS, PNUM, parseNames, isApp,
 
 	/* nlbwmon-action ARGS... as JSON, or null */
 	run: (args) => L.resolveDefault(fs.exec_direct(ACTION, args, 'json'), null),

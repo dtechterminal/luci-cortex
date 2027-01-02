@@ -255,6 +255,12 @@ static char (*app_names)[APP_LEN];	/* from 1 on */
 static uint8_t app_n;
 static uint8_t *dns_host_app;		/* of each name that is known */
 
+/* How many connections each application had, by the hour for a day, in every
+ * recording mode: no connection is kept for it. 0: no application of the list. */
+#define APP_HOURS 24
+static uint32_t (*app_sums)[APP_HOURS];
+static uint32_t app_hour;
+
 static uint8_t app_by_name(const char *s)
 {
 	for (unsigned i = 1; i <= app_n; i++)
@@ -286,6 +292,26 @@ static void apps_load(const char *path)
 		app_rules[app_rule_n++].app = app;
 	}
 	fclose(fp);
+	app_sums = calloc(app_n + 1u, sizeof(*app_sums));
+	app_hour = mono_now() / 3600;
+}
+
+static void apps_turn_to(uint32_t h)
+{
+	uint32_t gone = h - app_hour;
+
+	for (uint32_t k = 1; k <= gone && k <= APP_HOURS; k++)
+		for (unsigned i = 0; i <= app_n; i++) app_sums[i][(app_hour + k) % APP_HOURS] = 0;
+	app_hour = h;
+}
+
+static void apps_turn(void) { apps_turn_to(mono_now() / 3600); }
+
+static void app_count(uint8_t app)
+{
+	if (!app_sums) return;
+	apps_turn();
+	app_sums[app][app_hour % APP_HOURS]++;
 }
 
 static uint8_t app_of(const char *host)
@@ -2207,6 +2233,8 @@ static void conn_named(const struct sni_entry *e);
 #define SNI_LOOK_BACK 512
 static void sni_learned(const struct sni_entry *e)
 {
+	/* one for each connection, and by the name that it asked for */
+	if (!addr_private(e->dst, e->family)) app_count(dns_host_app[e->host_idx]);
 	for (uint32_t i = 0; i < ring_count && i < SNI_LOOK_BACK; i++) {
 		struct flow_entry *f = &ring[(ring_head - 1 - i) & ring_mask];
 
@@ -2359,6 +2387,15 @@ static struct mnl_socket *ct_nl;
 static struct uloop_fd ct_ufd;
 
 static bool ct_dumping;
+static bool ct_ends;	/* the ends of connections, too: nobody needs them for the counts alone */
+
+/* a connection that began: TCP 443 counts when its name is known (sni_learned) */
+static void app_began(const struct flow_entry *f)
+{
+	if ((f->proto != IPPROTO_TCP && f->proto != IPPROTO_UDP) || f->dir == DIR_INTERNAL || remote_is_src(f) ||
+	    (f->proto == IPPROTO_TCP && f->dport == 443 && sni_ok)) return;
+	app_count(flow_app(f));
+}
 
 /* a message's connection. false: nothing anybody wants to see */
 static bool ct_flow(const struct nlmsghdr *nlh, struct ct_parsed *ct, struct flow_entry *f)
@@ -2413,12 +2450,24 @@ static int ct_data_cb(const struct nlmsghdr *nlh, void *data)
 	struct flow_entry f;
 	uint32_t now = mono_now();
 
-	if ((record_mode != MODE_ALL && !conn_tbl) || !ct_flow(nlh, &ct, &f))
+	const bool keep = record_mode == MODE_ALL || conn_tbl, began = type == IPCTNL_MSG_CT_NEW && !ct_dumping;
+
+	if ((!keep && !began) || !ct_flow(nlh, &ct, &f))
 		return MNL_CB_OK;
+	if (!keep) {
+		own_refresh(OWN_AGE);
+		f.dir = dir_of(&f, own_nets, own_n);
+		f.hostname_idx = dns_cache_get(f.dst, f.family);
+		if (f.hostname_idx && f.hostname_idx < dns_host_cap) f.hostname_gen = dns_host_gen[f.hostname_idx];
+		app_began(&f);
+		return MNL_CB_OK;
+	}
 
 	if (type == IPCTNL_MSG_CT_NEW && !ct_dumping)
 		sni_forget(&f, SNI_FRESH + 1);
 	flow_enrich(&f);
+	if (began)
+		app_began(&f);
 	if (type == IPCTNL_MSG_CT_DELETE)
 		sni_forget(&f, 0);
 
@@ -2490,9 +2539,14 @@ static void ct_close(void)
 	ct_ok = false;
 }
 
+/* open, with the events that are needed now */
 static int ct_open(void)
 {
+	bool ends = record_mode == MODE_ALL || conn_tbl;
+
+	if (ct_nl && ct_ends == ends) return 0;
 	ct_close();
+	ct_ends = ends;
 
 	ct_nl = mnl_socket_open(NETLINK_NETFILTER);
 	if (!ct_nl)
@@ -2500,7 +2554,7 @@ static int ct_open(void)
 
 	unsigned int groups =
 		(1 << (NFNLGRP_CONNTRACK_NEW - 1)) |
-		(1 << (NFNLGRP_CONNTRACK_DESTROY - 1));
+		(ends ? 1 << (NFNLGRP_CONNTRACK_DESTROY - 1) : 0);
 
 	if (mnl_socket_bind(ct_nl, groups, MNL_SOCKET_AUTOPID) < 0) {
 		mnl_socket_close(ct_nl);
@@ -3509,14 +3563,13 @@ static int handle_set_mode(struct ubus_context *ctx, struct ubus_object *obj,
 			track_tbl = calloc(track_cap, sizeof(*track_tbl));
 			track_n = 0;
 		}
-		if (ct_nl || ct_open() == 0)
+		if (ct_open() == 0)
 			ct_dump();
 		else
 			fprintf(stderr, "cortex-flowd: conntrack open failed: %s\n",
 				strerror(errno));
 	} else if (old == MODE_ALL && m != MODE_ALL) {
-		if (!conn_tbl)
-			ct_close();
+		if (m == MODE_OFF) ct_close(); else ct_open();
 		free(track_tbl);
 		track_tbl = NULL;
 		track_cap = 0;
@@ -3889,8 +3942,7 @@ static void conn_stop(void)
 	free(conn_tbl);
 	conn_tbl = NULL;
 	conn_cap = conn_n = 0;
-	if (record_mode != MODE_ALL)
-		ct_close();
+	ct_open();
 }
 
 /* forgets what waits; what it knows is the state of now */
@@ -4435,7 +4487,7 @@ static void live_picture(struct answer_ctx *lx)
 		conn_tbl = calloc(conn_cap, sizeof(*conn_tbl));
 		memset(conn_recent, 0, sizeof(conn_recent));
 	}
-	if (!conn_tbl || (!ct_nl && ct_open() < 0)) {
+	if (!conn_tbl || ct_open() < 0) {
 		watch_unset(w);
 		lx->w = NULL;
 		conn_stop();
@@ -4718,7 +4770,35 @@ static int handle_records(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
+/* the day's connections of each application: { since, apps: { name: n }, other: n } */
+static int handle_apps(struct ubus_context *ctx, struct ubus_object *obj,
+		       struct ubus_request_data *req, const char *method,
+		       struct blob_attr *msg)
+{
+	(void)obj; (void)method; (void)msg;
+	uint32_t from = mono_now(), day = APP_HOURS * 3600;
+
+	from = from > day && from - day > ring_start_time ? from - day : ring_start_time;
+	blob_buf_init(&b, 0);
+	blobmsg_add_u32(&b, "since", mono_to_wall(from, wall_offset()));
+	if (app_sums) {
+		uint32_t n[APP_MAX + 1] = { 0 };
+
+		apps_turn();
+		for (unsigned i = 0; i <= app_n; i++)
+			for (int h = 0; h < APP_HOURS; h++) n[i] += app_sums[i][h];
+		void *t = blobmsg_open_table(&b, "apps");
+		for (unsigned i = 1; i <= app_n; i++)
+			if (n[i]) blobmsg_add_u32(&b, app_names[i], n[i]);
+		blobmsg_close_table(&b, t);
+		blobmsg_add_u32(&b, "other", n[0]);
+	}
+	ubus_send_reply(ctx, req, b.head);
+	return 0;
+}
+
 static const struct ubus_method flows_methods[] = {
+	UBUS_METHOD_NOARG("apps", handle_apps),
 	UBUS_METHOD("query", handle_query, query_policy),
 	UBUS_METHOD_NOARG("status", handle_status),
 	UBUS_METHOD("set_mode", handle_set_mode, sm_policy),
@@ -4867,6 +4947,8 @@ int main(void)
 				strerror(errno));
 		else
 			ct_dump();
+	} else if (ct_open() < 0) {
+		fprintf(stderr, "cortex-flowd: conntrack netlink failed: %s\n", strerror(errno));
 	}
 
 	if (kmsg_open() < 0)

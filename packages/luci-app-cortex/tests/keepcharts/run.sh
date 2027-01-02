@@ -1,0 +1,66 @@
+#!/bin/sh
+# The charts' data over a planned restart (root/usr/libexec/cortex-keep/charts,
+# root/etc/init.d/cortex-charts), in a folder of its own, with a made-up rrdtool.
+here=$(cd "$(dirname "$0")" && pwd)
+pkg=$(dirname "$(dirname "$here")")
+run=$pkg/root/usr/libexec/cortex-keep/charts
+ROOT=$(mktemp -d); export ROOT
+trap 'rm -rf "$ROOT"' EXIT
+fail=0
+want() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1: $2, not $3"; fail=1; }; }
+mkdir -p "$ROOT/bin" "$ROOT/etc/cortex" "$ROOT/proc/sys/kernel" "$ROOT/tmp/cortex-latency/day" "$ROOT/tmp/cortex-latency/hist"
+cat > "$ROOT/bin/uci" <<'U'
+#!/bin/sh
+case "$*" in *Interval) echo 60 ;; *backup) echo "${BACKUP:-0}" ;; *DataDir) echo "${DATADIR:-/tmp/rrd}" ;; esac
+U
+# a file's first line is its step; junk has none
+cat > "$ROOT/bin/rrdtool" <<'U'
+#!/bin/sh
+grep -q '^step = ' "$2" && grep '^step = ' "$2"
+U
+cat > "$ROOT/bin/df" <<'U'
+#!/bin/sh
+echo "Filesystem 1K-blocks Used Available Use% Mounted"; echo "overlay 7568 668 ${FREE:-6472} 9% /"
+U
+chmod +x "$ROOT/bin/"*; PATH=$ROOT/bin:$PATH
+go() { sh "$run" "$@"; }
+rrd() { mkdir -p "$(dirname "$ROOT/tmp/rrd/$1")"; echo "step = ${2:-60}" > "$ROOT/tmp/rrd/$1"; [ -z "$3" ] || head -c "$3" /dev/urandom >> "$ROOT/tmp/rrd/$1"; }
+boot() { rm -rf "$ROOT/tmp"; mkdir "$ROOT/tmp"; }
+have() { [ -f "$ROOT/tmp/$1" ] && echo yes || echo no; }
+
+echo Old-Name > "$ROOT/proc/sys/kernel/hostname"
+echo day > "$ROOT/tmp/cortex-latency/day/t1"; echo hist > "$ROOT/tmp/cortex-latency/hist/t1"
+rrd Old-Name/interface-pon0/if_octets.rrd; rrd Old-Name/interface-br-lan/if_octets.rrd; rrd Old-Name/interface-pon0/if_packets.rrd
+rrd Old-Name/iwinfo-phy0-ap0/stations.rrd; rrd Old-Name/interface-lan1/if_octets.rrd 30; rrd Old-Name/memory/memory-free.rrd
+want "nothing to say" "$(go 2>&1)" ""
+want "only what the charts show" "$(tar tzf "$ROOT/etc/cortex/charts.tgz" | grep -c '\.rrd$')" 4
+want "nothing is left in memory" "$(ls "$ROOT/tmp" | tr '\n' ' ')" "cortex-latency rrd "
+boot; echo New-Name > "$ROOT/proc/sys/kernel/hostname"
+want "restored" "$(go restore 2>&1)" ""
+want "the traffic is back, under the router's name of now" "$(have rrd/New-Name/interface-pon0/if_octets.rrd)" yes
+want "the WiFi devices too" "$(have rrd/New-Name/iwinfo-phy0-ap0/stations.rrd)" yes
+want "and the latency" "$(cat "$ROOT/tmp/cortex-latency/day/t1" "$ROOT/tmp/cortex-latency/hist/t1" | tr '\n' ' ')" "day hist "
+want "not one of another interval" "$(have rrd/New-Name/interface-lan1/if_octets.rrd)" no
+want "nothing else is left behind" "$(ls "$ROOT/tmp" | tr '\n' ' ')" "cortex-latency rrd "
+# what is there is newer
+echo "step = 60 now" > "$ROOT/tmp/rrd/New-Name/interface-pon0/if_octets.rrd"; go restore
+want "a newer file stays" "$(cat "$ROOT/tmp/rrd/New-Name/interface-pon0/if_octets.rrd")" "step = 60 now"
+# full flash, too much data, damaged, LuCI's own way
+was=$(cksum < "$ROOT/etc/cortex/charts.tgz")
+want "no room: it says so" "$(FREE=300 go 2>&1)" "no room on the flash for the charts' data"
+want "and the file of before stays" "$(cksum < "$ROOT/etc/cortex/charts.tgz")" "$was"
+i=0; while [ $i -lt 9 ]; do i=$((i + 1)); rrd New-Name/interface-lan$i/if_octets.rrd 60 90000; done
+go; want "at most 400 KB" "$([ "$(wc -c < "$ROOT/etc/cortex/charts.tgz")" -le 409600 ] && echo yes)" yes
+want "the Internet first" "$(tar tzf "$ROOT/etc/cortex/charts.tgz" | grep -c interface-pon0)" 1
+boot; head -c 2000 "$ROOT/etc/cortex/charts.tgz" > "$ROOT/t" && mv "$ROOT/t" "$ROOT/etc/cortex/charts.tgz"
+want "a damaged one: it says so" "$(go restore 2>&1)" "the charts' data is damaged: what can be read is used"
+boot; rrd New-Name/interface-pon0/if_octets.rrd; rm "$ROOT/etc/cortex/charts.tgz"
+BACKUP=1 go; want "LuCI keeps collectd's files itself" "$([ -e "$ROOT/etc/cortex/charts.tgz" ] && echo yes || echo no)" no
+DATADIR=/mnt/rrd go; want "files outside of the memory need nothing" "$([ -e "$ROOT/etc/cortex/charts.tgz" ] && echo yes || echo no)" no
+boot; want "nothing to keep, nothing to bring back" "$(go 2>&1; go restore 2>&1)" ""
+# the order at the start and at the stop
+n() { sed -n "s/^$1=//p" "$pkg/$2"; }
+want "before collectd and the probes" "$([ "$(n START root/etc/init.d/cortex-charts)" -lt 79 ] && echo yes)" yes
+grep -qx /etc/cortex/charts.tgz "$pkg/root/lib/upgrade/keep.d/luci-app-cortex" && echo "ok   kept over an update" || { echo "FAIL keep.d"; fail=1; }
+for f in root/usr/libexec/cortex-keep/charts root/etc/init.d/cortex-charts; do [ -x "$pkg/$f" ] || { echo "FAIL $f: not executable"; fail=1; }; done
+exit $fail

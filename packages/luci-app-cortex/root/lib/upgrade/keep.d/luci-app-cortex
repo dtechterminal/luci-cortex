@@ -7,3 +7,5 @@
 # the LAN's earlier IPv6 prefixes, for WireGuard clients with an older
 # configuration (cortex-ip6share, ip6plan.sh IP6_PFXLOG)
 /etc/cortex/ip6share.prefixes
+# the charts' data over an update (/usr/libexec/cortex-keep/charts)
+/etc/cortex/charts.tgz
