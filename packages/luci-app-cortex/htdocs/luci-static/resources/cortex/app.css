@@ -1097,11 +1097,12 @@ body.u-flows .u-pnl .u-kv { min-height: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { body.u-flows #u-side { transition: none; } }
 
-/* Logs (LG01/LG05): search with refresh, General | Audit radios */
-.u-logs-search { display: flex; gap: 8px; margin-bottom: 8px; }
+/* Logs: search with refresh, General | Technical */
+.u-logs-search { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .u-logs-search > .u-search { flex: 1; }
-.u-logs-type { display: flex; gap: 0 20px; padding: 4px 0 8px; }
-.u-sidep-in > .u-snote { margin-bottom: 8px; }
+.u-logs-type { display: flex; gap: 0 20px; padding: 8px 0 4px; border-bottom: 1px solid var(--u-div); }
+@media (max-width: 768px) { .u-logs .u-c-cat { display: none; } .u-logs .u-tbl .u-c-prog { min-width: 150px !important; width: 150px !important; max-width: 150px !important; } }
+.u-logs-cats { padding-block: 4px 8px; border-bottom: 1px solid var(--u-div); }
 
 /* Dashboard (D02/D03/D06): release link, Default WiFi Speeds, the widget
    slots with their plain empty lines, and the Dashboard Widgets drawer */

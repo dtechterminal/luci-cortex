@@ -101,6 +101,8 @@ test('updates: what somebody has typed stays', 'g2425g', `${SET}management`, asy
 
 test('logs: new lines', 'mt41p', 'admin/status/logs/events', async (p, is, s) => {
 	await wants(s, 'log');
+	await shown(p); await sleep(600);
+	await p.eval(() => document.querySelectorAll('input[name="logs-type"]')[1].click());
 	const n = p.calls.length, at = new Date().toString().replace(/ GMT.*/, '').replace(/ (\d{4}) (.*)/, ' $2 $1');
 	s.feed('log', { text: `${at} daemon.notice netifd: a line just now\n` });
 	is(await has(p, 'a line just now'), 'a line is there when it is written');

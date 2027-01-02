@@ -323,4 +323,20 @@ test('activity: a line that is passed on', 'rh821', 'admin/insights', async (p, 
 	is(!/No Internet connection/.test(await p.eval(() => document.querySelector('#view').textContent)) && /B$/.test(await about(p)), 'the chart is of the line', await about(p));
 }, first);
 
+/* ---- Logs */
+const said = (p) => p.eval(() => [ ...document.querySelectorAll('#view .u-tbl tbody tr') ].map((r) => [ ...r.cells ].slice(0, 3).map((c) => c.textContent).join(' | ')));
+
+test('logs: what happened, in words', 'g2425g', 'admin/status/logs/events', async (p, is) => {
+	await p.until(() => /Anna's Phone/.test(document.querySelector('#view tbody')?.textContent), 'the names');
+	const l = await said(p);
+	for (const t of [ "Client Devices | WiFi Client Connected | Anna's Phone connected to Home (2.4 GHz).", 'Ethernet Ports | Port Disconnected | LAN 3 was disconnected.', 'Internet and WAN | Internet Down | WAN is down.',
+		'Security | SSH Sign-in Failed | A wrong SSH password for root, from 192.0.2.10.', 'Security | Blocked by Firewall | 198.51.100.7 was blocked from reaching 203.0.113.20, port 23.', 'Software Updates | Update | Version 1.2 is ready to install' ]) is(l.includes(t), t, l);
+	is(!l.some((t) => /AP-STA|DHCPACK|phy\d|netifd/.test(t)), 'no line of a program as it is', l);
+	await p.eval(() => [ ...document.querySelectorAll('.u-tgl-row') ].find((r) => /Similarity/.test(r.textContent)).querySelector('input').click());
+	is((await said(p)).filter((t) => /198\.51\.100\.7/.test(t)).join() == 'Security | Blocked by Firewall | 198.51.100.7 was blocked from reaching 203.0.113.20, port 23. (3 times)', 'the same again and again is one row', await said(p));
+	is(await tick(p, 'Security') && (await said(p)).every((t) => /^Security/.test(t)) && (await said(p)).length == 4, 'a category', await said(p));
+	await press(p, '.u-sidep-in button', 'Clear Filters');
+	is(await tick(p, "Anna's Phone") && (await said(p)).length > 3 && (await said(p)).every((t) => /Anna's Phone/.test(t)), 'one client', await said(p));
+}, home);
+
 await run();

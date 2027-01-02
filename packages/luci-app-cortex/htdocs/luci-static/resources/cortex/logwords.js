@@ -15,20 +15,22 @@ const wifi = (dev, snap) => {
 	return w ? [ w.ssid, w.radio?.band ? `(${w.radio.band})` : '' ].filter(Boolean).join(' ') : data.devName(dev);
 };
 
-/* [ pattern in "program: message", words(match, snapshot), tone ] */
+const JOIN = _('WiFi Client Joining'), ADDRESS = _('Address Assignment');
+
+/* [ pattern in "program: message", words(match, snapshot), tone, what such an event is called, its severity (1 to 4, else 1) ] */
 const WORDS = [
-	[ /^hostapd: ([\w.-]+): AP-STA-CONNECTED /, (m, s) => _('Connected to %s').format(wifi(m[1], s)), 'up' ],
-	[ /^hostapd: ([\w.-]+): AP-STA-DISCONNECTED /, (m, s) => _('Disconnected from %s').format(wifi(m[1], s)), 'down' ],
-	[ /^hostapd: ([\w.-]+): STA \S+ IEEE 802\.11: associated/, (m, s) => _('Joined %s').format(wifi(m[1], s)), '' ],
-	[ /^hostapd: ([\w.-]+): STA \S+ IEEE 802\.11: disassociated/, (m, s) => _('Left %s').format(wifi(m[1], s)), '' ],
-	[ /^hostapd: ([\w.-]+): STA \S+ .*pairwise key handshake completed/, (m, s) => _('Password accepted by %s').format(wifi(m[1], s)), '' ],
-	[ /^hostapd: ([\w.-]+): AP-STA-POSSIBLE-PSK-MISMATCH /, (m, s) => _('Wrong password for %s').format(wifi(m[1], s)), 'down' ],
-	[ /^dnsmasq-dhcp: DHCPACK\(\S+\) (\S+) /, (m) => _('Got the address %s').format(m[1]), 'up' ],
-	[ /^dnsmasq-dhcp: DHCPOFFER\(\S+\) (\S+) /, (m) => _('Was offered the address %s').format(m[1]), '' ],
-	[ /^dnsmasq-dhcp: DHCPREQUEST\(\S+\) (\S+) /, (m) => _('Asked for the address %s').format(m[1]), '' ],
-	[ /^dnsmasq-dhcp: DHCPDISCOVER\(/, () => _('Asked for an address'), '' ],
-	[ /^dnsmasq-dhcp: DHCPRELEASE\(\S+\) (\S+) /, (m) => _('Gave back the address %s').format(m[1]), 'down' ],
-	[ /^dnsmasq-dhcp: DHCPNAK\(\S+\) (\S+) /, (m) => _('The address %s was refused').format(m[1]), 'down' ]
+	[ /^hostapd: ([\w.-]+): AP-STA-CONNECTED /, (m, s) => _('Connected to %s').format(wifi(m[1], s)), 'up', _('WiFi Client Connected') ],
+	[ /^hostapd: ([\w.-]+): AP-STA-DISCONNECTED /, (m, s) => _('Disconnected from %s').format(wifi(m[1], s)), 'down', _('WiFi Client Disconnected') ],
+	[ /^hostapd: ([\w.-]+): STA \S+ IEEE 802\.11: associated/, (m, s) => _('Joined %s').format(wifi(m[1], s)), '', JOIN ],
+	[ /^hostapd: ([\w.-]+): STA \S+ IEEE 802\.11: disassociated/, (m, s) => _('Left %s').format(wifi(m[1], s)), '', _('WiFi Client Disconnected') ],
+	[ /^hostapd: ([\w.-]+): STA \S+ .*pairwise key handshake completed/, (m, s) => _('Signed in to %s').format(wifi(m[1], s)), '', JOIN ],
+	[ /^hostapd: ([\w.-]+): AP-STA-POSSIBLE-PSK-MISMATCH /, (m, s) => _('Tried a wrong password on %s').format(wifi(m[1], s)), 'down', _('Wrong WiFi Password'), 3 ],
+	[ /^dnsmasq-dhcp: DHCPACK\(\S+\) (\S+) /, (m) => _('Got the address %s').format(m[1]), 'up', ADDRESS ],
+	[ /^dnsmasq-dhcp: DHCPOFFER\(\S+\) (\S+) /, (m) => _('Was offered the address %s').format(m[1]), '', ADDRESS ],
+	[ /^dnsmasq-dhcp: DHCPREQUEST\(\S+\) (\S+) /, (m) => _('Asked for the address %s').format(m[1]), '', ADDRESS ],
+	[ /^dnsmasq-dhcp: DHCPDISCOVER\(/, () => _('Asked for an address'), '', ADDRESS ],
+	[ /^dnsmasq-dhcp: DHCPRELEASE\(\S+\) (\S+) /, (m) => _('Gave back the address %s').format(m[1]), 'down', ADDRESS ],
+	[ /^dnsmasq-dhcp: DHCPNAK\(\S+\) (\S+) /, (m) => _('Was refused the address %s').format(m[1]), 'down', _('Address Refused'), 2 ]
 ];
 
 /* netifd's link events */
@@ -51,6 +53,13 @@ return baseclass.extend({
 		const w = find(e);
 
 		return w ? w[1](w[0].exec(line(e)), snap) : null;
+	},
+
+	/* { event, level } of a line that has words */
+	event(e) {
+		const w = find(e);
+
+		return { event: w[3], level: w[4] ?? 1 };
 	},
 
 	/* 'up', 'down' or '' */
