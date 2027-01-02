@@ -10,7 +10,7 @@
 //  - the width is never changed: every candidate has the radio's width;
 //  - a DFS channel is a candidate only if the phy reports radar detection
 //    (radar_detect_widths) for that width, the regulatory domain has a
-//    DFS region, and the user opted in;
+//    DFS region, and the user opted in, which is choosing 160 MHz;
 //  - no block above 5875 MHz under country IN (so never 160 MHz at 163);
 //  - every 20 MHz piece of a block must be in the user's channel plan.
 // Licensed under the GNU General Public License v2.0 only.
@@ -98,9 +98,34 @@ export const ROLLBACK_SOFT_MAX = 1800;	/* busy devices delay a switch-back at mo
 export const HISTORY_CAP = 500;
 export const HISTORY_AGE = 7 * 86400;
 
-/* 160 MHz on a radio needs passed box tests recorded in the build; none
- * have passed on any radio this firmware supports */
-export const VERIFIED_160 = false;
+/*
+ * 160 MHz needs a passed test on a router with that WiFi chip. Which chips
+ * passed is a fact of the router, so its firmware says it, in this one file:
+ * a line "<vendor>:<device> <MHz>..." per chip, the ids as in sysfs.
+ * Without the file, or without the chip in it, 160 MHz stays off. For that
+ * test itself the same kind of file is TRIAL in the run directory (RAM), which
+ * "cortex-chanai trial" writes: it is gone after a restart.
+ */
+export const TESTED = '/lib/cortex/wifi-tested';
+export const TRIAL = 'wifi-trial';
+
+/* the widths that text (a file as above) names for a chip -> sorted ints */
+export function tested_widths(text, chip) {
+	const out = {};
+
+	if (!match(chip ?? '', /^[0-9a-f]{4}:[0-9a-f]{4}$/)) return [];
+
+	for (let l in split(text ?? '', '\n')) {
+		const w = split(trim(replace(l, /#.*$/, '')), /[ \t]+/);
+
+		if (lc(shift(w) ?? '') != chip) continue;
+
+		for (let x in w)
+			if (match(x, /^[0-9]+$/)) out[+x] = true;
+	}
+
+	return sort(map(keys(out), (k) => +k), (a, b) => a - b);
+}
 
 /* IN (G.S.R. 1048(E)): licence-exempt 5 GHz ends at 5875 MHz; status
  * sends each radio's edge (band_edge), cortex/chanai.js keeps a fallback */
@@ -359,8 +384,10 @@ export function dfs_state(phy, width, opt_in) {
  *  - regdb: no 160 MHz block that the regdb allows inside the band edge;
  *  - no_radar_detection: every allowed block touches DFS channels and the
  *    phy reports no radar detection at 160 MHz;
- *  - not_verified: no box test of 160 MHz on this radio is recorded in the
- *    build (VERIFIED_160).
+ *  - dfs_region_unset: the same, and the regdb has no radar rules for the
+ *    country, without which the kernel starts no radar detection;
+ *  - not_verified: the router's firmware names no passed test of 160 MHz for
+ *    this chip (phy.tested, from TESTED or TRIAL).
  * reason is the first of them. blocks ("36-64", ...) are the blocks the
  * radio could use, filled only when available.
  */
@@ -372,6 +399,7 @@ export function width160_state(phy) {
 	const rw160 = 160 in (phy?.radar_widths ?? []);
 	const edge = band_edge(phy?.country) ?? 99999;
 	const reasons = [], blocks = [];
+	const region = +(phy?.dfs_region ?? 0);
 	let legal = 0;
 
 	for (let f in phy?.freqs ?? [])
@@ -390,22 +418,34 @@ export function width160_state(phy) {
 
 		legal++;
 
-		if (!radar || rw160)
+		if (!radar || (rw160 && region))
 			push(blocks, `${b.chans[0]}-${b.chans[length(b.chans) - 1]}`);
 	}
 
 	if (!legal)
 		push(reasons, 'regdb');
 	else if (!length(blocks))
-		push(reasons, 'no_radar_detection');
+		push(reasons, rw160 ? 'dfs_region_unset' : 'no_radar_detection');
 
-	if (!VERIFIED_160)
+	if (!(160 in (phy?.tested ?? [])))
 		push(reasons, 'not_verified');
 
 	return {
 		available: !length(reasons), reason: reasons[0] ?? null, reasons: reasons,
-		blocks: length(reasons) ? [] : blocks
+		blocks: length(reasons) ? [] : blocks,
+		...(phy?.trial && !length(reasons) ? { trial: true } : {})
 	};
+}
+
+/* may channels with radar detection be used at this width? Only with 160 MHz,
+ * which somebody has chosen: every narrower width has channels without */
+export function dfs_at(phy, width) {
+	return +width == 160 && width160_state(phy).available;
+}
+
+/* the channels of a block (5 GHz) that need radar detection -> ints */
+export function radar_chans(phy, b) {
+	return map(filter(phy?.freqs ?? [], (f) => f.radar && f.freq in (b?.freqs ?? [])), (f) => freq2chan(f.freq));
 }
 
 /* the 2.4 GHz channels that do not overlap; status sends them as

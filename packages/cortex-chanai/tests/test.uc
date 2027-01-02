@@ -104,7 +104,18 @@ eq(ai.dfs_state(DFSC, 80, true).available, true, 'capable, region set, opted in'
 eq(ai.width160_state(MT).available, false, 'no 160 on MT7663');
 eq(ai.width160_state(MT).reasons, [ 'no_radar_detection', 'not_verified' ], 'MT7663: both reasons, radar and no 160 MHz test');
 eq(ai.width160_state(DFSC).reason, 'no_radar_detection', 'capable phy without 160 radar width: no 160');
-eq(ai.width160_state({ ...DFSC, radar_widths: [ 20, 40, 80, 160 ] }).reason, 'not_verified', '160 also needs the box-test flag');
+const R160 = { ...DFSC, radar_widths: [ 20, 40, 80, 160 ] };
+
+eq(ai.width160_state(R160).reasons, [ 'not_verified' ], '160 also needs a passed test of this chip');
+eq(ai.width160_state({ ...R160, tested: [ 80 ] }).reasons, [ 'not_verified' ], 'a test of another width is none');
+eq([ ai.width160_state({ ...R160, tested: [ 160 ] }).available, ai.width160_state({ ...R160, tested: [ 160 ] }).trial ], [ true, null ], 'tested: available');
+eq(ai.width160_state({ ...R160, tested: [ 160 ], trial: true }).trial, true, 'for the test only: marked');
+eq(ai.width160_state({ ...R160, tested: [ 160 ], dfs_region: 0 }).reasons, [ 'dfs_region_unset' ], 'no radar rules for the country: the kernel would not listen');
+eq(ai.width160_state({ ...MT, tested: [ 160 ] }).reasons, [ 'no_radar_detection' ], 'MT7663: a test would not help, it cannot detect radar');
+eq([ ai.dfs_at({ ...R160, tested: [ 160 ] }, 160), ai.dfs_at({ ...R160, tested: [ 160 ] }, 80), ai.dfs_at(R160, 160) ], [ true, false, false ], 'radar channels only at 160 MHz, and only when that is available');
+eq(map([ [ '14c3:7906 160', '14c3:7906' ], [ '# x\n 14C3:7906\t80 160 # y', '14c3:7906' ], [ '14c3:7906 160', '14c3:7663' ], [ null, '14c3:7906' ], [ '14c3:7906 160', null ], [ 'x 160', 'x' ] ],
+	(x) => ai.tested_widths(x[0], x[1])), [ [ 160 ], [ 80, 160 ], [], [], [], [] ], 'the list of tested chips');
+eq(ai.radar_chans(MT, ai.block_for('5g', 36, 160)), [ 52, 56, 60, 64 ], 'the channels with radar detection of 36-64');
 eq(ai.width160_state({ ...MT, freqs: map(MT.freqs, (f) => ({ ...f, no_160mhz: true })) }).reasons, [ 'regdb', 'not_verified' ], 'no regdb block: regdb first');
 eq(ai.width160_state(P2G).reasons, [ 'band' ], '2.4 GHz: band');
 
@@ -403,7 +414,7 @@ function fake(o) {
 		radios_cfg: o?.radios_cfg ?? {},
 		counters: {}, sta: {}, rate: {}, busy: { ...ENV.busy }, neighbours: ENV.neighbours,
 		csa_log: [], csa_mode: 'ok', after_csa: null, scans: 0, surveys: 0,
-		persist_log: [], remember_log: [], req: [], ev: [], status: null, history_writes: 0
+		logs: [], persist_log: [], remember_log: [], req: [], ev: [], status: null, history_writes: 0
 	};
 
 	for (let i = 0; i < 5; i++) {
@@ -436,9 +447,9 @@ function fake(o) {
 		now: () => F.t,
 		localtime: (t) => gmtime(t),
 		seed: () => SEED,
-		log: (m) => null,
+		log: (m) => { push(F.logs, m); },
 		config: () => ({ settings: F.settings, radios: F.radios_cfg }),
-		radios: () => [ { ...F.radio, up: F.up } ],
+		radios: () => [ { ...F.radio, up: F.up, cac: F.cac } ],
 		phy: (r) => F.phy,
 		iface_state: (r) => F.up ? { status: F.cur.status, freq: F.cur.freq, width: F.cur.width, center_freq1: F.cur.center_freq1, beacon_int: 100, stations: { ...F.sta } } : null,
 		survey: (r) => { F.surveys++; return map(values(F.counters), (c) => ({ ...c })); },
@@ -881,6 +892,102 @@ for (let cc, phy in { DE: DE, IN: IN }) {
 	ok(!!match(why, /9 dB less than on ch 36/) == (cc == 'DE'), `${cc}: the page gets the reason: ${why}`);
 	if (cc == 'DE') eq(said, why, 'DE: and the history');
 }
+
+/* ------------------------------------------------------------------ */
+section('160 MHz');
+
+/* the MT7916 with the WiFi rules for India of 2026-12-31: 160 MHz on 36-64 and
+ * 100-128, radar detection at every width */
+const NEW160 = { ...R160, dfs_region: 2, tested: [ 160 ], ap_scan: true,
+	freqs: map(R160.freqs, (f) => ({ ...f, no_ir: false, no_160mhz: f.freq > 5640 })) };
+const on160 = (o) => {
+	const f = fake({ phy: NEW160, ...(o ?? {}) });
+
+	f.radio.htmode = 'HE160';
+	f.cur = { freq: 5180, width: 160, center_freq1: 5250, status: 'ENABLED' };
+
+	return f;
+};
+const use = (F) => map(filter(F.rs().channels ?? [], (c) => c.usable), (c) => c.channel);
+
+/* at 80 MHz nothing changes: no channel with radar detection */
+F = fake({ phy: NEW160 });
+F.run_until(T0 + 60);
+eq(use(F), [ 36, 40, 44, 48, 149, 153, 157, 161 ], '80 MHz: the channels as before');
+eq([ F.rs().dfs.available, F.rs().dfs.reason, F.rs().width160.blocks ], [ false, 'off', [ '36-64', '100-128' ] ], 'and 160 MHz is offered');
+F = fake({ phy: { ...NEW160, tested: [] } });
+F.run_until(T0 + 60);
+eq([ F.rs().width160.available, F.rs().width160.reasons ], [ false, [ 'not_verified' ] ], 'not tested: not offered');
+
+/* at 160 MHz: no scan (it would stop the radar detection) and no move */
+F = on160();
+F.run_until(slot + 3600);
+eq([ F.scans, length(F.csa_log), length(hist_of(F, 'move')) ], [ 0, 0, 0 ], 'on a channel with radar detection: no scan, no switch in the night');
+eq(use(F), [ 36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128 ], 'the channels 160 MHz may use');
+eq([ F.rs().dfs.available, F.rs().scan.reason ], [ true, 'radar_channel' ], 'status says why it does not scan');
+eq(F.eng.request({ cmd: 'optimize', radio: 'radio1', force: true }).error, 'radar_channel', 'Optimize Now: the same reason');
+
+/* the minute before WiFi starts */
+F = on160();
+F.cac = { channel: 36, freq: 5180, seconds: 60, left: 50 };
+let wait = F.eng.tick();
+eq([ F.rs().state, F.rs().up, F.rs().channel, F.rs().width, F.rs().cac ], [ 'cac', true, 36, 160, { channel: 36, seconds: 60, left: 50, until: F.t + 50 } ], 'listening: how long it still takes');
+ok(wait <= 15, `and looked at again soon (${wait} s)`);
+eq([ F.surveys, F.scans ], [ 0, 0 ], 'no survey, no scan meanwhile');
+eq(F.eng.request({ cmd: 'optimize', radio: 'radio1', force: true }).error, 'radar_wait', 'Optimize Now has to wait');
+F.t += 20; F.cac.left = 30; F.eng.tick();
+eq(length(filter(F.logs, (l) => match(l, /60 seconds of listening/))), 1, 'one line in the log');
+F.t += 31; F.cac = null; F.eng.tick();
+eq([ F.rs().state, F.rs().cac, F.rs().channel ], [ 'idle', null, 36 ], 'WiFi has started');
+
+/* radar: hostapd closes the channels, goes elsewhere and listens there first */
+F = on160();
+F.run_until(T0 + 60);
+push(F.ev, { type: 'radar', ifname: 'phy1-ap0', freq: 5180, width: 160, t: F.t });
+F.cur.status = 'DFS';
+const tr = F.t;
+wait = F.eng.tick();
+eq(F.rs().radar, { t: tr, channels: '52-64', from: { channel: 36, width: 160 }, to: null, until: tr + 1800 }, 'radar: on which channels, and for how long they are closed');
+ok(wait <= 3, 'looked at again at once');
+eq(use(F), [ 100, 104, 108, 112, 116, 120, 124, 128 ], 'the whole block is closed');
+ok(!F.eng.state.radios.radio1.banned['36'] && F.eng.state.radios.radio1.banned['52'], '36 to 48 have no radar detection: at 80 MHz they stay open');
+F.cac = { channel: 100, freq: 5500, seconds: 60, left: 60 };
+F.advance(3); F.eng.tick();
+eq([ F.rs().state, F.rs().channel, F.rs().radar.to ], [ 'cac', 100, null ], 'and listens on the next one');
+F.cac = null; F.cur = { freq: 5500, width: 160, center_freq1: 5570, status: 'ENABLED' };
+F.advance(61); F.eng.tick();
+eq([ F.rs().state, F.rs().channel, F.rs().radar.to ], [ 'idle', 100, { channel: 100, width: 160 } ], 'WiFi is on again there');
+eq(map(hist_of(F, 'radar'), (e) => [ e.result, e.from?.channel, e.to.channel ]), [ [ 'detected', null, 36 ], [ 'ok', 36, 100 ] ], 'history: heard, and moved, each once');
+eq(length(hist_of(F, 'external')), 0, 'not taken for a change somebody made');
+eq(filter(F.logs, (l) => match(l, /radar/)), [
+	'radio1: radar heard on channel 52-64, WiFi was on channel 36 at 160 MHz and has to leave; closed for 30 minutes',
+	'radio1: WiFi starts on channel 100 after 60 seconds of listening for radar',
+	'radio1: after the radar WiFi is on channel 100 at 160 MHz' ], 'the log says it in three lines');
+
+/* again, and no 160 MHz is left: narrower, on the same channel number */
+push(F.ev, { type: 'radar', ifname: 'phy1-ap0', freq: 5500, width: 160, t: F.t });
+F.cur = { freq: 5180, width: 80, center_freq1: 5210, status: 'ENABLED' };
+F.eng.tick();
+eq(F.rs().radar.to, { channel: 36, width: 80 }, 'the second radar: 80 MHz on a channel without radar detection');
+F.run_until(F.t + 600);
+eq(length(hist_of(F, 'radar', 'ok')), 2, 'and that is all');
+
+/* also with Channel AI off */
+F = on160({ settings: { enabled: '0' } });
+F.run_until(T0 + 60);
+push(F.ev, { type: 'radar', ifname: 'phy1-ap0', freq: 5180, width: 160, t: F.t });
+F.cur = { freq: 5180, width: 80, center_freq1: 5210, status: 'ENABLED' };
+F.run_until(F.t + 120);
+eq(F.rs().radar.to, { channel: 36, width: 80 }, 'Channel AI off: a radar is still seen, also when only the width changed');
+eq([ F.surveys, F.scans ], [ 0, 0 ], 'and nothing else is done');
+
+/* a radio that never comes back is not asked for ever */
+F = on160();
+F.run_until(T0 + 60);
+push(F.ev, { type: 'radar', ifname: 'phy1-ap0', freq: 5180, width: 160, t: F.t });
+F.cur.status = 'DFS';
+F.run_until(F.t + 700);
+ok(!F.eng.state.radios.radio1.radar.waiting, 'after ten minutes it stops looking every few seconds');
 
 printf('%d passed, %d failed\n', passed, failed);
 exit(failed ? 1 : 0);

@@ -177,6 +177,11 @@ if (process.argv[5]) {
 	eq(ch.BAND, mod.BAND, 'chanai BAND'); eq(ch.default2g({ default_2g: [ 1, 5, 9, 13 ] }), [ 1, 5, 9, 13 ], 'default2g'); eq(ch.default2g(null), [ 1, 6, 11 ], 'default2g fallback');
 	eq(ch.edge({ band_edge: null, country: 'IN' }), null, 'edge: daemon says none'); eq(ch.edge({ country: 'IN' }), 5875, 'edge: old daemon'); eq(ch.edge(null, 'IN'), 5875, 'edge: no daemon');
 	eq(ch.w160Ok({ width160: { available: true } }, [ 'VHT80' ]), false, 'w160 not listed'); eq(ch.w160Ok({ width160: { available: true } }, null), true, 'w160 no htmodes');
+	const wide = { country: 'IN', dfs: { available: false, reason: 'off' }, width160: { available: true, blocks: [ '36-64' ] } };
+	eq([ ch.dfsOk(wide, 80), ch.dfsOk(wide, '160'), ch.dfsOk({ dfs: { available: true } }), ch.dfsOk(null, 160) ], [ false, true, true, false ], 'DFS channels only at 160 MHz where that is offered');
+	eq(ch.radarText({ width: 160 }), null, 'no radar, no text'); eq(ch.cacNode({}), null, 'no check for radar, no line');
+	const hit = (until, w) => ch.radarText({ width: w, radar: { t: 1, channels: '52-64', from: { channel: 36, width: 160 }, to: { channel: 100, width: w }, until } });
+	eq([ !!hit(1, 160), !!hit(1, 80), !!hit(9e9, 160) ], [ false, true, true ], 'a radar is told while it matters');
 	eq(ch.w160Ok({ width160: { available: true } }, [ 'VHT160' ]), true, 'w160'); eq(ch.fmt.ago(0), null, 'chanai ago');
 }
 

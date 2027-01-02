@@ -147,7 +147,8 @@ return view.extend({
 	 * when the phy check says it can work (caps().w160.available: a 160 MHz
 	 * block the regdb allows, radar detection for 160 in the nl80211
 	 * interface combinations, since every 160 MHz block in 5 GHz includes DFS
-	 * channels, and box tests recorded in the build).
+	 * channels, and a passed test of this WiFi chip, which the router's
+	 * firmware names).
 	 *
 	 * On the G-2425G's MT7663, mt76 advertises VHT160 and 80+80
 	 * (mt7615/init.c sets the capability bits unconditionally), but:
@@ -156,9 +157,8 @@ return view.extend({
 	 * - on-box test 2026-12-03: a monitor interface at 160 MHz received 0
 	 *   frames, against about 2150 per 30 s at 80 MHz on the same primary
 	 *   channel (three alternating rounds);
-	 * - mt76 gives MT7663 no radar detection (no radar_detect_widths), and the
-	 *   IN regdb entry is DFS-UNSET, so no DFS channel, and hence no 160 MHz
-	 *   block, is usable.
+	 * - mt76 gives MT7663 no radar detection (no radar_detect_widths), so no
+	 *   DFS channel, and hence no 160 MHz block, is usable.
 	 * A wider configured value is kept, so saving the form never changes it
 	 * silently. -> [ '20', '40', '80' ] (strings, as in htmode)
 	 */
@@ -267,7 +267,6 @@ return view.extend({
 
 			const ai = this.aiRadio(name);
 			const caps = this.caps(d);
-			const dfsOk = chanai.dfsOk(ai);
 			const edge = chanai.edge(ai, d.country);
 			const curW = +(widthOf(d.htmode) || 20);
 			/* the same widths the radio editor offers, 2.4 GHz up to 40 MHz */
@@ -282,7 +281,8 @@ return view.extend({
 					if (c.restricted || flag(c, 'no_ir')) return _('Transmitting is not allowed here');
 					if (w >= 40 && flag(c, 'no_ht40+') && flag(c, 'no_ht40-')) return _('Not allowed at this width');
 					if ((w >= 80 && flag(c, 'no_80mhz')) || (w >= 160 && flag(c, 'no_160mhz'))) return _('Not allowed at this width');
-					if (!dfsOk && dfs(c)) return caps?.dfs.known ? _('DFS: this radio has no usable radar detection') : _('DFS: radar detection could not be checked');
+					if (dfs(c) && !chanai.dfsOk(ai, w)) return chanai.dfsOk(ai, 160) ? _('DFS: used only at 160 MHz') :
+						caps?.dfs.known ? _('DFS: this radio has no usable radar detection') : _('DFS: radar detection could not be checked');
 				}
 
 				if (edge && cs[cs.length - 1].mhz + 10 > edge) return _('Runs past the band edge');
@@ -322,6 +322,7 @@ return view.extend({
 				d.band == '2g' ? this.note2g(fl, off) : null,
 				off.size && !blocksOf(fl, d.band, curW, blocks).some((b) => !why(b, curW) && !b.some((c) => off.has(c.channel))) ?
 					_('At %d MHz no whole channel block is left on, so Auto channel and Channel AI have nothing to choose from.').format(curW) : null,
+				chanai.radarText(ai),
 				caps?.dfs.text, caps?.w160.text,
 				this.uplinkNote(name)
 			].filter(Boolean);
@@ -329,7 +330,7 @@ return view.extend({
 			notes.forEach((t) => allNotes.push(`${BAND[d.band] || d.band}: ${t}`));
 
 			return E('div', { 'class': 'u-cp-band' }, [
-				head([ E('span', { 'class': 'u-muted' }, [ `${lo}-${hi} MHz` ]), live ? '' : set.chip(_('Radio Off'), 'off'),
+				head([ E('span', { 'class': 'u-muted' }, [ `${lo}-${hi} MHz` ]), live ? chanai.cacNode(ai) || '' : set.chip(_('Radio Off'), 'off'),
 					this.cpEdit[name] ? set.chip(_('Not saved')) : '' ]),
 				E('div', { 'class': 'u-cp-grid', 'style': `grid-template-columns:56px repeat(${fl.length}, minmax(14px, 1fr))` }, [
 					E('span', { 'class': 'u-cp-w' }, [ _('Channels') ]),
@@ -455,8 +456,9 @@ return view.extend({
 					'class': `u-wf-w${w == cur ? ' on' : ''}`, 'data-tip': _('Change in the radio editor'), 'click': () => this.editRadio(d['.name']) }, [ w ])))
 			]);
 		}));
-		/* DFS: no opt-in on this firmware; each 5 GHz radio's real status, from
-		   its radar detection widths and the regdb (cortex/chanai.js caps()) */
+		/* DFS: no opt-in of its own, it comes with 160 MHz; each 5 GHz radio's
+		   real status, from its radar detection widths and the regdb
+		   (cortex/chanai.js caps()) */
 		const dfs = devs.filter((d) => d.band == '5g').map((d) => [ d, this.caps(d) ]).filter(([ , c ]) => c);
 
 		return E('div', { 'class': 'u-form u-wf-glob' }, [
@@ -705,7 +707,8 @@ return view.extend({
 		const widths = this.widths(d);
 		const ai = this.aiRadio(name);
 		const caps = this.caps(d);
-		const dfsOk = chanai.dfsOk(ai);
+		/* DFS channels come with 160 MHz */
+		const dfs160 = chanai.dfsOk(ai, 160), dfsOk = (w) => chanai.dfsOk(ai, w);
 		const edge = chanai.edge(ai, d.country);
 		const plan = planOf(d);
 
@@ -716,12 +719,12 @@ return view.extend({
 			/* DFS channels: unavailable unless Channel AI's phy readout says
 			   the radio has usable radar detection; an unknown state counts
 			   as unavailable (the readout works while the radio is off) */
-			const dfsTag = (c) => !isDfs(c.channel) || dfsOk ? '' : caps?.dfs.known ? ` · ${_('DFS, not available')}` : ` · ${_('DFS, radar detection not checked')}`;
+			const dfsTag = (c) => !isDfs(c.channel) ? '' : dfs160 ? ` · ${_('DFS, only at 160 MHz')}` : dfsOk() ? '' : caps?.dfs.known ? ` · ${_('DFS, not available')}` : ` · ${_('DFS, radar detection not checked')}`;
 			const chans = [ [ 'auto', plan.length ? _('Auto (from your channel plan)') : _('Auto') ] ]
 				.concat(fl.filter((c) => !c.restricted).map((c) => [ String(c.channel), `${c.channel} (${c.mhz} MHz)${dfsTag(c)}` ]));
 			/* 160 MHz blocks this radio may use: never past the band edge (no
 			   centre 163 under IN), never DFS without radar detection */
-			const ok160 = blocksOf(fl, '5g', 160, chanai.blocks(this.ai)).filter((b) => b.every((c) => !c.restricted && (c.flags || []).indexOf('no_160mhz') < 0 && (dfsOk || !isDfs(c.channel))) &&
+			const ok160 = blocksOf(fl, '5g', 160, chanai.blocks(this.ai)).filter((b) => b.every((c) => !c.restricted && (c.flags || []).indexOf('no_160mhz') < 0 && (dfs160 || !isDfs(c.channel))) &&
 				!(edge && b[b.length - 1].mhz + 10 > edge));
 
 			if (d.channel && d.channel != 'auto' && !chans.some((c) => c[0] == String(d.channel)))
@@ -734,13 +737,13 @@ return view.extend({
 				{ help: _('Turning a radio on starts broadcasting every enabled WiFi network on it.') });
 			const chSel = f.select('channel', _('Channel'), d.channel || 'auto', chans, {
 				help: plan.length ? _('Auto picks from the channels left on in the Channel Plan.') : null,
-				validate: (v, all) => all.enabled && v != String(d.channel || 'auto') && isDfs(v) && !dfsOk ?
-					(caps?.dfs.known ? _('Channel %s is a DFS channel, and this radio has no usable radar detection.').format(v) :
+				validate: (v, all) => all.enabled && (v != String(d.channel || 'auto') || (dfs160 && all.width != curW)) && isDfs(v) && !dfsOk(all.width) ?
+					(dfs160 ? _('Channel %s is a DFS channel, which is used only at 160 MHz. Pick 160 MHz, or another channel.').format(v) : caps?.dfs.known ? _('Channel %s is a DFS channel, and this radio has no usable radar detection.').format(v) :
 						_('Channel %s is a DFS channel, and this radio\'s radar detection could not be checked.').format(v)) : null
 			});
 
 			/* the configured channel stays selectable, so the form loads as saved */
-			if (d.band == '5g' && !dfsOk)
+			if (d.band == '5g' && !dfs160 && !dfsOk())
 				Array.from(chSel.ctl.options).forEach((o) => { if (isDfs(o.value) && o.value != String(d.channel)) o.disabled = true; });
 
 			/* IoT on 2.4 GHz: WiFi 4 only (802.11n, 20 MHz: htmode HT20), which
@@ -752,17 +755,20 @@ return view.extend({
 				cls: 'u-wf-wch', helpPopover: true, help: _('Available widths depend on the radio, its driver and the radio rules. 160 MHz is offered only when this radio can use it.'),
 				validate: (v, all) => {
 					if (v != '160' || !all.enabled) return null;
-					if (!caps?.w160.available) return caps?.w160.text || _('160 MHz is not available on this radio.');
+					if (!caps?.w160.available) return caps?.w160.text || chanai.caps(null, info, '5g', !!this.ai).w160.text;
 					/* no block: usually the country (world rules allow no radar
 					   channels, and every 160 MHz block needs some) */
 					if (!ok160.length) return (all.country || d.country) ?
-						_('No 160 MHz block is usable with these radio rules. Allow DFS channels, or pick 80 MHz.') :
+						_('No 160 MHz block is usable with these radio rules. Pick 80 MHz.') :
 						_('No 160 MHz block is usable without a country: set the Country/Region first (160 MHz needs radar (DFS) channels).');
 					if (all.channel == 'auto') return null;
 					return ok160.some((b) => b.some((c) => String(c.channel) == all.channel)) ? null :
 						_('At 160 MHz pick a channel in %s.').format(ok160.map((b) => `${b[0].channel}-${b[b.length - 1].channel}`).join(', '));
 				}
 			});
+			if (caps?.w160.available)
+				f.text('', set.info(chanai.NOTE_160),
+					{ show: (v) => v.enabled && v.width == '160' });
 			if (curW == '160' && !caps?.w160.available)
 				f.text('', _('This radio is set to 160 MHz, which it cannot use here. Pick 80 MHz.'), { show: (v) => v.width == '160' });
 			if (caps) {

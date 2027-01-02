@@ -26,6 +26,11 @@ let codes = [], image = null;
 const valid = (v) => /^[A-Z]{2}$/.test(String(v || '').toUpperCase()) ? v.toUpperCase() : null;
 const radios = () => uci.sections('wireless', 'wifi-device');
 
+/* the radios at 160 MHz that a change to cc concerns */
+const wide = (cc) => radios().filter((d) => /160$/.test(d.htmode || '') && valid(d.country) != cc);
+/* channels 52 to 144 need radar detection, which only 160 MHz uses */
+const radarChannel = (ch) => +ch >= 52 && +ch <= 144;
+
 let names;
 function name(cc) {
 	try { names ??= new Intl.DisplayNames(undefined, { type: 'region' }); } catch (e) { names = null; }
@@ -122,12 +127,18 @@ return baseclass.extend({
 		if (val && !list.some(([ k ]) => k == val))
 			list.unshift([ val, this.label(val) ]);
 
-		return f.select('country', label, val, [ [ '', mixed() ? _('Different on each radio') : _('Select a country') ] ].concat(list), {
+		const sel = f.select('country', label, val, [ [ '', mixed() ? _('Different on each radio') : _('Select a country') ] ].concat(list), {
 			unsaved: !!g && val == g.cc,
 			help: [ g && val == g.cc ? this.guessText(g) : null, !saved() && image ? _('The radios use %s from the firmware until you save a country.').format(this.label(image)) : null,
 				o?.help ].filter(Boolean).join(' '),
 			validate: (v) => v || !(o?.required || saved()) ? null : _('Select the country the router is in.')
 		});
+
+		/* width: of the radio editor, where 160 MHz can be picked together with it */
+		f.text('', set.info(_('With another country, 5 GHz goes back to 80 MHz: that country may not allow 160 MHz, and then 5 GHz WiFi would not start. You can choose 160 MHz again afterwards.')),
+			{ show: (v) => !!v.country && (wide(v.country).length > 0 || (v.width == '160' && v.country != saved())) });
+
+		return sel;
 	},
 
 	/* stage it: the one value, and the radios' copies */
@@ -139,6 +150,12 @@ return baseclass.extend({
 			uci.add(HOME[0], HOME[1], HOME[1]);
 
 		set.put(...HOME, cc);
+
+		/* before the new country is theirs */
+		wide(cc).forEach((d) => {
+			set.put('wireless', d['.name'], 'htmode', d.htmode.replace(/160$/, '80'));
+			if (radarChannel(d.channel)) set.put('wireless', d['.name'], 'channel', 'auto');
+		});
 		radios().forEach((d) => set.put('wireless', d['.name'], 'country', cc));
 	}
 });

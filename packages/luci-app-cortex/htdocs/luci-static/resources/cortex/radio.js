@@ -148,7 +148,7 @@ return baseclass.extend({
 		const fam = famOf(modes);
 		const ai = chanai.radio(ctx.ai, name);
 		const caps = chanai.caps(ai, iw, d.band, !!ctx.ai);
-		const dfsOk = chanai.dfsOk(ai);
+		const dfsOk = (w) => chanai.dfsOk(ai, w);
 		const fl = (ctx.lists?.freqs || []).filter((c) => c.channel && !c.restricted);
 		const powers = (ctx.lists?.powers || []).filter((p) => p.dbm != null);
 		const curW = widthOf(d.htmode);
@@ -157,8 +157,9 @@ return baseclass.extend({
 		/* widths: the radio's own family, 160 only when the phy check allows it */
 		const ws = widths(modes, d.htmode, caps?.w160.available);
 
-		/* channels: DFS ones only with usable radar detection; the saved one stays */
-		const chans = [ [ 'auto', _('Auto') ] ].concat(fl.filter((c) => dfsOk || !isDfs(c)).map((c) => [ String(c.channel), String(c.channel) ]));
+		/* channels: DFS ones only with usable radar detection, and where 160 MHz
+		   is offered only at that width; the saved one stays */
+		const chans = [ [ 'auto', _('Auto') ] ].concat(fl.filter((c) => dfsOk(160) || dfsOk(curW) || !isDfs(c)).map((c) => [ String(c.channel), String(c.channel) ]));
 		if (d.channel && d.channel != 'auto' && !chans.some((c) => c[0] == String(d.channel)))
 			chans.push([ String(d.channel), String(d.channel) ]);
 
@@ -166,12 +167,21 @@ return baseclass.extend({
 		const power = ctx.lists?.power;
 		const own = power?.radios?.[name];
 		const wrong = trouble(d, power);
+		const fits = (v, all) => {
+			const w = all[k('width')] ?? curW, c = fl.find((x) => String(x.channel) == v);
+
+			if (all[k('tx')] == 'off' || !c || (v == String(d.channel) && w == curW)) return null;
+			if (isDfs(c) && !dfsOk(w)) return _('Channel %s is a DFS channel, which is used only at 160 MHz. Pick 160 MHz, or another channel.').format(v);
+			return w == '160' && (c.flags || []).indexOf('no_160mhz') >= 0 ? _('Channel %s has no 160 MHz block. Pick another channel, or 80 MHz.').format(v) : null;
+		};
 		const rssi = d.rssi_reject_assoc_rssi;
 
 		f.head(data.BAND[d.band] || name, { cls: 'u-rad-band' });
 		if (ws.length > 1)
 			f.chips(k('width'), _('Channel Width'), curW || ws[0], ws.map((w) => [ w, w ]), { cls: 'u-rad-w', show: (v) => v[k('tx')] != 'off' });
-		f.select(k('channel'), _('Channel'), d.channel || 'auto', chans, { cls: ws.length > 1 ? 'u-rad-ch' : null, show: (v) => v[k('tx')] != 'off' });
+		f.select(k('channel'), _('Channel'), d.channel || 'auto', chans, { cls: ws.length > 1 ? 'u-rad-ch' : null, show: (v) => v[k('tx')] != 'off', validate: fits });
+		if (caps?.w160.available)
+			f.text('', set.info(chanai.NOTE_160), { show: (v) => v[k('tx')] != 'off' && v[k('width')] == '160' });
 		f.chips(k('tx'), _('Transmit Power'), preset, [
 			[ 'auto', _('Auto') ], ...CHOICES, [ 'custom', _('Custom') ], [ 'off', _('Disabled') ]
 		], {

@@ -117,10 +117,18 @@ bad = [e for e in log if e['kind'] == 'ubus' and (e['method'] not in ('status', 
 assert not bad, bad
 h = json.load(open(t + '/d/history.json'))
 assert h and h[-1]['type'] == 'scan' and h[-1]['trigger'] == 'manual', h
-radar = [e for e in h if e['type'] == 'radar']
-assert len(radar) == 1 and radar[0]['to']['channel'] == 52 and radar[0]['result'] == 'detected', radar
+radar = [(e['result'], e['to']['channel']) for e in h if e['type'] == 'radar']
+assert radar == [('detected', 52), ('ok', 36)], radar
 print('daemon: radio1 ch %d/%d MHz, %s after optimize (%s); radio0 %s; %d ubus calls, none a switch or restart' % (
     r1['channel'], r1['width'], h[-1]['result'], h[-1].get('reason'), r['radio0']['state'],
     sum(1 for e in log if e['kind'] == 'ubus')))
 PY
+echo "== the switch for the test of a width"
+cli trial radio1 160 --run "$tmp/d" --sysfs "$tmp/ieee80211" > "$tmp/trial.json"
+grep -q '"ok": true.*"chip": "14c3:7906".*"trial": 160' "$tmp/trial.json" && [ "$(cat "$tmp/d/wifi-trial")" = '14c3:7906 160' ] || { cat "$tmp/trial.json"; exit 1; }
+for a in 'radio1 320' 'radio9 160' 'radio1'; do
+	# shellcheck disable=SC2086
+	cli trial $a --run "$tmp/d" --sysfs "$tmp/ieee80211" | grep -q '"ok": false' || { echo "FAIL trial $a"; exit 1; }
+done
+cli trial radio1 off --run "$tmp/d" --sysfs "$tmp/ieee80211" | grep -q '"trial": null' && [ ! -e "$tmp/d/wifi-trial" ] || exit 1
 echo "all ok"

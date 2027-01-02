@@ -3,6 +3,7 @@
 'require rpc';
 'require cortex.modal as ui';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Channel AI (package cortex-chanai, rpcd object cortex.chanai): the calls,
@@ -53,6 +54,7 @@ const STATE = {
 	stopped: _('Not running'),
 	excluded: _('Not managed'),
 	idle: _('Watching'),
+	cac: _('Checking for radar'),
 	deferred: _('Waiting'),
 	scanning: _('Scanning nearby channels…'),
 	confirming: _('Double-checking the result…'),
@@ -88,6 +90,8 @@ const ERROR = {
 	csa_failed: _('The radio refused the channel switch. Nothing changed.'),
 	scan_failed: _('The scan failed. Nothing changed.'),
 	scan_unsupported: _('This radio\'s driver cannot scan other channels while the radio broadcasts, so Channel AI cannot compare channels on it. Nothing changed.'),
+	radar_channel: _('This radio is on a channel with radar detection and has to listen there all the time, so Channel AI does not scan. WiFi leaves the channel by itself when it hears a radar.'),
+	radar_wait: _('WiFi on this radio is still checking for radar. Try again in a minute.'),
 	width_unsupported: _('This radio runs 80+80 MHz, which Channel AI does not handle.'),
 	radio_not_ready: _('The radio is not ready yet. Try again in a minute.'),
 	dfs_target: _('The target is a DFS channel, which this radio cannot use. Nothing changed.'),
@@ -111,7 +115,7 @@ const RESULT = {
 /* status.radios[].channels[].reason */
 const CHAN_REASON = {
 	width: _('No block at this width here'),
-	dfs: _('DFS: needs radar detection'),
+	dfs: _('DFS: needs radar detection, and is used only at 160 MHz'),
 	no_ir: _('Transmitting is not allowed here'),
 	plan: _('Left out in your channel plan'),
 	country_edge: _('The block would run past the band edge'),
@@ -169,6 +173,11 @@ const dbm = (v) => v == null ? '-' : `${Math.round(v)} dBm`;
 const score = (v) => v == null ? '-' : (+v).toFixed(2);
 const sentence = (s) => s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : '';
 
+/* may a channel with radar detection (DFS) be used at this width (MHz)? Where
+   160 MHz is available it is used for that only: narrower widths have channels
+   without radar detection. Else as the daemon says. */
+const dfsOk = (r, width) => r?.width160?.available === true ? +width == 160 : r?.dfs?.available === true;
+
 /* "52-144": first and last of a sorted channel list */
 function span(chans) {
 	if (!chans.length) return '';
@@ -184,6 +193,8 @@ return baseclass.extend({
 	TRIGGER: TRIGGER,
 	CHAN_REASON: CHAN_REASON,
 	FORCEABLE: FORCEABLE,
+	/* said where 160 MHz is picked */
+	NOTE_160: _('At 160 MHz this radio first listens for radar, so its WiFi starts about a minute later, every time. When it hears a radar, it leaves the channel at once: its WiFi can be off for a minute, or go on at 80 MHz. Fewer devices can use 160 MHz than 80 MHz. 2.4 GHz is not affected.'),
 	fmt: { ago, when, full, pct, dbm, score, sentence, bytes },
 	span: span,
 
@@ -193,6 +204,8 @@ return baseclass.extend({
 		return Promise.resolve(callStatus(radio)).then((r) => {
 			if (!obj(r) || !Array.isArray(r.radios)) return null;
 			if (typeof r.tz_offset == 'number') tzOff = r.tz_offset;
+			/* by this browser's clock, for the countdown */
+			r.radios.forEach((x) => { if (x.cac) x.cac.end = Date.now() + x.cac.left * 1000; });
 			return r;
 		}).catch(() => null);
 	},
@@ -258,8 +271,51 @@ return baseclass.extend({
 		return mhz >= 5250 && mhz <= 5730;
 	},
 
-	/* DFS channels may be used: only when the daemon says so */
-	dfsOk: (r) => r?.dfs?.available === true,
+	dfsOk: dfsOk,
+
+	/*
+	 * While WiFi listens for radar before it starts: a line that counts down,
+	 * else null. The daemon's news draws the page again when it is over.
+	 */
+	cacNode(r) {
+		if (!r?.cac) return null;
+
+		const end = r.cac.end;
+		const text = () => {
+			const s = Math.ceil((end - Date.now()) / 1000);
+
+			return s > 0 ? _('Checking for radar, WiFi starts in %d s').format(s) : _('Checking for radar, WiFi starts in a moment');
+		};
+		const node = E('span', { 'class': 'u-cac' }, [ text() ]);
+		const tick = () => {
+			if (!node.isConnected) return;
+
+			node.textContent = text();
+			if (Date.now() < end) window.setTimeout(tick, 1000);
+		};
+
+		window.setTimeout(tick, 1000);
+
+		return node;
+	},
+
+	/* the last radar and where WiFi went, while it matters: the channels are
+	   still closed, or WiFi still has the narrower width it fell back to */
+	radarText(r) {
+		const x = r?.radar;
+
+		if (!x) return null;
+
+		const narrow = x.to && x.to.width < x.from?.width && r.width == x.to.width;
+
+		if (x.until <= Date.now() / 1000 && !narrow) return null;
+
+		return [
+			_('Radar was heard on channel %s at %s. WiFi may not use it until %s.').format(x.channels, when(x.t), when(x.until)),
+			x.to ? _('WiFi moved to channel %d at %d MHz.').format(x.to.channel, x.to.width) : _('WiFi is moving to another channel.'),
+			narrow ? _('It goes back to %d MHz when the radio is switched off and on again, or the router restarts.').format(x.from.width) : null
+		].filter(Boolean).join(' ');
+	},
 
 	/* 160 MHz may be used: the daemon's check passed and iwinfo lists a
 	   160 MHz mode (without htmodes, the daemon's word alone) */
@@ -286,7 +342,7 @@ return baseclass.extend({
 	 * The radio's DFS and 160 MHz limits as plain lines, computed from the
 	 * phy: radar_widths and the regdb DFS region (status.dfs), the 160 MHz
 	 * check (status.width160: a regdb 160 block, radar detection for 160,
-	 * box tests recorded in the build) and the widths iwinfo lists.
+	 * a passed test of this WiFi chip) and the widths iwinfo lists.
 	 * installed: Channel AI answered (false: nothing can read the radar
 	 * widths, so DFS and 160 MHz stay off).
 	 * -> null (not 5 GHz) | { dfs: { known, available, text }, w160: { known, available, listed, text } }
@@ -309,13 +365,16 @@ return baseclass.extend({
 				_('%s: not used. Without Channel AI this page cannot read the radio\'s radar detection.').format(label) :
 				_('%s: not used. Channel AI could not read this radio\'s radar detection.').format(label) };
 		else if (d.available)
-			dfs = { known: true, available: true, text: _('%s: available. This radio detects radar at %s MHz.').format(label, (r.radar_widths || []).join(', ')) };
+			dfs = { known: true, available: true, text: dfsOk(r, 160) ?
+				_('%s: used, because this radio is set to 160 MHz. WiFi listens for radar there and leaves when it hears one.').format(label) :
+				_('%s: available. This radio detects radar at %s MHz.').format(label, (r.radar_widths || []).join(', ')) };
 		else
 			dfs = { known: true, available: false, text: {
 				no_radar_detection: _('%s: not available. This radio has no radar detection, so using them is not allowed.').format(label),
 				width_not_covered: _('%s: not available at %d MHz. This radio detects radar only at %s MHz.').format(label, r.width || 0, (r.radar_widths || []).join(', ')),
 				dfs_region_unset: _('%s: not available. The regulatory database has no radar rules for country %s.').format(label, country),
-				off: _('%s: not used. This radio could use them, but this firmware does not offer them yet.').format(label)
+				off: dfsOk(r, 160) ? _('%s: used only at 160 MHz. Narrower widths have channels without radar detection.').format(label) :
+					_('%s: not used. This radio could use them, but this firmware does not offer them yet.').format(label)
 			}[d.reason] || _('%s: not available.').format(label) };
 
 		if (!listed && modes.length)
@@ -325,8 +384,9 @@ return baseclass.extend({
 				_('160 MHz: not offered. Without Channel AI this page cannot check that the radio can use it.') :
 				_('160 MHz: not offered. Channel AI could not read this radio\'s limits.') };
 		else if (w.available)
-			w160 = { known: true, available: listed, listed: listed, text: (w.blocks || []).length ?
-				_('160 MHz: available on %s.').format(w.blocks.join(', ')) : _('160 MHz: available.') };
+			w160 = { known: true, available: listed || !modes.length, listed: listed, text: [ (w.blocks || []).length ?
+				_('160 MHz: available on %s.').format(w.blocks.join(', ')) : _('160 MHz: available.'),
+				w.trial ? _('Only for a test: after a restart of the router it is no longer offered.') : null ].filter(Boolean).join(' ') };
 		else {
 			/* every reason that holds: e.g. no radar detection AND no
 			   passed 160 MHz test, so a DFS fix alone would not bring it */
@@ -334,8 +394,9 @@ return baseclass.extend({
 				band: _('it is not supported on this band'),
 				regdb: _('the regulatory database allows no 160 MHz block for country %s').format(country),
 				no_radar_detection: _('every 160 MHz block here includes DFS channels, and this radio has no radar detection'),
-				not_verified: listed ? _('the driver lists it, but this radio has not passed a 160 MHz test on this firmware') :
-					_('this radio has not passed a 160 MHz test on this firmware')
+				dfs_region_unset: _('every 160 MHz block here includes DFS channels, and the regulatory database has no radar rules for country %s').format(country),
+				not_verified: listed ? _('the radio can do it, but it has not passed its test on this router yet') :
+					_('it has not passed its test on this router yet')
 			};
 			const parts = (w.reasons || [ w.reason ]).map((k) => why[k]).filter(Boolean);
 
