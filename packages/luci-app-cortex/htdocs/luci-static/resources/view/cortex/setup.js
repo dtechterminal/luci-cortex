@@ -42,8 +42,8 @@
  *
  * The theme's menu script opens this page once per browser session after
  * login while cortex.setup.done is not 1 (see uci-defaults
- * 82_luci-cortex-setup); "Skip setup" marks it done; Settings › System ›
- * Maintenance opens it again. Licensed to the public under the Apache
+ * 82_luci-cortex-setup); "Skip setup" marks it done; Settings ›
+ * Management opens it again. Licensed to the public under the Apache
  * License 2.0.
  */
 
@@ -1010,7 +1010,7 @@ return view.extend({
 					f.check('upd', _('Check for updates'), d.upd, _('Look for a new release every day'), { toggle: true, icon: 'download',
 						help: _('Asks GitHub once a day; you are told when a new release is ready.') });
 					if (dev)
-						f.text(_('Install automatically'), _('Not available on a development build: install updates by hand under Settings › System › Firmware.'), { show: (v) => v.upd });
+						f.text(_('Install automatically'), _('Not available on a development build: install updates by hand under Settings › Updates.'), { show: (v) => v.upd });
 					else
 						f.check('auto', _('Install automatically'), d.auto, _('Install new releases at the check time'), { toggle: true, icon: 'refresh-cw', show: (v) => v.upd,
 							help: _('The router restarts to install, for about three minutes. Leave it off if you prefer to choose when.') });
@@ -1061,7 +1061,7 @@ return view.extend({
 			intro: _('The firewall already blocks every connection from the Internet that a device at home did not start. These options control what else can reach the router, and what your network looks up.'),
 			defaults: () => ({ ssh: c.ssh, adblock: c.adblock, upnp: c.upnp, ping: c.ping }),
 			build: (f, d) => {
-				f.text(_('Firewall'), fwds ? _('On. %d port forward(s) let the Internet reach devices at home (Settings › Firewall & Security).').format(fwds) :
+				f.text(_('Firewall'), fwds ? _('On. %d port forward(s) let the Internet reach devices at home (Settings › Policy Engine).').format(fwds) :
 					_('On. Nothing at home can be reached from the Internet.'));
 
 				if (this.dev)
@@ -1410,9 +1410,9 @@ return view.extend({
 		const close = () => ui.hideModal();
 
 		ui.showModal(_('Skip setup?'), [
-			E('p', {}, [ _('The router keeps its current settings, and this guide will not open by itself again. You can run it any time from Settings › System › Maintenance.') ]),
+			E('p', {}, [ _('The router keeps its current settings, and this guide will not open by itself again. You can run it any time from Settings › Management.') ]),
 			this.pwRequired ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
-				_('No administrator password is set: anyone on your network can change this router. Set one under Settings › System › Password.') ]) ]) : '',
+				_('No administrator password is set: anyone on your network can change this router. Set one under Settings › Management.') ]) ]) : '',
 			E('div', { 'class': 'button-row' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': close }, [ _('Continue setup') ]),
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => {
@@ -1459,7 +1459,7 @@ return view.extend({
 				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.reboot() }, [ _('Restart now') ]) ] : null,
 			res.phone ? [ _('Add your phone provider\'s SIP account under '), E('a', { 'href': L.url('admin/settings/hardware/phone') }, [ _('Settings › Phone') ]), '.' ] : null,
 			[ _('Watch devices and traffic on the '), E('a', { 'href': L.url('admin/dashboard') }, [ _('Dashboard') ]), '.' ],
-			[ _('Change anything later under '), E('a', { 'href': L.url('admin/settings') }, [ _('Settings') ]), _(', or run this guide again from Settings › System › Maintenance.') ]
+			[ _('Change anything later under '), E('a', { 'href': L.url('admin/settings') }, [ _('Settings') ]), _(', or run this guide again from Settings › Management.') ]
 		].filter(Boolean);
 
 		dom.content(this.root, E('div', { 'class': 'u-wiz-ready' }, [

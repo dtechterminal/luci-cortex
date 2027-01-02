@@ -21,3 +21,4 @@ E('aside', { 'class': 'u-pt-side' }, filters)
 f.input('start_time', _('Start'), '');
 const OFFLINE = { src: '*', dest: 'wan' };
 uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h !== host)
+_('See Settings › Management › Backup and Restart.')

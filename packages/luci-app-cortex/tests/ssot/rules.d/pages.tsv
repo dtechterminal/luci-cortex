@@ -24,3 +24,4 @@ _\('Blocked Only'\)	the names of what Flows records: cortex/flowdrive.js MODE	co
 'start_time', _\(	the schedule of a policy: cortex/fw.js sched()	cortex/fw.js	ui	f.input('start_time', _('From'), r.start_time)
 %s: No Internet|OFFLINE = \{	an object's own policy: cortex/netlists.js OFFLINE, offline()	cortex/netlists.js,view/cortex/set/objects.js	ui	rule('name', _('%s: No Internet').format(name));
 => .*\b[a-z] !== (s|host|own)\b	uci.sections() gives copies: compare a section by its '.name'	-	ui	const used = list().filter((x) => x !== s);
+Settings › (System|Firewall|Security|Services)\b|› Backup and Restart	the pages that Settings has: root/usr/share/luci/menu.d/luci-app-cortex.json	-	ui	_('Set one under Settings › System › Password.')
