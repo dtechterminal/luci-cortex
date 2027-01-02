@@ -28,4 +28,25 @@ got=$(tr '\n' ' ' < "$w/log")
 [ "$got" = 'look 1000 sleep 60 sleep 41 look 1101 ' ] || { echo "FAIL the waiting: $got"; exit 1; }
 echo 'ok   it waits for the next time, and ends without one'
 
+# how often each policy matched: the numbers of a table in the kernel of this PC, in a network of its own
+cat > "$w/fw4.nft" <<'N'
+table inet fw4 {
+	set many { type ipv4_addr; elements = { 192.0.2.1, 192.0.2.2 } }
+	chain input_wan {
+		udp dport 68 counter packets 12 bytes 3960 accept comment "!fw4: Allow-DHCP-Renew"
+		tcp dport 5 counter packets 3 bytes 180 drop comment "!fw4: Two; $(x)"
+		udp dport 5 counter packets 4 bytes 180 drop comment "!fw4: Two; $(x)"
+		ip saddr @many counter packets 9 bytes 9 drop
+		ct state established accept comment "!fw4: no counter"
+	}
+}
+N
+if unshare -rn nft -f "$w/fw4.nft" 2>/dev/null; then
+	got=$(unshare -rn sh -c 'nft -f "$1" && "$2" -S -L "$3/lib/ucode/*.so" "$4"' sh "$w/fw4.nft" "$UCODE" "$UCODE_HOST" "$pkg/root/usr/libexec/cortex-policyhits")
+	[ "$got" = '{ "Allow-DHCP-Renew": 12, "Two; $(x)": 7 }' ] || { echo "FAIL policy hits: $got"; exit 1; }
+	echo 'ok   how often each policy matched, by its name'
+else
+	echo 'skip policy hits: no nft or no user namespaces'
+fi
+
 sh "$here/netns.sh" "$w"

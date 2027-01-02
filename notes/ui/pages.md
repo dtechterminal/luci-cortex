@@ -170,6 +170,7 @@ TR-069 has a tab. Old links to the other tabs land on their section. Left out:
 **Policy Table, Routing Table** (`view/cortex/set/policytable.js`,
 `routing.js`, `cortex/sidefilter.js`). One filter column for both, with a
 search and a list for each facet; the page is new without losing it. Ours:
+- View Hits is ours, and off at first: how often each policy matched since the firewall was loaded, read from the kernel only then.
 - "Policy Based" are routes in a table of their own (phone, several Internet connections), with the number of the table.
 - A route that refuses (the unused part of a provider's IPv6 prefix) is there too, in words.
 - On a phone the filters are folded and the drawing is gone.

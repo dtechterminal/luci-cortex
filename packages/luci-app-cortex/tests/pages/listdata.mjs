@@ -51,7 +51,7 @@ export function lists(r) {
 
 			return { ...s, rx: as(s.rx), tx: as(s.tx) }; }) }),
 		'cortex.chanai.status': { running: true, enabled: true, radios: [ { name: 'radio0', band: '2g', channel: 6, state: 'idle', ext_busy: .31, noise: -91, day: { air: .43, ext: .31 }, samples: [ [ 1, .29, -91, 1, .41 ], [ 2, .33, -91, 1, .45 ] ] }, { name: 'radio1', band: '5g', channel: 36, state: 'idle', ext_busy: .08, noise: -95, samples: [ [ 1, .08, -95, 1, .17 ] ] } ] },
-		'file.exec': (q) => { const x = typeof exec == 'function' ? exec(q) : exec; if ([ q.command, ...q.params ?? [] ].join(' ').includes('download -g mac,proto,port')) return { code: 0, stdout: JSON.stringify(traffic) }; return /logread/.test([ q.command, ...q.params ?? [] ].join(' ')) ? { code: 0, stdout: (x?.stdout ?? '') + log } : x; }
+		'file.exec': (q) => { if (/policyhits/.test(q.command)) return { code: 0, stdout: '{ "Kids: No Internet": 1240, "NAS web": 37 }\n' }; const x = typeof exec == 'function' ? exec(q) : exec; if ([ q.command, ...q.params ?? [] ].join(' ').includes('download -g mac,proto,port')) return { code: 0, stdout: JSON.stringify(traffic) }; return /logread/.test([ q.command, ...q.params ?? [] ].join(' ')) ? { code: 0, stdout: (x?.stdout ?? '') + log } : x; }
 	});
 }
 

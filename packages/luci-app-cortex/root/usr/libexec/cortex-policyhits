@@ -1,0 +1,21 @@
+#!/usr/bin/ucode -S
+// How often each policy of the firewall matched since the firewall was last
+// loaded, for the Policy Table: { "<name>": packets }. fw4 gives every rule it
+// makes a counter and the policy's name as its comment; one policy may be
+// several rules. A connection that was let in is not looked at again, so it
+// counts once, a blocked one with each try. Only asked for when somebody
+// switches the column on. Sets (block lists of many thousands) are left out.
+'use strict';
+
+import { popen } from 'fs';
+
+const out = {}, p = popen(getenv('CORTEX_NFT') ?? 'nft -t list table inet fw4 2>/dev/null', 'r');
+
+for (let l = p?.read('line'); length(l); l = p.read('line')) {
+	const m = match(l, / counter packets ([0-9]+) bytes [0-9]+ .*comment "!fw4: ([^"]*)"/);
+
+	if (m)
+		out[m[2]] = (out[m[2]] ?? 0) + int(m[1]);
+}
+p?.close();
+print(out);
