@@ -31,7 +31,7 @@ jobs:
       # (they make networks of their own, which Ubuntu keeps from normal users)
       - name: libmnl, socat, nftables
         run: |
-          sudo apt-get install -y -qq libmnl-dev socat nftables
+          sudo apt-get install -y -qq libmnl-dev socat nftables gjs
           sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # LuCI's own web files, for the pages' browser test, at the revision the
@@ -69,8 +69,6 @@ jobs:
       - name: luci-theme-cortex (module loader)
         run: sh packages/luci-app-cortex/tests/theme/run.sh
 
-      # 17 of its cases failed already in g2425g-openwrt at the split
-      # (769d730). Reported, not blocking, until they are fixed.
-      - name: luci-app-cortex (setup wizard, known failures)
-        continue-on-error: true
+      # the wizard itself runs in gjs; without it those checks are skipped
+      - name: luci-app-cortex (setup wizard)
         run: sh packages/luci-app-cortex/tests/setup/run.sh
