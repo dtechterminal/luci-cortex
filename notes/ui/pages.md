@@ -152,6 +152,10 @@ width; Allow Return is blue; a search over the policies. Ours:
 
 - Where only answers may pass there are two lines, as in UniFi: one that allows them (fw4 does that before any policy) and one that refuses the rest.
 
+**Updates** (`view/cortex/set/updates.js`). Two tables of one line each, the
+firmware and Cortex, with the hour beside "Daily". What an update does and keeps
+is folded below. Ours: one hour for both, and the daily look for releases.
+
 **Policy Table, Routing Table** (`view/cortex/set/policytable.js`,
 `routing.js`, `cortex/sidefilter.js`). One filter column for both, with a
 search and a list for each facet; the page is new without losing it. Ours:

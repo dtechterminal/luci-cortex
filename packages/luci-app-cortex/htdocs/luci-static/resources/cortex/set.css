@@ -487,11 +487,22 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 }
 
 /* Updates (set/updates.js) and Management (set/management.js) */
-.u-upd-name { display: inline-flex; align-items: center; gap: 8px; }
+.u-upd-name { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
 .u-upd-name .cx-icon { width: 20px; height: 20px; }
-.u-upd-sub { display: block; color: var(--u-t3, inherit); font-size: 12px; line-height: 16px; }
 .u-upd-auto { display: inline-flex; align-items: center; gap: 8px; }
-.u-upd-hour { width: auto; height: 28px; }
+.u-upd-hour { width: auto; height: 26px; }
+.u-upds .u-stbl { table-layout: fixed; margin-bottom: 8px; }
+.u-upds .u-stbl td { overflow: hidden; text-overflow: ellipsis; }
+.u-upds .u-hw-details { margin-top: 4px; }
+@media (max-width: 900px) {
+	/* a card for each, nothing to the side of the screen */
+	.u-upds .u-stbl, .u-upds .u-stbl :is(tbody, td) { display: block; }
+	.u-upds .u-stbl thead { display: none; }
+	.u-upds .u-stbl tr { display: grid; grid-template-columns: 1fr auto; padding: 6px 0; border-bottom: 1px solid var(--u-div); }
+	.u-upds .u-stbl td { height: auto; min-height: 32px; padding: 6px 0; border: 0; box-sizing: border-box; }
+	.u-upds .u-stbl td:nth-child(3) { display: none; }
+	.u-upds .u-stbl td:nth-child(5) { justify-self: end; }
+}
 .u-upd-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 4px; }
 .u-mgmt > .u-form + .u-form { margin-top: 8px; }
 .u-bk-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 6px; }

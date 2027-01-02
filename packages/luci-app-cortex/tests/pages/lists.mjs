@@ -507,4 +507,10 @@ test('settings: an object without Internet', 'g2425g', 'admin/settings/policy/ob
 	is(l.length > 0 && l.every(([ , c, n ]) => c == 'firewall' && n == 'rule3') && /weekdays/.test(JSON.stringify(l)), 'only its policy changes, and its name is not taken', l);
 }, home);
 
+test('settings: updates, the hour beside Daily', 'g2425g', 'admin/settings/updates', async (p, is) => {
+	await p.until(() => document.querySelector('.u-upds .u-stbl tbody tr'), 'the firmware');
+	const r = await p.eval(() => { const t = document.querySelector('.u-upds .u-stbl tbody tr'), c = [ ...t.cells ]; return [ c.length, c[4].textContent.includes('Daily') && !!c[4].querySelector('select'), t.getBoundingClientRect().height ]; });
+	is(r[0] == 5 && r[1] && r[2] < 40, 'one line, with the hour', r);
+}, home);
+
 await run();
