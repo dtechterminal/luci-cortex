@@ -287,7 +287,7 @@ return view.extend({
 
 	/* the provider of a WAN: { asn, name } or null */
 	wanIsp(w) {
-		const isp = w.passed ? null : this.isUplink(w) ? this.isp?.enabled && this.isp : [ w.interface, `${w.interface}_6`, `${w.interface}6` ].map((n) => this.isps?.[n]).find((x) => x?.name);
+		const isp = w.passed ? this.isps?.['@passed'] : this.isUplink(w) ? this.isp?.enabled && this.isp : [ w.interface, `${w.interface}_6`, `${w.interface}6` ].map((n) => this.isps?.[n]).find((x) => x?.name);
 
 		return isp?.name ? isp : null;
 	},
@@ -364,9 +364,9 @@ return view.extend({
 
 	/* the providers of the other connections; the router may have to look them up first */
 	ispsLoad(n = 0) {
-		const list = this.connections().filter((w) => !w.passed);
+		const all = this.connections(), list = all.filter((w) => !w.passed);
 
-		if (list.length < 2)
+		if (all.length < 2)
 			return;
 
 		return data.ispWans(list.flatMap((w) => [ w.interface, `${w.interface}_6`, `${w.interface}6` ])).then((r) => {
@@ -880,11 +880,11 @@ return view.extend({
 
 	/* the rows of the line that is passed on: its addresses are the router's behind */
 	passedRows(w) {
-		const p = w.passed, st = this.passed, wait = st === undefined && this.snap.passthrough ? WAIT : null, go = L.url('admin/settings/internet');
+		const p = w.passed, isp = this.wanIsp(w), st = this.passed, wait = st === undefined && this.snap.passthrough ? WAIT : null, go = L.url('admin/settings/internet');
 		const to = Array.from(new Set((p.lan ?? [ p.port ]).filter(Boolean).map((x) => data.portLabel(x)))).join(', ');
 
 		return [
-			[ E('a', { 'class': 'u-dwan', 'href': go }, [ cui.icon('globe'), upName(w) ]), w.up ? E('span', { 'class': 'u-dok', 'data-tip': st?.uptime ? _('Connected for %s').format(upLong(st.uptime)) : null }, [ _('Connected') ]) :
+			[ E('a', { 'class': 'u-dwan', 'href': go, 'data-tip': isp ? `${upName(w)} · AS${+isp.asn}` : null }, isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), upName(w) ]), w.up ? E('span', { 'class': 'u-dok', 'data-tip': st?.uptime ? _('Connected for %s').format(upLong(st.uptime)) : null }, [ _('Connected') ]) :
 				E('span', { 'class': 'u-bad' }, [ _('Not connected') ]) ],
 			[ _('Passed to'), E('a', { 'href': go, 'data-tip': this.snap.bridge ? data.bridgeText(p) : data.passthroughText(p) }, [ to || '-' ]) ],
 			[ _('IPv4 Address'), st?.address ?? wait ],

@@ -12,6 +12,10 @@
 //                                     cached in /tmp/cortex/isp-<device>.json
 //                                     (the cache layout and its rules:
 //                                     /usr/share/ucode/cortex/isp.uc)
+//                                     and under "@passed" the line that is passed
+//                                     on to another router, asked by the first 32
+//                                     bits of its IPv6 prefix (Team Cymru, over
+//                                     DNS), again only when those change
 //   set_settings { enabled: bool } -> { enabled }
 //
 // "ISP lookup" (uci cortex.ui.isp_lookup, on unless "0"): when the cached
@@ -33,6 +37,7 @@ import { cursor } from 'uci';
 import { connect } from 'ubus';
 import * as isp from 'cortex.isp';
 import { valid_netdev } from 'cortex.netdev';
+import { passthrough_client } from 'cortex.flows';
 
 function enabled() {
 	const c = cursor();
@@ -69,9 +74,9 @@ function uplink_key() {
  * already or the last attempt for the same key was less than RETRY ago.
  * The attempt file names the key it was for: after a reboot the first
  * lookup can run before the WAN is up (through another gateway); the WAN
- * coming up must not wait.
+ * coming up must not wait. keep: a good answer holds for as long as the key.
  */
-function lookup(p, key, args) {
+function lookup(p, key, args, keep) {
 	let c = null;
 
 	try { c = json(readfile(p.out) ?? 'null'); }
@@ -80,7 +85,7 @@ function lookup(p, key, args) {
 	/* a helper that died leaves the marker; it gives up after isp.TIMEOUT anyway */
 	const rs = stat(p.run), tried = stat(p.attempt);
 	let pending = rs != null && time() - rs.mtime < isp.RUNNING;
-	const stale = !c || c.key != key || time() - (c.time ?? 0) > isp.MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > isp.RETRY);
+	const stale = !c || c.key != key || (!keep && time() - (c.time ?? 0) > isp.MAX_AGE) || (c.asn == null && time() - (c.time ?? 0) > isp.RETRY);
 
 	if (key && stale && !pending && (!tried || time() - tried.mtime > isp.RETRY || readfile(p.attempt) != key)) {
 		mkdir(isp.DIR);
@@ -141,6 +146,14 @@ const methods = {
 				const { c, pending } = lookup(isp.paths(dev), `${dev}/${v4 || v6}`, ` '${dev}' ${v4 ? 4 : 6}`);
 
 				out[i.interface] = { asn: c?.asn ?? null, name: c?.name ?? null, error: c?.error ?? null, pending };
+			}
+
+			const part = isp.provider_part(passthrough_client()?.prefix);
+
+			if (part) {
+				const { c, pending } = lookup(isp.paths(isp.PASSED), `passed/${part}`, ` '${isp.PASSED}' ${part}`, true);
+
+				out[isp.PASSED] = { asn: c?.asn ?? null, name: c?.name ?? null, error: c?.error ?? null, pending };
 			}
 
 			return { enabled: true, wans: out };

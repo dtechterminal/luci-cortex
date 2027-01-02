@@ -7,6 +7,7 @@
 // provider, so the names and the JSON fields (asn, name) stay as they are.
 //   /tmp/cortex/isp.json              the uplink's answer
 //   /tmp/cortex/isp-<device>.json     another WAN's, looked up through it
+//   /tmp/cortex/isp-@passed.json     a line that is passed on to another router (PASSED)
 //   .running next to each: a lookup is under way (marker, removed at the end)
 //   .attempt next to each: the key of the last attempt (its mtime: when)
 //
@@ -37,6 +38,36 @@ export function paths(dev) {
 
 	return { out: `${base}.json`, run: `${base}.running`, attempt: `${base}.attempt` };
 }
+
+/* A line that is passed on to another router (Passthrough): this router cannot
+   ask through it, so who it belongs to is asked by its IPv6 prefix. Only its
+   first 32 bits are used: the provider's part, the same for very many
+   customers. "2001:db8:2:100::/56" -> "20010db8"; null for what is no address of
+   the Internet. PASSED is no name that a device can have. */
+export const PASSED = '@passed';
+
+export function provider_part(prefix) {
+	const a = iptoarr(split(prefix ?? '', '/')[0]);
+
+	return length(a) == 16 && (a[0] & 0xe0) == 0x20 ? sprintf('%02x%02x%02x%02x', ...slice(a, 0, 4)) : null;
+};
+
+/* Team Cymru's names for DNS (TXT): who announces these addresses, and what an
+   AS is called. part: provider_part() */
+export const origin_name = (part) => match(part ?? '', /^[0-9a-f]{8}$/) ? `${join('.', reverse(split(part, '')))}.origin6.asn.cymru.com` : null;
+export const as_name = (asn) => `AS${+asn}.asn.cymru.com`;
+
+/* their answers, as nslookup prints them: "64496 64497 | 2001:db8::/32 | ZZ | ..." -> 64496;
+   "64496 | ZZ | ... | EXAMPLE-AS - Example Net Ltd, ZZ" -> "Example Net Ltd" */
+export function origin_asn(text) {
+	return +(match(text ?? '', /"([0-9]+)[ 0-9]*\|/)?.[1] ?? 0) || null;
+};
+
+export function as_org(text) {
+	const m = match(text ?? '', /"[0-9]+ *\|[^|"]*\|[^|"]*\|[^|"]*\| *([^"]+)"/);
+
+	return m ? replace(replace(m[1], /, [A-Z][A-Z]$/, ''), /^([A-Z0-9-]+ - |[A-Z0-9]+-[A-Z0-9-]+ )/, '') : null;
+};
 
 /* the answers and attempt files that go when the lookup is turned off */
 export const CLEAN = /^isp(-.*)?\.(json|attempt)$/;

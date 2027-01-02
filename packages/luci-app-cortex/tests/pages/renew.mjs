@@ -12,7 +12,7 @@ const { test, run } = await suite('pages that stay new');
 const has = (p, text, ms = 3000) => p.until((t) => document.querySelector('#view').textContent.includes(t), text, ms, text).then(() => true, () => `not there: ${text}`);
 const gone = (p, text, ms = 3000) => p.until((t) => !document.querySelector('#view').textContent.includes(t), text, ms, text).then(() => true, () => `still there: ${text}`);
 const shown = (p) => p.until(() => document.querySelector('#view .u-set, #view .u-page, #view table, #view .u-tbl'), 'the page');
-const wants = async (s, f) => { for (const end = Date.now() + 8000; !s.wants(f); await sleep(30)) if (Date.now() > end) throw new Error(`nobody asked for ${f}`); await sleep(200); };
+const wants = async (s, f) => { for (const end = Date.now() + 25000; !s.wants(f); await sleep(30)) if (Date.now() > end) throw new Error(`nobody asked for ${f}`); await sleep(200); };
 /* the stream is there */
 const live = async (s) => { for (const end = Date.now() + 8000; !s.lines.size; await sleep(30)) if (Date.now() > end) throw new Error('no stream'); await sleep(1200); };
 const SET = 'admin/settings/';

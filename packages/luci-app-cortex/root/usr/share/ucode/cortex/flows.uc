@@ -76,7 +76,7 @@ export function passthrough_client() {
 	const cidrs = [ s.x + (index(s.x, ':') < 0 ? '/32' : '/128') ];
 	if (parse_cidr(s.prefix)) push(cidrs, s.prefix);
 
-	return { address: s.x, mac: s.mac, vendor: oui_vendor(s.mac), cidrs, nets: map(cidrs, parse_cidr), near: s.downstream, far: s.ppp };
+	return { address: s.x, mac: s.mac, vendor: oui_vendor(s.mac), prefix: s.prefix, cidrs, nets: map(cidrs, parse_cidr), near: s.downstream, far: s.ppp };
 };
 
 /* The networks that are up: { name, zone, dev, nets, own, wan4, wan6 }.

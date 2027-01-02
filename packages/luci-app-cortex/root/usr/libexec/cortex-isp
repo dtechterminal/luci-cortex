@@ -23,6 +23,11 @@
 //   /tmp/cortex/isp.json (without curl it is asked along the router's own
 //   route, as with no device).
 //
+//        cortex-isp <key> @passed <8 hex digits>
+//   The line that is passed on to another router: nothing can be asked through
+//   it, so Team Cymru is asked over DNS who announces the first 32 bits of its
+//   IPv6 prefix (isp.uc provider_part()). Only for this case (owner, 2027-01-02).
+//
 // Licensed to the public under the Apache License 2.0.
 
 'use strict';
@@ -52,6 +57,30 @@ function known_name(asn) {
 
 mkdir(isp.DIR);
 
+function write(files, res) {
+	writefile(`${files.out}.tmp`, sprintf('%J\n', { asn: null, name: null, org: null, country: null, error: null, ...res, time: time(), key: ARGV[0] ?? null }));
+	rename(`${files.out}.tmp`, files.out);
+	unlink(files.run);
+}
+
+if (ARGV[1] == isp.PASSED) {
+	const txt = (name) => {
+		const p = name ? popen(`nslookup -type=TXT ${name} 2>/dev/null`, 'r') : null, out = p?.read('all');
+
+		p?.close();
+		return out;
+	};
+	const asn = isp.origin_asn(txt(isp.origin_name(ARGV[2])));
+	let name = asn ? known_name(asn) : null, org = null;
+
+	if (asn && !name) {
+		org = isp.as_org(txt(isp.as_name(asn)));
+		name = isp.short_name(org ?? `AS${asn}`, isp.asn_words());
+	}
+	write(isp.paths(isp.PASSED), asn ? { asn, name, org } : { error: 'no answer' });
+	exit(0);
+}
+
 const CURL = access('/usr/bin/curl', 'x');
 const UPLINK = ARGV[3] == 'uplink';
 const DEV = valid_netdev(ARGV[1]) && (CURL || !UPLINK) ? ARGV[1] : null;
@@ -71,9 +100,7 @@ catch (e) { d = null; }
 
 const asn = +(d?.asn ?? 0);
 const res = asn > 0
-	? { asn, name: known_name(asn) ?? isp.short_name(d.asOrganization, isp.asn_words()), org: d.asOrganization ?? null, country: d.country ?? null, time: time(), key: ARGV[0] ?? null, error: null }
-	: { asn: null, name: null, org: null, country: null, time: time(), key: ARGV[0] ?? null, error: !cmd ? 'curl is not installed' : !length(body) ? 'no answer' : 'no AS number in the answer' };
+	? { asn, name: known_name(asn) ?? isp.short_name(d.asOrganization, isp.asn_words()), org: d.asOrganization ?? null, country: d.country ?? null }
+	: { error: !cmd ? 'curl is not installed' : !length(body) ? 'no answer' : 'no AS number in the answer' };
 
-writefile(`${files.out}.tmp`, sprintf('%J\n', res));
-rename(`${files.out}.tmp`, files.out);
-unlink(files.run);
+write(files, res);

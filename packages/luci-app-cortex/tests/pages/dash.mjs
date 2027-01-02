@@ -138,8 +138,8 @@ test('a phone: a finger moves the pictures, never the page sideways', 'g2425g', 
 test('the first half hour behind another router', 'rh821', 'admin/dashboard', async (p, is, s) => {
 	await chart(p);
 	await p.until(() => document.querySelector('.u-dtop-c.apps .u-appi') && document.querySelectorAll('.u-dhealth i').length > 1 && /B$/.test([ ...document.querySelectorAll('.u-dcol .u-kv') ].find((r) => /^(Monthly Data|Data) Usage/.test(r.textContent))?.lastChild.textContent), 'the cards');
-	is(await p.eval(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join()) == 'Fibre,Example Net', 'the line that is passed on first, and no sum', await p.eval(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join()));
-	is(await p.eval(() => [ ...document.querySelectorAll('.u-dtabs button') ].map((b) => b.textContent).join()) == 'Fibre,Example Net', 'the same names on the tabs');
+	is(await p.eval(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join()) == 'Example Fibre,Example Net', 'the line that is passed on first, and no sum', await p.eval(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join()));
+	is(await p.eval(() => [ ...document.querySelectorAll('.u-dtabs button') ].map((b) => b.textContent).join()) == 'Example Fibre,Example Net', 'the same names on the tabs');
 	is(await p.eval(() => document.querySelector('.u-drange .active').textContent) == '1h', 'an hour, while there is no more to see');
 	is(await kv(p, 'Passed to') == 'LAN 1' && await kv(p, 'Primary DNS') == '203.0.113.53' && await kv(p, 'IPv4 Address') == '203.0.113.20', 'what it is passed to, and its addresses');
 	is(/^Built /.test(await kv(p, 'OpenWrt')) && !/r0/.test(await text(p, '.u-dcol')), 'a day, not r0');
