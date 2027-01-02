@@ -294,6 +294,13 @@ test('radios: each one, and what it does', 'g2425g', 'admin/radios', async (p, i
 	is(await cell(p, 'radio0', 'Avg. TX Retries') == '16.7%', 'the retries of the day', await cell(p, 'radio0', 'Avg. TX Retries'));
 }, home);
 
+test('radios: one that is set far too weak says so', 'g2425g', 'admin/radios', async (p, is) => {
+	await some(p);
+	const tip = (k) => p.eval((id) => document.querySelector(`#view tr[data-key="${id}"] .u-warn[data-tip*="Auto would give"]`)?.dataset.tip ?? null, k);
+	is(await p.until(() => document.querySelector('#view tr[data-key="radio0"] .u-warn[data-tip*="Auto would give"]'), 'the warning', 5000).then(() => true, () => false), 'beside the power', await tip('radio0'));
+	is(await tip('radio1') == null, 'not beside the other radio');
+}, { change: (r) => { r.answers['luci-rpc.getWirelessDevices'].radio0.config.txpower = 8; } });
+
 test('radios: nobody connected', 'rh821', 'admin/radios', async (p, is) => {
 	await some(p);
 	is((await rows(p)).length == 2 && await cell(p, 'radio0', 'Avg. Signal') == '-', 'no signal without clients, and no made-up number', await cell(p, 'radio0', 'Avg. Signal'));
