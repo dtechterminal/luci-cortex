@@ -51,7 +51,7 @@ const KEEP = new Set([ 'system.board', 'system.info', 'network.interface.dump',
 	'iwinfo.info', 'iwinfo.assoclist', 'g2425g.slot.status',
 	'cortex.clientid.list', 'cortex.clientid.get_settings', 'cortex.chanai.status', 'cortex.update.status', 'cortex.isp.status', 'cortex.wan.certs', 'cortex.wan.usage',
 	'cortex.latency.status', 'cortex.latency.histories', 'cortex.latency.history', 'cortex.latency.icons', 'cortex.health.status', 'cortex.speedtest.status', 'cortex.speedtest.history',
-	'cortex.hw.gpon', 'cortex.hw.offload', 'cortex.gpon.status', 'cortex.multiwan.status', 'iwinfo.freqlist' ]);
+	'cortex.hw.gpon', 'cortex.hw.offload', 'cortex.hw.radios', 'cortex.gpon.status', 'cortex.multiwan.status', 'iwinfo.freqlist' ]);
 /* from this time on a call goes out alone */
 const ONE = 40;
 /* file reads that may: the bridge tables and the port names */

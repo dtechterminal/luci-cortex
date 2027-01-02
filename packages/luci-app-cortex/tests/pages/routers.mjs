@@ -7,10 +7,10 @@ const PC = '02:00:5E:00:00:10', TV = '02:00:5E:00:00:11', NAS = '02:00:5E:00:00:
 const GIB = 2 ** 30, MIB = 2 ** 20;
 const NOW = () => Math.floor(Date.now() / 1000);
 
-/* uplink: how this one reaches the Internet */
+/* uplink: how this one reaches the Internet; ax: its radios are WiFi 6, the others' WiFi 4 and WiFi 5 */
 export const ROUTERS = {
 	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, ike: true, sites: true, crypt: 'used', port: 'hub', uncounted: 'some', optics: 'ux3320' },
-	mt41p: { board: 'gxgroup,mt41p', model: 'GX Group MT41P', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'port', wg: true, ike: 'shared', uncounted: 'all' },
+	mt41p: { board: 'gxgroup,mt41p', model: 'GX Group MT41P', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'port', wg: true, ike: 'shared', uncounted: 'all', ax: true },
 	h660: { board: 'dasan,h660gm-a-airtel', model: 'DASAN H660GM-A', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'dhcp', ike: 'new', crypt: 'new', port: 'stick', uncounted: 'some' },
 	rh821: { board: 'richerlink,rh821gwv-dg', model: 'Richerlink RH821GWV-DG', ports: [ 'lan1', 'lan2' ], pon: true, uplink: 'passthrough', uncounted: 'some', optics: 'en7571', port: 'phone' }
 };
@@ -156,8 +156,9 @@ export function router(id) {
 		...sites.map((s, i) => ({ interface: `ipsec${i + 1}`, up: true, uptime: 70000, device: `ipsec${i + 1}`, l3_device: `ipsec${i + 1}`, proto: 'ipsec', 'ipv4-address': [], route: [] }))
 	];
 
-	const wifi = (n, band, channel, ssids) => ({ up: true, disabled: false, config: { band, channel, htmode: band == '5g' ? 'HE80' : 'HE20', country: 'IN' },
-		iwinfo: { txpower: 20, hwmodes_text: band == '5g' ? 'ac/ax/n' : 'ax/b/g/n', htmodes: band == '5g' ? [ 'HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'HE20', 'HE40', 'HE80' ] : [ 'HT20', 'HT40', 'HE20', 'HE40' ], channel, frequency: band == '5g' ? 5180 : 2437, phy: `phy${n}` },
+	const ht = (n) => `${R.ax ? 'HE' : n ? 'VHT' : 'HT'}${n ? 80 : 20}`;
+	const wifi = (n, band, channel, ssids) => ({ up: true, disabled: false, config: { band, channel, htmode: ht(n), country: 'IN' },
+		iwinfo: { txpower: 20, hwmodes_text: `${n ? 'ac' : 'b/g'}${R.ax ? '/ax' : ''}/n`, htmodes: [ 'HT20', 'HT40', ...n ? [ 'VHT20', 'VHT40', 'VHT80' ] : [], ...R.ax ? [ 'HE20', 'HE40', ...n ? [ 'HE80' ] : [] ] : [] ], channel, frequency: band == '5g' ? 5180 : 2437, phy: `phy${n}` },
 		interfaces: ssids.map((ssid, i) => ({ section: `ap${n}${i}`, ifname: `phy${n}-ap${i}`, config: { ssid, mode: 'ap', network: [ i ? 'guest' : 'lan' ], encryption: 'psk2' } })) });
 	const radios = { radio0: wifi(0, '2g', 6, [ 'Home', 'Guests' ]), radio1: wifi(1, '5g', 36, [ 'Home' ]) };
 	const sta = (mac, signal, rx, tx) => ({ mac, signal, noise: -92, inactive: 10, connected_time: 4000, rx: { rate: 520000, bytes: rx, mhz: 80, he: true }, tx: { rate: 720000, bytes: tx, mhz: 80, he: true } });
@@ -202,7 +203,7 @@ export function router(id) {
 		sec('rule', 'rule1', { name: 'Block TV', src: 'lan', dest: 'wan', src_mac: TV, proto: 'all', target: 'REJECT' }),
 		sec('rule', 'rule2', { name: 'Mark voice', src: 'lan', device: 'br-lan', direction: 'in', proto: 'udp', target: 'MARK', set_mark: '1' }),
 		sec('nat', 'nat1', { name: 'Static out', src: 'wan', device: l3, target: 'SNAT', snat_ip: '203.0.113.20' }));
-	const wireless = conf(...[ 0, 1 ].map((n) => sec('wifi-device', `radio${n}`, { type: 'mac80211', band: n ? '5g' : '2g', channel: n ? '36' : '6', htmode: n ? 'HE80' : 'HE20', country: 'IN' })),
+	const wireless = conf(...[ 0, 1 ].map((n) => sec('wifi-device', `radio${n}`, { type: 'mac80211', band: n ? '5g' : '2g', channel: n ? '36' : '6', htmode: ht(n), country: 'IN' })),
 		sec('wifi-iface', 'ap00', { device: 'radio0', mode: 'ap', network: 'lan', ssid: 'Home', encryption: 'psk2', key: 'x' }),
 		sec('wifi-iface', 'ap01', { device: 'radio0', mode: 'ap', network: 'guest', ssid: 'Guests', encryption: 'psk2', key: 'x' }),
 		sec('wifi-iface', 'ap10', { device: 'radio1', mode: 'ap', network: 'lan', ssid: 'Home', encryption: 'psk2', key: 'x' }));
@@ -280,6 +281,7 @@ export function router(id) {
 		'cortex.wan.usage': { now: NOW(), lines: {} },
 		'cortex.wan.certs': { certs: [], dir: '/etc/ssl/acme' },
 		'cortex.hw.gpon': { ri: { partition: 'ri', readable: true, checksum: true, vendor_id: 'XXXX', model: R.model }, pon: { supported: !!R.pon } },
+		'cortex.hw.radios': { phys: { phy0: [ { mhz: 2412, tx: 2, rx: 2 } ], phy1: [ { mhz: 5180, tx: R.streams ?? 2, rx: R.streams ?? 2 } ] } },
 		'cortex.hw.offload': { software: true, hardware: true, hardware_driver: true, flows: { total: 300, software: 20, hardware: 180 } },
 		'cortex.hw.fxs': R.phone ? { installed: true, enabled: true, boot: true, mode: 'fxs', dt: {}, firmware: [], firmware_missing: [], modules: {}, devices: [], bound: {}, last: null, asterisk: true } : { installed: false, enabled: false },
 		'cortex.gpon.status': R.pon ? gpon : null,

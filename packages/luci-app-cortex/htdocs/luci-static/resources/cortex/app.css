@@ -286,6 +286,14 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 
 .u-pid { display: flex; flex-direction: column; gap: 16px; }
 .u-pid + .u-kv { margin-top: 10px; }
+/* the radios of the router, a line each */
+.u-prad { margin-top: 11px; color: var(--u-t2); }
+.u-prad > div { display: grid; grid-template-columns: minmax(0, 1fr) 36px 50px 60px; align-items: center; height: 31px; border-bottom: 1px solid var(--u-div); white-space: nowrap; }
+.u-prad strong { font-weight: 600; }
+.u-prad-ch { overflow: hidden; text-overflow: ellipsis; }
+.u-prad a { display: flex; align-items: center; gap: 4px; }
+.u-prad a .cx-icon { width: 20px; height: 20px; }
+.u-prad a > span:last-child { color: var(--u-t2); }
 .u-pid-row { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .u-pid-t { display: flex; flex-direction: column; min-width: 0; color: var(--u-t2); }
 .u-pid-t > div { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

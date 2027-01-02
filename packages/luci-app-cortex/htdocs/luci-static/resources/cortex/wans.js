@@ -30,6 +30,13 @@ function connections(s) {
 
 const isUplink = (w, s) => !!w && w.interface == s.uplink?.iface?.interface;
 
+/* the one this router goes online by; one that is passed on comes first */
+function main(s) {
+	const l = connections(s);
+
+	return l.find((w) => w.passed) ?? l.find((w) => isUplink(w, s)) ?? l[0] ?? null;
+}
+
 /* the provider of a WAN: { asn, name } or null */
 function isp(w, k) {
 	const i = w.passed ? k.isps?.['@passed'] : isUplink(w, k.snap) ? k.isp?.enabled && k.isp : [ w.interface, `${w.interface}_6`, `${w.interface}6` ].map((n) => k.isps?.[n]).find((x) => x?.name);
@@ -77,4 +84,4 @@ function sockets(s) {
 /* the colour of a socket; light in the fibre counts as a fast one */
 const tone = (p) => p.fibre ? p.up ? 'ge' : 'down' : data.portTone(p);
 
-return baseclass.extend({ at, sockets, tone, KIND, upName, wanDev, connections, isUplink, isp, name, short, ask });
+return baseclass.extend({ at, sockets, tone, KIND, upName, wanDev, connections, main, isUplink, isp, name, short, ask });

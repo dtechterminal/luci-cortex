@@ -4,6 +4,8 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.clientlist as cl';
+'require cortex.hw as hw';
+'require cortex.wans as wans';
 'require cortex.e as E';
 
 /*
@@ -18,6 +20,7 @@ const AGAIN = 60000;		/* Channel AI's measurements, ms */
 /* a share of airtime or frames lost: fine, noticeable, much */
 const tone = (v) => v <= .2 ? 'u-ok' : v <= .5 ? 'u-warn' : 'u-bad';
 const share = (v) => v == null ? null : E('span', { 'class': tone(v) }, [ data.fmtShare(v) ]);
+const MIMO = [ 1, 2, 3, 4 ].map((n) => data.fmtMimo(n, n));
 const mean = (l) => l.length ? l.reduce((a, b) => a + b, 0) / l.length : null;
 
 return view.extend({
@@ -40,18 +43,24 @@ return view.extend({
 			{ key: 'clients', w: 103, title: _('Clients') },
 			{ key: 'signal', w: 129, title: _('Avg. Signal'), render: (r) => r.signal == null ? null : E('span', { 'class': `u-${data.signalLevel(r.signal).tone}` }, [ `${Math.round(r.signal)} dBm` ]) },
 			{ key: 'usage', w: 117, title: _('Past 24h'), value: (r) => r.usage?.bytes, render: (r) => r.usage ? E('span', { 'data-tip': r.usage.tip }, [ data.fmtBytes(r.usage.bytes) ]) : null },
-			{ key: 'ext', w: 150, title: _('Avg. Interference'), tip: _('How much of the time other networks keep the channel busy, as Channel AI measures it.'), render: (r) => share(r.ext) },
-			{ key: 'retries', w: 150, title: _('Avg. TX Retries'), tip: _('Frames sent again, over the devices that are connected.'), render: (r) => share(r.retries) },
-			{ key: 'ssids', w: 200, title: _('WiFi Broadcasts') },
+			{ key: 'ext', w: 140, title: _('Avg. Interference'), tip: _('How much of the time other networks keep the channel busy: the last hour, as Channel AI measures it.'), render: (r) => share(r.ext) },
+			{ key: 'air', w: 129, title: _('Avg. Airtime'), tip: _('How much of the time the channel is busy, with what this router sends and receives: the last hour, as Channel AI measures it.'), render: (r) => share(r.air) },
+			{ key: 'retries', w: 133, title: _('Avg. TX Retries'), tip: _('Frames sent again, over the devices that are connected.'), render: (r) => share(r.retries) },
+			{ key: 'uplink', w: 95, title: _('Uplink') },
+			{ key: 'model', w: 130, title: _('Model') },
+			{ key: 'mimo', w: 75, title: _('MIMO'), tip: _('How many streams the radio sends and receives at a time.') },
+			{ key: 'gen', w: 125, title: _('WiFi Generation'), tip: _('The newest standard that the radio can do and that is switched on.') },
+			{ key: 'ssids', w: 200, title: _('WiFi Broadcasts'), hidden: true },
 			{ key: 'noise', title: _('Noise'), hidden: true, render: (r) => r.noise == null ? null : `${Math.round(r.noise)} dBm` },
-			{ key: 'modes', title: _('Standards'), hidden: true },
-			{ key: 'model', title: _('Model'), hidden: true }
+			{ key: 'modes', title: _('Standards'), hidden: true }
 		], { id: 'radios', rowKey: 'id', noun: _('Radios'), sort: { key: 'band', dir: 1 }, onclick: (r) => this.open(r.id),
 			noData: [ _('No WiFi radios'), _('This router has no WiFi radios.') ] });
 
 		this.filters = new cl.Filters('radios', [
 			{ id: 'band', title: _('Band'), of: (r) => r.band },
 			{ id: 'ssid', title: _('WiFi Broadcasts'), of: (r) => r.names },
+			{ id: 'mimo', title: _('MIMO'), of: (r) => r.mimo, fixed: MIMO },
+			{ id: 'gen', title: _('WiFi Generation'), of: (r) => r.gen },
 			{ id: 'status', title: _('Status'), of: (r) => r.on ? ON : OFF, fixed: [ ON, OFF ] }
 		], {}, () => this.draw());
 		this.groupsBox = E('div');
@@ -68,6 +77,7 @@ return view.extend({
 			this.measured();
 		}), 5, { rest: 30 });
 		this.measured();
+		hw.radios().then((p) => { this.phys = p; this.draw(); });
 		this.usage();
 		data.poll(() => this.usage(), 300);
 
@@ -103,14 +113,16 @@ return view.extend({
 	},
 
 	list() {
-		const s = this.snap;
+		const s = this.snap, up = wans.main(s), uplink = up ? wans.name(up, { snap: s }) : null;
+		/* Channel AI's minutes of the last hour: [ time, others, noise, devices, airtime ] */
+		const hour = (ai, i) => mean((ai?.samples || []).map((x) => x[i]).filter((v) => v != null));
 
 		return s.radios.map((r) => {
 			const mine = s.clients.filter((c) => c.online && c.wireless?.iface.radio.name == r.name), on = r.up && !r.disabled, ai = on ? this.ai?.radio(this.st, r.name) : null;
 			const names = [ ...new Set(r.ifaces.map((w) => w.ssid).filter(Boolean)) ], of = (f) => mean(mine.map(f).filter((v) => v != null));
 
 			return { id: r.name, on, name: s.board?.hostname || '?', band: r.band, channel: r.channel == 'auto' ? _('Auto') : r.channel, width: data.widthOf(r.htmode), power: on ? r.txpower : null,
-				clients: on ? mine.length : null, signal: of((c) => c.signal), retries: of((c) => c.retries), ext: ai?.ext_busy, noise: ai?.noise,
+				clients: on ? mine.length : null, signal: of((c) => c.signal), retries: of((c) => c.retries), ext: hour(ai, 1) ?? ai?.ext_busy, air: hour(ai, 4), uplink, mimo: hw.mimo(r, this.phys), gen: data.genName(data.radioGen(r)), noise: ai?.noise,
 				usage: this.used[r.name], names, ssids: names.join(', '), modes: r.hwmodes, model: s.board?.model };
 		});
 	},

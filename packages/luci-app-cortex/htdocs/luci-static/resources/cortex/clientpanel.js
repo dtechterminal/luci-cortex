@@ -127,7 +127,7 @@ class ClientPanel {
 					[ _('Total Usage'), c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null ],
 					[ _('Uptime'), c.uptime ? data.fmtDuration(c.uptime, { long: true }) : null ],
 					[ _('TX Retries'), data.fmtShare(c.retries) ],
-					[ _('MIMO Configuration'), c.streams ? `${c.streams}x${c.streams}` : null ],
+					[ _('MIMO Configuration'), data.fmtMimo(c.streams, c.streams) ],
 					[ _('Noise'), w?.sta.noise ? _('%d dBm').format(w.sta.noise) : null ],
 					[ _('Rx Rate'), w ? data.fmtRate(c.rxrate) : null ],
 					[ _('Tx Rate'), w ? data.fmtRate(c.txrate) : null ],

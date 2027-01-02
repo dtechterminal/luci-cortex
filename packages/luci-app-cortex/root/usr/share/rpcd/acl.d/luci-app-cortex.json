@@ -16,7 +16,7 @@
 				"file": [ "read", "list", "exec" ],
 				"uci": [ "get", "changes" ],
 				"cortex.clientid": [ "list", "history", "get_settings" ],
-				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
+				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload", "radios" ],
 				"cortex.flows": [ "query", "status", "live", "counts", "kept", "apps" ],
 				"cortex.brand": [ "logo" ],
 				"cortex.pagereports": [ "add" ],
