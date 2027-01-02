@@ -1,3 +1,3 @@
-^	now\(	a view's `now` is the list of calls that cortex/net.js sends at once; a method of that name breaks every call of the page	-	*/view/cortex/*.js		now(c) {
+^[[:space:]]now\(	a view's `now` is the list of calls that cortex/net.js sends at once; a method of that name breaks every call of the page	-	*/view/cortex/*.js	 now(c) {
 'WiFi [4-7]E?'	WiFi generations: cortex/data.js WIFI_GEN, wifiGen()	cortex/data.js	-	'WiFi 6'
 AP-STA-(DIS)?CONNECTED|link is \(up	what a line of the system log means: cortex/logwords.js	cortex/logwords.js	-	AP-STA-CONNECTED

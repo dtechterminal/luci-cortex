@@ -113,6 +113,7 @@ return view.extend({
 
 		/* Main | Observability | IP Table, each with filters of its own; #view=ip opens one */
 		this.view = this.viewOf();
+		this.seen = this.askedOf();
 		this.viewBox = E('div');
 		this.linkBox = E('div', { 'class': 'u-contents' });
 		this.boxes = {};
@@ -168,6 +169,13 @@ return view.extend({
 		});
 
 		return root;
+	},
+
+	/* #view=observability&of=<MAC>: this client, from another page */
+	askedOf() {
+		const mac = new URLSearchParams(location.hash.slice(1)).get('of')?.toUpperCase();
+
+		return mac ? { mac } : null;
 	},
 
 	viewOf() {
