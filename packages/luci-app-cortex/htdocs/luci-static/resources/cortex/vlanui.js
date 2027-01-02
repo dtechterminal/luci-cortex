@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.vlan as vlan';
+'require cortex.e as E';
 
 /*
  * VLAN pieces of the Cortex views: port profile summaries ("Native: Default ·

@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require fs';
 'require uci';
 'require cortex.set as set';
@@ -8,6 +8,7 @@
 'require cortex.renew as renew';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
+'require cortex.e as E';
 
 /*
  * Settings > Policy Engine > Routing Table (UniFi Network 11.1): the routes

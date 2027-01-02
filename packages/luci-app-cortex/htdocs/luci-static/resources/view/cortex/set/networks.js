@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
 'require cortex.set as set';
 'require cortex.repeater as repeater';
@@ -9,6 +9,7 @@
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Settings > Networks: the local networks (static interfaces outside the

@@ -1,12 +1,13 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
 'require uci';
 'require cortex.set as set';
 'require cortex.data as data';
 'require cortex.renew as renew';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Settings > CyberSecure (UniFi Network 11.1): Threat Management, Content

@@ -1,13 +1,14 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.vlanui as vui';
 'require cortex.voice as voice';
 'require cortex.bridge as bridge';
+'require cortex.e as E';
 
 /*
  * Settings › Internet: Bridge mode (staged by cortex/bridge.js). The box

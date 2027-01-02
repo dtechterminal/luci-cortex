@@ -1,13 +1,14 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.data as data';
 'require cortex.wg as wg';
+'require cortex.e as E';
 
 /*
  * Settings > VPN > AmneziaWG: client tunnels (the router dials a server) from

@@ -23,7 +23,7 @@
 		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
 		{% endif %}
 		{# the router's name; on wide screens it moves under the photo #}
-		<h1 class="u-login-ver">{{ striptags(board.hostname ?? '') }}</h1>
+		<h1 class="u-login-ver">{{ entityencode(board.hostname ?? '', true) }}</h1>
 	</div>
 
 	<form method="post" class="u-login-form">
@@ -78,7 +78,7 @@
 	{% if (photo): %}
 	<img class="u-login-photo" src="{{ photo }}" width="348" height="446" alt="" decoding="async" loading="lazy">
 	{% endif %}
-	<p class="u-login-name">{{ striptags(board.hostname ?? '') }}</p>
+	<p class="u-login-name">{{ entityencode(board.hostname ?? '', true) }}</p>
 </aside>
 </main>
 {% for (let src in (cx.scripts ?? [])): %}

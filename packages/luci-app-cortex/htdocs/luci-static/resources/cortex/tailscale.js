@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.set as set';
 'require cortex.data as data';
 'require cortex.net as net';
+'require cortex.e as E';
 
 /*
  * Settings > VPN > Tailscale. Talks to rpcd object cortex.tailscale
@@ -211,13 +212,13 @@ return baseclass.extend({
 		}
 
 		const open = () => {
-			if (url) { window.open(url, '_blank', 'noopener'); return; }
+			if (url && dom.link(url)) { window.open(url, '_blank', 'noopener'); return; }
 			/* no link yet: open the tab now (a popup must come from the click)
 			 * and point it at the link once tailscaled has one */
 			const w = window.open('about:blank', '_blank');
 			const wait = (n) => L.resolveDefault(callStatus(), {}).then((s) => {
 				const u = s?.backend?.auth_url;
-				if (u && w) { w.location.href = u; this.refresh(); }
+				if (u && w && dom.link(u)) { w.location.href = u; this.refresh(); }
 				else if (n > 0) setTimeout(() => wait(n - 1), 1500);
 				else if (w) w.close();
 			});

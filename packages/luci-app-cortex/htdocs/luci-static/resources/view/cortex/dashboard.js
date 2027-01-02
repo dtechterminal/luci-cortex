@@ -2,7 +2,7 @@
 'require view';
 'require poll';
 'require rpc';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
 'require cortex.data as data';
 'require cortex.net as net';
@@ -19,6 +19,7 @@
 'require cortex.brand as brand';
 'require cortex.radio as radio';
 'require cortex.nlbw as nlbw';
+'require cortex.e as E';
 
 /*
  * Cortex dashboard (UniFi Network 11.1 layout): the console column (this

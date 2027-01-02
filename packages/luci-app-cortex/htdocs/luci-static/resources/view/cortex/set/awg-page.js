@@ -4,6 +4,7 @@
 'require cortex.set as set';
 'require cortex.awg as mod';
 'require cortex.data as data';
+'require cortex.e as E';
 
 /*
  * The awg tab of Settings > VPN as its own page, for LuCI's menu

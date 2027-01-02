@@ -1,10 +1,11 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require fs';
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.chart as cchart';
+'require cortex.e as E';
 
 /*
  * Shared building blocks for the Cortex views: the side filter panel,
@@ -130,7 +131,7 @@ const Table = baseclass.extend({
 						return;
 					const td = E('td', {}, [ this.content_of(c, r) ]);
 
-					if (td.innerHTML != tr.cells[i].innerHTML)
+					if (!dom.same(td, tr.cells[i]))
 						dom.content(tr.cells[i], Array.from(td.childNodes));
 				});
 		});
@@ -693,7 +694,8 @@ return baseclass.extend({
 	downloadCSV(filename, rows) {
 		const cell = (value) => {
 			let text = String(value ?? '');
-			if (typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(text))
+			/* a text that a spreadsheet would read as a formula; a phone number is none */
+			if (typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(text) && !/^\+[0-9]+$/.test(text))
 				text = `'${text}`;
 			return `"${text.replace(/"/g, '""')}"`;
 		};

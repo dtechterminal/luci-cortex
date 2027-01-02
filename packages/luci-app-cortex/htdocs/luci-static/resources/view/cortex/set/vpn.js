@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
 'require cortex.set as set';
 'require cortex.data as data';
@@ -9,6 +9,7 @@
 'require cortex.wg as wg';
 'require cortex.tailscale as tailscale';
 'require cortex.awg as awg';
+'require cortex.e as E';
 
 /*
  * Settings > VPN (UniFi Network 11.1): VPN Server (WireGuard servers on

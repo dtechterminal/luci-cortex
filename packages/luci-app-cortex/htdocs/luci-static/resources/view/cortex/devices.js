@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.ui as cui';
@@ -10,6 +10,7 @@
 'require cortex.radio as radio';
 'require cortex.chanai as chanai';
 'require cortex.vlanui as vui';
+'require cortex.e as E';
 
 /*
  * Cortex device list. OpenWrt manages exactly one device, this router, so

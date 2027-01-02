@@ -5,6 +5,7 @@
 'require poll';
 'require uci';
 'require view';
+'require cortex.e as E';
 
 /*
  * What a person waits for: a page's calls, one answer at a time.

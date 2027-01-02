@@ -1,13 +1,14 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require fs';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.wan as wan';
 'require rpc';
+'require cortex.e as E';
 
 /*
  * Settings › Internet: the WAN connection editor. build(s) lays out the

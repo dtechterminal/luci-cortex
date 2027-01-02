@@ -1,11 +1,12 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.vlanui as vui';
+'require cortex.e as E';
 
 /*
  * Cortex port list: the router's Ethernet ports with link state, speed,

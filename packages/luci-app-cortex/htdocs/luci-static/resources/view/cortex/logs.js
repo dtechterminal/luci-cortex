@@ -1,11 +1,12 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require fs';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Cortex events: the system log (logread) as a dense table with a

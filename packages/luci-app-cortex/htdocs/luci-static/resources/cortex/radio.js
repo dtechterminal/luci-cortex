@@ -4,6 +4,7 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.chanai as chanai';
+'require cortex.e as E';
 
 /*
  * The per-radio rows of a device's Settings tab (Devices › router ›

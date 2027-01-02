@@ -1,7 +1,7 @@
 'use strict';
 'require baseclass';
 'require rpc';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.ui as cui';
 
 /*

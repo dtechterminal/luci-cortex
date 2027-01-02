@@ -1,12 +1,13 @@
 'use strict';
 'require view';
-'require dom';
-'require ui';
+'require cortex.dom as dom';
+'require cortex.modal as ui';
 'require uci';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.set as set';
 'require cortex.chanai as chanai';
+'require cortex.e as E';
 
 /*
  * Settings › WiFi › Channel AI (package cortex-chanai). Per radio: what

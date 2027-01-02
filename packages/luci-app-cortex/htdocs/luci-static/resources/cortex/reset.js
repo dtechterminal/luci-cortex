@@ -1,9 +1,10 @@
 'use strict';
 'require baseclass';
-'require dom';
-'require ui';
+'require cortex.dom as dom';
+'require cortex.modal as ui';
 'require rpc';
 'require cortex.data as data';
+'require cortex.e as E';
 
 /*
  * Factory reset. The router does it (rpcd g2425g.reset, the same code as the

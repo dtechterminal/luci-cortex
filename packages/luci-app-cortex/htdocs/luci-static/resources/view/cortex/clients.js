@@ -1,14 +1,15 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.data as data';
 'require cortex.net as net';
 'require cortex.ui as cui';
 'require rpc';
 'require fs';
 'require cortex.chart as chart';
+'require cortex.e as E';
 
 /*
  * Cortex client list: one row per MAC address the router knows about
@@ -737,7 +738,8 @@ return view.extend({
 				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
 					const sid = uci.add('firewall', 'rule');
 
-					uci.set('firewall', sid, 'name', `Block ${String(c.display).slice(0, 40)}`);
+					/* the firewall puts it in a comment of at most 127 bytes */
+					uci.set('firewall', sid, 'name', `Block ${dom.short(c.display, 60)}`);
 					uci.set('firewall', sid, 'src', '*');
 					uci.set('firewall', sid, 'src_mac', c.mac);
 					uci.set('firewall', sid, 'dest', '*');

@@ -1,8 +1,9 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
 'require cortex.data as data';
+'require cortex.e as E';
 
 /*
  * Settings > Internet > WAN Mode (package cortex-multiwan), as in UniFi:

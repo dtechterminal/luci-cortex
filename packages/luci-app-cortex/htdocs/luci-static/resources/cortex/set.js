@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require uci';
-'require ui';
+'require cortex.modal as ui';
 'require rpc';
 'require cortex.data as data';
 'require cortex.net as net';
+'require cortex.e as E';
 
 /*
  * Building blocks for the Cortex settings pages (WiFi, Networks, Internet,

@@ -104,7 +104,7 @@ function load(rel, deps) {
 	const names = [];
 
 	for (const m of src.matchAll(/^'require ([A-Za-z0-9_.-]+)(?: as ([A-Za-z0-9_]+))?';$/gm))
-		names.push(m[2] || m[1].split('.').pop());
+		if (m[2] != 'E') names.push(m[2] || m[1].split('.').pop());
 
 	const fn = new Function('_', 'L', 'E', ...names, src);
 	const cls = fn(_, L, E, ...names.map((n) => {

@@ -1,10 +1,11 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
 'require uci';
 'require cortex.set as set';
 'require cortex.data as data';
+'require cortex.e as E';
 
 /*
  * WireGuard helpers for Settings > VPN: keys through luci-proto-wireguard's
@@ -335,11 +336,10 @@ return baseclass.extend({
 		const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
 
 		L.require('uqr').then((uqr) => {
-			const svg = E(uqr.renderSVG(text, { pixelSize: 4, whiteColor: 'white', blackColor: 'black' }));
+			const svg = uqr.renderSVG(text, { pixelSize: 4, whiteColor: 'white', blackColor: 'black' });
 
-			svg.setAttribute('style', 'width:100%;height:auto;display:block');
-			svg.setAttribute('aria-label', _('QR code of the configuration'));
-			dom.content(qr, svg);
+			dom.content(qr, E('img', { 'src': `data:image/svg+xml,${encodeURIComponent(svg)}`, 'alt': _('QR code of the configuration'),
+				'style': 'width:100%;height:auto;display:block' }));
 		}).catch(() => qr.remove());
 
 		return E('div', {}, [

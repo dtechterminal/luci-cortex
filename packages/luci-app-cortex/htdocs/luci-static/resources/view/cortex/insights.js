@@ -1,11 +1,12 @@
 'use strict';
 'require view';
-'require dom';
+'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.nlbw as nlbw';
 'require cortex.net as net';
+'require cortex.e as E';
 
 /*
  * Cortex insights: traffic activity from the bandwidth monitor (nlbwmon),
