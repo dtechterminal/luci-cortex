@@ -7,31 +7,38 @@ pkg=$(dirname "$here")
 top=$(cd "$pkg/../.." && pwd)
 UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
 [ -x "$UCODE" ] || UCODE=$(command -v ucode)
-LIBS="-L $pkg/files/lib/*.uc -L $pkg/../cortex-common/files/lib/*.uc -L $top/openwrt/staging_dir/hostpkg/lib/ucode/*.so"
-
+. "$pkg/../cortex-store/tests/build.sh"
 tmp=$(mktemp -d)
+store_build "$tmp/so" || { [ -z "$CI" ] || exit 1; echo "skip cortex-speedtest: $STORE_WHY"; rm -rf "$tmp"; exit 0; }
+LIBS="-L $pkg/files/lib/*.uc -L $pkg/../cortex-common/files/lib/*.uc -L $top/openwrt/staging_dir/hostpkg/lib/ucode/*.so -L $H/lib/ucode/*.so -L $tmp/so/*.so"
+
+# results DIR OLDFILE: the history of the store in DIR, a line each
+results() { CORTEX_STORE_ROOT=$1 "$UCODE" -S $LIBS -e 'import * as history from "cortex.speedhistory"; for (let r in history.read(0, ARGV[0])) print(sprintf("%J\n", r));' -- "$2"; }
 python3 "$here/fake_server.py" > "$tmp/port" &
 srv=$!
 trap 'kill $srv 2>/dev/null; rm -rf "$tmp"' EXIT
 while [ ! -s "$tmp/port" ]; do sleep 0.1; done
 port=$(cat "$tmp/port")
 
-FAKE_PORT=$port "$UCODE" -S $LIBS "$here/test.uc"
+mkdir "$tmp/s0" "$tmp/s1"
+CORTEX_STORE_ROOT=$tmp/s0 FAKE_PORT=$port "$UCODE" -S $LIBS "$here/test.uc"
 
-# the CLI worker end to end: status file and one history line. --kdev
+# the CLI worker end to end: status file and the history. --kdev
 # points the kernel engine at a missing device (no modprobe on the host),
 # so "auto" must fall back to the userspace engine and say so.
+export CORTEX_STORE_ROOT="$tmp/s1"
 "$UCODE" -S $LIBS "$pkg/files/cortex-speedtest.uc" run --job t1 --host "127.0.0.1:$port" \
-	--streams 2 --duration 2 --state "$tmp/run" --history "$tmp/h.jsonl" --kdev "$tmp/no-device"
+	--streams 2 --duration 2 --state "$tmp/run" --history "$tmp/none" --kdev "$tmp/no-device"
 # --engine kernel without the module: a failed test, not a silent fallback
 ! "$UCODE" -S $LIBS "$pkg/files/cortex-speedtest.uc" run --job t2 --host "127.0.0.1:$port" \
-	--streams 1 --duration 1 --state "$tmp/run2" --history "$tmp/h.jsonl" --kdev "$tmp/no-device" --engine kernel
+	--streams 1 --duration 1 --state "$tmp/run2" --history "$tmp/none" --kdev "$tmp/no-device" --engine kernel
+results "$tmp/s1" "$tmp/none" > "$tmp/h.jsonl.out"
 python3 - "$tmp" <<'PY'
 import json, sys
 t = sys.argv[1]
 s = json.load(open(t + '/run/status.json'))
 s2 = json.load(open(t + '/run2/status.json'))
-h = [json.loads(l) for l in open(t + '/h.jsonl')]
+h = [json.loads(l) for l in open(t + '/h.jsonl.out')]
 assert s['state'] == 'done' and s['progress'] == 1, s
 assert s['down'] > 0 and s['up'] > 0 and s['latency'] is not None, s
 assert len(s['live']['down']) >= 4 and len(s['live']['up']) >= 4, s['live']
@@ -58,8 +65,9 @@ scene() {
 	shift 3
 	while [ ! -s "$d/port" ]; do sleep 0.1; done
 	hosts=$(sed 's/ /,127.0.0.1:/g; s/^/127.0.0.1:/' "$d/port")
-	"$UCODE" -S $LIBS "$pkg/files/cortex-speedtest.uc" run --job "$name" --host "$hosts" --duration 5 \
+	CORTEX_STORE_ROOT=$d "$UCODE" -S $LIBS "$pkg/files/cortex-speedtest.uc" run --job "$name" --host "$hosts" --duration 5 \
 		--state "$d/run" --history "$d/h" --kdev "$tmp/no-device" --cpu 999 "$@" || echo "$?" > "$d/rc"
+	results "$d" "$d/h" > "$d/results"
 	kill $pid 2>/dev/null || :
 }
 jobs=
@@ -81,7 +89,7 @@ t = sys.argv[1]
 S = {}
 for n in ('slow', 'noconnect', 'dies', 'stalls', 'single', 'alldead', 'cancel'):
     s = S[n] = json.load(open(f'{t}/{n}/run/status.json'))
-    s['h'] = [json.loads(l) for l in open(f'{t}/{n}/h')]
+    s['h'] = [json.loads(l) for l in open(f'{t}/{n}/results')]
     s['rc'] = int(open(f'{t}/{n}/rc').read()) if os.path.exists(f'{t}/{n}/rc') else 0
     print('%-9s %s: down %s up %s, %s streams; %s' % (n, s['state'], s['down'], s['up'], s.get('streams'),
         ', '.join('%s/%s%s' % (x.get('down'), x.get('up'), ' stalled' if x.get('stalled') else '') for x in s['servers'])))

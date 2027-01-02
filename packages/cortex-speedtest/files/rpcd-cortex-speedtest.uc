@@ -31,11 +31,11 @@ import { readfile, writefile, popen, stat, mkdir } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as st from 'cortex.speedtest';
+import * as history from 'cortex.speedhistory';
 
 const ubus = connect();
 const CONF = 'cortex-speedtest';
 const RUN = st.RUN_DIR;
-const HISTORY = st.HISTORY;
 
 function alive(pid) {
 	const cmd = pid > 0 ? readfile(`/proc/${pid}/cmdline`) : null;
@@ -158,7 +158,7 @@ const methods = {
 			if (!(lim >= 0 && lim <= st.HISTORY_MAX))
 				return { ok: false, error: `limit must be 0 to ${st.HISTORY_MAX}` };
 
-			return { results: reverse(st.history_read(HISTORY, lim || st.HISTORY_MAX)) };
+			return { results: reverse(history.read(lim)) };
 		}
 	},
 

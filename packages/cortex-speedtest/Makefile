@@ -4,7 +4,7 @@
 # A ucode client for the speedtest.net (Ookla) TCP protocol with parallel
 # streams: no extra binaries. Only the server list comes over HTTPS (curl).
 # rpcd object "cortex.speedtest" starts, cancels and reports tests, keeps a
-# history (/etc/cortex/speedtest.jsonl, last 100, kept across sysupgrade)
+# history (the store "speedtest" of cortex-store, last 100, kept across sysupgrade)
 # and stages the schedule (uci cortex-speedtest), which the init script
 # turns into a crontab entry.
 #
@@ -17,7 +17,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-speedtest
 PKG_VERSION:=1.1
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -44,7 +44,7 @@ define Package/cortex-speedtest
   CATEGORY:=Network
   TITLE:=Internet speed test (speedtest.net servers) for Cortex
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uci \
-	+curl +rpcd +rpcd-mod-ucode +cortex-common
+	+curl +rpcd +rpcd-mod-ucode +cortex-common +cortex-store
   PKGARCH:=all
 endef
 
@@ -79,6 +79,7 @@ define Package/cortex-speedtest/install
 	$(INSTALL_BIN) ./files/cortex-speedtest.init $(1)/etc/init.d/cortex-speedtest
 	$(INSTALL_CONF) ./files/cortex-speedtest.config $(1)/etc/config/cortex-speedtest
 	$(INSTALL_DATA) ./files/lib/cortex/speedtest.uc $(1)/usr/share/ucode/cortex/speedtest.uc
+	$(INSTALL_DATA) ./files/lib/cortex/speedhistory.uc $(1)/usr/share/ucode/cortex/speedhistory.uc
 	$(INSTALL_DATA) ./files/rpcd-cortex-speedtest.uc $(1)/usr/share/rpcd/ucode/cortex-speedtest.uc
 	$(INSTALL_DATA) ./files/acl-cortex-speedtest.json $(1)/usr/share/rpcd/acl.d/cortex-speedtest.json
 	$(INSTALL_DATA) ./files/cortex-speedtest.keep $(1)/lib/upgrade/keep.d/cortex-speedtest

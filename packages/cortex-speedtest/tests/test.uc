@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as socket from 'socket';
 import * as st from 'cortex.speedtest';
+import * as history from 'cortex.speedhistory';
 
 let pass = 0, fail = 0;
 
@@ -227,21 +228,26 @@ system(`rm -rf ${ct}`);
 eq(st.check_schedule({}).time, st.DEFAULT_TIME, 'default time is DEFAULT_TIME');
 eq(st.check_schedule({}), { enabled: false, interval: 'daily', hours: 6, time: '03:00', weekday: 0 }, 'schedule defaults (rpcd fallback)');
 
-/* history */
+/* history: the store in CORTEX_STORE_ROOT (run.sh) */
 const tmp = fs.mkdtemp('/tmp/cst-XXXXXX');
-const hf = `${tmp}/sub/h.jsonl`;
+const hf = `${tmp}/h.jsonl`;
+const MARK = `<b>"o'x</b>'); DROP TABLE speedtest; --`;
+const before = map([ 1, 2, 3 ], (i) => ({ id: `old${i}`, time: i, trigger: 'manual', down: 90.5, up: 9.5, latency: 4.5, jitter: 0.5, error: null, server: { name: MARK }, streams: 4 }));
 
-for (let i = 0; i < 105; i++)
-	st.history_append(hf, { id: i, down: i * 1.5 }, 100);
+eq(history.read(5, hf), [], 'history: none yet');
+fs.writefile(hf, 'garbage\n' + join('\n', map(before, (r) => sprintf('%J', r))) + '\n[1]\n');
+eq(history.read(0, hf), before, 'history: what the file of before has');
+ok(fs.access(hf), 'history: the file stays until there is a new result');
+eq(history.read(0, hf), before, 'history: taken over once');
+for (let i = 4; i <= 103; i++)
+	if (i < 90 || i == 103) eq(history.append({ id: `n${i}`, time: i, trigger: 'schedule', down: null, up: i, error: MARK, iface: 'wan' }, hf), null, `history: result ${i}`);
+ok(!fs.access(hf), 'history: the file is gone then');
 
-const all = st.history_read(hf);
+const all = history.read(0, hf);
 
-eq(length(all), 100, 'history keeps 100');
-eq(all[0].id, 5, 'history drops the oldest');
-eq(st.history_read(hf, 3)[2].id, 104, 'history limit keeps the newest');
-fs.writefile(hf, fs.readfile(hf) + 'garbage\n');
-eq(length(st.history_read(hf)), 100, 'history skips bad lines');
-eq(st.history_read(`${tmp}/none`), [], 'history missing file');
+eq(length(all), 90, 'history: all of them');
+eq([ all[0].id, all[-1].id, all[-1].error, all[-1].iface, all[-1].down, all[-1].up ], [ 'old1', 'n103', MARK, 'wan', null, 103 ], 'history: oldest first, texts as they were');
+eq(map(history.read(2, hf), (r) => r.id), [ 'n89', 'n103' ], 'history: a limit keeps the newest');
 
 /* servers */
 eq(st.parse_servers('[{"id":"1","host":"a.example:8080","name":"A","sponsor":"S","distance":3},{"id":2,"host":"bad host"},7]'),
@@ -523,7 +529,7 @@ if (port) {
 	eq(conf.schedule, { enabled: d.enabled ? '1' : '0', interval: d.interval, hours: `${d.hours}`, time: d.time, weekday: `${d.weekday}` },
 		'config: schedule defaults are SCHEDULE_DEFAULTS');
 	eq(conf.engine, { streams: `${e.streams}`, duration: `${e.duration}`, mode: e.mode, server: e.server }, 'config: engine defaults are ENGINE_DEFAULTS');
-	eq(trim(fs.readfile(`${pkg}/files/cortex-speedtest.keep`) ?? ''), st.HISTORY, 'keep file: HISTORY');
+	eq(trim(fs.readfile(`${pkg}/files/cortex-speedtest.keep`) ?? ''), st.HISTORY_OLD, 'keep file: HISTORY_OLD');
 
 	/* the kernel module's interface header */
 	const h = fs.readfile(`${pkg}/src/cortex_speedtest.h`) ?? '';
