@@ -1,0 +1,4 @@
+asn\.cymru\.com	Team Cymru's names for a line that is passed on: cortex/isp.uc origin_name(), as_name()	ucode/cortex/isp.uc	all	const q = `8.b.d.0.origin6.asn.cymru.com`;
+604800|2592000|(7|30) \* 86400	the length of a range of the charts and of Flows: cortex/data.js SPAN	cortex/data.js	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/chart.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dash*.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/flows.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/data.js	const WEEK = 604800;
+/ 1e6\)\.toFixed|/ 1e3\)\.toFixed	a number in little room (1.2K): cortex/data.js fmtCount()	cortex/data.js	ui	`${(n / 1e3).toFixed(1)}K`
+charts\.tgz	the charts' data over a restart: libexec/cortex-keep/charts TAR (lib/upgrade/keep.d has its path, checked by dash.sh)	libexec/cortex-keep/charts,keep.d/luci-app-cortex	all	cp /etc/cortex/charts.tgz /tmp

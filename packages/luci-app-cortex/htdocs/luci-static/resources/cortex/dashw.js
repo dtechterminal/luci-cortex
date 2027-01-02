@@ -149,7 +149,7 @@ return baseclass.extend({
 
 		if ((m = /^(\d{4})-(\d\d)-(\d\d)\/(\d+)$/.exec(String(interval || '')))) {
 			const base = new Date(+m[1], +m[2] - 1, +m[3]).getTime();
-			const step = +m[4] * 86400000;
+			const step = +m[4] * data.SPAN['1d'] * 1000;
 
 			return base + Math.floor((now.getTime() - base) / step) * step;
 		}

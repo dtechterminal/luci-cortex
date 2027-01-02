@@ -685,7 +685,7 @@ return view.extend({
 			const v = Object.values(best);
 			const pct = v.length ? 100 - v.reduce((a, b) => a + b, 0) / v.length : null;
 			const span = ts.length ? Math.max(...ts) - Math.min(...ts) + 300 : 0;
-			const full = span >= 86400 - 600;
+			const full = span >= data.SPAN['1d'] - 600;
 			const range = full ? _('24 h') : '%t'.format(span).replace(/ ?\d+s$/, '') || _('5 min');
 
 			this.ispEl.className = pct == null ? '' : pct >= HEALTHY_PCT ? 'u-dok' : 'u-dwarn';
@@ -770,7 +770,7 @@ return view.extend({
 
 	/* share of the last day's hourly checks that were answered, of a WAN without latency probes */
 	checksPct(w) {
-		const list = (this.health?.wans?.[w.interface] || []).filter(([ t ]) => t > Date.now() / 1000 - 86400);
+		const list = (this.health?.wans?.[w.interface] || []).filter(([ t ]) => t > Date.now() / 1000 - data.SPAN['1d']);
 		const pct = list.length ? list.filter(([ , ms ]) => ms != null).length / list.length * 100 : null;
 
 		return !w.up ? E('span', { 'class': 'u-bad' }, [ _('Offline') ]) : pct == null ? E('span', { 'class': 'u-dok' }, [ _('Online') ]) :

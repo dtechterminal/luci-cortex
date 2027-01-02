@@ -70,3 +70,8 @@ eq(mod.total([ fine, coarse ], 0), { bytes: 25 * 60 + 2 * 180 + 2 * 300, since: 
 eq(mod.total([ fine, coarse ], 4 * MIN).bytes, 25 * 60 + 2 * 180 + 2 * 60, 'total: from the beginning of the month on');
 eq(mod.total([ null, { times: [ MIN, 2 * MIN ], cols: [ [ null, null ], [ null, null ] ] } ], 0), { bytes: 0, since: null }, 'total: no data is not 0 bytes since some day');
 ok(mod.RANGES['1d'].axis.hour12 !== undefined || mod.RANGES['1d'].axis.minute || new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12, 'a full hour is 5 PM or 17:00, not 17');
+
+/* rrdtool is asked for as much as the range is long (data.js SPAN) */
+const UNIT = { h: 3600, d: 86400, w: 7 * 86400 }, asked = (s) => { const m = /^-(\d+)([hdw])$/.exec(s); return m && m[1] * UNIT[m[2]]; };
+const span = Function('return ' + /^const SPAN = (\{.*\});/m.exec(require('fs').readFileSync(require('path').join(__dirname, '../../htdocs/luci-static/resources/cortex/data.js'), 'utf8'))[1])();
+eq(Object.fromEntries(Object.entries(mod.RANGES).map(([ id, r ]) => [ id, asked(r.start) ])), span, 'each range is as long as data.js says');

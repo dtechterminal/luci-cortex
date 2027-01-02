@@ -45,6 +45,7 @@ eq(mod.portTone({ up: true, speed: null }), 'connected', 'unknown speed is not F
 eq(mod.portTone({ up: false, speed: 1000 }), 'down', 'no carrier');
 eq([ 100, 1000, 2500 ].map(speed => mod.portTone({ up: true, speed })), [ 'fe', 'ge', 'mg' ], 'port speed colours');
 eq(mod.linkSpeed(1000), '1 GbE', 'ls'); eq(mod.linkSpeed(100), '100 Mbps', 'ls fe'); eq(mod.linkSpeed(10000), '10 GbE', 'ls 10g'); eq(mod.linkSpeed(1244), '1.244 GbE', 'ls gpon'); eq(mod.linkSpeed(2500), '2.5 GbE', 'ls 2.5g'); eq(mod.splitList([ 'a b', 'c,d' ]), [ 'a', 'b', 'c', 'd' ], 'split'); eq(mod.fmtMs(4.25), '4.3 ms', 'ms');
+eq([ 7, 999, 1000, 2149, 2.5e6 ].map(mod.fmtCount), [ '7', '999', '1K', '2.1K', '2.5M' ], 'count');
 eq(mod.ispLogo('24560'), 'https://static.ui.com/asn/24560_101x101.png', 'logo'); eq(mod.ispLogo(null), null, 'logo0');
 eq(mod.rrdPath('h', 'eth0'), '/tmp/rrd/h/interface-eth0/if_octets.rrd', 'rrd'); eq(mod.repoUrl('#x'), 'https://github.com/dtechterminal/g2425g-openwrt#x', 'repo');
 eq(mod.fmtDateTime(0, { tz: 0, format: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } }), '00:00', 'dt');

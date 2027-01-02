@@ -466,7 +466,7 @@ const Timeline = baseclass.extend({
 
 		return L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
 			const want = new Set(this.opts.devices());
-			const since = Date.now() - 86400000;
+			const since = Date.now() - data.SPAN['1d'] * 1000;
 			const out = [];
 
 			String(text || '').split('\n').forEach((l) => {
@@ -499,7 +499,7 @@ const Timeline = baseclass.extend({
 		first.setSeconds(0, 0);
 		first.setMinutes(first.getMinutes() - first.getMinutes() % 10);
 
-		for (let t = first.getTime(); t > now - 86400000; t -= 600000) {
+		for (let t = first.getTime(); t > now - data.SPAN['1d'] * 1000; t -= 600000) {
 			const d = new Date(t);
 			const y = Math.round((now - t) / 60000 * ppm) + 24;
 			const major = (d.getHours() * 60 + d.getMinutes()) % every == 0;

@@ -33,21 +33,19 @@ const callFlowCounts = rpc.declare({ object: 'cortex.flows', method: 'counts', p
 const VIEWS = { internet: _('Internet'), wifi: _('WiFi'), flows: _('Flows') };
 /* the series of the Internet and the WiFi chart, by number */
 const DOWN = 0, UP = 1, LAT = 2, LOSS = 3, CONN = 4;
-const SPAN = { '1h': 3600, '1d': 86400, '1w': 604800, '1m': 2592000 };
-/* seconds of a column of Flows: as many columns as the traffic has points, at most 400 */
+const SPAN = data.SPAN;
+/* seconds of a column of Flows: as many columns as the traffic has points, and no more than
+   the recorder gives (cortex-flowd.c BARS_MAX, checked by tests/ssot/rules.d/dash.sh) */
 const FLOW_STEP = { '1h': 60, '1d': 600, '1w': 3600, '1m': 14400 };
 /* a range of the chart -> of the latency history */
 const LAT_RANGE = { '1h': '1h', '1d': '24h', '1w': '1w', '1m': '1m' };
 /* upper ends of the scales without labels: a usual line stays near the bottom */
 const LAT_TOP = 150, LOSS_TOP = 100;
-/* a probe answered by fewer than this (percent lost) is a bad one */
-const LOSSY = 5;
 /* a health bar is cut into this many pieces while all is well */
 const PIECES = 23;
 /* ms between two pictures of the live point on a long range */
 const CALM = 2000;
 
-const short = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}K` : String(Math.round(n));
 const saved = (key, list, dflt) => { const v = cui.store(key); return list.includes(v) ? v : dflt; };
 
 const median = (l) => l.slice().sort((a, b) => a - b)[l.length >> 1] ?? 0;
@@ -113,7 +111,7 @@ const State = baseclass.extend({
 			tooltip: (d, i, hidden) => this.tip(d, i, hidden)
 		});
 		this.flows = plot.create({
-			title: _('Flows'), lfmt: short, fmt: short,
+			title: _('Flows'), lfmt: data.fmtCount, fmt: data.fmtCount,
 			series: [ { label: _('Allowed'), cls: 'allowed', bars: true }, { label: _('Blocked'), cls: 'blocked', bars: true } ],
 			tooltip: (d, i, hidden) => ({ title: this.span(d, i), rows: d.values.map((s, k) => hidden.has(k) ? null :
 				{ label: [ _('Allowed'), _('Blocked') ][k], cls: [ 'allowed', 'blocked' ][k], value: (s[i] ?? 0).toLocaleString() }).filter(Boolean) })
@@ -498,7 +496,7 @@ const State = baseclass.extend({
 				}));
 
 			const ts = [ ...probes.keys() ].sort((a, b) => a - b);
-			const kind = (ms, loss) => ms == null || loss >= 100 ? 'bad' : ms > latency.GOOD || loss >= LOSSY ? 'warn' : 'good';
+			const kind = (ms, loss) => ms == null || loss >= 100 ? 'bad' : ms > latency.GOOD || loss >= latency.LOSSY ? 'warn' : 'good';
 
 			/* a round that came late leaves no hole */
 			ts.forEach((t, i) => { const p = probes.get(t); out.push({ a: t - ts[i - 1] <= 2 * step ? ts[i - 1] : t - step, b: t, kind: kind(p.avg, p.loss), ...p, probes: true }); });
@@ -516,7 +514,7 @@ const State = baseclass.extend({
 			return out.map((p) => ({ ...p, a: Math.max(from, p.a), b: Math.min(end, p.b) })).filter((p) => p.b > p.a).sort((a, b) => a.a - b.a);
 		};
 		const WHAT = { good: _('Good'), warn: _('High Latency'), bad: _('No Internet') };
-		const tip = (p, passed) => passed ? [ p.kind == 'bad' ? _('Not connected') : _('Connected'), this.time.formatRange ? this.time.formatRange(p.a * 1000, p.b * 1000) : data.fmtDateTime(p.a) ].join('\n') : [ p.kind == 'warn' && p.loss >= LOSSY ? _('Packet Loss') : WHAT[p.kind], this.time.formatRange ? this.time.formatRange(p.a * 1000, p.b * 1000) : data.fmtDateTime(p.a),
+		const tip = (p, passed) => passed ? [ p.kind == 'bad' ? _('Not connected') : _('Connected'), this.time.formatRange ? this.time.formatRange(p.a * 1000, p.b * 1000) : data.fmtDateTime(p.a) ].join('\n') : [ p.kind == 'warn' && p.loss >= latency.LOSSY ? _('Packet Loss') : WHAT[p.kind], this.time.formatRange ? this.time.formatRange(p.a * 1000, p.b * 1000) : data.fmtDateTime(p.a),
 			p.avg != null ? `${_('Avg. Latency')}: ${data.fmtMs(p.avg)}` : null, p.max != null ? `${_('Max. Latency')}: ${data.fmtMs(p.max)}` : null, p.loss && p.avg != null ? `${_('Packet Loss')}: ${+p.loss.toFixed(1)}%` : null,
 			p.probes ? null : h?.target ? _('Hourly check to %s').format(h.target) : _('Hourly check') ].filter(Boolean).join('\n');
 		const rows = wans.map((w) => [ w, parts(w.interface) ]);
@@ -547,6 +545,6 @@ const State = baseclass.extend({
 
 return baseclass.extend({
 	/* for the host test */
-	add, align, short, State,
+	add, align, State,
 	create: (v) => new State(v)
 });
