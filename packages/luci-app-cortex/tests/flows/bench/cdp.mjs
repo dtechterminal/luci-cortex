@@ -118,6 +118,12 @@ export async function launch(bin) {
 			};
 			return pg;
 		},
-		async close() { await send('Browser.close').catch(() => {}); proc.kill(); await sleep(100); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+		async close() {
+			await Promise.race([ send('Browser.close').catch(() => {}), sleep(5000) ]);
+			proc.kill();
+			/* it writes into its folder until it has ended, and its children a moment longer */
+			for (let i = 0; i < 100 && proc.exitCode === null && proc.signalCode === null; i++) await sleep(50);
+			rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+		}
 	};
 }
