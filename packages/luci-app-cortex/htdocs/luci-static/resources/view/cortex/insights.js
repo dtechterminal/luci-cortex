@@ -5,6 +5,7 @@
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.flows as flows';
+'require cortex.apps as apps';
 'require cortex.nlbw as nlbw';
 'require cortex.net as net';
 'require rpc';
@@ -20,6 +21,9 @@ function share(n, total) {
 	var pct = total ? n / total * 100 : 0;
 	return E('span', { 'class': 'u-share' }, [ E('span', { 'class': 'u-bar' }, [ E('i', { 'style': 'width:' + pct.toFixed(1) + '%' }) ]), pct.toFixed(pct < 10 ? 1 : 0) + ' %' ]);
 }
+
+/* nlbwmon knows a port, not an application: the picture is of its kind */
+const appTag = (name) => E('span', { 'class': 'u-fl-side' }, [ name == apps.OTHER ? apps.icon(name) : apps.kind(name), E('span', { 'title': name }, [ name ]) ]);
 
 const callKept = rpc.declare({ object: 'cortex.flows', method: 'kept', params: [ 'kind', 'range' ], expect: { '': {} } });
 const KEPT = { '1w': _('Last 7 days (USB drive)'), '1m': _('Last 30 days (USB drive)') };
@@ -274,21 +278,21 @@ return view.extend({
 	},
 
 	columns(total) {
-		var apps = this.mode != 'clients';
+		var byApp = this.mode != 'clients';
 		var pct = (r) => total ? r.total / total * 100 : 0;
 
 		return [
-			apps ? { key: 'name', title: _('Application'), fixed: true, phone: true, cls: 'u-c-name' } :
+			byApp ? { key: 'name', title: _('Application'), fixed: true, phone: true, cls: 'u-c-name', render: (r) => appTag(r.name) } :
 				{ key: 'name', title: _('Client'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (r) => E('span', { 'class': 'u-name' }, [ cui.client(r, 20),
 					E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ r.name ]), E('span', { 'class': 'u-sub' }, [ r.ip || r.mac ]) ]) ]) },
 			{ key: 'total', title: _('Total Data (Traffic %)'), live: true, render: (r) => `${data.fmtBytes(r.total)} (${pct(r).toFixed(pct(r) < 10 ? 1 : 0)}%)` },
 			{ key: 'rx', title: _('Download'), phone: true, live: true, render: (r) => data.fmtBytes(r.rx) },
 			{ key: 'tx', title: _('Upload'), live: true, render: (r) => data.fmtBytes(r.tx) },
-			{ key: 'topname', title: apps ? _('Top Client') : _('Top Application'), live: true, value: (r) => this.top(r) },
-			{ key: 'n', title: apps ? _('Clients') : _('Applications'), live: true },
+			{ key: 'topname', title: byApp ? _('Top Client') : _('Top Application'), live: true, value: (r) => this.top(r) },
+			{ key: 'n', title: byApp ? _('Clients') : _('Applications'), live: true },
 			{ key: 'share', title: _('Share'), hidden: true, live: true, value: (r) => r.total, render: (r) => share(r.total, total) },
-			apps ? { key: 'proto', title: _('Protocol'), hidden: true } : { key: 'ip', title: _('IP Address'), hidden: true },
-			apps ? { key: 'port', title: _('Port'), hidden: true, render: (r) => r.port ? String(r.port) : '-' } : { key: 'vendor', title: _('Vendor'), hidden: true },
+			byApp ? { key: 'proto', title: _('Protocol'), hidden: true } : { key: 'ip', title: _('IP Address'), hidden: true },
+			byApp ? { key: 'port', title: _('Port'), hidden: true, render: (r) => r.port ? String(r.port) : '-' } : { key: 'vendor', title: _('Vendor'), hidden: true },
 			{ key: 'conns', title: _('Connections'), hidden: true }
 		];
 	},
@@ -325,7 +329,7 @@ return view.extend({
 			searched.forEach((r) => { var v = fn(r); if (v != null) counts[v] = (counts[v] || 0) + 1; });
 			var keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b)).slice(0, 12);
 
-			return keys.length ? cui.group('ins.' + id, title, keys.map((k) => cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
+			return keys.length ? cui.group('ins.' + id, title, keys.map((k) => cui.check(id == 'app' ? appTag(k) : k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
 				var f = (this.filters[id] || []).filter((x) => x != k);
 				if (on) f.push(k);
 				if (f.length) this.filters[id] = f; else delete this.filters[id];

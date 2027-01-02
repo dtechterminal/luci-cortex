@@ -302,6 +302,9 @@ const methods = {
 		}
 	},
 
+	/* connections per application in the last day, in every recording mode: { since, apps, other }; {}: an older recorder, or it is off */
+	apps: { call: function() { return daemon_call('apps', {}) ?? {}; } },
+
 	status: { call: status },
 
 	/* on: the person has chosen this drive, and nothing is written to one before */

@@ -7,6 +7,7 @@
 cortex/chart.js	poll.add(fn, opts.poll)	charts: the router itself writes a new point about once a minute
 view/cortex/dashboard.js	this.chart.load(), 120	the hour's history: the router itself writes a new point about once a minute
 view/cortex/dashboard.js	this.loadApps()	a day's stored totals per application: nothing to see between two minutes, and the bandwidth monitor is expensive to ask
+view/cortex/dashboard.js	this.loadUsage(), 120	the month's traffic of a line whose devices nobody counts: from the history, like the chart
 view/cortex/dashboard.js	this.uptime(), 300	uptime over a day: one value an hour
 cortex/net.js	callAccess('ubus', 'session', 'access')	keeps the session of an open page alive, every few minutes
 cortex/net.js	watch().catch(renewal)	the counters' lease of the stream itself

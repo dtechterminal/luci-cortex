@@ -1804,6 +1804,34 @@ static void test_sides(void)
 	o = ASK("from", "4", "offset", "2", "limit", "2");
 	CHECK(strstr(o, "sport=1002 ") && strstr(o, "sport=1001 ") && !strstr(o, "sport=1003 "), "pages: and further on");
 
+	/* applications by the hour, with no connection kept */
+	#define DAY_SUM(a) ({ uint32_t n_ = 0; for (int h_ = 0; h_ < APP_HOURS; h_++) n_ += app_sums[a][h_]; n_; })
+	uint8_t vid = app_by_name("Videos, more");
+	struct flow_entry q = { .family = AF_INET, .proto = IPPROTO_UDP, .dport = 443, .dir = DIR_OUTGOING };
+	memset(app_sums, 0, (app_n + 1u) * sizeof(*app_sums));
+	inet_pton(AF_INET, "192.0.2.10", q.src); inet_pton(AF_INET, "198.51.100.1", q.dst);
+	q.hostname_idx = dns_host_intern("a.video.example.net", 19); q.hostname_gen = dns_host_gen[q.hostname_idx];
+	app_began(&q);
+	q.hostname_idx = 0; app_began(&q);
+	CHECK(DAY_SUM(vid) == 1 && DAY_SUM(0) == 1, "app counts: by name, and the others");
+	q.proto = IPPROTO_ICMP; app_began(&q);
+	q.proto = IPPROTO_UDP; q.dir = DIR_INTERNAL; app_began(&q);
+	sni_ok = true; q.proto = IPPROTO_TCP; q.dir = DIR_OUTGOING; app_began(&q);
+	CHECK(DAY_SUM(0) == 1, "app counts: no ping, nothing within the home, TLS only by its name");
+	sni_ok = false; app_began(&q);
+	CHECK(DAY_SUM(0) == 2, "app counts: TLS as it comes when nobody reads the names");
+	const uint32_t h = app_hour + 48;
+	memset(app_sums, 0, (app_n + 1u) * sizeof(*app_sums));
+	app_sums[vid][(h - 23) % APP_HOURS] = 1;
+	app_hour = h - 23; apps_turn_to(h);
+	CHECK(DAY_SUM(vid) == 1, "app counts: 23 hours later still there");
+	app_sums[vid][(h - 24) % APP_HOURS] = 1;
+	app_hour = h - 24; apps_turn_to(h);
+	CHECK(DAY_SUM(vid) == 0, "app counts: gone after a day");
+	app_hour = h; apps_turn_to(h + 1000);
+	CHECK(DAY_SUM(vid) == 0, "app counts: a long time without any");
+	app_hour = mono_now() / 3600;
+
 	/* many values: nothing is lost while the table grows */
 	ring_reset();
 	for (int i = 0; i < 4000; i++) {
@@ -1861,6 +1889,7 @@ int main(void)
 	test_handle_query_4000();
 	test_sides();
 	free(app_rules);
+	free(app_sums);
 	free(app_names);
 	free(neighs);
 

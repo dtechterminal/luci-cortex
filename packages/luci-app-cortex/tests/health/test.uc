@@ -2,7 +2,7 @@
 'use strict';
 
 import { readfile } from 'fs';
-import { LOG, LOG_OLD, TARGET, format, parse, measurable } from 'cortex.health';
+import { LOG, LOG_OLD, TARGET, format, parse, measurable, passed as through, default_dev } from 'cortex.health';
 
 let failed = 0, passed = 0;
 
@@ -29,6 +29,10 @@ eq(parse(''), null, 'parse: empty');
 eq(measurable('pppoe') && measurable('dhcp') && measurable(null), true, 'measurable: a WAN with addresses');
 eq(measurable('none'), false, 'measurable: not a WAN in Bridge mode (proto none)');
 eq(measurable('pppoept'), false, 'measurable: not a WAN in passthrough (the router behind has its address)');
+eq(through("pppoept") && !through("pppoe") && !through(null), true, 'passed: a WAN in passthrough');
+const R0 = 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\n';
+eq(default_dev(R0 + 'wanb\t00000000\t0100000A\t0003\t0\t0\t20\t00000000\t0\nbr-lan\t00000000\t0100000A\t0003\t0\t0\t0\t00000000\t0\nbr-lan\t00000000\t0\t1\t0\t0\t0\t00FFFFFF\t0\n'), 'br-lan', 'default_dev: the lowest metric');
+eq(default_dev(R0), null, 'default_dev: no way out');
 eq(type(TARGET.name) == 'string' && match(TARGET.host, /^[0-9.]+$/) != null && TARGET.count > 0, true, 'target: name, address, count');
 
 const keep = split(readfile(PKG + '/root/lib/upgrade/keep.d/luci-app-cortex') ?? '', '\n');

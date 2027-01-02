@@ -69,6 +69,7 @@ export function busy(r) {
 		'cortex.latency.history': (q) => ({ target: q.target, range: q.range, points: (a['cortex.latency.status'].longer ?? []).includes(q.range) ? probes(q.target, q.range == '1m' ? 2592000 : 604800, q.range == '1m' ? 9000 : 1800) : [] }),
 		'cortex.latency.histories': () => { const all = (span, step) => Object.fromEntries([ 't1', 't2', 't3' ].map((id) => [ id, probes(id, span, step).map((p) => p.map((v) => v ?? '-').join(' ')).join('\n') ])); return { '1h': all(3600, 60), '24h': all(86400, 300) }; },
 		'cortex.flows.kept': {},
+		'cortex.flows.apps': { since: NOW() - 86400, other: 2100, apps: { YouTube: 3400, WhatsApp: 1800, Instagram: 1500, Google: 1200, Netflix: 960, Spotify: 700, GitHub: 440, 'Microsoft Teams': 300, Cloudflare: 220, 'Prime Video': 180, X: 90, Reddit: 50, TikTok: 20 } },
 		'cortex.flows.status': { mode: 'all', running: true, oldest: NOW() - 15 * 3600, entries: 8000 },
 		'cortex.flows.counts': (q) => {
 			const step = q.step, n = Math.ceil((NOW() - q.since) / step), allowed = [], blocked = [];
@@ -90,4 +91,58 @@ export function busy(r) {
 	/* counters that move: the page reads them as live throughput */
 	const ports = a['luci-rpc.getNetworkDevices'], t0 = Date.now(), sum = {};
 	a['cortex.live.sample'] = () => ({ t: Date.now() - t0 + 1000, period: 250, d: Object.fromEntries(Object.entries(ports).map(([ n, p ]) => { const s = sum[n] ??= [ 4e9, 9e9 ], b = Math.floor(Date.now() / 2000); s[0] += 1e5 + 4e5 * rnd(n, b) ** 3; s[1] += 1e4 + 5e4 * rnd(n, b, 'u') ** 3; return [ n, [ Math.round(s[0]), Math.round(s[1]) ] ]; })) });
+}
+
+/* The first half hour behind another router, on a router whose line is passed
+   on (rh821): it goes online through its LAN, WiFi has no network, no phone
+   account, nothing recorded yet but what was blocked (and that is nothing). */
+export function firstDay(r) {
+	const a = r.answers, up = 1800, exec = a['file.exec'], rand = (k) => rnd(k, Math.floor(NOW() / 60));
+	const gone = (o) => Object.fromEntries(Object.entries(o).filter(([ , v ]) => v['.name'] != 'wanb'));
+	const uci = a['uci.get'], gate = '192.0.2.254', GW = '02:00:5E:00:00:50';
+	const dump = a['network.interface.dump'].interface.filter((i) => i.interface != 'wanb').map((i) => ({ ...i, uptime: up - 60, ...(i.interface != 'lan' ? {} :
+		{ route: [ { target: '0.0.0.0', mask: 0, nexthop: gate, source: '0.0.0.0/0' } ], 'dns-server': [ gate ] }) }));
+	const radios = Object.fromEntries(Object.entries(a['luci-rpc.getWirelessDevices']).map(([ n, x ]) => [ n, { ...x, interfaces: [] } ]));
+	const ports = a['luci-rpc.getNetworkDevices'], t0 = Date.now(), sum = {};
+
+	for (const n of Object.keys(ports)) if (/^(phy|br-guest)/.test(n)) delete ports[n];
+	for (const n of [ 'lan2', 'lan3', 'lan4' ]) if (ports[n]) ports[n] = { ...ports[n], link: { carrier: false, speed: -1 } };
+	const points = (span, step) => Array.from({ length: Math.floor(Math.min(span, up - 120) / step) }, (x, i, l) => { const t = NOW() - (Math.floor(Math.min(span, up - 120) / step) - i) * step; return `${t} ${(9 + 3 * rnd(t)).toFixed(1)} 8.1 13.0 0`; });
+
+	Object.assign(a, {
+		'uci.get': (q) => { const v = typeof uci == 'function' ? uci(q) : uci; return q.config == 'network' && v?.values ? { values: gone(v.values) } : v; },
+		'system.info': { ...a['system.info'], uptime: up },
+		'system.board': { ...a['system.board'], release: { ...a['system.board'].release, revision: 'r0-0000000', builddate: String(NOW() - 7200) } },
+		'network.interface.dump': { interface: dump },
+		'network.wireless.status': radios, 'luci-rpc.getWirelessDevices': radios,
+		'luci-rpc.getHostHints': { [GW]: { ipaddrs: [ gate, '203.0.113.20' ], ip6addrs: [] } }, 'luci-rpc.getDHCPLeases': { dhcp_leases: [], dhcp6_leases: [] },
+		'cortex.passthrough.status': { ...a['cortex.passthrough.status'], lease: { mac: GW.toLowerCase(), address: '203.0.113.20', expires: 90 }, dns: [ '203.0.113.53', '203.0.113.54' ], uptime: up - 300 },
+		'cortex.clientid.list': { ...a['cortex.clientid.list'], clients: {}, rates: {} },
+		'cortex.voice.status': { ...a['cortex.voice.status'], voice: { installed: true, enabled: true }, accounts: [], lines: [] },
+		'cortex.voice.call_log': { ok: true, enabled: true, available: true, seen: 0, missed: 0, calls: [] },
+		'cortex.health.status': { now: NOW(), target: 'Cloudflare', wans: {} },
+		'cortex.latency.status': { ...a['cortex.latency.status'], targets: [ [ 't1', 'Cloudflare' ], [ 't2', 'Google' ], [ 't3', 'Example' ] ].map(([ id, name ], i) => ({ ...a['cortex.latency.status'].targets[0], id, name, host: `${id}.example.net`, current: [ 9, 11, 10 ][i] })) },
+		/* the targets are asked some seconds apart */
+		'cortex.latency.histories': () => { const all = (span, step) => Object.fromEntries([ 't1', 't2', 't3' ].map((id, k) => [ id, points(span, step).map((l) => l.replace(/^\d+/, (t) => +t + k * 7)).join('\n') ])); return { '1h': all(3600, 60), '24h': all(86400, 300) }; },
+		'cortex.flows.status': { mode: 'blocked', running: true, entries: 0, oldest: 0, oldest_memory: 0, list_max: 64, since: NOW() - up },
+		'cortex.flows.counts': (q) => { const n = q.step ? Math.ceil((NOW() - q.since) / q.step) : 0; return { total: 0, result: {}, bars: { from: q.since, step: q.step, allowed: Array(n).fill(0), blocked: Array(n).fill(0) } }; },
+		'cortex.flows.apps': { since: NOW() - up, other: 210, apps: { YouTube: 340, WhatsApp: 180, Instagram: 150, Google: 120, Netflix: 96, Spotify: 70, GitHub: 44, 'Microsoft Teams': 30, Cloudflare: 22, Hotstar: 18, X: 9, Reddit: 5, TikTok: 2 } },
+		'cortex.update.status': { ...a['cortex.update.status'], installed: { release: 'test-1', flavour: 'release' }, compare: 'unknown', available: false },
+		'file.exec': (q) => {
+			const c = [ q.command, ...q.params ?? [] ];
+
+			if (/rrdtool/.test(c[0])) {
+				const range = c[5].slice(1), step = STEP[range], end = Math.floor(NOW() / step) * step, dev = /interface-([^/]+)\//.exec(c[2])?.[1], rows = [];
+
+				if (!dev) return { code: 1, stdout: '' };
+				/* the LAN port has the passed line once more, the other way round; most of it is not on the line's own VLAN (the hardware) */
+				const k = { 'pon0': [ 3e5, 3e4 ], 'lan1': [ 3.1e4, 3.02e5 ], 'br-lan': [ 2e3, 1e3 ] }[dev] ?? [ 900, 300 ];
+				for (let t = end - SPAN[range] + step; t <= end; t += step) rows.push(`${t}: ${t < NOW() - up + 90 ? 'nan nan' : k.map((v, i) => (v * (.2 + rnd(dev, t, i) ** 3 * 4)).toExponential(6)).join(' ')}`);
+				return { code: 0, stdout: `                 rx                  tx\n\n${rows.join('\n')}\n` };
+			}
+			if (/nlbw/.test(c[0]) && c.includes('download')) return { code: 0, stdout: JSON.stringify({ columns: [ 'proto', 'port', 'conns', 'rx_bytes', 'rx_pkts', 'tx_bytes', 'tx_pkts' ], data: [ [ 'ICMP', 0, 3, 9e4, 1, 9e4, 1 ], [ 'IP', 0, 3, 8e4, 1, 9e4, 1 ], [ 'UDP', 53, 9, 9e4, 1, 9e4, 1 ], [ 'TCP', 443, 9, 7e4, 1, 9e4, 1 ] ] }) };
+			return /nlbw/.test(c[0]) ? { code: 0, stdout: JSON.stringify({ columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'rx_pkts', 'tx_bytes', 'tx_pkts' ], data: [] }) } : exec(q);
+		},
+		'cortex.live.sample': () => ({ t: Date.now() - t0 + 1000, period: 250, d: Object.fromEntries(Object.keys(ports).map((n) => { const s = sum[n] ??= [ 4e7, 9e6 ]; s[0] += n == 'pon0' ? 4e5 * rand('d') : 2e3; s[1] += n == 'pon0' ? 3e4 * rand('u') : 1e3; return [ n, [ Math.round(s[0]), Math.round(s[1]) ] ]; })) })
+	});
 }

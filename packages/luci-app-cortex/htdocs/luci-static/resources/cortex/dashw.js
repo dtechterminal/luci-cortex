@@ -4,6 +4,7 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chanai as chanai';
+'require cortex.apps as apps';
 'require cortex.radio as radio';
 'require cortex.e as E';
 
@@ -111,8 +112,20 @@ function box(title, body, extra, cls) {
 	].concat(body));
 }
 
+/* a radio that sends: switched on, and with a network on it */
+const radioOn = (r) => !r.disabled && r.ifaces.length > 0;
+/* the picture of an application, or of a protocol where no application is known */
+const picture = (a, px) => a.app ? apps.icon(a.name, px) : apps.kind(a.name, px);
+
 return baseclass.extend({
-	box: box,
+	box, radioOn,
+
+	/* who is online here: not the router that this one goes online through, nor the one its line is passed to */
+	clients(v) {
+		const behind = v.passed?.lease?.mac?.toUpperCase();
+
+		return v.snap.clients.filter((c) => c.online && !c.gateway && c.mac?.toUpperCase() != behind);
+	},
 
 	/*
 	 * Start of the current bandwidth-monitor (nlbwmon) accounting period:
@@ -154,14 +167,14 @@ return baseclass.extend({
 		const s = v.snap;
 		const on = this.layout();
 		const wclients = s.clients.filter((c) => c.online && c.wireless);
-		const radios = s.radios.filter((r) => !r.disabled);
+		const radios = s.radios.filter(radioOn);
 		const N = this.names();
 		const W = {
 			/* Most Common Devices: online clients by matched product, else vendor and kind */
 			devices: () => {
 				const g = {};
 
-				s.clients.filter((c) => c.online).forEach((c) => {
+				this.clients(v).forEach((c) => {
 					const prod = v.devIcons && c.dev?.name;
 					const key = prod ? `d:${prod}` : c.vendor ? `v:${c.vendor}:${c.kind}` : `k:${c.kind}`;
 					const e = g[key] ||= { n: 0, c, label: prod || (c.vendor ? `${c.vendor} ${data.KIND[c.kind] || ''}`.trim() : data.kindName(c.kind)) };
@@ -186,7 +199,7 @@ return baseclass.extend({
 					E('table', { 'class': 'u-dring-t' }, [
 						E('tr', {}, [ E('th', {}, [ N.traffic ]), E('th', {}, [ _('Down') ]), E('th', {}, [ _('Up') ]), E('th', { 'class': 'on' }, [ _('Traffic') ]), E('th', {}, [ more ]) ]),
 						...top.map((a, i) => E('tr', {}, [
-							E('td', {}, [ E('i', { 'style': `background:${APP_COLOURS[i]}` }), E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), E('span', {}, [ a.name ]) ]),
+							E('td', {}, [ E('i', { 'style': `background:${APP_COLOURS[i]}` }), picture(a, 16), E('span', {}, [ a.name ]) ]),
 							E('td', { 'class': 'u-down' }, [ data.fmtBytes(a.rx) ]), E('td', { 'class': 'u-up' }, [ data.fmtBytes(a.tx) ]),
 							E('td', {}, [ data.fmtBytes(a.bytes) ]), E('td') ])) ]) ]) :
 					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No application traffic yet') : v.apps === undefined ? '…' : _('The bandwidth monitor is not running') ]), null, 'u-w-half u-dringw');
@@ -329,6 +342,11 @@ return baseclass.extend({
 	/* Top Radios | Top Clients | Top Apps in one card; the ring is the share of the traffic */
 	topCard(v, keys, radios, N) {
 		const s = v.snap;
+
+		/* no WiFi: the line in its card says so once */
+		if (!radios.length && keys.length > 1)
+			keys = keys.filter((k) => k != 'aps');
+
 		const bytes = (c) => (c.rx_bytes || 0) + (c.tx_bytes || 0), sum = (l, of) => l.reduce((n, x) => n + of(x), 0);
 		const tile = (href, tip, glyph, label, part) => E('a', { 'class': 'u-tile-i', 'href': href, 'data-tip': part > 0 ? `${tip} · ${part < .01 ? '<1' : Math.round(part * 100)}%` : tip },
 			[ share(glyph, part), E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
@@ -337,24 +355,30 @@ return baseclass.extend({
 			aps: () => {
 				const online = s.clients.filter((c) => c.online && c.wireless), all = sum(online, bytes);
 
-				return radios.length ? radios.map((r) => {
+				/* dead scales say nothing: one line instead */
+				if (!radios.length || !all)
+					return empty(!s.radios.length ? _('No Access Points') : !radios.length ? _('WiFi is off') : _('No WiFi traffic yet'));
+				return radios.map((r) => {
 					const mine = sum(online.filter((c) => c.wireless.iface?.radio?.name == r.name), bytes), n = sum(r.ifaces, (w) => w.clients.length);
 
-					return tile(L.url('admin/settings/wifi'), `${r.band} · ${n == 1 ? _('1 client') : _('%d clients').format(n)}${mine ? ` · ${data.fmtBytes(mine)}` : ''}`, cui.icon('wifi'), r.band, all ? mine / all : 0);
-				}) : empty(s.radios.length ? _('All radios are off') : _('No Access Points'));
+					return tile(L.url('admin/settings/wifi'), `${r.band} · ${n == 1 ? _('1 client') : _('%d clients').format(n)}${mine ? ` · ${data.fmtBytes(mine)}` : ''}`, cui.icon('wifi'), r.band, mine / all);
+				});
 			},
 			clients: () => {
-				const all = sum(s.clients, bytes), list = s.clients.filter((c) => c.online).map((c) => [ c, bytes(c) ]).sort((a, b) => b[1] - a[1]).slice(0, CLIENTS);
+				const here = this.clients(v), all = sum(here, bytes), list = here.map((c) => [ c, bytes(c) ]).sort((a, b) => b[1] - a[1]).slice(0, CLIENTS);
 
 				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
-					cui.client(c, 24), c.display, all ? n / all : 0)) : empty(_('No Active Clients'));
+					cui.client(c, 24), c.display, all ? n / all : 0)) : empty(s.passthrough?.up || s.bridge ? _('Your devices are on the router behind this one') : _('No Active Clients'));
 			},
 			apps: () => {
-				const all = sum(v.apps || [], (a) => a.bytes);
+				/* what the recorder of Flows recognised, by the number of connections; else protocols, by their traffic */
+				const top = v.topApps, list = top ?? v.apps ?? [], of = (a) => top ? a.n : a.bytes, all = sum(list, of);
+				/* the rest comes last */
+				const shown = list.filter((a) => a.name != apps.OTHER).slice(0, APPS - 1).concat(list.filter((a) => a.name == apps.OTHER));
 
-				return all ? v.apps.slice(0, APPS).map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
-					E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), a.name, a.bytes / all)) :
-					empty(v.apps ? _('No application traffic yet') : v.apps === undefined ? '…' : _('The bandwidth monitor is not running'));
+				return all ? shown.map((a) => tile(L.url('admin/insights'), `${a.name} · ${top ? a.n == 1 ? _('1 connection in the last day') : _('%s connections in the last day').format(a.n.toLocaleString()) : data.fmtBytes(a.bytes)}`,
+					picture(a, 24), a.name, of(a) / all)) :
+					empty(v.apps === undefined && top === undefined ? '…' : v.apps || top ? _('No application traffic yet') : _('The bandwidth monitor is not running'));
 			}
 		};
 
@@ -370,6 +394,11 @@ return baseclass.extend({
 	 * on the signal ruler. Tries to join that failed are not counted anywhere.
 	 */
 	wifiCard(v, keys, wclients, N) {
+		if (!v.snap.radios.length)
+			return '';
+		if (!v.snap.radios.some(radioOn))
+			return E('section', { 'class': 'u-box u-dwifi u-doff' }, [ cui.icon('wifi-off'), E('span', {}, [ _('WiFi is off.') ]), E('a', { 'href': L.url('admin/settings/wifi') }, [ _('Turn On WiFi') ]) ]);
+
 		const bands = [ '2g', '5g', '6g' ].map((b) => data.BAND[b]);
 		const have = (b) => v.snap.radios.some((r) => r.band == b);
 		const saved = cui.store('cortex.dash.band');

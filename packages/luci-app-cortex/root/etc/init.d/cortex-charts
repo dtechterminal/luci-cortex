@@ -1,0 +1,10 @@
+#!/bin/sh /etc/rc.common
+# The dashboard's charts go on after a planned restart or an update: their data
+# comes back before collectd and the latency probes start.
+# Written by /usr/libexec/cortex-keep/charts (/etc/init.d/cortex-store).
+
+START=78
+
+boot() { /usr/libexec/cortex-keep/charts restore 2>&1 | logger -t cortex-charts; }
+start() { :; }
+stop() { :; }

@@ -1,0 +1,67 @@
+#!/bin/sh
+# The data of the dashboard's charts is in memory: collectd's files of the
+# interfaces and of the WiFi devices, and the latency history. Before a planned
+# restart and before an update it goes to the flash once (/etc/init.d/cortex-store
+# runs this), and /etc/init.d/cortex-charts brings it back. Never in between.
+#   charts             write
+#   charts restore     read, before collectd starts
+# ROOT: for the test (tests/keepcharts).
+TAR=$ROOT/etc/cortex/charts.tgz
+RRD=$ROOT/tmp/rrd LAT=cortex-latency
+MAX=409600	# bytes at most
+SPARE=512	# KB that stay free on the flash
+
+host() { cat "$ROOT/proc/sys/kernel/hostname"; }
+
+# collectd keeps its files in memory, and nobody else saves them (LuCI can)
+ours() {
+	case "$(uci -q get luci_statistics.collectd_rrdtool.DataDir)" in ''|/tmp/rrd|/tmp/rrd/) ;; *) return 1 ;; esac
+	[ "$(uci -q get luci_statistics.collectd_rrdtool.backup)" != 1 ]
+}
+
+# the most important first: what does not fit is left out from the end
+list() {
+	( cd "$ROOT/tmp" && ls -d $LAT/day $LAT/hist 2>/dev/null
+	ours || exit 0
+	for i in 'pon*' 'pppoe*' 'wan*' 'br-*' 'usbwan*' 'eth*' 'lan*' 'wl*' 'phy*'; do ls rrd/"$H"/interface-$i/if_octets.rrd 2>/dev/null; done
+	ls rrd/"$H"/iwinfo-*/stations.rrd 2>/dev/null ) | awk '!had[$0]++'
+}
+
+save() {
+	local H n tmp=$ROOT/tmp/charts.$$ free
+	H=$(host); list > "$tmp.list"; n=$(wc -l < "$tmp.list")
+	while [ "$n" -gt 0 ]; do
+		head -n "$n" "$tmp.list" > "$tmp.part"
+		tar czf "$tmp" -C "$ROOT/tmp" -T "$tmp.part" 2>/dev/null && [ "$(wc -c < "$tmp")" -le $MAX ] && break
+		n=$((n > 4 ? n - 4 : 0))
+	done
+	free=$(df -k "$ROOT/etc/cortex" 2>/dev/null | awk 'END { print $(NF - 2) }')
+	if [ "$n" -gt 0 ] && [ "${free:-0}" -gt $((SPARE + $(wc -c < "$tmp") / 1024)) ]; then
+		cp "$tmp" "$TAR.new" && mv "$TAR.new" "$TAR" || { rm -f "$TAR.new"; echo "the charts' data could not be written"; }
+	elif [ "$n" -gt 0 ]; then
+		echo "no room on the flash for the charts' data"
+	fi
+	rm -f "$tmp" "$tmp.list" "$tmp.part"
+}
+
+restore() {
+	local H tmp=$ROOT/tmp/charts.$$ f to step
+	[ -s "$TAR" ] || return 0
+	H=$(host); mkdir -p "$tmp"
+	tar xzf "$TAR" -C "$tmp" 2>/dev/null || echo "the charts' data is damaged: what can be read is used"
+	for f in day hist; do
+		[ -d "$tmp/$LAT/$f" ] && [ ! -e "$ROOT/tmp/$LAT/$f" ] && mkdir -p "$ROOT/tmp/$LAT" && mv "$tmp/$LAT/$f" "$ROOT/tmp/$LAT/$f"
+	done
+	step=$(uci -q get luci_statistics.collectd.Interval)
+	ours && for f in "$tmp"/rrd/*/*/*.rrd; do
+		# the router may have another name by now; a file that is there is newer
+		to=$RRD/$H/$(basename "$(dirname "$f")")/$(basename "$f")
+		[ -f "$f" ] && [ ! -e "$to" ] || continue
+		# one that rrdtool cannot read, or of another interval, would stop the recording
+		[ "$(rrdtool info "$f" 2>/dev/null | sed -n 's/^step = //p')" = "${step:-30}" ] || continue
+		mkdir -p "$(dirname "$to")" && mv "$f" "$to"
+	done
+	rm -rf "$tmp"
+}
+
+if [ "$1" = restore ]; then restore; else save; fi

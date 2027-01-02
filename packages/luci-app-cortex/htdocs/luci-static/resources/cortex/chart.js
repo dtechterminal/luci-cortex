@@ -51,11 +51,14 @@
  */
 
 
+/* a full hour as the browser's language writes it: 5 PM, or 17:00 (never a bare 17) */
+const HOUR = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 ? { hour: 'numeric' } : { hour: '2-digit', minute: '2-digit' };
+
 /* time ranges: rrdtool start and resolution (s), x-label step (s), formats */
 const RANGES = {
 	'1h': { label: '1h', start: '-1h', res: 60, every: 900, axis: { hour: '2-digit', minute: '2-digit' },
 		tip: data.TIMEOFDAY },
-	'1d': { label: '1D', start: '-1d', res: 300, every: 14400, axis: { hour: 'numeric' },
+	'1d': { label: '1D', start: '-1d', res: 300, every: 14400, axis: HOUR,
 		tip: data.DATETIME },
 	'1w': { label: '1W', start: '-1w', res: 2100, every: 86400, axis: { weekday: 'short' },
 		tip: Object.assign({ weekday: 'short' }, data.DATETIME) },
@@ -568,8 +571,31 @@ function fill(d, hours, k) {
 	return d;
 }
 
+/* bytes (both columns) since `from` (ms) in rates of rrd(), the finest first: a coarser one
+   counts for the time before. -> { bytes, since: start of the first value (ms) or null } */
+function total(list, from) {
+	let bytes = 0, edge = Infinity;
+
+	list.forEach((d) => {
+		const step = d?.times?.length > 1 ? d.times[1] - d.times[0] : 0;
+		let low = edge;
+
+		step && d.times.forEach((t, i) => {
+			const v = d.cols.slice(0, 2).map((c) => c?.[i]).filter((x) => x != null), a = Math.max(t - step, from), b = Math.min(t, edge);
+
+			if (!v.length || b <= a)
+				return;
+			bytes += v.reduce((x, y) => x + y, 0) * (b - a) / 1000;
+			low = Math.min(low, a);
+		});
+		edge = low;
+	});
+	return { bytes, since: edge == Infinity ? null : edge };
+}
+
 return baseclass.extend({
 	Chart: Chart,
+	total: total,
 	RANGES: RANGES,
 	/* for the host test (tests/data/chart.js) */
 	nice: nice,

@@ -32,6 +32,9 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | Helpers several ucode packages share: `router_seed`, `spread`, `parse_time`, crontab helpers, public resolvers, probe targets | `packages/cortex-common/files/lib/cortex/common.uc` (`import * as common from 'cortex.common'`, plus `+cortex-common` in `DEPENDS`) |
 | Facts the router owns: voice codecs, providers, regions, phone number rules, TR-069 modes and limits, fibre status | the firmware (`g2425g-voice` `voice.uc`, `cortex.gpon`), sent in `cortex.voice status` (`catalog`, `cwmp`) and `cortex.gpon status` |
 | Flows: when a connection began (`start`, or `before`: nobody saw it, it was open by then), its direction, the country and name of its far side, the filters and their counts | the recorder, `packages/cortex-flowd/src/cortex-flowd.c`, sent through `cortex.flows`; the page (`cortex/flows.js`) only shows them. Names, networks and zones of both sides: `root/usr/share/ucode/cortex/flows.uc`, for the lists and the news alike |
+| Applications: their names, kinds and the key of each icon | `cortex/applications.json`, read by the recorder and by `cortex/apps.js`, which gives every page the icon (`icon()`), or the picture of a protocol (`kind()`). The icons: `cortex/appicons.svg`, made by `tools/gen-appicons.py`; licences in `appicons-licence.txt`. Test: `tests/data/apps.js` |
+| How many connections each application had in the last 24 hours, also while only blocked ones are recorded | `cortex-flowd.c` (`app_sums`), `cortex.flows apps`. Connections, not bytes: hardware NAT and nlbwmon leave no bytes per connection |
+| The charts' data over a planned restart and an update (collectd, latency) | `root/usr/libexec/cortex-keep/charts` writes it once, `/etc/init.d/cortex-charts` brings it back. Never in between. Test: `tests/keepcharts` |
 | The history of Flows on a USB drive: who may write to it (the person, in Settings > Storage), sizes, how often, what happens when the drive fails | `root/usr/share/ucode/cortex/flowhistory.uc`; the service `cortex-flow-history` runs it, every access to the drive in a child process. Its words for the pages: `cortex/flowdrive.js`. Test: `tests/flows/history.uc` |
 | What is kept with it for a month: the latency points, each client's hours, the interfaces' hours (collectd), the daily totals of clients and applications (nlbwmon) | `root/usr/share/ucode/cortex/charthistory.uc`, run by the same service once an hour. Which longer ranges a page may offer: `cortex.common` `drive_ranges()`. Test: `tests/charthistory` |
 | News of the open pages: the ubus object `cortex.live`, its topics (`TOPICS`) and the event `cortex.changed` that daemons send | `packages/luci-app-cortex/root/usr/sbin/cortex-live`; `tests/ssot/rules.d/live.sh` checks the senders and `cortex/net.js`. A tab has one stream |
@@ -106,7 +109,7 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand checking country reset vlan wan ssot data flows theme net voice vpn health charthistory hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in brand checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
 ```
