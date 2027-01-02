@@ -50,7 +50,7 @@
 				"/usr/share/ddns/custom/*": [ "read" ],
 				"/usr/share/ddns/list": [ "read" ]
 			},
-			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd" ],
+			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "mdns_repeater", "dropbear", "acme", "uhttpd", "ttyd" ],
 			"cgi-io": [ "exec" ]
 		},
 		"write": {
@@ -66,7 +66,7 @@
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ]
 			},
-			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd" ]
+			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "mdns_repeater", "dropbear", "acme", "uhttpd", "ttyd" ]
 		}
 	},
 	"luci-app-cortex-setup": {
