@@ -165,6 +165,25 @@ test('the first half hour behind another router', 'rh821', 'admin/dashboard', as
 	is(await p.eval(() => [ ...document.querySelectorAll('.u-dtop-c.apps .u-tile-i') ].map((t) => t.textContent.trim()).join()) == 'HTTPS', 'no ping and no DNS among the applications');
 }, { change: firstDay });
 
+/* what the router counted on the line itself */
+const counted = (gaps, ok) => (r) => {
+	const d = new Date(), days = Array.from({ length: d.getDate() }, (x, i) => [ Math.floor(new Date(d.getFullYear(), d.getMonth(), i + 1).getTime() / 1000), i ? 0 : 3e9, i ? 0 : 1e9, gaps ]);
+	r.answers['cortex.wan.usage'] = { now: Math.floor(Date.now() / 1000), lines: { wan: { since: days[0][0], counted: ok, days, hours: [] } } };
+};
+test('the usage of the month is the line\'s own', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await chart(p);
+	await p.until(() => [ ...document.querySelectorAll('.u-dcol .u-kv') ].some((r) => /^Monthly Data Usage/.test(r.textContent) && /B$/.test(r.lastChild.textContent)), 'the row');
+	is(/^4(\.0+)? G/.test(await p.eval(() => [ ...document.querySelectorAll('.u-dcol .u-kv') ].find((r) => /^Monthly/.test(r.textContent)).lastChild.textContent)), 'down and up together');
+	is(await p.eval(() => /router's own traffic.*Counted since/.test(document.querySelector('.u-dcol .u-kv .u-muted[data-tip*="own traffic"]')?.dataset.tip)), 'what it means, behind the "i"');
+}, { change: counted(0, true) });
+
+test('a line that the router cannot count', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await p.until(() => /Not known/.test(document.querySelector('.u-chart-box')?.textContent), 'the chart says so');
+	const row = (n) => p.eval((n) => [ ...document.querySelectorAll('.u-dcol .u-kv') ].find((r) => r.textContent.startsWith(n))?.lastChild.textContent, n);
+	is(await row('Monthly Data Usage') == 'Not known', 'the usage in the same words', await row('Monthly Data Usage'));
+	await p.until(() => [ ...document.querySelectorAll('.u-dcol .u-kv') ].some((r) => /^Throughput/.test(r.textContent) && /Not known$/.test(r.textContent)), 'and the throughput');
+}, { change: counted(5, false) });
+
 test('after two planned restarts', 'rh821', 'admin/dashboard', async (p, is) => {
 	await chart(p);
 	const r = await p.eval(() => { const l = document.querySelector('.u-plot .u-line').getBoundingClientRect(), b = document.querySelector('.u-plot').getBoundingClientRect(); return { said: document.querySelector('.u-chart-box').textContent, wide: l.width / b.width }; });

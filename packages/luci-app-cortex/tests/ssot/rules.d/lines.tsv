@@ -1,0 +1,3 @@
+# lines: the traffic of each Internet line, counted once for every page
+cortex-(lines|clock)	the traffic of the Internet lines: cortex/lineusage.uc (STATE, KEPT, LOCK, CLOCK); pages ask cortex.wan usage	cortex/lineusage.uc,etc/hotplug.d/ntp/60-cortex-clock	all	const F = '/var/run/cortex-lines.json';
+parameters/uncounted	which devices miss what the hardware forwards: cortex.hwnat missed()	packages/cortex-common/files/lib/cortex/hwnat.uc	all	readfile('/sys/module/econet_eth/parameters/uncounted')

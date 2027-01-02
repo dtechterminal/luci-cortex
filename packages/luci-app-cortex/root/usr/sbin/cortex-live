@@ -31,6 +31,8 @@
 import * as ubus from 'ubus';
 import * as uloop from 'uloop';
 import { lsdir, open, readfile, stat, unlink } from 'fs';
+import { cursor } from 'uci';
+import * as lineusage from 'cortex.lineusage';
 
 const PERIOD = 250;	// ms between two sets of counters
 const LEASE = 30;	// s that one "watch" keeps the counters coming
@@ -679,6 +681,23 @@ session = conn.subscriber((m) => {
 	uloop.timer(500, follow);
 });
 follow();
+
+/* ---- the traffic of each Internet line (cortex.lineusage) ---- */
+const LINES = '/usr/libexec/cortex-keep/lines';
+
+function lines_round() {
+	// a whole new list each time: settings change, and devices come and go
+	const r = conn.call('network.interface', 'dump')?.interface;
+
+	if (r && lineusage.round(cursor(), r))
+		system([ LINES ]);
+}
+
+if (!stat(lineusage.KEPT))
+	system([ LINES, 'load' ]);
+uloop.interval(lineusage.EVERY * 1000, lines_round);
+uloop.timer(1000, lines_round);
+/* ---- */
 
 // a restart of ubusd leaves us running without a bus: end, procd starts us again
 uloop.interval(BUS_CHECK * 1000, () => {

@@ -1,0 +1,48 @@
+{
+	"fibre, a VLAN with DHCP": {
+		"net": { "lan": { "device": "br-lan", "proto": "static" }, "wan": { "device": "pon0.3501", "proto": "dhcp" }, "wan6": { "device": "@wan", "proto": "dhcpv6" } },
+		"ifaces": [ { "interface": "lan", "up": true, "device": "br-lan", "l3_device": "br-lan" },
+			{ "interface": "wan", "up": true, "device": "pon0.3501", "l3_device": "pon0.3501", "route": [ { "target": "0.0.0.0", "mask": 0, "nexthop": "192.0.2.1" } ] },
+			{ "interface": "wan6", "up": true, "device": "pon0.3501", "l3_device": "pon0.3501", "route": [ { "target": "::", "mask": 0, "nexthop": "fe80::1" } ] } ],
+		"want": { "wan": "pon0.3501" }
+	},
+	"fibre, PPPoE in a VLAN, and a phone line of its own": {
+		"net": { "lan": { "device": "br-lan", "proto": "static" }, "wan": { "device": "pon0.100", "proto": "pppoe" }, "voip": { "device": "pon0.200", "proto": "dhcp", "ip4table": "200" } },
+		"ifaces": [ { "interface": "lan", "up": true, "device": "br-lan", "l3_device": "br-lan" },
+			{ "interface": "voip", "up": true, "device": "pon0.200", "l3_device": "pon0.200", "route": [ { "target": "0.0.0.0", "mask": 0, "nexthop": "192.0.2.1" } ] },
+			{ "interface": "wan", "up": true, "device": "pon0.100", "l3_device": "pppoe-wan", "route": [ { "target": "0.0.0.0", "mask": 0, "nexthop": "198.51.100.1" } ] } ],
+		"want": { "wan": "pppoe-wan" }
+	},
+	"two lines on sockets": {
+		"net": { "lan": { "device": "br-lan", "proto": "static" }, "wan": { "device": "lan4.7", "proto": "pppoe" }, "wanb": { "device": "lan3", "proto": "dhcp", "metric": "20" } },
+		"ifaces": [ { "interface": "lan", "up": true, "device": "br-lan", "l3_device": "br-lan" },
+			{ "interface": "wan", "up": true, "device": "lan4.7", "l3_device": "pppoe-wan", "route": [ { "target": "0.0.0.0", "mask": 0, "nexthop": "198.51.100.1" } ] },
+			{ "interface": "wanb", "up": true, "device": "lan3", "l3_device": "lan3", "metric": 20, "route": [ { "target": "0.0.0.0", "mask": 0, "nexthop": "192.0.2.1", "metric": 20 } ] } ],
+		"want": { "wan": "lan4.7", "wanb": "lan3" }
+	},
+	"the line is passed on, this router is online behind": {
+		"net": { "lan": { "device": "br-lan", "proto": "dhcp" }, "wan": { "device": "pon0.100", "proto": "pppoept", "downstream": "lan1.100" } },
+		"ifaces": [ { "interface": "lan", "up": true, "device": "br-lan", "l3_device": "br-lan", "route": [ { "target": "0.0.0.0", "mask": 0, "nexthop": "192.0.2.1" } ] },
+			{ "interface": "wan", "up": true, "device": "pon0.100", "l3_device": "pppoept-wan" } ],
+		"ports": [ "lan1" ],
+		"want": { "wan": "pon0", "lan": "br-lan" }
+	},
+	"bridge mode": {
+		"net": { "lan": { "device": "br-lan", "proto": "static" }, "wan": { "device": "br-wan", "proto": "none" }, "dev1": { ".type": "device", "type": "bridge", "name": "br-wan", "ports": [ "lan4", "pon0.100" ] } },
+		"ifaces": [ { "interface": "lan", "up": true, "device": "br-lan", "l3_device": "br-lan" }, { "interface": "wan", "up": true, "device": "br-wan", "l3_device": "br-wan" } ],
+		"ports": [ "lan1", "lan4" ],
+		"want": { "wan": "pon0" }
+	},
+	"behind another router, one socket in use": {
+		"net": { "lan": { "device": "br-lan", "proto": "static", "gateway": "192.0.2.1" } },
+		"ifaces": [ { "interface": "lan", "up": true, "device": "br-lan", "l3_device": "br-lan" } ],
+		"ports": [ "lan2" ],
+		"want": { "lan": "lan2" }
+	},
+	"a repeater": {
+		"net": { "lan": { "device": "br-lan", "proto": "static", "gateway": "192.0.2.1" }, "wwan": { "proto": "dhcp" }, "stabridge": { "proto": "relay", "network": [ "lan", "wwan" ] } },
+		"ifaces": [ { "interface": "lan", "up": true, "device": "br-lan", "l3_device": "br-lan" }, { "interface": "wwan", "up": false } ],
+		"ports": [ "lan1", "lan2" ],
+		"want": { "lan": "br-lan" }
+	}
+}

@@ -1,0 +1,3 @@
+# The time is right from now on: cortex.lineusage CLOCK. In memory, so that it
+# is asked again after a start
+[ "${stratum:-16}" -lt 16 ] && [ "$ACTION" != unsync ] && : > /var/run/cortex-clock

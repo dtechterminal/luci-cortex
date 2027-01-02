@@ -8,3 +8,4 @@ latency time:INT host:NAME avg:REAL min:REAL max:REAL loss:REAL
 traffic time:INT mac:NAME rx:INT tx:INT
 ports time:INT dev:NAME rx:INT tx:INT rxmax:INT txmax:INT
 usage time:INT mac:NAME app:NAME rx:INT tx:INT
+lines time:INT line:NAME rx:INT tx:INT gaps:INT hours:TEXT

@@ -27,7 +27,8 @@ function eq(a, b, what) {
 global.clock = () => [ int(W.ms / 1000), (W.ms % 1000) * 1000000 ];
 
 const ran = [], LOG = '/tmp/cortex-live.log';
-global.system = (c) => { push(ran, c); return 0; };
+// the log's commands are texts; cortex.lineusage's keeper is a list
+global.system = (c) => { if (type(c) == 'string') push(ran, c); return 0; };
 
 include(`${PKG}/root/usr/sbin/cortex-live`);
 

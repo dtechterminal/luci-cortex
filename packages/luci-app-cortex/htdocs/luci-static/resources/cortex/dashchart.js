@@ -294,6 +294,11 @@ const State = baseclass.extend({
 			return Promise.resolve();
 		}
 
+		if (from.some((s) => this.v.unknown?.includes(s.name))) {
+			this.say(_('Not known'), _('Hardware NAT forwards traffic of this connection that the router cannot count.'));
+			return Promise.resolve();
+		}
+
 		const R = chart.RANGES[range], key = `${this.view}/${range}/${this.pick.value}`;
 		const read = (af) => Promise.all(from.map((s) => chart.rrd(data.rrdPath(host, s.name), range, af).then((d) => d && s.facing ? { times: d.times, cols: [ d.cols[1] ?? [], d.cols[0] ?? [] ] } : d))).then(add);
 		const radios = this.view == 'wifi' ? from : [ ...new Set(this.v.snap.wifaces.filter((w) => w.up && w.ifname && w.mode != 'sta').map((w) => w.ifname)) ].map((name) => ({ name }));

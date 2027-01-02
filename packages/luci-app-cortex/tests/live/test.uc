@@ -239,7 +239,7 @@ eq(sort(map(took('changed'), (x) => x.to)), [ 'cortex.live', fl.stream ], 'flows
 
 const d0 = W.dumps;
 for (let i = 0; i < 20; i++) { tells(fl.id); pass(1000); }
-eq(W.dumps - d0, 1, 'flows: the networks are not read for every message');
+ok(W.dumps - d0 <= 2, 'flows: the networks are not read for every message');	// and once a minute for cortex.lineusage
 viewers(0);
 took();
 pass(20000);

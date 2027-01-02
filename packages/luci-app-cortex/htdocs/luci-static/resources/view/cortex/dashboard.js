@@ -48,6 +48,8 @@
 
 /* SSL certificates of the Dynamic DNS names (Settings › Internet) */
 const callCerts = rpc.declare({ object: 'cortex.wan', method: 'certs', expect: { certs: [] } });
+/* bytes of each Internet line by the day, counted on the router (cortex.lineusage) */
+const callUsage = rpc.declare({ object: 'cortex.wan', method: 'usage', expect: { lines: {} } });
 /* connections per application, which the recorder of Flows counts in every mode */
 const callApps = rpc.declare({ object: 'cortex.flows', method: 'apps', expect: { '': {} } });
 /* STREAM: cortex-live's period until its first sample names it (older routers do not) */
@@ -555,7 +557,7 @@ return view.extend({
 			this.samples = this.samples.filter((p) => p[0] > now - SPAN - LIVE).concat([ [ now, ...this.live ] ]);
 			if (!this.inTest())
 				this.spark();
-			dom.content(this.liveEl, this.rate2(this.live));
+			dom.content(this.liveEl, this.unknown?.includes(this.line?.name) ? _('Not known') : this.rate2(this.live));
 		}
 		return [ rx, tx ];
 	},
@@ -697,28 +699,46 @@ return view.extend({
 		});
 	},
 
-	/* bytes of the chosen connection since the month began, from its recorded traffic: for a
-	   line whose devices the bandwidth monitor does not see */
+	/* bytes of the chosen connection since the month began, as the router counted them on the line
+	   itself. Of a router whose Cortex does not do that yet: from the line's recorded traffic where
+	   the bandwidth monitor does not see its devices, else null (draw() has the monitor's sum) */
 	loadUsage() {
 		const w = this.wan(), dev = this.lineOf()?.name, host = this.snap.board?.hostname;
-
-		if (!dev || !host || (!w?.passed && this.snap.clients.some((c) => c.rx_bytes != null)))
-			return Promise.resolve();
-
 		const now = new Date(), from = this.monthly && this.periodStart || new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+		const done = (u) => { this.usage = u; this.draw(); };
 
-		return Promise.all([ '1h', '1d', '1w', '1m' ].map((r) => L.resolveDefault(chart.rrd(data.rrdPath(host, dev), r), null))).then((l) => {
-			this.usage = { dev, from, ...chart.total(l, from) };
-			this.draw();
+		return L.resolveDefault(callUsage(), {}).then((lines) => {
+			/* the lines whose counters miss something: neither the chart nor the throughput shows a number of them */
+			const l = lines[w?.interface], unknown = this.connections().filter((c) => lines[c.interface]?.counted === false).map((c) => this.wanDev(c)), was = this.unknown ?? [];
+
+			this.unknown = unknown;
+			if (unknown.join() != was.join())
+				this.chart.load();
+			if (l) {
+				/* a day begins by the router's clock, which may be in another time zone */
+				const days = l.days.filter(([ t ]) => t * 1000 > from - 43200000);
+				const sum = (n) => days.reduce((v, d) => v + d[n], 0);
+
+				return done({ dev, from, since: l.since * 1000, bytes: sum(1) + sum(2), known: !sum(3), line: true });
+			}
+			if (!dev || !host || (!w?.passed && this.snap.clients.some((c) => c.rx_bytes != null)))
+				return done(null);
+
+			return Promise.all([ '1h', '1d', '1w', '1m' ].map((r) => L.resolveDefault(chart.rrd(data.rrdPath(host, dev), r), null)))
+				.then((all) => done({ dev, from, ...chart.total(all, from) }));
 		});
 	},
 
 	/* the row with it: [ name, value ] */
 	usageRow(dev) {
 		const u = this.usage?.dev == dev ? this.usage : null, day = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-		const part = u?.since - u?.from > 3 * 3600000;
+		const part = u?.since - u?.from > 3 * 3600000, name = part ? _('Data Usage since %s').format(day(u.since)) : _('Monthly Data Usage');
 
-		return [ part ? _('Data Usage since %s').format(day(u.since)) : _('Monthly Data Usage'),
+		if (u?.line)
+			return [ E('span', {}, [ name, ' ', E('span', { 'class': 'u-muted', 'data-tip': [ _('Everything that went through this connection, down and up, with the router\'s own traffic.'), _('Counted since %s.').format(day(u.since)) ].join(' ') }, [ cui.icon('info') ]) ]),
+				u.known ? data.fmtBytes(u.bytes) : E('span', { 'class': 'u-muted', 'data-tip': _('The router could not count all of it. It was at least %s.').format(data.fmtBytes(u.bytes)) }, [ _('Not known') ]) ];
+
+		return [ name,
 			!u ? WAIT : u.since == null ? '-' : E('span', { 'data-tip': _('Recorded since %s').format(data.fmtDateTime(u.since / 1000)) }, [ data.fmtBytes(u.bytes) ]) ];
 	},
 
@@ -854,8 +874,8 @@ return view.extend({
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), ip6 ? this.addr(ip6, 6, true) : null ],
 					[ _('Primary DNS'), dns ? E('span', { 'class': 'u-ip6', 'data-tip': ui['dns-server'].join('\n') }, [ dns ]) : null ],
-					haveNlbw || s.late ? [ wans.filter((w) => !w.passed).length > 1 ? _('%s (All)').format(usageWord) : usageWord,
-						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : WAIT ] : this.usageRow(this.line?.name),
+					this.usage !== null ? this.usageRow(this.line?.name) : haveNlbw || s.late ? [ wans.filter((w) => !w.passed).length > 1 ? _('%s (All)').format(usageWord) : usageWord,
+						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : WAIT ] : null,
 					this.inTest() ? [ _('Speed Test'), this.speed.values ] :
 						[ _('Throughput'), E('span', { 'data-tip': this.line ? _('Live, from the counters of: %s').format(this.line.label) : null }, [ this.liveEl ]) ]
 				])),

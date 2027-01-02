@@ -153,12 +153,21 @@ static const struct col USAGE[] = {
 	{ "time", T_INT, false }, { "mac", T_NAME, false }, { "app", T_NAME, false }, { "rx", T_INT, false }, { "tx", T_INT, false },
 };
 
+/* bytes of each Internet line by the day; the minutes whose bytes the hardware did not tell; the
+   last day's hours, as JSON */
+static const struct col LINES[] = {
+	{ "time", T_INT, false }, { "line", T_NAME, false }, { "rx", T_INT, false }, { "tx", T_INT, false },
+	{ "gaps", T_INT, false }, { "hours", T_TEXT, false },
+};
+
 #define COLS(c) c, sizeof(c) / sizeof(c[0])
 static const struct def DEFS[] = {
 	{ "flows", P_DRIVE, "start", true, 0, COLS(FLOWS) },
 	{ "speedtest", P_FLASH, "time", false, 100, COLS(SPEEDTEST) },
 	{ "health", P_FLASH, "time", false, 3000, COLS(HEALTH) },
 	{ "chanai", P_FLASH, "time", false, 500, COLS(CHANAI) },
+	/* 13 months of 8 lines */
+	{ "lines", P_FLASH, "time", false, 3200, COLS(LINES) },
 	/* 40 days of 6 targets, and of 64 clients with the hour's own row */
 	{ "latency", P_DRIVE, "time", false, 70000, COLS(LATENCY) },
 	{ "traffic", P_DRIVE, "time", false, 62400, COLS(TRAFFIC) },

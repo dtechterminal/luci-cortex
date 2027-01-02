@@ -1,0 +1,21 @@
+#!/usr/bin/ucode -S
+// The traffic of the Internet lines between memory and the flash
+// (cortex.lineusage): every six hours, and before a restart or an upgrade.
+//   lines        a last reading, and what is new to the flash
+//   lines load   after a start: only what the flash has
+'use strict';
+
+import * as ubus from 'ubus';
+import { cursor } from 'uci';
+import * as store from 'cortex.store';
+import { keep } from 'cortex.lineusage';
+
+const ifaces = ARGV[0] == 'load' ? null : ubus.connect()?.call('network.interface', 'dump')?.interface ?? [];
+const db = store.open('lines');
+const why = db ? keep(db, cursor(), ifaces) : store.error();
+
+db?.close();
+if (why != null) {
+	warn(`lines: not saved: ${why}\n`);
+	exit(1);
+}
