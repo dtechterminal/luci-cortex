@@ -206,7 +206,8 @@ coloured strip comes only when something is wrong, and long advice is folded.
 
 - **Phone**: service, accounts and line fit one screen; the calls and the web
   phone's settings have a tab.
-- **TR-069** (Management, and Phone > TR-069): the last session in words. A
+- **TR-069** (Management; Phone links to it): all of it on one page, with the
+  port for the provider, the identity and "Inform Now". The last session in words. A
   firmware that was answered as done and not done counts as ignored.
 - **Web Phone**: in the sidebar below Phone, where a router has a phone port.
   The usual causes open by themselves when the check finds something.

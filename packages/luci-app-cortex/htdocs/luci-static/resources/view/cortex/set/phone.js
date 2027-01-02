@@ -13,8 +13,7 @@
 
 /*
  * Settings > Phone, in tabs: Line (the phone service, SIP accounts, the
- * line), Calls (web phone, call log), TR-069 (cortex.voice, see
- * cortex/voice.js) and Hardware:
+ * line), Calls (web phone, call log; cortex/voice.js) and Hardware:
  * the analog phone port (FXS): what the g2425g-fxs package reports
  * (bring-up stage, device-tree nodes, firmware files, loaded modules),
  * read-only. Licensed to the public under the Apache License 2.0.
@@ -41,6 +40,11 @@ return view.extend({
 	},
 
 	render([ , f, vs ]) {
+		/* one page for TR-069 */
+		if (location.hash == '#cwmp') {
+			location.replace(`${L.url('admin/settings/management')}#cwmp`);
+			return E('div');
+		}
 		this.f = f;
 		this.asking = !!vs?.late;
 		this.vs = this.asking ? null : vs;
@@ -64,7 +68,7 @@ return view.extend({
 		const f = this.f;
 		const vs = this.vs;
 		const notes = [ [ _('Phone port notes on GitHub'), `${hw.NOTES}fxs.md#8-packages-and-bring-up-procedure-2026-12-01` ] ];
-		const vnotes = [ [ _('Phone and TR-069 notes on GitHub'), `${hw.NOTES}voice-tr069.md` ] ];
+		const vnotes = [ vs?.cwmp?.installed ? [ _('Settings from your provider (TR-069)'), `${L.url('admin/settings/management')}#cwmp` ] : null, [ _('Phone and TR-069 notes on GitHub'), `${hw.NOTES}voice-tr069.md` ] ];
 
 		const hwBox = () => set.box(_('Phone Hardware Status'), 'phone', f?.installed ? this.status(f) : [
 				E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [
@@ -74,7 +78,6 @@ return view.extend({
 			], notes, 'phone-status');
 		const tabs = vs ? [ { id: 'line', label: _('Line') },
 			vs.webphone || vs.call_log ? { id: 'calls', label: _('Calls') } : null,
-			vs.cwmp?.installed ? { id: 'cwmp', label: _('TR-069') } : null,
 			{ id: 'hardware', label: _('Hardware') } ].filter(Boolean) : [];
 		const tab = tabs.some((t) => t.id == this.tab) ? this.tab : 'line';
 
@@ -82,7 +85,7 @@ return view.extend({
 			return dom.content(this.root, [
 				this.tabBar(tabs, tab),
 				voice.bar(),
-				...(tab == 'hardware' ? [ hwBox() ] : tab == 'cwmp' ? [ set.box(_('TR-069 Provisioning'), 'server-cog', voice.cwmp(vs), null, 'phone-cwmp') ] : [
+				...(tab == 'hardware' ? [ hwBox() ] : [
 					vs.webphone ? set.box(_('Web Phone'), 'phone-call', voice.webphone(vs), null, 'phone-web') : '',
 					vs.call_log ? set.box(_('Call Log'), 'history', voice.callLog(vs), null, 'phone-calls') : ''
 				])

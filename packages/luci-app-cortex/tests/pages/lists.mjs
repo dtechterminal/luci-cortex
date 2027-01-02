@@ -540,6 +540,7 @@ test('ours: a working phone line', 'g2425g', 'admin/settings/hardware/phone', as
 	const f = await fields(p), t = await p.eval(() => document.querySelector('#view').innerText);
 	is(f.Status == 'Running' && f['SIP Interface']?.includes('VoIP (DHCP, IPv4)'), 'the service in one line', f);
 	is(t.includes('Registered with sip.example.net') && t.includes('pbx.example.net does not answer') && !/Hardware Status|Asking/.test(t), 'both accounts, and nothing of the hardware', t.slice(0, 300));
+	is(!/\ba[12]\b/.test(t), 'no internal names');
 	await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
 	await sleep(300);
 	is(await p.eval(() => [ ...document.querySelectorAll('#view .u-stbl td') ].every((c) => c.getBoundingClientRect().right <= innerWidth)), 'on a phone no column is out of sight');
@@ -549,8 +550,15 @@ test('ours: TR-069, what the provider did', 'g2425g', 'admin/settings/management
 	await p.until(() => document.querySelector('.u-stbl tbody tr'), 'the record');
 	const f = await fields(p), fw = await p.eval(() => [ ...document.querySelectorAll('.u-stbl tbody tr') ].find((r) => r.cells[0].textContent == 'Firmware')?.cells[3].textContent);
 	is(/Completed$/.test(f['Last Session']), 'the last session in words', f['Last Session']);
+	is(f.Identity?.includes('Factory record') && f.Port == '', 'the port of the provider and the identity are here too', f);
+	is(await p.eval(() => [ ...document.querySelectorAll('#view .btn') ].some((b) => b.textContent == 'Inform Now' && !b.disabled)), 'and Inform Now');
 	is(fw == '1', 'a firmware that was not installed counts as ignored', fw);
 	is(await p.eval(() => { const c = document.querySelector('.u-cap').getBoundingClientRect(); return c.top >= 0; }), 'the tabs are in sight');
+}, home);
+
+test('ours: the old address of TR-069', 'g2425g', 'admin/settings/hardware/phone#cwmp', async (p, is) => {
+	await p.until(() => /management$/.test(location.pathname) && document.querySelector('.u-stbl tbody tr'), 'Management');
+	is(await p.eval(() => location.hash) == '#cwmp', 'leads to its one page');
 }, home);
 
 test('ours: Tailscale', 'g2425g', 'admin/settings/vpn#tailscale', async (p, is) => {
