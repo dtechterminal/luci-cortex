@@ -4,7 +4,8 @@
 #   live.mjs   what changes on a page by itself
 #   renew.mjs  what the router tells is on every page at once, and no page asks by the clock
 #   names.mjs  every page of every router model: nobody reads pon0 or phy1-ap0
-# PAGES="live ..." runs some of them. About three minutes.
+#   text.mjs   every page: what a router answers is shown as it is written, never as HTML
+# PAGES="live ..." runs some of them. About four minutes.
 #
 # Needs node 22 or newer (NODE, PATH), Chromium or Chrome (CHROMIUM), the host
 # ucode and LuCI's web files (LUCI_WWW, or the openwrt checkout). Without them
@@ -35,5 +36,5 @@ for c in chromium chromium-browser google-chrome google-chrome-stable; do
 done
 [ -n "$chromium" ] || skip "no Chromium"
 fail=0
-for t in ${PAGES:-live renew names}; do "$node" "$here/$t.mjs" "$chromium" || fail=1; done
+for t in ${PAGES:-live renew names text}; do "$node" "$here/$t.mjs" "$chromium" || fail=1; done
 exit $fail
