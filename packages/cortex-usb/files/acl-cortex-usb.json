@@ -1,0 +1,11 @@
+{
+	"cortex-usb": {
+		"description": "What the USB port is used for (Cortex USB page)",
+		"read": {
+			"ubus": { "cortex.usb": [ "status" ] }
+		},
+		"write": {
+			"ubus": { "cortex.usb": [ "use" ] }
+		}
+	}
+}

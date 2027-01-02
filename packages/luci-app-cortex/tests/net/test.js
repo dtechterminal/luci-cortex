@@ -136,7 +136,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			cortex.chanai.apply cortex.chanai.dismiss cortex.chanai.optimize cortex.chanai.set_settings
 			cortex.clientid.del_alias cortex.clientid.refresh cortex.clientid.search_devices cortex.clientid.set_alias cortex.clientid.set_override cortex.clientid.set_settings
 			cortex.hw.gpon_serial cortex.isp.set_settings cortex.latency.refresh_icon cortex.latency.set_targets cortex.multiwan.set cortex.nas.eject cortex.nas.set
-			cortex.crypt.encrypt cortex.crypt.unlock cortex.crypt.lock cortex.crypt.password cortex.crypt.auto cortex.crypt.forget
+			cortex.crypt.encrypt cortex.crypt.unlock cortex.crypt.lock cortex.crypt.password cortex.crypt.auto cortex.crypt.forget cortex.usb.use
 			cortex.report.generate cortex.setup.set_done cortex.setup.set_ppe cortex.speedtest.cancel cortex.speedtest.set_schedule cortex.speedtest.set_server cortex.speedtest.start
 			cortex.tailscale.api_key cortex.tailscale.check cortex.tailscale.connect cortex.tailscale.job cortex.tailscale.keep cortex.tailscale.login cortex.tailscale.logout
 			cortex.tailscale.service cortex.tailscale.set cortex.tailscale.set_ip

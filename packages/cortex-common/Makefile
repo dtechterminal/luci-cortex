@@ -30,7 +30,8 @@ define Package/cortex-common/description
  The ucode module cortex.common: router seed and schedule spread,
  HH:MM parsing, the shared crontab lock and writer, and the public
  resolver list, cortex.hwnat: what hardware NAT counts,
- and cortex.news: tells the open pages that something changed. Used by cortex-update, cortex-speedtest and others.
+ cortex.news: tells the open pages that something changed,
+ and cortex.job: work that a page begins and waits for. Used by cortex-update, cortex-speedtest and others.
 endef
 
 define Build/Compile
@@ -40,6 +41,7 @@ define Package/cortex-common/install
 	$(INSTALL_DIR) $(1)/usr/share/ucode/cortex
 	$(INSTALL_DATA) ./files/lib/cortex/common.uc $(1)/usr/share/ucode/cortex/common.uc
 	$(INSTALL_DATA) ./files/lib/cortex/hwnat.uc $(1)/usr/share/ucode/cortex/hwnat.uc
+	$(INSTALL_DATA) ./files/lib/cortex/job.uc $(1)/usr/share/ucode/cortex/job.uc
 	$(INSTALL_DATA) ./files/lib/cortex/news.uc $(1)/usr/share/ucode/cortex/news.uc
 endef
 

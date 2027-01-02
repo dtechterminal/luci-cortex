@@ -1,0 +1,38 @@
+#!/usr/bin/ucode -S
+// cortex-usb: what the USB port is used for (cortex.usb has all of it).
+//
+//   cortex-usb apply    after something came or went, and at the start of the router
+//   cortex-usb job      what the page asked for, as JSON on standard input
+//
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import { mkdir, open, stdin } from 'fs';
+import * as usb from 'cortex.usb';
+import { news } from 'cortex.news';
+
+// a drive comes or goes with a use
+const changed = () => { news('usb'); news('disks'); };
+
+switch (ARGV[0]) {
+case 'apply':
+	/* a phone is ten events within a moment: one of them waits for the rest */
+	mkdir(usb.RUN, 0700);
+
+	const f = open(`${usb.RUN}/next`, 'w', 0600);
+
+	if (!f?.lock('xn'))
+		break;
+	sleep(300);
+	usb.jobs.alone(() => f.lock('u'));
+	usb.apply();
+	changed();
+	break;
+
+case 'job':
+	exit(usb.work(json(stdin.read('all')), changed) ? 1 : 0);
+
+default:
+	warn('usage: cortex-usb apply|job\n');
+	exit(2);
+}

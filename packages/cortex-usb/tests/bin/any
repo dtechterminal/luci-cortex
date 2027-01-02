@@ -1,0 +1,9 @@
+#!/bin/sh
+# stand-ins for the router's other programs: what they were called with, and what they leave
+n=$(basename "$0"); echo "$n $*" >> "$USB_ROOT/calls"; m=$USB_ROOT/proc/mounts
+case $n in
+ip) [ "$4" != name ] || mv "$USB_ROOT/sys/class/net/$3" "$USB_ROOT/sys/class/net/$5" ;;
+cortex-nas) [ "$1" != eject ] || { [ ! -e "$USB_ROOT/held" ] || exit 1; grep -v "^$2 " "$m" > "$m.n"; mv "$m.n" "$m"; } ;;
+tool) [ "$1" != close ] || rm -f "$USB_ROOT/sys/class/block/dm-0" ;;
+esac
+exit 0

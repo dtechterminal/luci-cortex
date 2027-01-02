@@ -1,0 +1,9 @@
+#!/bin/sh /etc/rc.common
+# What is in the USB port since before the start. Before cortex-crypt (98) opens drives
+# and cortex-nas (99) shares them.
+
+START=97
+
+start() {
+	/usr/sbin/cortex-usb apply >/dev/null 2>&1 &
+}

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Something was plugged into the USB port or pulled out (hotplug.d/usb), or the kernel made
+# a network device of it (hotplug.d/net). At once: a drive that is not to be used is
+# switched off before it is mounted
+case "$ACTION:${DEVTYPE:-$INTERFACE}" in
+add:usb_interface | remove:usb_device) ;;
+add:?*) case "$(readlink -f "/sys/class/net/$INTERFACE/device" 2>/dev/null)" in */usb*) ;; *) exit 0 ;; esac ;;
+*) exit 0 ;;
+esac
+/usr/sbin/cortex-usb apply >/dev/null 2>&1 &

@@ -147,6 +147,11 @@ export function crontab_update(line, tag, path, install, lockdir) {
 	return { changed: text != old, ok: ok };
 }
 
+// a name that a device or a person gave, for a page or a log: one line of plain ASCII
+export function printable(s) {
+	return trim(replace(s ?? '', /[^ -~]/g, '?'));
+};
+
 /* any text as one word for the shell: between single quotes, where nothing has
  * a meaning but the quote itself */
 export function quote(s) {

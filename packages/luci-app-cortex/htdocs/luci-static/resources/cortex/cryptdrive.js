@@ -4,16 +4,16 @@
 'require cortex.dom as dom';
 'require cortex.modal as ui';
 'require cortex.data as data';
-'require cortex.net as net';
+'require cortex.job as job';
 'require cortex.set as set';
 'require cortex.e as E';
 
 /*
- * Settings > Storage > Encrypted Drives (package cortex-crypt): encrypt a USB
+ * Settings > USB > Encrypted Drives (package cortex-crypt): encrypt a USB
  * drive, unlock and lock it, change its password, and let the router open it by
  * itself. What may be done, the limits and the words for what went wrong are the
- * router's (cortex.crypt status). Everything takes seconds there, so a window waits
- * for the end and says how it was. Licensed to the public under the Apache
+ * router's (cortex.crypt status). Everything takes seconds there: cortex/job.js waits
+ * for the end. Licensed to the public under the Apache
  * License 2.0.
  */
 
@@ -51,10 +51,11 @@ const THEFT = _('The router then keeps a key for this drive: somebody who takes 
 const size = (n) => n ? data.fmtBytes(n) : '';
 const name = (d) => d.name || _('Encrypted drive');
 const model = (d) => [ d.model || _('USB drive'), size(d.size) ].join(' · ');
-const button = (text, click, cls) => E('button', { 'type': 'button', 'class': `btn ${cls || ''}`, 'click': click }, [].concat(text));
+const button = job.button;
+const WORK = { topic: 'disks', status: () => set.quiet(callStatus(), null), words: WRONG, failed: FAILED };
 
 return baseclass.extend({
-	status: () => set.quiet(callStatus(), null),
+	status: WORK.status,
 
 	/* the encrypted drive that these files are on, or null */
 	of: (st, disk) => st?.drives?.find((d) => d.volume && d.volume == disk.device) || null,
@@ -91,7 +92,7 @@ return baseclass.extend({
 	locker(d) {
 		const b = button([ data.icon('lock'), ' ', _('Lock') ], () => {
 			b.disabled = true;
-			this.run(callLock(d.uuid)).then(() => {
+			job.run(WORK, callLock(d.uuid)).then(() => {
 				ui.addNotification(null, E('p', {}, [ _('%s is locked and can be unplugged now.').format(name(d)) ]), 'info');
 			}, (e) => {
 				ui.addNotification(null, E('p', {}, [ _('Could not lock %s. %s').format(name(d), e.message) ]), 'warning');
@@ -102,44 +103,9 @@ return baseclass.extend({
 		return b;
 	},
 
-	/* what was asked for, to its end: an Error has a sentence for the person */
-	async run(asked) {
-		let r = await asked.catch((e) => { console.warn('cortex.crypt:', e); throw new Error(_('The router did not answer. Try again.')); });
-
-		if (!r?.ok) throw new Error(WRONG[r?.error] || FAILED);
-		for (let none = 0; none < 20;) {
-			await net.next('disks', 1000, 3000);
-			r = (await this.status())?.job;
-			if (r?.state == 'done') return;
-			if (r?.state == 'failed') throw new Error(WRONG[r.error] || FAILED);
-			if (!r) none++;
-		}
-		throw new Error(FAILED);
-	},
-
-	/* a window with a form; go(values) -> the call, done: what to say after it */
-	ask(title, intro, f, label, go, done, cls) {
-		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
-		const cancel = button(_('Cancel'), ui.hideModal);
-		const ok = button(label, () => {
-			if (!f.validate()) return;
-			ok.disabled = cancel.disabled = true;
-			msg.className = 'u-ebar-msg';
-			dom.content(msg, [ _('The router is working. This can take a minute.') ]);
-			f.node.inert = true;
-			this.run(go(f.values())).then(() => {
-				/* somebody may have gone to another page meanwhile */
-				if (msg.isConnected) ui.hideModal();
-				if (done) ui.addNotification(null, E('p', {}, [ done(f.values()) ]), 'info');
-			}, (e) => {
-				ok.disabled = cancel.disabled = f.node.inert = false;
-				msg.className = 'u-ebar-msg u-bad';
-				dom.content(msg, [ e.message ]);
-			}).then(() => this.reload());
-		}, cls || 'cbi-button-action important');
-
-		f.refresh();
-		ui.showModal(title, [ ...intro.map((t) => E('p', {}, [ t ])), f.node, E('div', { 'class': 'u-sacts' }, [ msg, cancel, ok ]) ]);
+	/* go(values) -> the call, done: what to say after it */
+	ask(title, intro, form, label, go, done, cls) {
+		job.ask(WORK, { title, intro, form, label, go, done, cls, then: () => this.reload() });
 	},
 
 	old: (f, label) => f.input('password', label || _('Password'), '', { password: true, trim: false, validate: (v) => v ? null : _('Enter the password of the drive.') }),

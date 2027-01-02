@@ -40,6 +40,9 @@ export function parse_mounts(text) {
 	return out;
 }
 
+/* the router's own system or its apps live there: not a disk that somebody plugged in for files */
+export const is_system = (m) => index(m.mount, '/mnt/') != 0;
+
 /* `block info`: { "/dev/sda1": { label, uuid, type } } */
 export function parse_block_info(text) {
 	const out = {};

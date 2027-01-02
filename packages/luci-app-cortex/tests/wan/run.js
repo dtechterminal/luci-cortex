@@ -1443,7 +1443,7 @@ function internetPage(w, st) {
 		table: (cols, rows, click) => { if (click) Object.assign(out, { rows: rows.map((r) => Object.fromEntries(cols.map((c) => [ c[0], c[1](r) ]))), click: (i) => click(rows[i]) }); else out.ports = rows.map((r) => [ r.device, cols[1][1](r) ]); return ''; },
 		box: (title, icon, body, links) => { if (!title && links) out.links = links.filter(Boolean).map((l) => l[0]); return ''; } });
 	const data = Object.assign({}, w.data, { icon: () => '', devStatus: () => Promise.resolve(null) });
-	const mods = { view: { extend: (x) => x }, dom: { content() {} }, uci: w.uci, data, set, wan: w.wan, wanform: { portLabel: (d) => data.portLabel(d) },
+	const mods = { view: { extend: (x) => x }, dom: { content() {} }, uci: w.uci, data, set, wan: w.wan, usbport: { away: () => [] }, wanform: { portLabel: (d) => data.portLabel(d) },
 		wifiwan: { uplink: () => null }, repeater: { find: () => null }, bridge: w.br, brui: { box: () => { out.bridgeBox = true; } },
 		ptui: Object.assign({}, p.ui, { box: () => { out.box = true; }, stop: () => { out.stop = true; } }) };
 	const src = fs.readFileSync(path.join(RES, 'view/cortex/set/internet.js'), 'utf8');

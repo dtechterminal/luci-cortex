@@ -67,10 +67,11 @@ const TOPICS = {
 	chanai: [],		// what Channel AI does or found
 	wans: [],		// a WAN failed or works again
 	disks: [],		// a USB disk came or went
+	usb: [],		// something was plugged into the USB port or has another use
 	calls: []		// a phone call (the phone service does not say so yet)
 };
 // s between two news of a topic whose steps somebody waits for
-const STEPS = { update: 1, tailscale: 1, report: 1, speed: 1, disks: 1 };
+const STEPS = { update: 1, tailscale: 1, report: 1, speed: 1, disks: 1, usb: 1 };
 
 /*
  * Feeds: what changes all the time, sent only while a page shows it. What is

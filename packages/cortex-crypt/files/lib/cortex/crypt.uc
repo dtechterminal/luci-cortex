@@ -1,4 +1,4 @@
-// cortex.crypt: encrypted USB drives (LUKS2) of Settings > Storage. All its facts
+// cortex.crypt: encrypted USB drives (LUKS2) of Settings > USB. All its facts
 // are here: paths, names, limits, what a drive is. The service
 // (/usr/sbin/cortex-crypt), the rpcd object (cortex.crypt) and the tests import it.
 //
@@ -11,9 +11,10 @@
 
 'use strict';
 
-import { access, chmod, lsdir, mkdir, open, popen, readfile, readlink, realpath, rename, unlink } from 'fs';
+import { access, lsdir, open, popen, readfile, realpath, rename, unlink } from 'fs';
 import { cursor } from 'uci';
-import { quote } from 'cortex.common';
+import { printable as clean, quote } from 'cortex.common';
+import * as job from 'cortex.job';
 import * as nas from 'cortex.nas';
 
 const ROOT = getenv('CRYPT_ROOT') ?? '';	// tests
@@ -47,7 +48,6 @@ export const valid_name = (n) => type(n) == 'string' && length(n) <= NAME_MAX &&
 
 // --- what is plugged in -------------------------------------------------------
 
-const clean = (s) => trim(replace(s ?? '', /[^ -~]/g, '?'));
 const upto0 = (s) => { const i = index(s, '\x00'); return i < 0 ? s : substr(s, 0, i); };
 
 /* { uuid, name, version } of the first bytes of a LUKS drive, or null. The place
@@ -146,7 +146,7 @@ export function look() {
 		push(disks, { device: d, size: size_of(d), model: clean(trim(readfile(`${SYS}/${d}/device/vendor`) ?? '') + ' ' + trim(readfile(`${SYS}/${d}/device/model`) ?? '')),
 			encrypted: length(filter(values(drives), (x) => x.device in mine)) > 0,
 			/* the router's own system or its apps live there */
-			system: length(filter(used, (m) => index(m.mount, '/mnt/') != 0)) > 0,
+			system: length(filter(used, nas.is_system)) > 0,
 			mounts: map(used, (m) => m.device) });
 	}
 	return { drives: values(drives), disks };
@@ -178,12 +178,6 @@ function modules() {
 		run('modprobe', '-q', m);
 }
 
-function folder(d, mode) {
-	if (!access(d))
-		mkdir(d, mode);
-	chmod(d, mode);
-}
-
 function open_drive(d, key) {
 	if (opened()[d.uuid])
 		return null;
@@ -210,7 +204,7 @@ function mount_drive(d) {
 	p?.close();
 	if (!t || !match(t, /^[a-z0-9]+$/))
 		return 'filesystem';
-	folder(at, 0755);
+	job.folder(at, 0755);
 	return run('mount', '-t', t == 'ntfs' ? 'ntfs3' : t, '-o', 'noatime', vol, at) ? 'filesystem' : null;
 }
 
@@ -234,7 +228,7 @@ function remember(d, password) {
 	f.close();
 	if (access(file))
 		return null;
-	folder(KEYS, 0700);
+	job.folder(KEYS, 0700);
 
 	const w = open(`${file}.new`, 'w', 0600), ok = w?.write(key) == length(key) && w.flush() != null;
 
@@ -355,59 +349,23 @@ export function refused(a) {
 	return (a.what in [ 'unlock', 'password' ] || a.what == 'auto' && a.on) && !given(a.password) ? 'password' : null;
 };
 
-const JOB = `${RUN}/job`;
-
 // what goes on or went wrong last: { what, uuid, device, state, error }. No password is in it
-export function job() {
-	let j = null;
-
-	try { j = json(readfile(JOB) ?? 'null'); } catch (e) {}
-	/* the router lost power or the service died in the middle */
-	if (j?.state == 'running' && !access(`/proc/${j.pid}`))
-		j = { ...j, state: 'failed', error: 'failed' };
-	return j;
-};
-
-function tell(j) {
-	const f = open(`${JOB}.new`, 'w', 0600);
-
-	f?.write(sprintf('%J', j));
-	f?.close();
-	rename(`${JOB}.new`, JOB);
-}
-
-// what was before is over: whoever asks for something new waits for the answer to that
-export function begun() { unlink(JOB); };
-
-// one at a time
-export function alone(fn) {
-	folder(RUN, 0700);
-
-	const f = open(`${RUN}/lock`, 'w', 0600);
-
-	f?.lock('x');
-
-	const r = fn();
-
-	f?.lock('u');
-	f?.close();
-	return r;
-};
+export const jobs = job.create(RUN, PROGRAM);
 
 /* a: what the page asked for (rpcd). changed: called when there is news */
 export function work(a, changed) {
-	return alone(() => {
-		const pid = +readlink('/proc/self'), j = { what: a.what, uuid: a.uuid, device: a.device, name: a.name, pid, state: 'running' };
+	return jobs.alone(() => {
+		const j = { what: a.what, uuid: a.uuid, device: a.device, name: a.name, state: 'running' };
 		let bad = refused(a);
 
-		tell(j);
+		jobs.tell(j);
 		changed();
 		if (!bad) {
 			const now = look(), d = a.uuid ? filter(now.drives, (x) => x.uuid == a.uuid)[0] : null;
 
 			bad = a.what != 'encrypt' && (!d || !d.device && a.what in [ 'unlock', 'password' ] || !d.device && a.what == 'auto' && a.on) ? 'gone' : DO[a.what](a, now, d);
 		}
-		tell({ ...j, state: bad ? 'failed' : 'done', error: bad });
+		jobs.tell({ ...j, state: bad ? 'failed' : 'done', error: bad });
 		log(`${a.what} ${a.uuid ?? a.device}: ${bad ?? 'done'}`);
 		changed();
 		return bad;
@@ -417,7 +375,7 @@ export function work(a, changed) {
 /* After a drive came or went, and at the start: what was pulled out is closed, and
    what the router has a key for is opened */
 export function plug(changed) {
-	return alone(() => {
+	return jobs.alone(() => {
 		let n = 0;
 
 		for (let uuid, o in opened())
@@ -448,5 +406,5 @@ export function plug(changed) {
 };
 
 export function status() {
-	return { available: !!access(TOOL), pw_min: PW_MIN, pw_max: PW_MAX, name_max: NAME_MAX, name_re: NAME_RE, job: job(), ...look() };
+	return { available: !!access(TOOL), pw_min: PW_MIN, pw_max: PW_MAX, name_max: NAME_MAX, name_re: NAME_RE, job: jobs.last(), ...look() };
 };
