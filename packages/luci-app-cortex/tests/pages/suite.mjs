@@ -11,7 +11,7 @@ export async function suite(title) {
 
 	async function one({ name, id, path, what, o }) {
 		const t0 = Date.now(), say = [], is = (ok, text, got) => { checks++; if (ok !== true && !(ok && typeof ok != 'string')) { failed++; say.push(`    FAILED ${text}${typeof ok == 'string' ? `: ${ok}` : got === undefined ? '' : `: ${JSON.stringify(got)}`}`); } };
-		const s = await serve(id, o.change), p = await browser.page({ width: 1900, height: 900 });
+		const s = await serve(id, o.change), p = await browser.page({ width: 1900, height: 900, ...o.page });
 		try {
 			o.before?.(s);
 			await p.goto(s.at(path));
@@ -28,7 +28,7 @@ export async function suite(title) {
 	}
 
 	return {
-		/* o.before(server), o.change(router), o.size; a page's errors and questions outside fail it */
+		/* o.before(server), o.change(router), o.page (width, height, phone, dark); a page's errors and questions outside fail it */
 		test: (name, id, path, what, o = {}) => tests.push({ name, id, path, what, o }),
 		/* n: tabs at a time; more for tests that only wait */
 		async run(n = 3) {

@@ -12,6 +12,8 @@ node "$here/tokens.js" "$pkg/../luci-theme-cortex/htdocs/luci-static/cortex/casc
 # the chart's drawing rules: round ticks, gaps, straight lines, no overshoot
 node "$here/chart.js" "$res/chart.js"
 node "$here/dashboard.js" "$res/../view/cortex/dashboard.js"
+# the dashboard's chart: several connections as one, columns, the live point
+node "$here/plot.js" "$res/plot.js" "$res/dashchart.js"
 # one call per range for the latency histories, the old one for older firmware
 node "$here/latency.js" "$res/latency.js"
 # the Logs page: the log kept on the flash and logread's as one, without a line twice or lost

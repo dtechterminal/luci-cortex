@@ -5,7 +5,7 @@
 #   file	a piece of its line	why
 # -- asks the router on purpose, also with the stream
 cortex/chart.js	poll.add(fn, opts.poll)	charts: the router itself writes a new point about once a minute
-view/cortex/dashboard.js	this.history(), 120	the hour's history: the router itself writes a new point about once a minute
+view/cortex/dashboard.js	this.chart.load(), 120	the hour's history: the router itself writes a new point about once a minute
 view/cortex/dashboard.js	this.loadApps()	a day's stored totals per application: nothing to see between two minutes, and the bandwidth monitor is expensive to ask
 view/cortex/dashboard.js	this.uptime(), 300	uptime over a day: one value an hour
 cortex/net.js	callAccess('ubus', 'session', 'access')	keeps the session of an open page alive, every few minutes
@@ -32,6 +32,7 @@ cortex/reset.js	window.setTimeout(look, ASK * 1000)	a router that erases its set
 cortex/speedtest.js	fill(left - 1), 2000	the list of servers, which the router fetches from the Internet: six times at most
 cortex/voice.js	window.setTimeout(poll, 4000)	the add-on's job, after an answer that failed
 view/cortex/dashboard.js	data.isp(this.isp)	the provider's name, looked up in the Internet: one question after it
+view/cortex/dashboard.js	this.ispsLoad(n + 1), 12000	the providers of the other connections, looked up in the Internet: three questions at most
 view/cortex/set/internet.js	setTimeout(ok, 12000)	the provider's name, looked up in the Internet: one question after it
 view/cortex/setup.js	ui.awaitReconnect()	a router that restarts has no stream
 view/cortex/set/management.js	ui.awaitReconnect()	a router that restarts has no stream

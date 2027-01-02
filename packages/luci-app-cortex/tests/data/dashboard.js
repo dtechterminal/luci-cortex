@@ -13,9 +13,10 @@ const d = new Function('view', 'rpc', 'window', 'document', 'L', 'data', 'dom', 
 	{ fmtDuration: String, devStatus: () => { reads++; return Promise.resolve({ statistics: { rx_bytes: reads * 1000, tx_bytes: reads * 1000 } }); } },
 	{ content() {} }, net, clock);
 const flush = async () => { for (let i = 0; i < 20; i++) await null; };
-const rates = [];
+const rates = [], drawn = [];
+let picked = [];
 
-Object.assign(d, { root: { isConnected: true }, dev: { name: 'wan' }, snap: {}, last: {}, samples: [], chartDev: () => null, glide() {}, spark() {}, rate2: (l) => rates.push(l[0]) });
+Object.assign(d, { root: { isConnected: true }, dev: { name: 'wan' }, line: { name: 'wan' }, snap: {}, last: {}, samples: [], chart: { picked: () => picked, live: (t, r) => drawn.push(r) }, glide() {}, spark() {}, rate2: (l) => rates.push(l[0]) });
 
 (async () => {
 	/* what counts as a sample */
@@ -23,12 +24,14 @@ Object.assign(d, { root: { isConnected: true }, dev: { name: 'wan' }, snap: {}, 
 	assert.equal(d.feed({ t: 1, d: { wan: [ 0, 1 ] } }), true);
 	assert.equal(d.feed({ t: 1, d: { wan: [ 0, 2 ] } }), false);
 	d.from = null;
-	d.chartDev = () => ({ name: 'wifi' });
-	d.tail = []; d.drawChart = () => {};
+	picked = [ { name: 'wifi' }, { name: 'wan' } ];
 	assert.equal(d.feed({ t: 2, d: { wan: [ 1, 2 ] } }), true);
 	assert.equal(d.feed({ t: 3, d: { wifi: [ 4, 5 ] } }), true);
 	assert.equal(d.feed({ t: 4, d: {} }), false);
-	d.chartDev = () => null;
+	/* the chart is told every counter of its own at once; the first reading of one is no rate yet */
+	d.feed({ t: 1003, d: { wan: [ 1001, 2 ], wifi: [ 4, 130 ] } });
+	assert.deepEqual(drawn.at(-1), { wan: [ 1000 * 8 / 1.001, 0 ], wifi: [ 0, 1000 ] });
+	picked = []; rates.length = 0;
 
 	/* the stream has 3 s to begin; without it the page reads by itself */
 	d.from = null;

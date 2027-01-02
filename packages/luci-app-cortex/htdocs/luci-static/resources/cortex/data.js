@@ -56,6 +56,7 @@ const callRead = rpc.declare({ object: 'file', method: 'read', params: [ 'path',
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
 /* the ISP behind the WAN address (cortex.isp, package luci-app-cortex) */
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: [ 'interfaces' ], expect: { wans: {} } });
 
 /* Client identification (package cortex-clientid), when installed. */
 const callIdent = rpc.declare({ object: 'cortex.clientid', method: 'list', expect: { '': {} } });
@@ -1011,6 +1012,8 @@ return baseclass.extend({
 	exec: (cmd, args) => callExec(cmd, args),
 	/* cortex.isp status, or dflt when it fails */
 	isp: (dflt) => quiet(callIsp(), dflt),
+	/* the ISPs of several WANs: { <interface>: { asn, name, pending } }, or null */
+	ispWans: (names) => quiet(callIspWans(names), null),
 
 	kick(ifname, mac) {
 		return rpc.declare({

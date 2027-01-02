@@ -212,7 +212,7 @@ const Chart = baseclass.extend({
 	update(d) {
 		const t = this.idx != null ? this.d.times[this.idx] : null;
 
-		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [], detail: d.detail };
+		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [], detail: d.detail, since: d.since };
 		this.n = Math.max(2, this.d.times.length, ...this.d.values.map((v) => v.length));
 
 		/* a new data set fades in (150 ms). The class must not stay on: every
@@ -359,6 +359,11 @@ const Chart = baseclass.extend({
 		this.xax.replaceChildren(...this.d.labels.map(([ i, t ]) => E('span', { 'style': `left:${(x(i) / W * 100).toFixed(1)}%` }, [ t ])));
 	},
 
+	/* the scale of series k: value -> y in the picture */
+	yOf(k) {
+		return this.o.series[k].axis == 'y2' ? this.y2 : this.y;
+	},
+
 	/* ---- interaction ---- */
 
 	bind() {
@@ -480,7 +485,7 @@ const Chart = baseclass.extend({
 
 		this.tip.replaceChildren(
 			title ? E('div', { 'class': 'u-cx-tt' }, [ title ]) : '',
-			...rows.map(({ label, cls, value }) => E('div', { 'class': 'u-cx-row' }, [
+			...rows.map(({ label, cls, value, sub }) => E('div', { 'class': `u-cx-row${sub ? ' sub' : ''}` }, [
 				E('i', { 'class': `u-cx-sw ${cls || ''}` }),
 				E('span', {}, [ label ]),
 				E('strong', { 'class': `u-cx-v ${cls || ''}` }, [ value ])
@@ -511,7 +516,7 @@ const Chart = baseclass.extend({
 			d.hidden = v == null;
 
 			if (v != null)
-				d.style.transform = `translate(${cx.toFixed(1)}px, ${((this.o.series[k].axis == 'y2' ? this.y2 : this.y)(v) / this.H * g.h).toFixed(1)}px)`;
+				d.style.transform = `translate(${cx.toFixed(1)}px, ${(this.yOf(k)(v) / this.H * g.h).toFixed(1)}px)`;
 		});
 
 		/* one layout read per content change */

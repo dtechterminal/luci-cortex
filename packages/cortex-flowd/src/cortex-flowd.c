@@ -2873,7 +2873,7 @@ enum {
 	Q_COUNTRY, Q_PROTO, Q_DPORT, Q_SRC, Q_DST, Q_POLICY, Q_LIVE,
 	Q_PORTS, Q_HOSTS, Q_ADDRS, Q_COUNTS, Q_WATCH,
 	Q_SRC_DEV, Q_DST_DEV, Q_SRC_MAC, Q_DST_MAC, Q_DST_IP, Q_SRC_PORTS, Q_SRC_COUNTRY, Q_DST_COUNTRY,
-	Q_IN, Q_OUT, Q_APP, Q_NOT, Q_VIA, Q_COLS, Q_FROM, Q_KEEP,
+	Q_IN, Q_OUT, Q_APP, Q_NOT, Q_VIA, Q_COLS, Q_FROM, Q_KEEP, Q_STEP,
 	__Q_MAX,
 };
 
@@ -2923,6 +2923,8 @@ static const struct blobmsg_policy query_policy[__Q_MAX] = {
 	[Q_VIA]         = { .name = "via",         .type = BLOBMSG_TYPE_STRING },
 	/* the counts that are wanted (COL_NAMES); none: all */
 	[Q_COLS]        = { .name = "cols",        .type = BLOBMSG_TYPE_STRING },
+	/* counts, with since: how many were allowed and blocked in each so many seconds */
+	[Q_STEP]        = { .name = "step",        .type = BLOBMSG_TYPE_INT32 },
 	/* only flows recorded before the one with this number */
 	[Q_FROM]        = { .name = "from",        .type = BLOBMSG_TYPE_INT32 },
 	/* records that leave the memory are on a drive: the page's watch is not told */
@@ -4331,6 +4333,14 @@ static void news_send(struct watch *w)
 /* ------------------------------------------------------------------ */
 
 #define LIVE_CAP 500
+#define BARS_MAX 400
+
+/* the columns of a chart: flows by the time they began, those where it is known */
+struct bars {
+	int64_t from;
+	uint32_t step, n;
+	uint32_t count[2][BARS_MAX];	/* FLOW_ALLOWED, FLOW_BLOCKED */
+};
 
 struct answer_ctx {
 	struct flow_filter ff;
@@ -4343,6 +4353,7 @@ struct answer_ctx {
 	struct cmap *cols;	/* or no counts */
 	uint32_t topn;
 	struct watch *w;	/* this answer is its picture */
+	struct bars *bars;	/* or none */
 };
 
 static void answer_add(struct answer_ctx *lx, const struct flow_entry *f, uint32_t id, bool live)
@@ -4353,6 +4364,12 @@ static void answer_add(struct answer_ctx *lx, const struct flow_entry *f, uint32
 		counts_add_flow(lx->cols, f, &lx->ff, miss);
 	if (miss) return;
 	lx->total++;
+	if (lx->bars && !(f->result & FLOW_OLDER_BIT)) {
+		int64_t t = f->start + lx->woff - lx->bars->from;
+
+		if (t >= 0 && t / lx->bars->step < lx->bars->n)
+			lx->bars->count[f->result & FLOW_BLOCKED][t / lx->bars->step]++;
+	}
 	if (!lx->rows || (lx->from && id >= lx->from)) return;
 	if (lx->seen++ >= lx->offset && lx->emitted < lx->limit) {
 		flow_row(f, id, lx->woff, live, &lx->ff);
@@ -4448,6 +4465,38 @@ static void live_picture(struct answer_ctx *lx)
 		}
 }
 
+/* as many columns as there are from "since" to now */
+static struct bars *bars_new(struct blob_attr *since, struct blob_attr *step)
+{
+	uint32_t s = step ? blobmsg_get_u32(step) : 0;
+	int64_t from = since ? blobmsg_get_u32(since) : 0, span = (int64_t)time(NULL) - from;
+	struct bars *v;
+
+	if (!s || !from || span <= 0 || (span - 1) / s >= BARS_MAX || !(v = calloc(1, sizeof(*v))))
+		return NULL;
+	v->from = from;
+	v->step = s;
+	v->n = (span - 1) / s + 1;
+	return v;
+}
+
+static void bars_emit(struct bars *v)
+{
+	static const char *const NAME[2] = { [FLOW_ALLOWED] = "allowed", [FLOW_BLOCKED] = "blocked" };
+	void *tbl = blobmsg_open_table(&b, "bars");
+
+	blobmsg_add_u32(&b, "from", (uint32_t)v->from);
+	blobmsg_add_u32(&b, "step", v->step);
+	for (int k = 0; k < 2; k++) {
+		void *arr = blobmsg_open_array(&b, NAME[k]);
+
+		for (uint32_t i = 0; i < v->n; i++)
+			blobmsg_add_u32(&b, NULL, v->count[k][i]);
+		blobmsg_close_array(&b, arr);
+	}
+	blobmsg_close_table(&b, tbl);
+}
+
 static int answer(struct ubus_context *ctx, struct ubus_request_data *req,
 		  struct blob_attr *msg, bool rows, bool live)
 {
@@ -4464,6 +4513,7 @@ static int answer(struct ubus_context *ctx, struct ubus_request_data *req,
 		live = tb[Q_LIVE] && blobmsg_get_bool(tb[Q_LIVE]);
 		lx.topn = topn_of(tb[Q_LIMIT]);
 		tb[Q_WATCH] = NULL;
+		if (!live) lx.bars = bars_new(tb[Q_SINCE], tb[Q_STEP]);
 	} else {
 		if (tb[Q_FROM]) lx.from = blobmsg_get_u32(tb[Q_FROM]);
 		if (tb[Q_OFFSET]) lx.offset = blobmsg_get_u32(tb[Q_OFFSET]);
@@ -4496,6 +4546,10 @@ static int answer(struct ubus_context *ctx, struct ubus_request_data *req,
 	}
 	if (!rows) {
 		cols_emit(cols, lx.ff.cols, lx.total, lx.topn);
+		if (lx.bars) {
+			bars_emit(lx.bars);
+			free(lx.bars);
+		}
 	} else {
 		bool more = lx.seen > lx.offset + lx.emitted;
 

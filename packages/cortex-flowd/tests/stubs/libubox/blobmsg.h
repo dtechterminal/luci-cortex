@@ -59,7 +59,7 @@ static inline void blobmsg_close_table(struct blob_buf *b, void *c)
 static inline void blobmsg_add_string(struct blob_buf *b, const char *n, const char *v)
 	{ (void)b; printf("%s=%s ", n, v); }
 static inline void blobmsg_add_u32(struct blob_buf *b, const char *n, uint32_t v)
-	{ (void)b; printf("%s=%u ", n, v); }
+	{ (void)b; printf("%s=%u ", n ? n : "", v); }
 static inline void blobmsg_add_u64(struct blob_buf *b, const char *n, uint64_t v)
 	{ (void)b; (void)n; (void)v; }
 static inline void blobmsg_add_u8(struct blob_buf *b, const char *n, bool v)

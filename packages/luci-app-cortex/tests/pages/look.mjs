@@ -1,11 +1,15 @@
 // node look.mjs <router> <path> [out.png] [phone] : one page, its picture and its errors (by hand)
+// BUSY=1 a full home (dashdata.mjs), DARK=1, SIZE=2200x1307, EVAL=<script>, WAIT=<ms>
 import { launch, sleep } from './cdp.mjs';
 import { serve } from './serve.mjs';
-const [ , , id, path, out, phone ] = process.argv;
-const b = await launch(process.env.CHROMIUM || 'chromium'), s = await serve(id);
-const p = await b.page(phone ? { width: 390, height: 844, phone: true } : { width: 1310, height: 900 });
-await p.goto(s.at(path)); await sleep(+process.env.WAIT || 2500);
-if (process.env.EVAL) { console.log(await p.eval(process.env.EVAL)); await sleep(800); }
+import { busy } from './dashdata.mjs';
+const [ , , id, path, out, phone ] = process.argv, { BUSY, DARK, SIZE, EVAL, WAIT, CHROMIUM } = process.env;
+const [ width, height ] = (SIZE || '1310x900').split('x').map(Number);
+const b = await launch(CHROMIUM || 'chromium'), s = await serve(id, BUSY ? busy : null);
+const p = await b.page(phone ? { width: 390, height: 844, phone: true, dark: !!DARK } : { width, height, dark: !!DARK });
+if (BUSY) setInterval(() => s.say('rates', s.router.answers['cortex.live.sample']()), 250).unref();
+await p.goto(s.at(path)); await sleep(+WAIT || 2500);
+if (EVAL) { console.log(await p.eval(EVAL)); await sleep(800); }
 if (out) await p.shot(out);
 console.log('errors', p.errors, 'missing', [ ...s.missing ], 'lost', s.lost, 'outside', p.outside);
 await b.close(); s.close();

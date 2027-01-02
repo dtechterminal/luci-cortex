@@ -9,18 +9,25 @@
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
- * the widget cards (Top APs | Top Clients | Top Apps; Most Common Devices;
- * Application and WiFi technology rings; active channels; band, TX retries,
- * WiFi connectivity and AP density; the phone's newest calls), the Dashboard Widgets
- * drawer, the throughput tooltip and the nlbwmon period. draw(v) and
+ * the widget cards (Top Radios | Top Clients | Top Apps; band, TX retries,
+ * WiFi connectivity and signal; the phone's newest calls; and, when chosen,
+ * Most Common Devices, Application and WiFi technology rings, active
+ * channels), the Dashboard Widgets drawer and the nlbwmon period. draw(v) and
  * customize(v) work on the view: v.snap, v.chanai, v.widgets.
  * Licensed to the public under the Apache License 2.0.
  */
 
-const DEFAULT = [ 'aps', 'clients', 'apps', 'devices', 'traffic', 'tech', 'channels', 'retries', 'connectivity', 'signal', 'calls' ];
-/* consecutive widgets of a group share one card, as in 11.1 */
+/* widgets of a group stand in one card, in this order, and move together */
 const TOP = [ 'aps', 'clients', 'apps' ], WIFI = [ 'retries', 'connectivity', 'signal' ];
-const RETRY = [ 35, 25, 20, 15, 10, 5, 0 ];
+const GROUPS = { top: TOP, wifi: WIFI, calls: [ 'calls' ], rings: [ 'traffic', 'tech' ], channels: [ 'channels' ], devices: [ 'devices' ] };
+/* shown until something else is chosen: what UniFi shows, and the phone */
+const DEFAULT = [ ...TOP, ...WIFI, 'calls' ];
+/* repeated frames: the parts of the scale begin at these percentages; EDGE is the left end's label */
+const RETRY = [ 25, 20, 15, 10, 5, 0 ], EDGE = 35;
+/* tiles at most, as many of them as the width has room for (TILE px each, GAP between the lists) */
+const CLIENTS = 17, APPS = 12, TILE = 56, GAP = 32;
+/* the signal ruler, dBm */
+const WEAK = -90, STRONG = -30;
 const GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
 	[ 4, 'WiFi 4', 'var(--u-orange)' ], [ 0, _('Legacy'), 'var(--u-t4)' ] ];
 
@@ -87,6 +94,17 @@ function gen(c) {
 	return f('eht') ? 7 : f('he') ? (/^6/.test(c.wireless.iface?.radio?.band) ? '6e' : 6) : f('vht') ? 5 : f('ht') ? 4 : 0;
 }
 
+/* a tile's picture with its share (0 to 1) as the ring around it */
+function share(glyph, part) {
+	const svg = cui.svgEl('svg', { 'viewBox': '0 0 40 40', 'class': 'u-share-r', 'aria-hidden': 'true' });
+	const ring = (attr) => svg.appendChild(cui.svgEl('path', { 'd': 'M20,1H31a8,8 0 0 1 8,8V31a8,8 0 0 1 -8,8H9a8,8 0 0 1 -8,-8V9a8,8 0 0 1 8,-8Z', 'pathLength': 100, ...attr }));
+
+	ring({});
+	if (part > 0)
+		ring({ 'class': 'on', 'stroke-dasharray': `${Math.max(1, part * 100).toFixed(1)} 100` });
+	return E('span', { 'class': 'u-tile-g' }, [ svg, glyph ]);
+}
+
 function box(title, body, extra, cls) {
 	return E('section', { 'class': `u-box u-widget ${cls || ''}` }, [
 		title ? E('header', { 'class': 'u-widget-h' }, [ E('span', {}, [ title ]), extra || '' ]) : ''
@@ -128,27 +146,6 @@ return baseclass.extend({
 		}
 
 		return null;
-	},
-
-	/* the throughput chart's tooltip: average and peak per series */
-	tooltip(date, d, i, hidden) {
-		const time = d.times[i], start = d.times[i - 1] ?? (time - (d.times[i + 1] - time));
-		const rows = [];
-		const series = [ [ _('Avg. Download'), _('Peak Download'), 'down' ], [ _('Avg. Upload'), _('Peak Upload'), 'up' ] ];
-		series.forEach(([ average, peak, cls ], k) => {
-			if (!hidden.has(k)) {
-				for (const [ label, samples ] of [ [ average, d.detail.avg ], [ peak, d.detail.peak ] ]) {
-					const value = samples[k]?.[i];
-					rows.push({ label, value: value == null ? '—' : data.fmtRate(value), cls });
-				}
-			}
-		});
-		const l = hidden.has(2) ? null : d.detail.lat?.[i];
-		const ms = (v) => data.fmtMs(v, '—');
-		[ [ _('Avg. Latency'), ms(l?.[0]) ], [ _('Min. Latency'), ms(l?.[1]) ], [ _('Max. Latency'), ms(l?.[2]) ],
-			[ _('Packet Loss'), l?.[3] == null ? '—' : `${+l[3].toFixed(1)}%` ] ].forEach(([ label, value ]) => rows.push({ label, value, cls: l ? 'lat' : '' }));
-		const title = time == null ? '' : Number.isFinite(start) && date.formatRange ? date.formatRange(start, time) : date.format(time);
-		return { title, rows };
 	},
 
 	/* The widget cards, in the stored order; each shows its real
@@ -275,7 +272,7 @@ return baseclass.extend({
 		/* the WiFi and the clients are still being asked: the cards' places */
 		if (s.late) {
 			const [ top, wifi ] = [ TOP, WIFI ].map((l) => keys.find((k) => l.includes(k)));
-			const PLACE = { [top]: [ 'u-dtop', 170 ], [wifi]: [ 'u-dwifi', 190 ], devices: [ 'u-dtopw', 150 ], traffic: [ 'u-w-half', 220 ], tech: [ 'u-w-half', 220 ], channels: [ 'u-dchanw', 90 ] };
+			const PLACE = { [top]: [ 'u-dtop', 84 ], [wifi]: [ 'u-dwifi', 176 ], devices: [ 'u-dtopw', 150 ], traffic: [ 'u-w-half', 220 ], tech: [ 'u-w-half', 220 ], channels: [ 'u-dchanw', 90 ] };
 
 			dom.content(v.widgets, keys.filter((k) => PLACE[k]).map((k) => E('section', { 'class': `u-box ${PLACE[k][0]} u-wait` },
 				[ E('div', { 'style': `height:${PLACE[k][1]}px` }) ])));
@@ -296,40 +293,81 @@ return baseclass.extend({
 			out.push(grp == TOP ? this.topCard(v, run, radios, N) : this.wifiCard(v, run, wclients, N));
 		}
 
+		/* the row that was moved with a finger stays where it is */
+		const at = v.widgets.querySelector('.u-dtop-r')?.scrollLeft;
+
 		dom.content(v.widgets, out);
+		if (!v.sized && window.ResizeObserver) {
+			v.sized = new ResizeObserver(() => this.fit(v));
+			v.sized.observe(v.widgets);
+		}
+		this.fit(v);
+		if (at)
+			v.widgets.querySelector('.u-dtop-r')?.scrollTo(at, 0);
 	},
 
-	/* Top APs | Top Clients | Top Apps in one card */
+	/* as many clients and apps as stand next to each other; on a phone all: the row moves with a finger */
+	fit(v) {
+		const card = v.widgets.querySelector('.u-dtop');
+
+		if (!card)
+			return;
+
+		const lists = [ ...card.querySelectorAll('.u-tiles') ], n = lists.map((l) => l.querySelectorAll('.u-tile-i').length);
+		const phone = window.matchMedia('(max-width: 768px)').matches, show = n.map(() => 0);
+		let room = phone ? Infinity : Math.floor((v.widgets.clientWidth - 26 - (lists.length - 1) * (GAP - TILE + 40)) / TILE);
+
+		/* one each in turn; the radios, few as they are, always */
+		lists.forEach((l, k) => { if (l.parentNode.classList.contains('aps')) { show[k] = n[k]; room -= n[k]; } });
+		for (let more = true; more && room > 0;) {
+			more = false;
+			n.forEach((max, k) => { if (show[k] < max && room > 0) { show[k]++; room--; more = true; } });
+		}
+		lists.forEach((l, k) => l.querySelectorAll('.u-tile-i').forEach((t, i) => { t.hidden = i >= show[k]; }));
+	},
+
+	/* Top Radios | Top Clients | Top Apps in one card; the ring is the share of the traffic */
 	topCard(v, keys, radios, N) {
 		const s = v.snap;
-		const tile = (href, tip, glyph, label) => E(href ? 'a' : 'span', { 'class': 'u-tile-i', 'href': href, 'data-tip': tip },
-			[ E('span', { 'class': 'u-tile-g' }, [ glyph ]), E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
+		const bytes = (c) => (c.rx_bytes || 0) + (c.tx_bytes || 0), sum = (l, of) => l.reduce((n, x) => n + of(x), 0);
+		const tile = (href, tip, glyph, label, part) => E('a', { 'class': 'u-tile-i', 'href': href, 'data-tip': part > 0 ? `${tip} · ${part < .01 ? '<1' : Math.round(part * 100)}%` : tip },
+			[ share(glyph, part), E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
 		const empty = (t) => E('div', { 'class': 'u-wempty' }, [ t ]);
 		const col = {
-			aps: () => radios.length ? radios.map((r) => tile(L.url('admin/settings/wifi'), `${r.band} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}`,
-				cui.icon('wifi'), r.band)) : empty(s.radios.length ? _('All radios are off') : _('No Access Points')),
+			aps: () => {
+				const online = s.clients.filter((c) => c.online && c.wireless), all = sum(online, bytes);
+
+				return radios.length ? radios.map((r) => {
+					const mine = sum(online.filter((c) => c.wireless.iface?.radio?.name == r.name), bytes), n = sum(r.ifaces, (w) => w.clients.length);
+
+					return tile(L.url('admin/settings/wifi'), `${r.band} · ${n == 1 ? _('1 client') : _('%d clients').format(n)}${mine ? ` · ${data.fmtBytes(mine)}` : ''}`, cui.icon('wifi'), r.band, all ? mine / all : 0);
+				}) : empty(s.radios.length ? _('All radios are off') : _('No Access Points'));
+			},
 			clients: () => {
-				const list = s.clients.filter((c) => c.online).map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ]).sort((a, b) => b[1] - a[1]).slice(0, 6);
+				const all = sum(s.clients, bytes), list = s.clients.filter((c) => c.online).map((c) => [ c, bytes(c) ]).sort((a, b) => b[1] - a[1]).slice(0, CLIENTS);
 
 				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
-					cui.client(c, 24), c.display)) : empty(_('No Active Clients'));
+					cui.client(c, 24), c.display, all ? n / all : 0)) : empty(_('No Active Clients'));
 			},
-			apps: () => v.apps?.length ? v.apps.slice(0, 7).map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
-				E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), a.name)) :
-				empty(v.apps ? _('No application traffic yet') : v.apps === undefined ? '…' : _('The bandwidth monitor is not running'))
+			apps: () => {
+				const all = sum(v.apps || [], (a) => a.bytes);
+
+				return all ? v.apps.slice(0, APPS).map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
+					E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), a.name, a.bytes / all)) :
+					empty(v.apps ? _('No application traffic yet') : v.apps === undefined ? '…' : _('The bandwidth monitor is not running'));
+			}
 		};
 
-		return E('section', { 'class': 'u-box u-dtop' }, keys.map((k) => E('div', { 'class': `u-dtop-c ${k}` }, [
-			E('div', { 'class': 'u-dtop-h' }, [ N[k] ]), E('div', { 'class': 'u-tiles' }, col[k]()) ])));
+		return E('section', { 'class': 'u-box u-dtop' }, [ E('div', { 'class': 'u-dtop-r' }, keys.map((k) => E('div', { 'class': `u-dtop-c ${k}` }, [
+			E('div', { 'class': 'u-dtop-h' }, [ N[k] ]), E('div', { 'class': 'u-tiles' }, col[k]()) ]))) ]);
 	},
 
 	/*
-	 * Band, AP Radio TX Retries, WiFi Connectivity and AP Density in one
-	 * card, from the associated clients of the chosen band: retries per
-	 * transmitted frame since each client joined (iwinfo), connectivity as
-	 * the share of clients that are associated, authorized and have an
-	 * IPv4 address (DNS is not observed here), density from the median
-	 * signal.
+	 * Band, TX retries, WiFi connectivity and signal in one card, from the
+	 * associated clients of the chosen band: retries per transmitted frame
+	 * since each client joined (iwinfo), connectivity as the share of clients
+	 * that are authorized and have an IPv4 address, and where each client is
+	 * on the signal ruler. Tries to join that failed are not counted anywhere.
 	 */
 	wifiCard(v, keys, wclients, N) {
 		const bands = [ '2g', '5g', '6g' ].map((b) => data.BAND[b]);
@@ -352,38 +390,35 @@ return baseclass.extend({
 					cnt[RETRY.findIndex((t) => r >= t)]++;
 				});
 
-				return E('div', { 'class': 'u-dw' }, [ head(N.retries), E('div', { 'class': 'u-wscale', 'data-tip': _('Retries per transmitted frame since each client connected') },
-					RETRY.map((t, i) => E('div', {}, [ E('i', { 'class': `r${i}${cnt[i] ? ' on' : ''}` }, [ cnt[i] ? String(cnt[i]) : '' ]), E('span', {}, [ i ? `${t}%` : `${t}%+` ]) ]))),
+				return E('div', { 'class': 'u-dw' }, [ head(N.retries), E('div', { 'class': 'u-dretry', 'data-tip': _('Clients by repeated frames, counted since each one connected') }, [
+					E('div', {}, cnt.map((c, i) => E('i', { 'class': `r${i}${c ? ' on' : ''}` }, [ c ? String(c) : '' ]))),
+					E('div', {}, [ EDGE, ...RETRY ].map((t, i) => E('span', {}, [ i ? `${t}%` : `${t}%+` ]))) ]),
 				n ? '' : none ]);
 			},
 			connectivity: () => {
-				const steps = [ [ _('Association'), pct(n), _('Clients associated now') ],
-					[ _('Authentication'), pct(cl.filter((c) => c.wireless.sta?.authorized !== false).length), _('Associated clients that are authorized') ],
-					[ _('DHCP'), pct(cl.filter((c) => c.ipaddrs.length).length), _('Associated clients that have an IPv4 address') ],
-					[ _('DNS'), null, _('DNS lookups are not observed on this router') ] ];
-				const known = steps.map((x) => x[1]).filter((x) => x != null);
+				const steps = [ [ _('Authentication'), pct(cl.filter((c) => c.wireless.sta?.authorized !== false).length), _('Connected clients that are authorized') ],
+					[ _('DHCP'), pct(cl.filter((c) => c.ipaddrs.length).length), _('Connected clients that have an IPv4 address') ] ];
 
-				return E('div', { 'class': 'u-dw' }, [ head(N.connectivity, known.length ? E('span', { 'class': 'u-muted' }, [ _('Success'), ' ', E('span', { 'class': 'u-dok' }, [ `${Math.min(...known)}%` ]) ]) : ''),
+				return E('div', { 'class': 'u-dw' }, [ head(N.connectivity, n ? E('span', { 'class': 'u-muted' }, [ _('Success'), ' ', E('span', { 'class': 'u-dok' }, [ `${Math.min(...steps.map((x) => x[1]))}%` ]) ]) : ''),
 					E('div', { 'class': 'u-dsteps' }, steps.map(([ t, p, tip ]) => E('div', { 'data-tip': tip }, [ E('b', { 'class': p != null ? 'ok' : '' }, [ t ]), E('span', {}, [ p != null ? `${p}%` : '' ]) ]))),
 					n ? '' : none ]);
 			},
 			signal: () => {
-				const sig = cl.map((c) => c.signal).filter((x) => x != null).sort((a, b) => a - b);
-				const med = sig.length ? sig[sig.length >> 1] : null;
-				const pos = (d) => `left:${Math.max(0, Math.min(100, (d + 90) / 60 * 100)).toFixed(1)}%`;
-				const lvl = med == null ? null : med >= -67 ? [ 'u-dok', _('AP Density is Good') ] : med >= -75 ? [ 'u-dwarn', _('AP Density is Fair') ] : [ 'u-bad', _('AP Density is Poor') ];
+				const at = cl.filter((c) => c.signal != null).sort((a, b) => a.signal - b.signal), med = at[at.length >> 1]?.signal;
+				const [ cls, word ] = experience(med);
 
 				return E('div', { 'class': 'u-ddens' }, [
-					E('div', { 'class': `u-ddens-h ${lvl ? lvl[0] : ''}` }, lvl ? [ cui.icon('circle-check'), lvl[1] ] : [ N.signal ]),
-					E('div', { 'class': 'u-wsignal' }, [ E('div', { 'class': 'u-wsignal-bar' }, [
-						...cl.filter((c) => c.signal != null).map((c) => E('i', { 'style': pos(c.signal), 'data-tip': `${c.display} · ${c.signal} dBm` })),
-						med != null ? E('b', { 'class': 'u-dmark', 'style': pos(med), 'data-tip': _('Median signal %d dBm').format(med) }) : '' ]),
-						E('div', { 'class': 'u-wsignal-l' }, [ -90, -85, -80, -75, -70, -65, -60, -55, -50, -45, -40, -35, -30 ].map((x) => E('span', {}, [ String(x) ]))) ]),
+					E('div', { 'class': 'u-ddens-h', 'data-tip': at.length ? _('Median signal %d dBm').format(med) : null }, at.length ? [ E('span', { 'class': cls }, [ cui.icon(cls == 'u-dok' ? 'circle-check' : 'triangle-alert') ]), E('span', { 'class': cls }, [ _('WiFi Signal is %s').format(word) ]) ] : [ N.signal ]),
+					E('div', { 'class': 'u-druler' }, [
+						E('div', { 'class': 'u-druler-p' }, at.map((c) => E('a', { 'href': L.url('admin/clients') + `#client=${c.mac}`, 'class': experience(c.signal)[0], 'aria-label': c.display,
+							'style': `left:${(Math.max(0, Math.min(1, (c.signal - WEAK) / (STRONG - WEAK))) * 100).toFixed(1)}%`, 'data-tip': `${c.display} · ${c.signal} dBm` }, [ cui.client(c, 14) ]))),
+						E('div', { 'class': 'u-druler-b' }), E('div'),
+						E('div', { 'class': 'u-druler-l' }, Array.from({ length: (STRONG - WEAK) / 5 + 1 }, (x, i) => E('span', {}, [ String(WEAK + i * 5) ]))) ]),
 					n ? '' : none ]);
 			}
 		};
-		const pick = E('div', { 'class': 'u-dband', 'role': 'group', 'aria-label': _('Band') }, bands.map((b) => E('button', {
-			'type': 'button', 'class': b == band ? 'on' : '', 'aria-pressed': String(b == band), 'disabled': have(b) ? null : '',
+		const pick = E('div', { 'class': 'u-dband', 'role': 'group', 'aria-label': _('Band') }, bands.filter(have).map((b) => E('button', {
+			'type': 'button', 'class': b == band ? 'on' : '', 'aria-pressed': String(b == band),
 			'click': () => { v.band = b; cui.store('cortex.dash.band', b); this.draw(v); } }, [ b ])));
 		const row = keys.filter((k) => k != 'signal');
 
@@ -401,45 +436,48 @@ return baseclass.extend({
 	},
 
 	names() {
-		return { aps: _('Top APs'), clients: _('Top Clients'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
-			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology'), devices: _('Most Common Devices'), traffic: _('Application'),
-			calls: _('Phone Calls') };
+		return { aps: _('Top Radios'), clients: _('Top Clients'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
+			signal: _('WiFi Signal'), calls: _('Phone Calls'), traffic: _('Application'), tech: _('WiFi Technology'), channels: _('Active Channels'), devices: _('Most Common Devices') };
 	},
 
-	/* D06: Dashboard Widgets drawer: choose, one Reorder mode (drag the
-	   grip, or arrow keys on it) and Restore Default at the foot. */
+	/*
+	 * The Dashboard Widgets drawer: a group of widgets with a small drawing
+	 * of its card, one Reorder mode for the groups (drag the grip, or arrow
+	 * keys on it) and Restore Default at the foot.
+	 */
 	customize(v) {
-		const names = this.names();
+		const names = this.names(), TITLE = { top: _('Most Active'), wifi: _('WiFi'), rings: _('Charts') };
+		const title = (g) => TITLE[g] ?? names[GROUPS[g][0]];
 		const panel = v.wpanel ??= new cui.Panel({ onclose: () => { v.reorder = false; } });
 		const save = (list) => { cui.store('cortex.dash.widgets', list); this.draw(v); panel.draw(); v.loadCalls?.(); };
 
 		v.lpanel?.close();
+		v.ipanel?.close();
 
 		const render = () => {
 			const on = this.layout();
-			const order = v.worder = (v.worder || on).filter((k) => names[k]);
-
-			Object.keys(names).forEach((k) => { if (order.indexOf(k) < 0) order.push(k); });
-
-			const keep = () => save(order.filter((k) => on.indexOf(k) >= 0));
-			const move = (k, d) => {
-				const i = order.indexOf(k);
+			/* the groups as they stand on the page; those without a widget keep their place in the list */
+			const order = v.worder ??= [ ...new Set([ ...on.map((k) => Object.keys(GROUPS).find((g) => GROUPS[g].includes(k))), ...Object.keys(GROUPS) ]) ];
+			const list = (shown) => order.flatMap((g) => GROUPS[g].filter(shown));
+			const keep = () => save(list((k) => on.includes(k)));
+			const move = (g, d) => {
+				const i = order.indexOf(g);
 
 				if (i + d < 0 || i + d >= order.length)
 					return;
 
 				order.splice(i, 1);
-				order.splice(i + d, 0, k);
+				order.splice(i + d, 0, g);
 				keep();
-				panel.body.querySelector(`[data-k="${k}"] .u-wgrip`)?.focus();
+				panel.body.querySelector(`[data-k="${g}"] .u-wgrip`)?.focus();
 			};
 			const drag = (ev) => {
-				const row = ev.currentTarget.parentNode, list = row.parentNode;
+				const row = ev.currentTarget.closest('.u-wgroup'), all = row.parentNode;
 
 				/* window listeners: moving the row in the DOM drops pointer capture */
-				const mv = (e) => list.insertBefore(row, [ ...list.children ].filter((x) => x != row && e.clientY < x.getBoundingClientRect().top + x.offsetHeight / 2)[0] || null);
+				const mv = (e) => all.insertBefore(row, [ ...all.children ].filter((x) => x != row && e.clientY < x.getBoundingClientRect().top + x.offsetHeight / 2)[0] || null);
 				const up = () => {
-					const next = [ ...list.children ].map((x) => x.dataset.k);
+					const next = [ ...all.children ].map((x) => x.dataset.k);
 
 					[ 'pointermove', 'pointerup', 'pointercancel' ].forEach((t) => window.removeEventListener(t, t == 'pointermove' ? mv : up));
 					row.classList.remove('drag');
@@ -455,21 +493,18 @@ return baseclass.extend({
 			};
 
 			return E('div', { 'class': 'u-wpanel' }, [
-				cui.section(null, [
-					E('div', { 'class': `u-wlist${v.reorder ? ' on' : ''}` }, order.map((k) => E('div', { 'class': 'u-wpick', 'data-k': k }, [
-						v.reorder ? E('button', { 'type': 'button', 'class': 'u-wgrip', 'aria-label': _('Move %s (arrow keys)').format(names[k]),
-							'pointerdown': drag,
-							'keydown': (ev) => { if (/^Arrow(Up|Down)$/.test(ev.key)) { ev.preventDefault(); move(k, ev.key == 'ArrowUp' ? -1 : 1); } } }) : '',
-						E('label', { 'class': 'u-check' }, [ E('input', { 'type': 'checkbox', 'checked': on.indexOf(k) >= 0 ? '' : null,
-							'change': (ev) => save(order.filter((x) => x == k ? ev.target.checked : on.indexOf(x) >= 0)) }), E('span', {}, [ names[k] ]) ])
-					]))),
-					E('button', { 'type': 'button', 'class': 'u-link u-wreorder', 'click': () => { v.reorder = !v.reorder; panel.draw(); } },
-						[ v.reorder ? _('Done') : _('Reorder') ])
-				]),
+				E('button', { 'type': 'button', 'class': 'u-link u-wreorder', 'click': () => { v.reorder = !v.reorder; panel.draw(); } }, [ v.reorder ? _('Done') : _('Reorder') ]),
+				E('div', { 'class': 'u-wlist' }, order.map((g) => E('section', { 'class': 'u-wgroup', 'data-k': g }, [
+					E('header', {}, [ E('strong', {}, [ title(g) ]), v.reorder ? E('button', { 'type': 'button', 'class': 'u-wgrip', 'aria-label': _('Move %s (arrow keys)').format(title(g)),
+						'pointerdown': drag, 'keydown': (ev) => { if (/^Arrow(Up|Down)$/.test(ev.key)) { ev.preventDefault(); move(g, ev.key == 'ArrowUp' ? -1 : 1); } } }) : '' ]),
+					E('div', { 'class': `u-wdraw ${g}`, 'aria-hidden': 'true' }, Array.from({ length: 8 }, () => E('i'))),
+					...GROUPS[g].map((k) => E('label', { 'class': 'u-check' }, [ E('input', { 'type': 'checkbox', 'checked': on.includes(k) ? '' : null,
+						'change': (ev) => save(list((x) => x == k ? ev.target.checked : on.includes(x))) }), E('span', {}, [ names[k] ]) ]))
+				]))),
 				cui.note(_('The chart stays at the top. Choices are kept in this browser.')),
 				E('div', { 'class': 'u-wfoot' }, [ E('button', { 'type': 'button', 'class': 'u-link u-wrestore',
 					'disabled': JSON.stringify(on) == JSON.stringify(DEFAULT) ? '' : null,
-					'click': () => { v.worder = null; v.reorder = false; cui.store('cortex.dash.widgets', null); this.draw(v); panel.draw(); v.loadCalls?.(); } }, [ _('Restore Default') ]) ])
+					'click': () => { v.worder = null; v.reorder = false; save(null); } }, [ _('Restore Default') ]) ])
 			]);
 		};
 

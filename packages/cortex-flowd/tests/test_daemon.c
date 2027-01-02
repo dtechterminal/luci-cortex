@@ -1811,6 +1811,20 @@ static void test_sides(void)
 		snprintf(n, sizeof(n), "198.51.%d.%d", i >> 8, i & 255);
 		side_flow("192.0.2.10", n, (uint16_t)i, DIR_OUTGOING, lan, wan, a, 0, NULL, NULL);
 	}
+	/* a chart's columns: those just now, one that was blocked a minute ago */
+	struct flow_entry was = { .family = AF_INET, .proto = 6, .dir = DIR_OUTGOING, .result = FLOW_BLOCKED, .start = mono_now() - 60 };
+	char since[16];
+	ring_write(&was);
+	snprintf(since, sizeof(since), "%u", (unsigned)time(NULL) - 100);
+	o = COUNT("cols", "result", "since", since, "step", "30");
+	CHECK(strstr(o, "step=30 =0 =0 =0 =4000 =0 =1 =0 =0 "), "counts: bars, allowed and blocked by the time they began");
+	o = COUNT("cols", "result", "since", since);
+	CHECK(!strstr(o, "step="), "counts: no bars unless asked for");
+	o = COUNT("cols", "result", "step", "30");
+	CHECK(!strstr(o, "step="), "counts: no bars without a beginning");
+	snprintf(since, sizeof(since), "%u", (unsigned)time(NULL) - 86400);
+	o = COUNT("cols", "result", "since", since, "step", "1");
+	CHECK(!strstr(o, "step="), "counts: no more bars than a chart has room for");
 	o = COUNT("cols", "src_port,src_mac");
 	CHECK(strstr(o, "_rest=3990 ") && strstr(o, "02:00:00:00:00:a1=4000 "), "counts: 4000 ports");
 	geoip_v4 = db;
