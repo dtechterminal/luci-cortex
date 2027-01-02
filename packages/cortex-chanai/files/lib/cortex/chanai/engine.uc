@@ -217,6 +217,11 @@ export function create(env, saved) {
 		return length(r.samples) ? r.samples[length(r.samples) - 1] : null;
 	}
 
+	/* what the radio may send on the channels that it can choose from */
+	function power_of(r, info, block, cands) {
+		return ai.power_map([ block, ...cands.blocks ], phy_of(r, info)?.freqs, info.txpower);
+	}
+
 	/* the current channel's score from the last scan and the last sample */
 	function cur_score(r, info) {
 		const b = cur_block(r, info);
@@ -231,7 +236,9 @@ export function create(env, saved) {
 
 		if (!length(sv)) return null;
 
-		return ai.score(b, { survey: sv, neighbours: r.scan?.neighbours ?? [], floor: ai.noise_floor(sv) });
+		const c = ai.candidates(cand_ctx(r, info, b));
+
+		return ai.score(b, { survey: sv, neighbours: r.scan?.neighbours ?? [], floor: ai.noise_floor(sv), power: power_of(r, info, b, c) });
 	}
 
 	/* --------------------------------------------------------------
@@ -306,7 +313,7 @@ export function create(env, saved) {
 
 		return {
 			blocks: cands.blocks, current: block, survey: sv, neighbours: neighbours,
-			floor: ai.noise_floor(sv), dfs_of: dfs_of, radar: radar,
+			floor: ai.noise_floor(sv), dfs_of: dfs_of, radar: radar, power: power_of(r, info, block, cands),
 			min_gain: S.cfg.min_gain, stay_bonus: S.cfg.stay_bonus
 		};
 	}
@@ -447,7 +454,7 @@ export function create(env, saved) {
 		r.last_run = {
 			t: now, trigger: trigger, current: pl.pub_current, best: pl.pub_best,
 			proposed: confirmed ? pl.pub_proposed : null, ranked: pl.ranked,
-			neighbours: neighbours_pub(sc.neighbours), reason: confirmed ? pl.reason : null,
+			neighbours: neighbours_pub(sc.neighbours), reason: confirmed ? pl.reason : pl.held,
 			confirmed_by: how, scanned: length(sc.freqs)
 		};
 
@@ -455,7 +462,7 @@ export function create(env, saved) {
 			r.plan = null;
 			finish_run(r, trigger, 'no_change', {
 				from: brief(block), score: ai.round2(pl.current.cost),
-				reason: pl.proposed ? 'the gain did not hold on a second scan' : `ch ${block.primary} is still the best choice`
+				reason: pl.proposed ? 'the gain did not hold on a second scan' : pl.held ?? `ch ${block.primary} is still the best choice`
 			});
 
 			return { ok: true, result: 'no_change' };

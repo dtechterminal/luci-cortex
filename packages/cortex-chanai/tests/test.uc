@@ -344,6 +344,51 @@ eq(ai.BLOCKS_5G['160'], [ 36, 100, 149 ], 'the 160 MHz block starts');
 eq(map([ 2412, 2999, 3000, 5180, 5925, 5930, 5955 ], ai.band_of), [ '2g', '2g', '5g', '5g', '5g', '6g', '6g' ], 'band cut-offs (data.js freqBand)');
 
 /* ------------------------------------------------------------------ */
+section('power');
+
+/* the same radio with a country's limits, as nl80211 gives them (wireless-regdb) */
+function country(low, high) {
+	return { ...MT, freqs: map(MT.freqs, (f) => ({ ...f, max_power: f.freq < 5250 ? low : f.freq > 5700 ? high : 20 })) };
+}
+
+const DE = country(23, 14), IN = country(27, 27);
+
+/* ext: how busy 36-48 and 149-161 are with others */
+function power_plan(phy, cur, low, high, set) {
+	const c = ai.candidates(ctx(phy, 80)), block = ai.block_for('5g', cur, 80), sv = {};
+
+	for (let f in phy.freqs) sv['' + f.freq] = { ext: f.freq < 5500 ? low : high, noise: -92 };
+
+	const input = { blocks: c.blocks, current: block, survey: sv, neighbours: [], power: ai.power_map([ block, ...c.blocks ], phy.freqs, set) };
+
+	return { ...ai.plan(input), input };
+}
+
+const to = (p) => p.proposed ? (p.proposed.primary < 100 ? 'low' : 'high') : null;
+
+let q = power_plan(DE, 36, 0.4, 0.1);
+
+eq([ to(q), q.pub_current.power, q.pub_best.power ], [ null, 23, 23 ], 'DE: a quieter 149 with 9 dB less is no reason to leave 36');
+eq(q.held, 'Ch 149 is quieter, but this router may send only 14 dBm there, 9 dB less than on ch 36, so it would not reach as far.', 'DE: and it says so');
+q = power_plan(DE, 36, 0.9, 0.02);
+eq([ to(q), q.held ], [ 'high', null ], 'DE: 36 nearly full and 149 empty is one');
+ok(match(q.reason, /88% less outside airtime\. It is that much better although this router may send only 14 dBm there, 9 dB less than on ch 36\.$/), `DE: the reason names the price: ${q.reason}`);
+eq(ai.confirm_samples(q.input, q, [ { freq: 5180, ext: 0.9 }, { freq: 5180, ext: 0.4 }, { freq: 5180, ext: 0.9 } ]), 1, 'DE: a sample with less gain does not confirm');
+q = power_plan(DE, 149, 0.1, 0.1);
+eq([ to(q), q.reason ], [ 'low', 'Ch 36 has 9 dB more power allowed.' ], 'DE: as busy, it goes where it may send more');
+eq(to(power_plan(DE, 149, 0.9, 0.02)), null, 'DE: but not to a full channel');
+q = power_plan(DE, 36, 0.4, 0.1, 10);
+eq([ to(q), q.pub_proposed?.power ], [ 'high', 10 ], 'DE: with 10 dBm typed for the radio the limits make no difference');
+
+for (let cur in [ 36, 149 ]) {
+	q = power_plan(IN, cur, cur == 36 ? 0.4 : 0.1, cur == 36 ? 0.1 : 0.4);
+	ok(to(q) == (cur == 36 ? 'high' : 'low') && !match(q.reason, /dBm|power/), `IN: from ${cur} to the quieter channel, as before: ${q.reason}`);
+	eq([ to(power_plan(IN, cur, 0.1, 0.1)), power_plan(IN, cur, 0.1, 0.1).held ], [ null, null ], `IN: as busy, it stays on ${cur}`);
+}
+q = power_plan(MT, 36, 0.4, 0.1);
+eq([ to(q), q.pub_current.power ], [ 'high', null ], 'a driver that names no power: as before');
+
+/* ------------------------------------------------------------------ */
 section('engine');
 
 const T0 = 1764730200;	/* 2025-12-03 02:50 UTC (the fake router runs on UTC) */
@@ -822,6 +867,20 @@ eq(F.surveys, 0, 'off: no survey');
 eq([ F.rs().state, F.rs().width, F.rs().dfs?.reason ], [ 'disabled', 80, 'no_radar_detection' ], 'off: DFS known from the phy');
 eq(F.rs().width160?.reasons, [ 'no_radar_detection', 'not_verified' ], 'off: 160 MHz reasons');
 eq(map(filter(F.rs().channels ?? [], (c) => c.usable), (c) => c.channel), [ 36, 40, 44, 48, 149, 153, 157, 161 ], 'off: channels at the configured width');
+
+/* power, on the whole way: Germany stays and says why, India moves */
+for (let cc, phy in { DE: DE, IN: IN }) {
+	F = fake({ phy: phy });
+	F.neighbours = [];
+	for (let f in phy.freqs) F.busy['' + f.freq] = f.freq < 5500 ? 0.4 : 0.1;
+	F.run_until(slot + 3600);
+	eq([ F.scans > 0, length(F.csa_log) ], [ true, cc == 'DE' ? 0 : 1 ], `${cc}: ${cc == 'DE' ? 'no move to a much weaker channel' : 'a move'}`);
+
+	const why = F.rs().last_run.reason, said = filter(F.hist(), (e) => e.type == 'scan')[0]?.reason;
+
+	ok(!!match(why, /9 dB less than on ch 36/) == (cc == 'DE'), `${cc}: the page gets the reason: ${why}`);
+	if (cc == 'DE') eq(said, why, 'DE: and the history');
+}
 
 printf('%d passed, %d failed\n', passed, failed);
 exit(failed ? 1 : 0);

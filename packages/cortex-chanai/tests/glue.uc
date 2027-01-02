@@ -68,7 +68,7 @@ global.STUB = {
 		/* feature_flags 256: NL80211_FEATURE_AP_SCAN (mt7603; mt7615 with
 		 * the mt76 AP-scan patch) */
 		wiphy: [ { wiphy: 0, wiphy_name: 'phy0', feature_flags: 256, wiphy_bands: [ { freqs: phy2g.freqs } ] },
-			{ wiphy: 1, wiphy_name: 'phy1', feature_flags: 256, wiphy_bands: [ null, { freqs: phy.freqs } ], interface_combinations: phy.interface_combinations } ],
+			{ wiphy: 1, wiphy_name: 'phy1', feature_flags: 256, wiphy_bands: [ null, { freqs: map(phy.freqs, (f) => ({ ...f, max_tx_power: 2350 })) } ], interface_combinations: phy.interface_combinations } ],
 		interface: { [IF]: { ifname: IF, wiphy: 1, wiphy_freq: 5180, channel_width: 3, center_freq1: 5210, iftype: 3 } },
 		reg: { reg_alpha2: 'IN', dfs_region: 0 },
 		station: { [IF]: [ { mac: '00:00:5e:00:53:01', sta_info: { rx_bytes64: 1000, tx_bytes64: 2000 } } ] },
@@ -129,6 +129,7 @@ const p = env.phy(r1);
 
 eq([ p.band, p.country, p.dfs_region, p.radar_widths, p.ap_scan ], [ '5g', 'IN', 0, [], true ], 'phy: IN, DFS-UNSET, no radar widths, AP scan');
 eq(length(p.freqs), length(phy.freqs), 'phy: freqs from wiphy 1 only');
+eq(p.freqs[0].max_power, 23, 'phy: the most power of a channel, whole dBm');
 
 /* a radio that is off still gets its phy readout (DFS, 160 MHz, channels) */
 const p0 = env.phy(filter(radios, (r) => r.name == 'radio0')[0]);
