@@ -141,8 +141,8 @@ function status() {
 			/* null: a state.json of an older layout (not known yet) */
 			signed: up.release_signed(st) } : null,
 		compare: cmp,
-		/* the popup and the Update button: a newer v-tag, or any release on a dev/unknown build */
-		available: cmp == 'upgrade' || cmp == 'unknown',
+		/* the popup and the Update button */
+		available: up.offered(cmp, r?.published, up.built()),
 		dismissed: s.dismissed,
 		last_check: st.last_check,
 		last_attempt: st.last_attempt,
