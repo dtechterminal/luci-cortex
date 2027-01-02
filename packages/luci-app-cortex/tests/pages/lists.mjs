@@ -493,4 +493,18 @@ test('settings: routes, also one that refuses', 'g2425g', 'admin/settings/policy
 	is(l.includes('2001:db8:1::/56|-|-|Connected|-|Refused: no network uses these addresses') && !l.some((x) => /unreachable/.test(x)), 'in words', l);
 }, home);
 
+test('settings: an object without Internet', 'g2425g', 'admin/settings/policy/objects', async (p, is, s) => {
+	const l = sent(s);
+	await p.until(() => document.querySelector('.u-stbl tbody tr'), 'the objects');
+	is(/Blocked at set times\|-\|/.test(await p.eval(() => [ ...document.querySelector('.u-stbl tbody tr').cells ].map((c) => c.textContent).join('|'))), 'its state; its own policy is no other user');
+	await p.eval(() => document.querySelector('.u-stbl tbody tr').click());
+	await p.until(() => document.querySelector('.u-form input[value=no]'), 'the editor', 8000);
+	is(await p.eval(() => document.querySelector('.u-form input[value=no]').checked && document.querySelector('.u-form input[value=weekly]').checked), 'as it is');
+	await p.eval(() => document.querySelector('.u-form input[value=daily]').click());
+	await press(p, '.u-ebar button', 'Apply Changes');
+	for (let i = 0; i < 40 && !l.length; i++) await sleep(100);
+	await sleep(300);
+	is(l.length > 0 && l.every(([ , c, n ]) => c == 'firewall' && n == 'rule3') && /weekdays/.test(JSON.stringify(l)), 'only its policy changes, and its name is not taken', l);
+}, home);
+
 await run();

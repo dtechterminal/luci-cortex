@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require uci';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.e as E';
@@ -26,8 +27,12 @@ function values(s, leases, most = 4) {
 	if (!all.length)
 		return null;
 
-	return E('span', { 'class': 'u-chips-ro' }, [ ...all.slice(0, most).map((m) => set.chip(host(m) || m, 'plain', { 'data-tip': host(m) ? m : null })),
-		all.length > most ? set.chip(`+${all.length - most}`, 'plain', { 'data-tip': all.slice(most, most + 20).join(', ') }) : '' ]);
+	return set.few(all.map((m) => host(m) ? [ host(m), m ] : m), most);
 }
 
-return baseclass.extend({ KINDS, KNAME, kindOf, members, values });
+/* the policy that keeps an object from the Internet, as Objects makes it: refuses what comes from the
+   object in any zone and wants to go there, and nothing else */
+const OFFLINE = { src: '*', dest: 'wan', proto: 'all', target: 'REJECT' };
+const offline = (s) => uci.sections('firewall', 'rule').find((r) => r.ipset == `${s.name} src` && Object.entries(OFFLINE).every(([ k, v ]) => r[k] == v));
+
+return baseclass.extend({ KINDS, KNAME, kindOf, members, values, OFFLINE, offline });
