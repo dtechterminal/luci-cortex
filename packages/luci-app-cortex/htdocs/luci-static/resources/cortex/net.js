@@ -443,7 +443,7 @@ const WAIT_MAX = 300000, AWAKE = 1500000;	/* ms: the longest wait before a new t
 let line = null;	/* the stream: { ctl, up, fast (counters come), born, page (its own object, null: asked and refused), fed (the feeds that came), given (those the router said yes to) } */
 let said = null;	/* what the router told last: { epoch, ver } */
 let tries = 0, again = 0, renew = 0, back = 0, lease = 0, used = false;
-let hear = [];		/* [ topics, fn ] of the view on show */
+let hear = [];		/* [ topics, fn, stays ] of the view on show; one that stays is the whole page's */
 let rate = null;	/* { names, fn }: the counters it wants */
 const feeds = new Map();	/* name -> { take, open, lost }: the feeds it wants, see feed() */
 let nudged = 0, later = 0;
@@ -687,6 +687,10 @@ return baseclass.extend({
 
 	/* the stream is up */
 	live: () => !!line?.up,
+	/* something was typed or chosen in this view: a page that loads again would lose it */
+	typed: () => !!page?.typed,
+	/* the same as onNews() for every view of this page, when a view has the stream open: it opens none */
+	onNewsAlways: (names, fn) => { hear.push([ names.split(' '), fn, true ]); },
 	/* run fn when one of these topics changed, until the view goes or the function it returns is called */
 	onNews: (names, fn) => {
 		const h = [ names.split(' '), fn ];
@@ -764,7 +768,7 @@ return baseclass.extend({
 		/* what waited for this page to be done waits for the next one */
 		first = p?.idle || [];
 		mark(null);
-		hear = []; rate = null;
+		hear = hear.filter((h) => h[2]); rate = null;
 		/* the next view may want the same ones: told when it shows */
 		if (feeds.size) first.push(nudge);
 		feeds.clear();
