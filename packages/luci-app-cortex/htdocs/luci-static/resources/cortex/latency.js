@@ -79,13 +79,20 @@ const ago = (t) => data.ago(t, '-');
 
 /* ---- histories: one call for all the targets of a range ---- */
 
+const LONGER = { '1w': '1W', '1m': '1M' };
+const RANGES = { '1h': '1H', '24h': '24H', ...LONGER };
+const SPOKEN = { '1h': _('Last hour'), '24h': _('Last 24 hours'), '1w': _('Last week'), '1m': _('Last month') };
 const asked = {};	/* range -> answer, until its call leaves */
 /* an answer's lines, "t avg min max loss" ("-" for none) -> points */
 const points = (text) => String(text).split('\n').filter(Boolean).map((l) => l.split(' ').map((v) => v == '-' ? null : +v));
 
-/* { range, points: [[t, avg, min, max, loss%]] } of a target's last 1h or 24h (raw: the caller handles errors).
+/* { range, points: [[t, avg, min, max, loss%]] } of a target's last 1h or 24h, or 1w and 1m from a USB
+   drive when status has them in "longer" (raw: the caller handles errors).
    A call per range, since cortex/net.js sends the same call once while a page opens */
 function history(target, range) {
+	if (LONGER[range])
+		return callHistory(target, range);
+
 	asked[range] ??= new Promise((res) => window.setTimeout(res, 0)).then(() => {
 		delete asked[range];
 
@@ -367,7 +374,7 @@ const Widget = baseclass.extend({
 		/* D05: UniFi's console row under Throughput; it opens the full section */
 		this.bar = E('button', { 'type': 'button', 'class': 'u-dlat', 'hidden': '', 'click': () => this.o.open?.() });
 
-		this.range = data.store('cortex.lat.range') == '24h' ? '24h' : '1h';
+		this.range = this.picked = Object.hasOwn(RANGES, data.store('cortex.lat.range')) ? data.store('cortex.lat.range') : '1h';
 		this.open = {};
 		this.rows = {};
 		this.hist = {};
@@ -391,11 +398,11 @@ const Widget = baseclass.extend({
 	},
 
 	drawCap() {
-		dom.content(this.capBox, [ [ '1h', '1H' ], [ '24h', '24H' ] ].map(([ id, label ]) => E('button', {
+		dom.content(this.capBox, Object.entries(RANGES).filter(([ id ]) => !LONGER[id] || this.st?.longer?.includes(id)).map(([ id, label ]) => E('button', {
 			'type': 'button', 'class': id == this.range ? 'active' : '', 'aria-pressed': String(id == this.range),
-			'aria-label': id == '1h' ? _('Last hour') : _('Last 24 hours'),
+			'aria-label': SPOKEN[id],
 			'click': () => {
-				this.range = id;
+				this.range = this.picked = id;
 				data.store('cortex.lat.range', id);
 				this.drawCap();
 				this.loadHist().then(() => this.draw());
@@ -421,7 +428,16 @@ const Widget = baseclass.extend({
 			this.st = st;
 			this.node.hidden = this.bar.hidden = false;
 
-			return syncIcons(st.targets).then(() => this.range == '24h' ? this.loadHist() : null).then(() => {
+			/* a week and a month are there only with the drive's history */
+			const longer = String(st.longer || '');
+
+			if (longer != this.longer) {
+				this.longer = longer;
+				this.range = !LONGER[this.picked] || st.longer?.includes(this.picked) ? this.picked : '1h';
+				this.drawCap();
+			}
+
+			return syncIcons(st.targets).then(() => this.range != '1h' ? this.loadHist() : null).then(() => {
 				this.draw();
 
 				/* favicons being fetched: look again soon */
@@ -437,25 +453,29 @@ const Widget = baseclass.extend({
 		}).catch(() => false);
 	},
 
-	/* 24 h: five-minute points from the history call, refreshed at most every 5 minutes */
+	/* 24 h and longer: points from the history call, refreshed at most every 5 minutes */
 	loadHist(force) {
-		const ts = (this.st?.targets || []).filter((t) => t.enabled);
+		const ts = (this.st?.targets || []).filter((t) => t.enabled), range = this.range;
+
+		if (range == '1h')
+			return Promise.resolve();
 
 		return Promise.all(ts.map((t) => {
 			const h = this.hist[t.id];
 
-			if (!force && h && h.host == t.host && Date.now() - h.at < 300000)
+			if (!force && h && h.host == t.host && h.range == range && Date.now() - h.at < 300000)
 				return null;
 
-			return history(t.id, '24h').then((r) => {
-				this.hist[t.id] = { host: t.host, at: Date.now(), points: r?.points || [] };
+			return history(t.id, range).then((r) => {
+				if (range == this.range)
+					this.hist[t.id] = { host: t.host, range, at: Date.now(), points: r?.points || [], error: LONGER[range] && r?.error };
 			}).catch(() => {});
 		}));
 	},
 
 	points(t) {
-		if (this.range == '24h')
-			return (this.hist[t.id]?.host == t.host ? this.hist[t.id].points : []).map((p) => [ p[0], p[1] ]);
+		if (this.range != '1h')
+			return (this.hist[t.id]?.host == t.host && this.hist[t.id].range == this.range ? this.hist[t.id].points : []).map((p) => [ p[0], p[1] ]);
 
 		return (t.spark || []).map((p) => [ p[0], p[1] ]);
 	},
@@ -547,7 +567,7 @@ const Widget = baseclass.extend({
 				dom.content(r.spark, r.chart.node);
 		}
 		else
-			dom.content(r.spark, E('span', { 'class': 'u-lat-wait' }, [ t.error && t.samples ? _('No answer') : _('Collecting…') ]));
+			dom.content(r.spark, E('span', { 'class': 'u-lat-wait' }, [ this.range != '1h' && this.hist[t.id]?.error ? _('The USB drive does not answer') : t.error && t.samples ? _('No answer') : _('Collecting…') ]));
 
 		if (this.open[t.id])
 			this.details(t, r);

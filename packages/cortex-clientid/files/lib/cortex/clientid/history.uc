@@ -191,6 +191,42 @@ export function query(h, mac, range) {
 };
 
 /*
+ * The whole hours after "after" (a time, the start of an hour) that were
+ * sampled from start to end, for the history on a drive:
+ * [ [ hour, { MAC: [ rx, tx ] } ] ], oldest first. A client without traffic in
+ * an hour is not in it. Not the newest slot of 24 hours ago: it is partly
+ * overwritten.
+ */
+export function hours(h, after) {
+	const R = RANGES['1d'], k = R.key, per = 3600 / R.step, out = [];
+
+	if (h.last == null)
+		return out;
+
+	const end = int(h.last / 3600) * 3600;
+	let t = max(int((h.last - R.n * R.step) / 3600) * 3600 + 3600, int((h.first + 3599) / 3600) * 3600, (after ?? 0) + 3600);
+
+	for (; t < end; t += 3600) {
+		const macs = {};
+
+		for (let mac, r in h.rings) {
+			let rx = 0, tx = 0;
+
+			for (let m = t / R.step; m < t / R.step + per; m++)
+				if (m >= r[k + 'since'] && m <= r[k + 'last']) {
+					rx += r[k + 'rx'][m % R.n];
+					tx += r[k + 'tx'][m % R.n];
+				}
+			if (rx || tx)
+				macs[mac] = [ rx, tx ];
+		}
+		push(out, [ t, macs ]);
+	}
+
+	return out;
+};
+
+/*
  * Live rates from the same counters: st keeps the last different reading
  * per MAC. rows are [ mac, rx_bytes, tx_bytes, conns ], now in seconds.
  * Returns MAC -> { conns, rx, tx, down, up } with down/up in bit/s from

@@ -114,3 +114,11 @@ export function crontab_update(line, tag, path, install, lockdir) {
 export const PUBLIC_RESOLVERS = [ '8.8.8.8', '8.8.4.4', '1.1.1.1', '1.0.0.1', '9.9.9.9', '149.112.112.112',
 	'208.67.222.222', '208.67.220.220' ];
 export const PROBE_TARGETS = [ '1.1.1.1', '8.8.8.8' ];
+
+/* The longer ranges of a service's chart: what is kept on the USB drive that
+ * the person chose for Flows (cortex.charthistory RANGES). c: a uci cursor */
+export function drive_ranges(c) {
+	const s = c.get_all('cortex', 'flows') ?? {};
+
+	return s.history == '1' && s.history_drive ? [ '1w', '1m' ] : [];
+};

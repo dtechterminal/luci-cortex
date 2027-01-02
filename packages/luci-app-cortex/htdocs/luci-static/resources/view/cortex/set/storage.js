@@ -113,7 +113,7 @@ return view.extend({
 			!h.on ? [ 'info', _('Off. Insights > Flows keeps connections in the router\'s memory only, usually for some hours, and loses them at a restart.') ] :
 			[ 'circle-check', _('On.') + ' ' + since + (h.restarted ? ' ' + _('The history that was there was damaged, so a new one was begun.') : '') ];
 
-		f.check('on', _('Enable'), h.on, _('Keep the connections of Insights > Flows on a USB drive'));
+		f.check('on', _('Enable'), h.on, _('Keep the connections of Insights > Flows on a USB drive, and a month of each client\'s traffic and of the Internet latency'));
 		f.select('drive', _('Drive'), h.drive || disks[0]?.uuid, [
 			...disks.map((d) => [ d.uuid, label(d) ]),
 			...(h.drive && !chosen ? [ [ h.drive, _('%s (not plugged in)').format(h.name || _('The drive')) ] ] : []),
@@ -144,7 +144,7 @@ return view.extend({
 			});
 		} }, [ _('Save') ]);
 		const wipe = E('button', { 'type': 'button', 'class': 'btn cbi-button-negative', 'click': () => ui.showModal(_('Delete History'), [
-			E('p', {}, [ _('Delete the flow history on %s? Other files on the drive stay. What is in the router\'s memory stays until newer connections take its place.').format(h.name || _('the drive')) ]),
+			E('p', {}, [ _('Delete the flow history on %s, and the traffic and latency that were kept with it? Other files on the drive stay. What is in the router\'s memory stays until newer connections take its place; the last day of the two charts is written again.').format(h.name || _('the drive')) ]),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {

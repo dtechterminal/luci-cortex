@@ -126,12 +126,26 @@ static const struct col CHANAI[] = {
 	{ "time", T_INT, false }, { "radio", T_TEXT, false }, { "type", T_TEXT, false }, { "detail", T_TEXT, false },
 };
 
+/* five-minute points of the latency targets */
+static const struct col LATENCY[] = {
+	{ "time", T_INT, false }, { "host", T_NAME, false },
+	{ "avg", T_REAL, false }, { "min", T_REAL, false }, { "max", T_REAL, false }, { "loss", T_REAL, false },
+};
+
+/* bytes of each client by the hour */
+static const struct col TRAFFIC[] = {
+	{ "time", T_INT, false }, { "mac", T_NAME, false }, { "rx", T_INT, false }, { "tx", T_INT, false },
+};
+
 #define COLS(c) c, sizeof(c) / sizeof(c[0])
 static const struct def DEFS[] = {
 	{ "flows", P_DRIVE, "start", true, 0, COLS(FLOWS) },
 	{ "speedtest", P_FLASH, "time", false, 100, COLS(SPEEDTEST) },
 	{ "health", P_FLASH, "time", false, 3000, COLS(HEALTH) },
 	{ "chanai", P_FLASH, "time", false, 500, COLS(CHANAI) },
+	/* 40 days of 6 targets, and of 64 clients with the hour's own row */
+	{ "latency", P_DRIVE, "time", false, 70000, COLS(LATENCY) },
+	{ "traffic", P_DRIVE, "time", false, 62400, COLS(TRAFFIC) },
 };
 #define COLS_MAX 32
 
@@ -371,22 +385,28 @@ static int allowed(void *p, int what, const char *a, const char *b, const char *
 
 #define SCHEMA_MAX 6
 
+static bool has_names(const struct def *def)
+{
+	for (size_t i = 0; i < def->n; i++)
+		if (def->cols[i].type == T_NAME)
+			return true;
+	return false;
+}
+
 /* the statements that make the file of a store; sqlite3_free() each */
 static int schema(const struct def *def, char *out[SCHEMA_MAX])
 {
 	static const char *const TYPE[] = { "INTEGER", "REAL", "TEXT", "INTEGER" };
 	sqlite3_str *s = sqlite3_str_new(NULL);
-	bool names = false;
 	int n = 0;
 
 	sqlite3_str_appendall(s, "CREATE TABLE rows(id INTEGER PRIMARY KEY");
 	for (size_t i = 0; i < def->n; i++) {
 		sqlite3_str_appendf(s, ",\"%w\" %s", def->cols[i].name, TYPE[def->cols[i].type]);
-		names |= def->cols[i].type == T_NAME;
 	}
 	sqlite3_str_appendall(s, ") STRICT");
 	out[n++] = sqlite3_str_finish(s);
-	if (names) {
+	if (has_names(def)) {
 		out[n++] = sqlite3_mprintf("CREATE TABLE names(id INTEGER PRIMARY KEY,seen INTEGER NOT NULL,text TEXT NOT NULL) STRICT");
 		out[n++] = sqlite3_mprintf("CREATE UNIQUE INDEX names_text ON names(text)");
 	}
@@ -843,11 +863,15 @@ static bool start_writing(struct db *d)
 		sqlite3_free(sql);
 		if (!d->insert)
 			return false;
-		if (def->sums) {
+		if (has_names(def)) {
 			d->name_get = prepare(d, "SELECT id,seen FROM names WHERE text=?1", true);
 			d->name_add = d->name_get ? prepare(d, "INSERT INTO names(seen,text) VALUES(?1,?2)", true) : NULL;
 			d->name_seen = d->name_add ? prepare(d, "UPDATE names SET seen=?2 WHERE id=?1", true) : NULL;
-			d->span = d->name_seen ? prepare(d, "INSERT INTO spans VALUES(?1,1,?2,?2,0) ON CONFLICT(hour) DO UPDATE SET n=n+1,first=min(first,?2),last=max(last,?2)", true) : NULL;
+			if (!d->name_seen)
+				return false;
+		}
+		if (def->sums) {
+			d->span = prepare(d, "INSERT INTO spans VALUES(?1,1,?2,?2,0) ON CONFLICT(hour) DO UPDATE SET n=n+1,first=min(first,?2),last=max(last,?2)", true);
 			d->sum = d->span ? prepare(d, "INSERT INTO sums VALUES(?1,?2,?3,?4) ON CONFLICT(col,hour,val) DO UPDATE SET n=n+?4", true) : NULL;
 			if (!d->sum)
 				return false;

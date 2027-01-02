@@ -664,7 +664,7 @@ return baseclass.extend({
 	 *     load, poll, empty: [title, text], hideEmpty }
 	 */
 	card(opts) {
-		const ranges = opts.ranges || [ '1h', '1d', '1w' ];
+		let ranges = opts.ranges || [ '1h', '1d', '1w' ];
 		const key = opts.key ? `cortex.chart.${opts.key}` : null;
 		const saved = (key && store(key)) || {};
 		let range = ranges.indexOf(saved.range) >= 0 ? saved.range : ranges[0];
@@ -676,7 +676,7 @@ return baseclass.extend({
 		});
 		const body = E('div', { 'class': 'u-chart-box', 'style': `min-height:${opts.height || 180}px` });
 		const cap = E('div', { 'class': 'u-cap u-cap-sm', 'role': 'group' });
-		const drawCap = () => dom.content(cap, ranges.map((id) => E('button', {
+		const drawCap = () => dom.content(cap, ranges.length < 2 ? [] : ranges.map((id) => E('button', {
 			'type': 'button', 'class': id == range ? 'active' : '', 'aria-pressed': String(id == range),
 			'click': () => { range = id; saved.range = id; if (key) store(key, saved); drawCap(); load(); }
 		}, [ RANGES[id].label ])));
@@ -684,7 +684,7 @@ return baseclass.extend({
 			E('div', { 'class': 'u-chart-bar' }, [
 				E('div', { 'class': 'u-chart-title' }, [ E('strong', {}, [ opts.title ]), opts.sub ? E('span', { 'class': 'u-muted' }, [ opts.sub ]) : '' ]),
 				c.legend,
-				ranges.length > 1 ? cap : ''
+				cap
 			]),
 			body
 		]);
@@ -738,6 +738,16 @@ return baseclass.extend({
 
 		node.chart = c;
 		node.reload = load;
+		/* more or fewer of them, once the router has said which it has */
+		node.ranges = (list) => {
+			if (String(list) == String(ranges)) return;
+			ranges = list;
+			const now = ranges.includes(saved.range) ? saved.range : ranges.includes(range) ? range : ranges[0];
+			const other = now != range;
+			range = now;
+			drawCap();
+			if (other) load();
+		};
 
 		return node;
 	}

@@ -1253,6 +1253,11 @@ function publish() {
 				return q ? { mac: mac, range: req.args?.range ?? '1h', ...q } : { error: 'invalid arguments' };
 			}
 		},
+		/* for the history on a drive (cortex.charthistory) */
+		hours: {
+			args: { after: 0 },
+			call: (req) => ({ hours: hist.hours(traffic, req.args?.after) })
+		},
 		status: {
 			call: (req) => ({
 				...counts(), stats: stats, cpu_ms: prof,

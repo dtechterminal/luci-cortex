@@ -62,7 +62,7 @@ jobs:
       # flows includes fw4.sh which skips here (no fw4 build tree); run it locally
       - name: luci-app-cortex (every test but the theme and the setup wizard)
         run: |
-          for t in block brand checking country reset vlan wan ssot data flows net voice vpn health hw relay live pages home text; do
+          for t in block brand checking country reset vlan wan ssot data flows net voice vpn health charthistory hw relay live pages home text; do
             echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
           done
 
