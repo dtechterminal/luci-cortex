@@ -28,8 +28,11 @@ jobs:
           openssl: true
 
       # cortex-flowd's and the Flows page's tests
+      # (they make networks of their own, which Ubuntu keeps from normal users)
       - name: libmnl, socat, nftables
-        run: sudo apt-get install -y -qq libmnl-dev socat nftables
+        run: |
+          sudo apt-get install -y -qq libmnl-dev socat nftables
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # LuCI's own web files, for the pages' browser test, at the revision the
       # firmware pins (DTTOS_MAIN: host-tools)
