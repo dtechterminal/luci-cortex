@@ -359,6 +359,7 @@ const box = (p, title) => p.eval((t) => [ ...document.querySelectorAll('.u-sbox'
 
 test('settings: the overview has every area', 'g2425g', 'admin/settings/overview', async (p, is) => {
 	await p.until(() => (document.querySelector('#view').textContent.match(/↑ \d+%\d+ ms/g) ?? []).length == 2, 'latency and peak use');
+	await p.until(() => ![ ...document.querySelectorAll('#view .u-stbl td') ].some((d) => d.textContent == '…'), 'what the WiFi says', 8000);
 	const net = await box(p, 'Internet');
 	is(net[0] == 'Name | Interface | ISP | IPv4 Address | IPv6 Address | Uptime | Peak Util. | Latency' && net.length == 3, 'the connections', net);
 	is(/^Example Net \| Fibre \| Example Net \| 203\.0\.113\.20 \| 2001:db8:1::\/56 \| .* \| ↓ \d+%↑ \d+% \| \d+ ms$/.test(net[1]), 'what is known of one', net);
@@ -407,6 +408,21 @@ test('settings: flow control off and on again', 'g2425g', 'admin/settings/intern
 	await p.eval(() => [ ...document.querySelectorAll('.u-ebar button') ].find((b) => b.textContent == 'Apply Changes' && b.getClientRects().length).click());
 	for (let i = 0; i < 40 && l.length < 8; i++) await new Promise((r) => setTimeout(r, 100));
 	is(l.filter(([ m ]) => m == 'add').length == 4 && l.every(([ m, c ]) => c == 'network') && /"pause":"0","asym_pause":"0"/.test(JSON.stringify(l)), 'each socket, and not the fibre', l);
+}, home);
+
+/* the cards at the left: which are there, and the one picked */
+const cards = (p) => p.eval(() => [ ...document.querySelectorAll('.u-sc button') ].map((b) => (b.ariaSelected == 'true' ? '*' : '') + b.querySelector('strong').textContent).join());
+
+test('settings: the kinds of VPN are cards', 'g2425g', 'admin/settings/vpn', async (p, is) => {
+	await p.until(() => document.querySelector('.u-sc .on'), 'the cards');
+	is(await cards(p) == '*VPN Server,IKEv2,VPN Client,Site-to-Site VPN,Tailscale,AmneziaWG', 'all of them, the server first', await cards(p));
+	await press(p, '.u-sc button strong', 'VPN Client');
+	is(/,\*VPN Client,/.test(await cards(p)) && await p.eval(() => location.hash) == '#client', 'another one, and its address', await cards(p));
+}, home);
+
+test('settings: the VPN page opens on the card of its address', 'g2425g', 'admin/settings/vpn#s2s', async (p, is) => {
+	await p.until(() => document.querySelector('.u-sc .on'), 'the cards');
+	is(/\*Site-to-Site VPN/.test(await cards(p)), 'Site-to-Site', await cards(p));
 }, home);
 
 await run();

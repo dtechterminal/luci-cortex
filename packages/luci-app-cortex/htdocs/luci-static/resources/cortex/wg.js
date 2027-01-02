@@ -368,5 +368,22 @@ return baseclass.extend({
 			]),
 			qr
 		]);
+	},
+
+	/* the table of VPN servers, for Settings > VPN and the overview. rows: servers(); k: the page's { live: interface -> netifd's answer,
+	   pfx6: the LAN's IPv6 prefix }. A server listens at every address of the router */
+	serverTable(k) {
+		const { W, long } = set;
+
+		return [
+			[ _('Name'), (s) => set.status(s.disabled != '1' && k.live[s['.name']]?.up, data.netLabel(s['.name'])), W.m ],
+			[ _('VPN Type'), () => 'WireGuard', W.m ],
+			[ _('Subnet'), (s) => this.net(this.v4(s)), W.m ],
+			[ _('IPv6 Subnet'), (s) => s.cortex_ip6share != '1' ? long(this.v6(s)) : long(k.pfx6 ? `${k.pfx6}::/64 (${_('LAN')})` : _('LAN /64 (no prefix now)')), W.m ],
+			[ _('Address'), (s) => this.v4(s)?.split('/')[0], W.s ],
+			[ _('Port'), (s) => s.listen_port, W.xs ],
+			[ _('Interface'), () => _('All'), W.xs ],
+			[ _('Active Clients'), (s) => String(this.peers(s['.name']).filter((p) => p.disabled != '1').length), W.s ]
+		];
 	}
 });

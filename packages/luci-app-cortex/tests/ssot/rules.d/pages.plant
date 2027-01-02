@@ -13,3 +13,4 @@ set.put('network', brd, 'igmp_snooping', '0');
 [ _('Active Clients'), () => 0 ]
 exec('/usr/bin/rrdtool', [ 'fetch', f ])
 st['flow-control'].negotiated.length
+E('div', { 'class': 'u-sc', 'role': 'tablist' }, tabs)

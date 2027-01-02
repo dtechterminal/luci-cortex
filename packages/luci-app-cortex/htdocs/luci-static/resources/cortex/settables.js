@@ -9,18 +9,14 @@
 
 /*
  * The tables that Settings > Overview and the page of their own both show:
- * WiFi networks, local networks, VPN servers, Network Lists. Each is a list of columns for
+ * WiFi networks, local networks, Network Lists (VPN servers: cortex/wg.js). Each is a list of columns for
  * set.table(), k the page's { snap, live: interface -> netifd's answer, leases:
  * of the DHCP server, devs: name -> device, relay: the repeater's section }. The columns stand in one grid of
  * 1300 px (cortex/set.css .u-grid). Licensed to the public under the Apache
  * License 2.0.
  */
 
-/* the widths of the columns, in parts of that grid */
-const W = { xs: 'c100', s: 'c150', m: 'c200', l: 'c250', xl: 'c450' };
-
-/* an address that may be longer than its column */
-const long = (text) => text ? E('span', { 'class': 'u-clip', 'data-tip': text.length > 28 ? text : null }, [ text ]) : null;
+const W = set.W, long = set.long;
 
 /* a number of clients, which leads to them */
 const count = (n, rest) => E('span', {}, [ n ? E('a', { 'class': 'u-count', 'href': L.url('admin/clients'), 'click': (ev) => ev.stopPropagation() },
@@ -129,18 +125,6 @@ function networks(k) {
 	];
 }
 
-/* rows: wg.servers(), wg: cortex/wg.js, from a page that has it; k.pfx6: the LAN's IPv6 prefix. A server listens at every address of the router */
-const vpnServers = (k, wg) => [
-	[ _('Name'), (s) => set.status(s.disabled != '1' && k.live[s['.name']]?.up, data.netLabel(s['.name'])), W.m ],
-	[ _('VPN Type'), () => 'WireGuard', W.m ],
-	[ _('Subnet'), (s) => wg.net(wg.v4(s)), W.m ],
-	[ _('IPv6 Subnet'), (s) => s.cortex_ip6share != '1' ? long(wg.v6(s)) : long(k.pfx6 ? `${k.pfx6}::/64 (${_('LAN')})` : _('LAN /64 (no prefix now)')), W.m ],
-	[ _('Address'), (s) => wg.v4(s)?.split('/')[0], W.s ],
-	[ _('Port'), (s) => s.listen_port, W.xs ],
-	[ _('Interface'), () => _('All'), W.xs ],
-	[ _('Active Clients'), (s) => String(wg.peers(s['.name']).filter((p) => p.disabled != '1').length), W.s ]
-];
-
 /* rows: the ipset sections; most: as many members as fit */
 const netlists = (k, most) => [
 	[ _('Name'), (s) => s.name || s['.name'], W.m ],
@@ -149,4 +133,4 @@ const netlists = (k, most) => [
 	[ _('Values'), (s) => lists.values(s, k.leases, most), W.xl ]
 ];
 
-return baseclass.extend({ W, long, netName, wifiGroups, wifi, pool, networks, vpnServers, netlists });
+return baseclass.extend({ netName, wifiGroups, wifi, pool, networks, netlists });

@@ -527,6 +527,31 @@ return baseclass.extend({
 		]));
 	},
 
+	/*
+	 * A page of several subjects: a column of cards on the left, one picked, and
+	 * what belongs to it beside them (a row above it on a small screen).
+	 * items: [ { id, label, text, icon, way } ], way: [ 'This device', '>', ... ],
+	 * a small drawing of who talks to whom ('>' one way, '=' both ways).
+	 */
+	cards(items, cur, pick, body) {
+		const way = (w) => E('span', { 'class': 'u-sc-way', 'aria-hidden': 'true' }, w.map((t) => E('span', { 'class': t == '>' ? 'one' : t == '=' ? 'two' : 'box' }, [ /[>=]/.test(t) ? '' : t ])));
+
+		const el = E('div', { 'class': 'u-split' }, [
+			E('div', { 'class': 'u-sc', 'role': 'tablist' }, items.map((c) => E('button', { 'type': 'button', 'role': 'tab', 'class': c.id == cur ? 'on' : null, 'aria-selected': String(c.id == cur), 'click': () => c.id != cur && pick(c.id) }, [
+				E('strong', {}, [ c.icon ? data.icon(c.icon) : '', c.label ]), E('span', { 'class': 'u-sc-t' }, [ c.text ]), c.way ? way(c.way) : '' ]))),
+			E('div', { 'class': 'u-split-b' }, body)
+		]);
+
+		/* in the row of a phone: the one picked is in sight */
+		requestAnimationFrame(() => { const b = el.querySelector('.u-sc .on'), r = b?.parentNode; if (r && r.scrollWidth > r.clientWidth) r.scrollLeft = b.offsetLeft - 48; });
+		return el;
+	},
+
+	/* widths of a table's columns, in parts of the grid of 1300 px (set.css .u-grid) */
+	W: { xs: 'c100', s: 'c150', m: 'c200', l: 'c250', xl: 'c450' },
+	/* an address that may be longer than its column */
+	long: (text) => text ? E('span', { 'class': 'u-clip', 'data-tip': text.length > 28 ? text : null }, [ text ]) : null,
+
 	chip: data.chip,
 
 	/*
