@@ -48,7 +48,7 @@ const EXPORT = 200, EXPORT_MAX = 100000;
 const VALUES = 250;		/* values per list in counts */
 /* seconds between two questions; 0: the router tells what is new as it happens */
 const INTERVALS = [ 0, 10, 30, 45, 60 ];
-const RANGES = { '1h': 3600, '1d': 86400, '1w': 7 * 86400, '1m': 30 * 86400 };
+const RANGES = data.SPAN;
 const SIZES = [ 25, 50, 100, 200 ];	/* rows per page */
 const TOP = 5, TOP_ALL = 30;	/* lines of a card, and of its See More */
 /* ms between two full questions, at least: after a gap; when the router had

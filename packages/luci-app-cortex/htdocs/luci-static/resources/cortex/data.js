@@ -606,6 +606,9 @@ function block5(ch, width, blocks) {
 	return s != null ? [ s, s + 4 * (n - 1) ] : null;
 }
 
+/* the ranges of the charts and of Flows, in seconds */
+const SPAN = { '1h': 3600, '1d': 86400, '1w': 7 * 86400, '1m': 30 * 86400 };
+
 /* Wi-Fi signal grades: [ at least dBm, word, tone ]; below the last is Poor */
 const SIGNAL_TIERS = [ [ -60, _('Excellent'), 'ok' ], [ -70, _('Good'), 'ok' ], [ -80, _('Fair'), 'warn' ] ];
 
@@ -821,7 +824,7 @@ return baseclass.extend({
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
 	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
-	SIGNAL_TIERS, signalLevel,
+	SPAN, SIGNAL_TIERS, signalLevel,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
 	HHMM, vHHMM, ago, fmtMs, fmtCallDur, phoneLabel, CALL_DIR, callIcon,
 	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
@@ -844,6 +847,9 @@ return baseclass.extend({
 
 		return `${n >= 100 || i == 0 ? n.toFixed(0) : n.toFixed(1)} ${u[i]}`;
 	},
+
+	/* a number of things in little room: 950, 1.2K, 3M */
+	fmtCount(n) { return n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}K` : String(Math.round(n)); },
 
 	/* a rate given in Mbit/s or kbit/s, with fmtRate's units; '-' when unknown or 0 */
 	fmtMbit(m) { return +m > 0 ? this.fmtRate(+m * 1e6) : '-'; },

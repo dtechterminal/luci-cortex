@@ -288,7 +288,7 @@ const methods = {
 		call: flow_list('live')
 	},
 
-	/* step: with since, also "bars", the flows of each so many seconds (400 at most) */
+	/* step: with since, also "bars", the flows of each so many seconds (as many as BARS_MAX of cortex-flowd.c, or none) */
 	counts: {
 		args: { ...FILTER_ARGS, filter: '', limit: 0, live: false, step: 0 },
 		call: function(req) {

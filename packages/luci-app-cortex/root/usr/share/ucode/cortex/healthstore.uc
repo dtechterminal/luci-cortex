@@ -2,6 +2,9 @@
 // the store "health" (cortex.store). Written once a day, and before a restart
 // or an upgrade; a power cut costs the hours since.
 //
+// ms is 0 for a line that is passed on to another router: it was connected, and
+// nobody measured how fast (health.uc passed()). Leave those out of an average.
+//
 // A module of its own, so that rpcd, which only reads LOG, does not load the
 // database.
 'use strict';

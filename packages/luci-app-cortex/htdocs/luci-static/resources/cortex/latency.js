@@ -38,6 +38,8 @@ const callRefresh = rpc.declare({ object: 'cortex.latency', method: 'refresh_ico
 
 /* UniFi-like thresholds: latency in ms, then loss in percent can only make it worse */
 const GOOD = 50, FAIR = 150;
+/* percent lost: of a target now it is fair, and poor; LOSSY: a past piece of a health bar is a bad one */
+const LOSS_FAIR = 2, LOSS_POOR = 10, LOSSY = 5;
 const LEVEL = { good: _('Good'), fair: _('Fair'), poor: _('Poor'), none: _('No data') };
 /* The router's choices (cortex-latency latency.uc, sent in cortex.latency
  * status); these are only for a router that does not send them yet, and
@@ -65,8 +67,8 @@ function level(t) {
 
 	let l = t.current <= GOOD ? 'good' : t.current <= FAIR ? 'fair' : 'poor';
 
-	if (t.loss >= 10) l = 'poor';
-	else if (t.loss >= 2 && l == 'good') l = 'fair';
+	if (t.loss >= LOSS_POOR) l = 'poor';
+	else if (t.loss >= LOSS_FAIR && l == 'good') l = 'fair';
 
 	return l;
 }
@@ -660,7 +662,7 @@ return baseclass.extend({
 	/* level(t) -> good, fair, poor or none; label(level) -> its word */
 	fmt: { ms, pct, level, label: (l) => LEVEL[l] },
 	/* the grades in ms: good up to GOOD, fair up to FAIR */
-	GOOD, FAIR,
+	GOOD, FAIR, LOSSY,
 
 	/*
 	 * Settings › Internet: interval and targets, applied at once.

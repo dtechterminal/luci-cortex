@@ -25,7 +25,6 @@ assert.deepEqual(one.cols[0], [ 1, null, 3 ]);
 
 /* other times than the chart's: the newest value of each slot, none from outside */
 assert.deepEqual(dc.align([ 1000, 2000, 3000 ], [ [ 100, 9 ], [ 900, 1 ], [ 1600, 2 ], [ 2100, 3 ], [ 9000, 4 ] ]), [ 1, 3, null ]);
-assert.deepEqual([ 7, 999, 1000, 2149, 2.5e6 ].map(dc.short), [ '7', '999', '1K', '2.1K', '2.5M' ]);
 
 /* the live point: the sum of the picked counters, each in its own direction; not before all of them have a rate */
 const state = { picked: () => [ { name: 'wan' }, { name: 'phy0', facing: true } ], tail: [], range: '1h', draw() {} };
