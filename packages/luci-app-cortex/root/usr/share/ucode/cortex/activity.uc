@@ -20,6 +20,7 @@
 import { readfile, access } from 'fs';
 import { cursor } from 'uci';
 import * as rtnl from 'rtnl';
+import { network } from 'cortex.common';
 import { hwnat } from 'cortex.hwnat';
 
 export const OWN = 0, NET = 1, LEAST = 2, NONE = 3;
@@ -43,15 +44,17 @@ function dump(cmd, family) {
 	return rtnl.request(cmd, rtnl.const.NLM_F_DUMP, { family }) ?? [];
 }
 
-// "192.0.2.0/24" -> [ address, mask ] as numbers, null for anything else
-function subnet(cidr) {
-	const p = split(cidr, '/'), a = split(p[0], '.'), bits = +(p[1] ?? 32);
+// IPv4 as [ address, mask ], two numbers: what cortex.conntrack takes, and quick to
+// compare every second. null for anything else
+const number = (a) => ((a[0] * 256 + a[1]) * 256 + a[2]) * 256 + a[3];
 
-	return length(a) == 4 && bits > 0 && bits <= 32 ?
-		[ ((+a[0] * 256 + +a[1]) * 256 + +a[2]) * 256 + +a[3], 0x100000000 - (1 << (32 - bits)) ] : null;
+function subnet(cidr) {
+	const n = network(cidr);
+
+	return n && length(n.a) == 4 && n.bits > 0 ? [ number(n.a), 0x100000000 - (1 << (32 - n.bits)) ] : null;
 }
 
-const within = (ip, n) => { const a = subnet(ip); return !!a && (a[0] & n[1]) == (n[0] & n[1]); };
+const within = (ip, n) => { const a = iptoarr(ip); return !!a && length(a) == 4 && (number(a) & n[1]) == n[0]; };
 
 // an address of a group (multicast), not of a device
 const group = (mac) => (int(substr(mac, 0, 2), 16) & 1) != 0;

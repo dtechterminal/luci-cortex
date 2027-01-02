@@ -153,6 +153,36 @@ export function quote(s) {
 	return "'" + replace('' + s, "'", "'\\''") + "'";
 };
 
+/* { a: [bytes], bits, text } of "192.0.2.0/24", "192.0.2.1" or "2001:db8::/48";
+ * null when it is none. What is behind the mask is 0 in a and text */
+export function network(s) {
+	const m = match(type(s) == 'string' ? s : '', /^([0-9A-Fa-f:.]+)(\/([0-9]{1,3}))?$/), a = m && iptoarr(m[1]);
+
+	if (!a)
+		return null;
+
+	const bits = m[3] != null ? +m[3] : length(a) * 8;
+
+	if (bits > length(a) * 8)
+		return null;
+	for (let i = 0; i < length(a); i++) {
+		const n = bits - 8 * i;
+
+		a[i] &= n >= 8 ? 0xff : n <= 0 ? 0 : 0xff & (0xff << (8 - n));
+	}
+	return { a, bits, text: `${arrtoip(a)}/${bits}` };
+};
+
+/* is the address (bytes, as iptoarr() has them) in the network() n? */
+export function in_network(addr, n) {
+	if (!addr || !n || length(addr) != length(n.a))
+		return false;
+	for (let i = 0, left = n.bits; left > 0; i++, left -= 8)
+		if ((addr[i] & (left >= 8 ? 0xff : 0xff & (0xff << (8 - left)))) != n.a[i])
+			return false;
+	return true;
+};
+
 /* The flash keeps this much room for the settings (or a quarter of it, when
  * that is less): nothing that only was learned or measured is written into it.
  * cortex.store has the same number for its files (tests/ssot/rules.d/store.sh). */

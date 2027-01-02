@@ -66,7 +66,9 @@ N
 plain() { ip netns exec net nft list counter inet w plain | sed -n 's/.*packets \([0-9]*\).*/\1/p'; }
 
 for m in ikev2 ipsec vici; do ln -s "$pkg/files/lib/cortex/$m.uc" /run/lib/cortex/$m.uc; done
-cat > /run/lib/cortex/common.uc <<C
+# the real one, but the crontab and the router's own number
+sed 's/^export function \(crontab_update\|router_seed\|spread\)(/function real_\1(/' "$pkg/../cortex-common/files/lib/cortex/common.uc" > /run/lib/cortex/common.uc
+cat >> /run/lib/cortex/common.uc <<C
 export function crontab_update() { return { ok: true }; };
 export function router_seed() { return 'x'; };
 export function spread() { return 0; };

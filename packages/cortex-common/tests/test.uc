@@ -95,6 +95,15 @@ eq(fs.readfile(cf), '1 2 * * * other\n', 'crontab: line removed');
 fs.rmdir(lk);
 eq(common.crontab_update(`L ${T}`, T, cf, 'exit 3', lk).ok, false, 'crontab: a failing crontab is reported');
 
+/* network, in_network */
+for (let t in [ [ '192.0.2.77/24', '192.0.2.0/24' ], [ '192.0.2.77', '192.0.2.77/32' ], [ '198.51.100.255/25', '198.51.100.128/25' ], [ '192.0.2.1/0', '0.0.0.0/0' ],
+		[ '2001:DB8::1/33', '2001:db8::/33' ], [ '2001:db8::1', '2001:db8::1/128' ], [ '192.0.2.0/33', null ], [ '2001:db8::/129', null ], [ '192.0.2/24', null ],
+		[ '192.0.2.300', null ], [ '/24', null ], [ 'lan', null ], [ '', null ], [ null, null ], [ 7, null ] ])
+	eq(common.network(t[0])?.text, t[1], `network: ${t[0]}`);
+for (let t in [ [ '192.0.2.77', '192.0.2.0/24', true ], [ '192.0.3.1', '192.0.2.0/24', false ], [ '192.0.3.1', '192.0.2.0/23', true ], [ '192.0.2.1', '2001:db8::/32', false ],
+		[ '2001:db8:1::1', '2001:db8::/32', true ], [ '2001:db9::1', '2001:db8::/32', false ], [ '203.0.113.5', '0.0.0.0/0', true ], [ 'x', '0.0.0.0/0', false ], [ '192.0.2.1', 'x', false ] ])
+	eq(common.in_network(iptoarr(t[0]), common.network(t[1])), t[2], `in_network: ${t[0]} ${t[1]}`);
+
 /* constants */
 eq(common.CRONTAB_LOCK, '/var/lock/cortex-crontab.lock', 'the shared crontab lock');
 ok(length(filter(common.PROBE_TARGETS, (a) => !(a in common.PUBLIC_RESOLVERS))) == 0, 'probe targets are public resolvers');
