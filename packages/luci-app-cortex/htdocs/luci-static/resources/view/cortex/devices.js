@@ -15,7 +15,7 @@
  */
 
 const SELF = 'self';
-const ONLINE = _('Online'), OFFLINE = _('Offline');
+const { ONLINE, OFFLINE } = cl;
 
 /* Uptime filter steps in seconds: Min, 1D, 3D, 1W, 1M, All. */
 const UPTIME = [ 0, 86400, 259200, 604800, 2592000, Infinity ];
@@ -39,7 +39,7 @@ return view.extend({
 		const bands = Object.entries(data.BAND).filter(([ id, b ]) => id == '2g' || id == '5g' || snap.radios.some((r) => r.band == b)).map(([ , b ]) => b);
 
 		this.table = new cui.Table([
-			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (d) => cui.dot(d.online ? 'ok' : '') },
+			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (d) => cui.dot(d.online ? 'ok' : '', d.status) },
 			{ key: 'name', w: 190, title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-dname' }, [
 				d.client ? cui.client(d.client, 20) : cui.glyph('gateway'),
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ]) ]) },
@@ -66,7 +66,7 @@ return view.extend({
 			draw: () => this.draw(),
 			find: (mac) => this.snap.clients.find((c) => c.mac == mac),
 			picked: (mac) => { if (mac) this.router?.close(); this.table.select(mac); },
-			observe: (mac) => { location.href = `${L.url('admin/clients')}#view=observability&of=${mac}`; },
+			observe: (mac) => { location.href = data.clientUrl(mac, 'observability'); },
 			base: () => ''
 		});
 		this.filters = new cl.Filters('devices', [
@@ -122,6 +122,7 @@ return view.extend({
 		this.counters();
 		data.liveRates(() => { data.setRates(this.snap.clients); this.live(); this.door.rates(); });
 		wans.ask(snap)?.then((r) => { this.isps = r; this.draw(); this.router?.refresh(); });
+		this.usage();
 		data.poll(() => this.usage(), 300);
 
 		return root;
@@ -163,17 +164,9 @@ return view.extend({
 
 	/* what went through the Internet connection in 24 hours (collectd) */
 	usage() {
-		const dev = data.trafficDevice(this.snap)?.name, host = this.snap.board?.hostname, from = Date.now() - 86400000;
+		const dev = data.trafficDevice(this.snap)?.name, host = this.snap.board?.hostname;
 
-		if (!dev || !host)
-			return Promise.resolve();
-
-		return L.require('cortex.chart').then((chart) => Promise.all([ '1h', '1d' ].map((r) => L.resolveDefault(chart.rrd(data.rrdPath(host, dev), r), null))).then((l) => {
-			const t = chart.total(l, from);
-
-			this.used = t.since == null ? null : { bytes: t.bytes, tip: _('Since %s').format(data.fmtDateTime(t.since / 1000)) };
-			this.draw();
-		}));
+		return !dev || !host ? Promise.resolve() : L.require('cortex.chart').then((chart) => chart.day(host, dev)).then((u) => { this.used = u; this.draw(); });
 	},
 
 	parentCell(p) {
@@ -192,11 +185,11 @@ return view.extend({
 		const s = this.snap, b = s.board || {}, gw = s.clients.find((c) => c.gateway), k = s.uplink?.kind, list = wans.connections(s);
 		const w = list.find((x) => x.passed) ?? list.find((x) => wans.isUplink(x, s)) ?? list.find((x) => x.up), isp = w && wans.isp(w, this);
 		const wan = s.ports.find((p) => p.role == 'wan' && p.up), above = gw && !w?.passed ? gw : null;
-		const uplink = w?.passed || k == 'fibre' ? _('Fibre') : k == 'wifi' ? _('WiFi') : k == 'repeater' ? _('WiFi Repeater') : above ? above.tech || above.via : wan ? data.linkSpeed(wan.speed) : null;
+		const uplink = w?.passed ? wans.KIND.fibre : wans.KIND[k] ?? (above ? above.tech || above.via : wan ? data.linkSpeed(wan.speed) : null);
 		const self = {
 			id: SELF, online: !this.stale, status: this.stale ? OFFLINE : ONLINE, type: _('Gateway'), name: b.hostname || '?', model: b.model,
 			app: b.release ? `${b.release.distribution} ${b.release.version}` : 'OpenWrt', version: b.release?.description, ip: s.lan?.['ipv4-address']?.[0]?.address,
-			uplink, parent: above ? { name: above.display, href: `${L.url('admin/clients')}#client=${above.mac}`, port: above.port } : w ? { name: wans.name(w, this), img: data.ispLogo(isp?.asn), href: L.url('admin/settings/internet') } : null,
+			uplink, parent: above ? { name: above.display, href: data.clientUrl(above.mac), port: above.port } : w ? { name: wans.name(w, this), img: data.ispLogo(isp?.asn), href: L.url('admin/settings/internet') } : null,
 			clients: s.late ? '…' : String(s.clients.filter((c) => c.online).length), experience: above?.tech ?? (k == 'wan' && wan ? data.linkSpeed(wan.speed) : null), usage: this.used,
 			uptime: s.info?.uptime, down: this.rates?.[0], up: this.rates?.[1]
 		};

@@ -95,7 +95,7 @@ return view.extend({
 			draw: () => this.draw(),
 			find: (mac) => this.snap.clients.find((c) => c.mac == mac),
 			picked: (mac) => { if (mac) this.router?.close(); this.chosen = mac; this.mark(); },
-			observe: (mac) => { location.href = `${L.url('admin/clients')}#view=observability&of=${mac}`; },
+			observe: (mac) => { location.href = data.clientUrl(mac, 'observability'); },
 			base: () => ''
 		});
 
@@ -223,13 +223,11 @@ return view.extend({
 	memory() {
 		const m = this.snap.info?.memory;
 
-		return m?.total ? `${((1 - (m.available ?? m.free) / m.total) * 100).toFixed(1)}%` : null;
+		return m?.total ? data.fmtShare(1 - (m.available ?? m.free) / m.total) : null;
 	},
 
 	load1() {
-		const l = this.snap.info?.load?.[0];
-
-		return l == null ? null : (l / 65536).toFixed(2);
+		return data.fmtLoad(this.snap.info?.load?.[0]);
 	},
 
 	/* the router drawn small: its ports, its version and how busy it is */
@@ -259,7 +257,7 @@ return view.extend({
 	way() {
 		const u = this.snap.uplink, w = u?.wifi;
 
-		return !u || u.kind == 'lan' ? [] : [ u.kind == 'fibre' ? _('Fibre (GPON)') : u.kind == 'wifi' ? _('WiFi') : u.kind == 'repeater' ? _('WiFi Repeater') : _('WAN'),
+		return !u || u.kind == 'lan' ? [] : [ u.kind == 'fibre' ? _('Fibre (GPON)') : wans.KIND[u.kind] ?? _('WAN'),
 			u.proto == 'pppoe' ? 'PPPoE' : '', u.vlan ? `VLAN ${u.vlan}` : '', u.kind == 'wifi' || u.kind == 'repeater' ? w?.ssid : '' ].filter(Boolean);
 	},
 
@@ -314,11 +312,11 @@ return view.extend({
 		const lan = s.lan?.['ipv4-address']?.[0]?.address;
 		const self = { id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: [ o.ip ? lan : '', this.passed() ].filter(Boolean).join(' · '), size: SIZE.self, href: `${L.url('admin/devices')}#device=self`, self: true, kids };
 		const up = above ? { ...this.clientNode(above), kids: [ self ] } : null;
-		const w = this.top(), isp = w && wans.isp(w, this), many = !passed && wans.connections(s).filter((x) => x.up).length > 1;
+		const w = this.top(), isp = w && wans.isp(w, this), many = passed ? [] : wans.connections(s);
 
 		Object.assign(up || self, { link: (o.speed ? this.way() : []).join(' · '), rate: o.traffic });
 
-		return { id: 'net', glyph: 'd-cloud', label: isp?.name || _('Internet'), img: data.ispLogo(isp?.asn), sub: '', over: many ? _('Multiple WANs') : '', size: SIZE.net, href: L.url('admin/settings/internet'), kids: [ up || self ] };
+		return { id: 'net', glyph: 'd-cloud', label: isp?.name || _('Internet'), img: data.ispLogo(isp?.asn), sub: '', over: many.length > 1 ? _('Multiple WANs') : '', tip: many.length < 2 ? '' : many.map((x) => `${wans.name(x, this)}: ${x.up ? _('Connected') : _('Disconnected')}`).join('\n'), size: SIZE.net, href: L.url('admin/settings/internet'), kids: [ up || self ] };
 	},
 
 	/* Show Internet Traffic: the live rate of the line, or of the port the router above is on */
@@ -396,7 +394,7 @@ return view.extend({
 		const walk = (n, path) => {
 			const own = [ ...path, n.id ], id = own.join(' ');
 			const a = el(n.href ? 'a' : 'g', { 'class': `u-tnode${n.off ? ' off' : ''}`, 'data-path': id, ...(n.mac ? { 'data-mac': n.mac } : {}) }, [
-				el('title', {}, [ document.createTextNode([ n.label, n.sub, n.off ? _('Offline') : '' ].filter(Boolean).join(' · ')) ]),
+				el('title', {}, [ document.createTextNode(n.tip || [ n.label, n.sub, n.off ? _('Offline') : '' ].filter(Boolean).join(' · ')) ]),
 				n.mac ? el('circle', { 'class': 'u-tnode-sel', 'cx': n.x, 'cy': n.y, 'r': 42 }) : null,
 				el('rect', { 'class': 'u-tnode-hit', 'x': n.x - PLACE / 2 + 8, 'y': n.y - n.size / 2 - 4, 'width': PLACE - 16, 'height': n.size / 2 + NAME + (n.sub ? 24 : 10), 'rx': 6 }),
 				...picture(n.img, n.glyph, n.x, n.y, n.size)
@@ -404,7 +402,7 @@ return view.extend({
 
 			if (n.href) a.setAttribute('href', n.href);
 			a.addEventListener('click', (ev) => this.link(ev, n));
-			if (n.over) a.appendChild(text(n.x, n.y - 44, 'u-tnode-l', n.over));
+			if (n.over) a.append(glyph('i-globe', n.x - 38, n.y - 48, 10, 'u-tnode-g'), text(n.x + 6, n.y - 44, 'u-tnode-l', n.over));
 
 			const t = text(n.x, n.y + NAME, 'u-tnode-l', short(n.label, n.end ? TEXT - 6 : TEXT));
 

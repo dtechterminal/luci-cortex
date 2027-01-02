@@ -129,7 +129,7 @@ class ClientPanel {
 					[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : null ],
 					[ _('Total Usage'), c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null ],
 					[ _('Uptime'), c.uptime ? data.fmtDuration(c.uptime, { long: true }) : null ],
-					[ _('TX Retries'), c.retries != null ? `${(c.retries * 100).toFixed(1)}%` : null ],
+					[ _('TX Retries'), data.fmtShare(c.retries) ],
 					[ _('MIMO Configuration'), c.streams ? `${c.streams}x${c.streams}` : null ],
 					[ _('Noise'), w?.sta.noise ? _('%d dBm').format(w.sta.noise) : null ],
 					[ _('Rx Rate'), w ? data.fmtRate(c.rxrate) : null ],
@@ -171,7 +171,7 @@ class ClientPanel {
 			return this.plot.chart.node;
 
 		const rows = [], ch = chart.create({ title: _('Live Throughput'), height: 126, curve: 'linear', min: 1000, grid: { cols: 3, rows: 5 }, fmt: (v) => data.fmtRate(v),
-			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ] });
+			series: chart.UPDOWN });
 
 		ch.node.classList.add('u-plive');
 		this.plot = { mac: c.mac, chart: ch };
@@ -212,7 +212,7 @@ class ClientPanel {
 
 		node = this.charts[c.mac] = chart.card({
 			title: _('Traffic Activity'), key: 'client', poll: 60, height: 160, ranges: [ '1h', '1d' ],
-			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
+			series: chart.UPDOWN,
 			fmt: (v) => data.fmtRate(v),
 			empty: [ _('Needs More Data'), _('Sampled every 30 seconds from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
 			load: (range) => L.resolveDefault(callHistory(c.mac, range), null).then((h) => {

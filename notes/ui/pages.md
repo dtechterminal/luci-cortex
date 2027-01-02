@@ -82,6 +82,12 @@ fibre's socket has a line too (`wans.sockets()`). Ours:
 - The name and state of a port, PoE and link speed are not inputs: nothing on the router can change them from here yet.
 - Search stands where UniFi picks a device: there is one.
 
+**Radios** (`view/cortex/radios.js`), UniFi's AirView. Its own entry in the
+rail. A radio opens the router's panel on its settings; Channel AI is the
+second tab where it is installed. Ours:
+- Avg. Interference is Channel AI's measurement; without it there is none.
+- Left out: Avg. Airtime (the driver of these radios does not count its own share apart), Roaming (one router), the small Channel Plan in the filters (a link to the one on Settings > WiFi), and MIMO of a radio, which only its clients tell.
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup

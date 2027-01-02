@@ -590,8 +590,9 @@ return baseclass.extend({
 	ago: (t, empty) => data.ago(t, empty),
 	fmtBytes: (n) => data.fmtBytes(n),
 
-	dot(state) {
-		return E('span', { 'class': `u-dot ${state || ''}` });
+	/* label: what the colour says, in words */
+	dot(state, label) {
+		return E('span', { 'class': `u-dot ${state || ''}`, 'role': label ? 'img' : null, 'aria-label': label || null, 'data-tip': label || null });
 	},
 
 	/* Puts the filter panel into the theme's side column (or above the

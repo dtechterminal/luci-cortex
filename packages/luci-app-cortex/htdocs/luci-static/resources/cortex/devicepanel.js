@@ -17,7 +17,6 @@
 
 const FIRST = 10;		/* connected devices on show before Show All */
 
-const pct = (used, all) => all ? `${(used / all * 100).toFixed(1)}%` : null;
 const state = (p) => p.up ? data.linkSpeed(p.speed) || _('Connected') : _('Disconnected');
 const counted = (packets, bytes) => bytes == null ? null : packets == null ? data.fmtBytes(bytes) : `${Number(packets).toLocaleString()} / ${data.fmtBytes(bytes)}`;
 
@@ -30,12 +29,13 @@ class DevicePanel {
 
 	get snap() { return this.host.know().snap; }
 
-	open(refresh) {
+	/* tab: which one opens first; refresh: newer data, and the tab stays */
+	open(tab, refresh) {
 		this.panel.open(this.snap.board?.hostname || '?', [
 			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.overview() },
 			{ id: 'insights', icon: 'chart-column', label: _('Insights'), render: () => this.insights() },
 			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings() }
-		], refresh ? this.panel.active : 'overview');
+		], refresh ? this.panel.active : tab ?? 'overview');
 		this.count();
 	}
 
@@ -45,7 +45,7 @@ class DevicePanel {
 	/* newer data; the Settings tab holds inputs, which stay as they are */
 	refresh() {
 		if (this.panel.isOpen && this.panel.active != 'settings')
-			this.open(true);
+			this.open(null, true);
 	}
 
 	/* the live rates of the connections, into the rows on show */
@@ -67,7 +67,7 @@ class DevicePanel {
 	overview() {
 		const s = this.snap, b = s.board || {}, k = this.host.know(), list = wans.connections(s), info = s.info || {}, m = info.memory || {};
 		const gw = s.clients.find((c) => c.gateway), up = list.find((w) => w.passed) ?? list.find((w) => wans.isUplink(w, s)) ?? list[0];
-		const to = gw && !up?.passed ? E('a', { 'href': `${L.url('admin/clients')}#client=${gw.mac}` }, [ gw.display ]) : up ? E('a', { 'href': L.url('admin/settings/internet') }, [ wans.name(up, k) ]) : '-';
+		const to = gw && !up?.passed ? E('a', { 'href': data.clientUrl(gw.mac) }, [ gw.display ]) : up ? E('a', { 'href': L.url('admin/settings/internet') }, [ wans.name(up, k) ]) : '-';
 		const lan = s.lan, br = lan ? s.devices[lan.l3_device || lan.device] : null;
 		const ll = (br?.ip6addrs || []).map((a) => a.address ?? a).find((a) => data.isLinkLocal(a));
 
@@ -88,8 +88,8 @@ class DevicePanel {
 				[ _('MAC Address'), br?.mac?.toLowerCase() ],
 				[ _('Device Version'), b.release?.description || b.release?.version ],
 				[ _('Uptime'), data.fmtDuration(info.uptime, { long: true }) ],
-				[ _('Memory Usage'), pct(m.total - (m.available ?? m.free), m.total) ],
-				[ _('Load Average'), (info.load || []).map((l) => (l / 65536).toFixed(2)).join(' / ') ]
+				[ _('Memory Usage'), m.total ? data.fmtShare(1 - (m.available ?? m.free) / m.total) : null ],
+				[ _('Load Average'), (info.load || []).map(data.fmtLoad).join(' / ') ]
 			])),
 			this.wan(list, up),
 			cui.section(_('Radios'), s.radios.length ? cui.kv(s.radios.map((r) => [
@@ -128,7 +128,7 @@ class DevicePanel {
 			E('table', { 'class': 'u-ptbl' }, [
 				E('thead', {}, [ E('tr', {}, [ _('Name'), _('Network'), _('Port') ].map((t) => E('th', {}, [ t ]))) ]),
 				E('tbody', {}, list.map((c) => E('tr', {}, [
-					E('td', {}, [ E('a', { 'class': 'u-name', 'href': `${L.url('admin/clients')}#client=${c.mac}` }, [ cui.client(c, 20), E('span', {}, [ c.display ]) ]) ]),
+					E('td', {}, [ E('a', { 'class': 'u-name', 'href': data.clientUrl(c.mac) }, [ cui.client(c, 20), E('span', {}, [ c.display ]) ]) ]),
 					E('td', {}, [ c.network || '-' ]),
 					E('td', {}, [ cl.viaCell(c) ?? '…' ])
 				])))
@@ -188,7 +188,7 @@ class DevicePanel {
 				meter(_('Memory'), used, m.total),
 				meter(_('Storage'), (i.root?.used || 0) * 1024, (i.root?.total || 0) * 1024),
 				meter(_('Temporary'), (i.tmp?.used || 0) * 1024, (i.tmp?.total || 0) * 1024),
-				...cui.kv([ [ _('Load Average'), (i.load || []).map((l) => (l / 65536).toFixed(2)).join(' / ') ], [ _('Uptime'), data.fmtDuration(i.uptime, { long: true }) ] ])
+				...cui.kv([ [ _('Load Average'), (i.load || []).map(data.fmtLoad).join(' / ') ], [ _('Uptime'), data.fmtDuration(i.uptime, { long: true }) ] ])
 			], { id: 'device.stats' }),
 			...this.wifi()
 		];
@@ -228,7 +228,7 @@ class DevicePanel {
 
 				const node = this.nodes[w.ifname] = chart.card({
 					title: w.ssid || data.devName(w.ifname), sub: r.band, key: 'wifi', poll: 60, height: 140, hideEmpty: true,
-					series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
+					series: chart.UPDOWN,
 					fmt: (v) => data.fmtRate(v),
 					/* an access point transmits what its clients download */
 					load: (range) => chart.rrd(data.rrdPath(host, w.ifname), range).then((d) => d && {

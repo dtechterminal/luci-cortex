@@ -49,6 +49,7 @@ cortex/latency.js	window.setTimeout(res, 0)	joins questions
 view/cortex/topology.js	this.size_()	draws
 view/cortex/devices.js	this.openRouter()	draws
 view/cortex/devices.js	this.usage(), 300	the sum of 24 hours from the charts' files, which nobody announces
+view/cortex/radios.js	this.usage(), 300	the sum of 24 hours from the charts' files, which nobody announces
 cortex/clientset.js	resolve(false), 2500	a limit
 cortex/clientlist.js	this.sync()	draws
 cortex/clientset.js	setTimeout(query, 200)	the end of typing

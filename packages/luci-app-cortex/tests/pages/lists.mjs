@@ -179,6 +179,7 @@ const asked = (p, name) => p.eval((n) => performance.getEntriesByType('resource'
 test('devices: this router and its panel', 'g2425g', 'admin/devices', async (p, is) => {
 	await some(p);
 	await p.until(() => document.querySelector('#view tr[data-key="self"]').textContent.includes('36 (80 MHz)') && document.querySelector('#view tbody').textContent.includes('Example Net'), 'its radios and the provider');
+	is(await p.until(() => /[GM]B/.test(document.querySelector('#view tr[data-key="self"]').textContent), 'the sum', 5000).then(() => true, () => false), 'what went through it in 24 hours');
 	is(await cell(p, 'self', 'Type') == 'Gateway' && await cell(p, 'self', 'Uplink') == 'Fibre' && await cell(p, 'self', 'Parent Device') == 'Example Net', 'what it is and where it hangs', [ await cell(p, 'self', 'Uplink'), await cell(p, 'self', 'Parent Device') ]);
 	is(!await asked(p, 'devicepanel'), 'the panel is not loaded before somebody asks');
 	await ours(p);
@@ -267,5 +268,28 @@ test('ports: a phone', 'g2425g', 'admin/ports', async (p, is) => {
 	await some(p);
 	is(await p.eval(() => document.documentElement.scrollWidth <= innerWidth && !document.querySelector('.u-tl').getClientRects().length), 'the list has the room, the timeline is off at first');
 }, { ...home, page: { width: 390, height: 844, phone: true } });
+
+/* ---- radios */
+test('radios: each one, and what it does', 'g2425g', 'admin/radios', async (p, is) => {
+	await some(p);
+	is((await rows(p)).join() == 'radio0,radio1', 'both radios, 2.4 GHz first', await rows(p));
+	is(await p.until(() => [ ...document.querySelectorAll('#view .u-tbl tbody tr[data-key]') ].every((r) => /[GM]B/.test(r.textContent)), 'the sum of 24 hours', 5000).then(() => true, () => false), 'what went over each in 24 hours');
+	is(await p.until(() => /31\.0%/.test(document.querySelector('#view tr[data-key="radio0"]').textContent), 'Channel AI', 5000).then(() => true, () => false), 'the interference Channel AI measured');
+	is(/^-\d+ dBm$/.test(await cell(p, 'radio0', 'Avg. Signal')) && +await cell(p, 'radio0', 'Clients') > 0, 'its clients and their signal', await cell(p, 'radio0', 'Avg. Signal'));
+	is(await tick(p, '5 GHz') && (await rows(p)).join() == 'radio1', 'a filter', await rows(p));
+	await press(p, '.u-sidep-in button, .u-sidep-in a', 'Clear Filters');
+	await p.eval(() => document.querySelector('#view tr[data-key="radio0"]').click());
+	is(await p.until(() => /Transmit Power/.test(document.querySelector('.u-pnl')?.textContent), 'the settings', 5000).then(() => true, () => false), 'a radio opens the router\'s settings');
+}, home);
+
+test('radios: nobody connected', 'rh821', 'admin/radios', async (p, is) => {
+	await some(p);
+	is((await rows(p)).length == 2 && await cell(p, 'radio0', 'Avg. Signal') == '-', 'no signal without clients, and no made-up number', await cell(p, 'radio0', 'Avg. Signal'));
+}, first);
+
+test('a dot says what it means', 'g2425g', 'admin/clients', async (p, is) => {
+	await some(p);
+	is(await p.until((m) => document.querySelector(`#view tr[data-key="${m}"] [role=img]`)?.ariaLabel == 'Blocked', 'who is blocked', 5000, BLOCKED).then(() => true, () => false), 'blocked, in words');
+}, home);
 
 await run();

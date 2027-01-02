@@ -67,6 +67,8 @@ const RANGES = {
 };
 
 /* data.js has the one copy of these */
+/* the series of every traffic chart */
+const UPDOWN = [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ];
 const store = data.store, svgEl = data.svgEl;
 const W = 600;
 
@@ -597,6 +599,7 @@ return baseclass.extend({
 	Chart: Chart,
 	total: total,
 	RANGES: RANGES,
+	UPDOWN: UPDOWN,
 	/* for the host test (tests/data/chart.js) */
 	nice: nice,
 	fill: fill,
@@ -605,6 +608,15 @@ return baseclass.extend({
 	runs: runs,
 	linear: linear,
 	smooth: smooth,
+
+	/* what went through a device of the router in 24 hours: { bytes, tip } or null */
+	day(host, dev) {
+		return Promise.all([ '1h', '1d' ].map((r) => L.resolveDefault(this.rrd(data.rrdPath(host, dev), r), null))).then((l) => {
+			const t = total(l, Date.now() - 86400000);
+
+			return t.since == null ? null : { bytes: t.bytes, tip: _('Since %s').format(data.fmtDateTime(t.since / 1000)) };
+		});
+	},
 
 	create(opts) {
 		return new Chart(opts);

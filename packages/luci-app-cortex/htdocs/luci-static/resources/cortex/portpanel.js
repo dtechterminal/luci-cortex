@@ -110,7 +110,7 @@ class PortPanel {
 					[ _('Upload'), r && p.up ? E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(r[1]) ]) : '-' ]
 				])
 			]),
-			p.clients.length > 1 ? cui.section(_('Connected'), p.clients.map((c) => E('a', { 'class': 'u-kv u-row-link', 'href': `${L.url('admin/clients')}#client=${c.mac}` }, [
+			p.clients.length > 1 ? cui.section(_('Connected'), p.clients.map((c) => E('a', { 'class': 'u-kv u-row-link', 'href': data.clientUrl(c.mac) }, [
 				E('span', { 'class': 'u-name' }, [ cui.client(c, 16), c.display ]), E('span', {}, [ c.ip || c.mac ]) ])), { id: 'port.clients' }) : '',
 			this.history(p),
 			cui.section(_('Activity Log'), [ log.node ], { id: 'port.log' }),
@@ -135,7 +135,7 @@ class PortPanel {
 
 		return cui.section(null, [ this.charts[p.device] ??= chart.card({
 			title: _('Throughput'), key: 'port', poll: 60, height: 160,
-			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
+			series: chart.UPDOWN,
 			fmt: (v) => data.fmtRate(v),
 			empty: [ _('Needs More Data'), _('Port history is recorded once a minute by the statistics service and kept in RAM until the next reboot.') ],
 			load: (range) => chart.rrd(data.rrdPath(host, p.device), range).then((d) => {

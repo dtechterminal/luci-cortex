@@ -1,0 +1,7 @@
+# Facts the lists and side panels share. dashw.js and flows.js write the client's address themselves until their branch is merged.
+admin/clients'\)[^#]{0,12}[#](client=|view=observability)	the page with a client's panel: cortex/data.js clientUrl()	cortex/data.js,cortex/dashw.js,cortex/flows.js	ui	E('a', { 'href': `${L.url('admin/clients')}#client=${c.mac}` })
+cls: 'down', arrow: '↓'	the series of a traffic chart: cortex/chart.js UPDOWN	cortex/chart.js	ui	series: [ { label: _('Download'), cls: 'down', arrow: '↓' } ]
+/ (65536|2 \*\* 16)\)\.toFixed	a load average in words: cortex/data.js fmtLoad()	cortex/data.js	ui	const load = (l / 65536).toFixed(2);
+c\.retries \* 100|available \?\? m\.free\) / m\.total\) \* 100	a share in percent: cortex/data.js fmtShare()	cortex/data.js	ui	`${(c.retries * 100).toFixed(1)}%`
+== 'repeater' \? _\('WiFi Repeater'\)	what the line to the Internet is called: cortex/wans.js KIND, upName()	cortex/wans.js	ui	u.kind == 'repeater' ? _('WiFi Repeater') : ''
+(ON|OFF)LINE = _\('O(n|ff)line'\)	the states of a client or device: cortex/clientlist.js ONLINE, OFFLINE, BLOCKED	cortex/clientlist.js	ui	const ONLINE = _('Online');
