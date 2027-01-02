@@ -626,7 +626,8 @@ test('clients: how well one was connected in 24 hours', 'g2425g', `admin/clients
 }, home);
 
 test('clients: what each direction of the link uses', 'g2425g', `admin/clients#client=${TABLET}`, async (p, is) => {
-	await p.until(() => document.querySelector('.u-pnl .u-kv'), 'the panel');
+	/* the WiFi's answer can come after the panel */
+	await p.until(() => /WiFi Standard/.test(document.querySelector('.u-pnl .u-pfacts')?.textContent), 'the panel with its WiFi');
 	const f = await facts(p), std = await p.eval(() => document.querySelector('.u-pfacts')?.textContent);
 
 	is(f.Streams == '2 down, 1 up' && f['Standard in Use'] == 'WiFi 5 down, WiFi 4 up' && f['Width in Use'] == '80 MHz down, 40 MHz up', 'streams, standard and width', f);
