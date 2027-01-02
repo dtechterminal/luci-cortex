@@ -18,8 +18,14 @@ IP6_PFXLOG=/etc/cortex/ip6share.prefixes
 IP6_NAT=cortex_ip6share
 # wired and wireless networks: the router's <prefix>::f:1:<ifindex in hex>
 IP6_NET=f:1
+# the IKEv2 VPN: a device gets <prefix>::f:2:<cortex_v6_id in hex>, the router
+# <prefix>::f:2:0 (cortex-ikev2: cortex.ikev2 address6(), checked by its tests)
+IP6_IKE=f:2
 # a unique local address (fc00::/7), never the shared prefix
 IP6_ULA='^f[cd][0-9a-f][0-9a-f]:'
 # a WireGuard interface's proto, and its peers' section type (<WG_PEER><iface>)
 WG_PROTO=wireguard
 WG_PEER=wireguard_
+# the IKEv2 VPN's proto and its devices' section type (<IKE_DEV><iface>)
+IKE_PROTO=ikev2
+IKE_DEV=ikev2_

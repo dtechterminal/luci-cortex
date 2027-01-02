@@ -1,0 +1,5 @@
+#!/bin/sh
+# A new address of the Internet side or a new IPv6 prefix: the server's
+# certificate and the devices' addresses follow. Nothing to do while the VPN is off.
+case "$ACTION" in ifup|ifupdate) ;; *) exit 0 ;; esac
+[ "$INTERFACE" = loopback ] || [ ! -S /var/run/ikev2/charon.vici ] || /usr/sbin/cortex-ikev2 reload >/dev/null 2>&1 &

@@ -9,9 +9,9 @@ const NOW = () => Math.floor(Date.now() / 1000);
 
 /* uplink: how this one reaches the Internet */
 export const ROUTERS = {
-	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, uncounted: 'some', optics: 'ux3320' },
-	mt41p: { board: 'gxgroup,mt41p', model: 'GX Group MT41P', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'port', wg: true, uncounted: 'all' },
-	h660: { board: 'dasan,h660gm-a-airtel', model: 'DASAN H660GM-A', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'dhcp', uncounted: 'some' },
+	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, ike: true, uncounted: 'some', optics: 'ux3320' },
+	mt41p: { board: 'gxgroup,mt41p', model: 'GX Group MT41P', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'port', wg: true, ike: 'shared', uncounted: 'all' },
+	h660: { board: 'dasan,h660gm-a-airtel', model: 'DASAN H660GM-A', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'dhcp', ike: 'new', uncounted: 'some' },
 	rh821: { board: 'richerlink,rh821gwv-dg', model: 'Richerlink RH821GWV-DG', ports: [ 'lan1', 'lan2' ], pon: true, uplink: 'passthrough', uncounted: 'some', optics: 'en7571' }
 };
 
@@ -27,6 +27,11 @@ export function router(id) {
 
 	const wg = R.wg ? [ sec('interface', 'wg0', { proto: 'wireguard', private_key: 'x', listen_port: '51820', addresses: [ '198.51.100.1/24' ] }),
 		sec('wireguard_wg0', 'peer1', { description: 'Phone', public_key: 'AAAA', allowed_ips: [ '198.51.100.2/32' ] }) ] : [];
+	const made = {};	// IKEv2 profiles that wait for their download
+	const ikeUp = R.ike && R.ike != 'new';
+	const ike = ikeUp ? [ sec('interface', 'ikev2', { proto: 'ikev2', addresses: [ '198.51.100.129/25' ], cortex_ip6share: '1', ...R.ike == 'shared' ? {} : { cortex_endpoint: 'home.example.net' } }),
+		sec('ikev2_ikev2', 'ikev2_phone_0a1b', { description: 'Phone', type: 'apple', address: '198.51.100.130', cortex_v6_id: '1' }),
+		sec('ikev2_ikev2', 'ikev2_laptop_2c3d', { description: 'Laptop', type: 'windows', address: '198.51.100.131', cortex_v6_id: '2' }) ] : [];
 	const network = conf(
 		sec('interface', 'loopback', { device: 'lo', proto: 'static', ipaddr: '127.0.0.1' }),
 		sec('globals', 'globals', { ula_prefix: 'fd00:db8::/48' }),
@@ -39,7 +44,7 @@ export function router(id) {
 		...R.uplink == 'passthrough' ? [ sec('interface', 'ptlan', { device: 'lan1.4051', proto: 'none' }), sec('interface', 'wanb', { device: 'lan2', proto: 'dhcp', metric: '20' }) ] : [],
 		...voip ? [ sec('interface', 'voip', { device: 'pon0.830', proto: 'dhcp', ip4table: '100', defaultroute: '1' }) ] : [],
 		...R.usb ? [ sec('interface', 'usb', { device: 'usbwan', proto: 'dhcp', metric: '30' }) ] : [],
-		...wg,
+		...wg, ...ike,
 		sec('route', 'route1', { interface: 'lan', target: '198.51.100.0/25', gateway: '192.0.2.10' }));
 
 	const ports = {}, dev = (name, devtype, o) => ports[name] = { name, devtype, up: true, mac: '02:00:5E:00:01:00', mtu: 1500, stats: { rx_bytes: 4e9, tx_bytes: 9e9, rx_packets: 4e6, tx_packets: 7e6, rx_errors: 0, tx_errors: 0, rx_dropped: 0, tx_dropped: 0 },
@@ -55,6 +60,7 @@ export function router(id) {
 	if (R.usb) dev('usbwan', 'ethernet', { link: { carrier: true } });
 	if (l3 != wanDev) dev(l3, 'ppp', { link: {} });
 	if (R.wg) dev('wg0', 'wireguard', { link: {} });
+	if (ikeUp) dev('ikev2', 'xfrm', { link: {} });
 	[ 'phy0-ap0', 'phy0-ap1', 'phy1-ap0' ].forEach((n) => dev(n, 'wlan', { wireless: true }));
 
 	const v4 = (address, mask) => [ { address, mask } ];
@@ -68,7 +74,8 @@ export function router(id) {
 			{ interface: 'wanb', up: true, uptime: 5000, device: 'lan2', l3_device: 'lan2', proto: 'dhcp', 'ipv4-address': v4('203.0.113.40', 24), route: gate } ] : [],
 		...voip ? [ { interface: 'voip', up: true, uptime: 70000, device: 'pon0.830', l3_device: 'pon0.830', proto: 'dhcp', 'ipv4-address': v4('198.51.100.200', 24), route: gate } ] : [],
 		...R.usb ? [ { interface: 'usb', up: true, uptime: 600, device: 'usbwan', l3_device: 'usbwan', proto: 'dhcp', metric: 30, 'ipv4-address': v4('203.0.113.90', 24), route: [ { ...gate[0], metric: 30 } ] } ] : [],
-		...R.wg ? [ { interface: 'wg0', up: true, uptime: 70000, device: 'wg0', l3_device: 'wg0', proto: 'wireguard', 'ipv4-address': v4('198.51.100.1', 24), route: [] } ] : []
+		...R.wg ? [ { interface: 'wg0', up: true, uptime: 70000, device: 'wg0', l3_device: 'wg0', proto: 'wireguard', 'ipv4-address': v4('198.51.100.1', 24), route: [] } ] : [],
+		...ikeUp ? [ { interface: 'ikev2', up: true, uptime: 70000, device: 'ikev2', l3_device: 'ikev2', proto: 'ikev2', 'ipv4-address': v4('198.51.100.129', 25), route: [] } ] : []
 	];
 
 	const wifi = (n, band, channel, ssids) => ({ up: true, disabled: false, config: { band, channel, htmode: band == '5g' ? 'HE80' : 'HE20', country: 'IN' },
@@ -178,6 +185,11 @@ export function router(id) {
 		'cortex.nas.status': { enabled: true, access: 'password', username: 'share', password: 'x', readonly: false, running: true, hostname: 'router', address: '192.0.2.1', disks: [ { device: '/dev/sda1', label: 'USB', type: 'ext4', mount: '/mnt/sda1', ro: false, size: 64 * GIB, used: 30 * GIB, avail: 34 * GIB, share: 'usb' } ] },
 		'cortex.report.status': { state: 'idle', phase: null, ready: false, busy: false, repo: 'dtechterminal/g2425g-openwrt', file: '/tmp/cortex-report/report.txt', sip_trace_seconds: 60 },
 		'cortex.tailscale.status': { installed: true, version: '1.90', latest: '1.90', running: true, enabled: true, job: null, api_key: false, backend: { BackendState: 'Running', Self: { HostName: 'router', DNSName: 'router.example.net.', TailscaleIPs: [ '198.51.100.9' ], Online: true }, Peer: {} }, prefs: {}, formats: {} },
+		'cortex.ikev2.status': () => R.ike ? { installed: true, types: [ 'apple', 'windows', 'android', 'other' ], max: 32, ports: [ 500, 4500 ], running: ikeUp, ready: ikeUp, error: null, shared: R.ike != true, server: R.ike == true ? '203.0.113.20' : null,
+			devices: !ikeUp ? {} : { ikev2_phone_0a1b: { profile: true, making: false, made: false, since: 4200, from: '203.0.113.78', rx: 3e7, tx: 4e8, cipher: 'AES_CBC 256 HMAC_SHA2_256_128', address: [ '198.51.100.130' ] }, ikev2_laptop_2c3d: { profile: true, making: false, made: false },
+				...Object.fromEntries(Object.keys(made).map((sid) => [ sid, { profile: true, making: false, made: true } ])) } } : { installed: false, devices: {} },
+		'cortex.ikev2.make': (a) => { made[a.sid] = a.type; return { ok: true }; },
+		'cortex.ikev2.take': (a) => ({ profile: { type: made[a.sid], ext: { apple: 'mobileconfig', windows: 'ps1' }[made[a.sid]] ?? 'p12', mime: 'text/plain', data: 'eA==', server: 'home.example.net', id: 'phone.vpn-0a1b2c.internal', router: 'vpn-0a1b2c.internal', ...made[a.sid] in { apple: 1, windows: 1 } ? {} : { password: '0123456789abcdef' } } }),
 		'cortex.awg.status': { installed: true, version: '1', name_re: '^[a-z0-9]{1,15}$', tunnels: {} },
 		'cortex.wifi.status': { far: 6, radios: Object.fromEntries(Object.entries(radios).map(([ n, r ]) => [ n, { band: r.config.band, country: 'IN', up: true, channel: +r.config.channel || 36, max: 27, top: 27, now: 27, choice: null, levels: { high: 27, medium: 21, low: 15 }, saved: null, uncalibrated: false } ])) },
 		'cortex.wan.usage': { now: NOW(), lines: {} },

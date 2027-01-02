@@ -1,0 +1,64 @@
+#!/usr/bin/ucode
+// cortex-ikev2: what the IKEv2 VPN does outside the web page (module
+// cortex.ikev2). Nothing of it runs before somebody makes a server there.
+//
+//   prepare           keys (the first time) and settings for the daemon
+//   load              give them to the daemon as soon as it answers
+//   reload            both, when the daemon runs: new settings, a new address
+//                     of the Internet side, a server certificate that ends soon
+//   weekly            reload, and certificates of removed devices go
+//   make SID TYPE     a device's key and profile
+//   expire SID        a profile that nobody fetched goes
+//   off               the VPN is off or gone: nothing of it stays behind but the keys
+//   env               the facts that the shell scripts need
+'use strict';
+
+import { unlink, writefile } from 'fs';
+import * as ikev2 from 'cortex.ikev2';
+
+function fail(what) {
+	if (what)
+		warn(`cortex-ikev2: ${what}\n`);
+	return what ? 1 : 0;
+}
+
+// what went wrong is for the page as well
+function keep(err) {
+	if (err)
+		writefile(`${ikev2.RUN}/error`, err);
+	else
+		unlink(`${ikev2.RUN}/error`);
+	return fail(err);
+}
+
+function load() {
+	for (let i = 0; i < 100 && !ikev2.running(); i++)
+		sleep(100);
+	return keep(ikev2.running() ? ikev2.load() : 'The VPN service does not answer.');
+}
+
+switch (ARGV[0]) {
+case 'prepare':
+	ikev2.weekly(true);
+	exit(keep(ikev2.prepare()));
+case 'off':
+	ikev2.weekly(false);
+	ikev2.off();
+	exit(0);
+case 'load':
+	exit(load());
+case 'weekly':
+	ikev2.clean();
+case 'reload':
+	exit(ikev2.running() ? keep(ikev2.reload()) : 0);
+case 'make':
+	exit(keep(ikev2.make(ARGV[1], ARGV[2])));
+case 'expire':
+	ikev2.expire(ARGV[1]);
+	exit(0);
+case 'env':
+	print(`IKEV2_PROTO='${ikev2.PROTO}'\nIKEV2_IFACE='${ikev2.IFACE}'\nIKEV2_IFID='${ikev2.IFID}'\nIKEV2_MTU='${ikev2.MTU}'\nIKEV2_RUN='${ikev2.RUN}'\nIKEV2_CHARON='${ikev2.CHARON}'\nIKEV2_MODULES='${join(' ', ikev2.MODULES)}'\n`);
+	exit(0);
+}
+warn('cortex-ikev2: prepare | load | reload | weekly | make SID TYPE | expire SID | off | env\n');
+exit(1);

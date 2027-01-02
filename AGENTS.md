@@ -6,7 +6,7 @@ luci-cortex is the Cortex web UI for OpenWrt routers:
   rpcd ucode backends.
 - `luci-theme-cortex` is the theme.
 - The `cortex-*` service packages (speed test, latency, Channel AI,
-  multi-WAN, NAS, client id, Tailscale, AmneziaWG, updates, reports) and
+  multi-WAN, NAS, client id, Tailscale, AmneziaWG, IKEv2, updates, reports) and
   `cortex-common` (shared ucode helpers) complete the feed.
 
 The firmware's shared source,
@@ -48,7 +48,8 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | Theme colours | the tokens in `luci-theme-cortex/.../cascade.css`; JS and app CSS use `var(--u-...)` |
 | The router's country, its default (saved, else the browser's time zone), the one field for it and the tone region's | `cortex/country.js`, `cortex/tones.js` (the firmware: `voice.uc` `COUNTRY_UCI`, `94-g2425g-country`) |
 | A radio's transmit power: High, Medium and Low (saved as the choice, `txpower_choice`, worked out from what the radio may use now), what counts as far too weak, how a missing calibration shows. A number in `txpower` is one that a person typed: it wins, and nothing changes it | `root/usr/share/ucode/cortex/wifipower.uc` (`cortex.wifi status`); `cortex-txpower` keeps Medium and Low, and runs only for them; the pages: `cortex/radio.js` |
-| WireGuard IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell) and `cortex/wg.js`, checked against each other |
+| WireGuard and IKEv2 IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell), `cortex/wg.js` and `cortex.ikev2`, checked against each other |
+| The IKEv2 VPN: paths, ports, ciphers, kinds of devices, what a profile asks for, whether anybody can reach the router (`shared`, `server`) | `packages/cortex-ikev2/files/lib/cortex/ikev2.uc`, sent in `cortex.ikev2 status`. Keys and certificates: `src/ikev2-keys.c`; the router never keeps the key of a device. The firmware has strongSwan and the kernel's part (`ikev2-charon`, `kmod-ikev2`); without them the page says so. Test: `packages/cortex-ikev2/tests/run.sh`, with `STRONGSWAN=<prefix>` also the whole tunnel, strongSwan to strongSwan |
 
 The guard rules are the complete index:
 `packages/luci-app-cortex/tests/ssot/rules.tsv` and `rules.d/*.tsv`.
