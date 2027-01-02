@@ -269,7 +269,7 @@ const parts = {
 			if (dns && !data.HOSTNAME.test(dns))
 				return bad(_('Letters, digits and hyphens; up to 63 characters.'));
 
-			const taken = uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h !== host)[0];
+			const taken = uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h['.name'] != host?.['.name'])[0];
 
 			if (taken)
 				return bad(_('%s is already reserved for another device.').format(ip));
