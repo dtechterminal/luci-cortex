@@ -76,6 +76,12 @@ for. Ours:
 - No power, no PoE, no install date, no bulk update: one router, which measures no power.
 - Network Override, Flow Control, LED, Set Replacement Device and Locate are gone: they were switched off for good.
 
+**Ports** (`view/cortex/ports.js`, `cortex/portpanel.js`, `pastlog.js`). The
+fibre's socket has a line too (`wans.sockets()`). Ours:
+- Left out: Anomaly, STP, PoE, Profile, Client Authentication, Uptime, Clear Last Seen Device and Reset Stats. The router has no PoE; the others take a collector of link errors, a look at the bridge's STP state (it is off), or a place to keep them.
+- The name and state of a port, PoE and link speed are not inputs: nothing on the router can change them from here yet.
+- Search stands where UniFi picks a device: there is one.
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup

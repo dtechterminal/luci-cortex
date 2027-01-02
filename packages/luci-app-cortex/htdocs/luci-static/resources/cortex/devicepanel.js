@@ -1,11 +1,10 @@
 'use strict';
 'require baseclass';
-'require fs';
 'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.clientlist as cl';
-'require cortex.logwords as logwords';
+'require cortex.pastlog as pastlog';
 'require cortex.wans as wans';
 'require cortex.e as E';
 
@@ -17,8 +16,6 @@
  */
 
 const FIRST = 10;		/* connected devices on show before Show All */
-const EVENTS = 20;		/* events in the history */
-const MACS = /([0-9a-f]{2}(?::[0-9a-f]{2}){5})/i;
 
 const pct = (used, all) => all ? `${(used / all * 100).toFixed(1)}%` : null;
 const state = (p) => p.up ? data.linkSpeed(p.speed) || _('Connected') : _('Disconnected');
@@ -103,16 +100,14 @@ class DevicePanel {
 
 	/* its sockets, with the colour of their speed, and what the colours mean */
 	ports() {
-		const s = this.snap, wan = (p) => p.role == 'wan' || p.device == s.uplink?.port, fibre = wans.connections(s).find((w) => /^pon\d/.test(w.device || w.passed?.pon || ''));
-		const tile = (tone, label, icon, href) => E(href ? 'a' : 'span', { 'class': `u-port ${tone}`, 'href': href || null, 'role': href ? null : 'img', 'aria-label': label, 'data-tip': label }, [ icon ? data.icon(icon) : '' ]);
+		const s = this.snap, all = wans.sockets(s), wan = (p) => p.role == 'wan' || p.device == s.uplink?.port;
 		const tones = [ [ 'fe', data.linkSpeed(100) ], [ 'ge', data.linkSpeed(1000) ], [ 'mg', _('Multi-gigabit') ], [ 'connected', _('Connected') ] ];
-		const seen = new Set([ 'ge', ...s.ports.map((p) => data.portTone(p)) ]);
+		const seen = new Set([ 'ge', ...all.map((p) => wans.tone(p)) ]);
 
 		return [
-			E('div', { 'class': 'u-pmap', 'role': 'group', 'aria-label': _('Port map') }, [
-				...s.ports.map((p) => tile(data.portTone(p), `${p.label}: ${state(p)}`, wan(p) ? 'globe' : null, `${L.url('admin/ports')}#port=${encodeURIComponent(p.device)}`)),
-				fibre ? tile(fibre.up ? 'ge' : 'down', `${_('Fibre')}: ${fibre.up ? _('Connected') : _('Disconnected')}`, 'globe', L.url('admin/settings/internet')) : ''
-			]),
+			E('div', { 'class': 'u-pmap', 'role': 'group', 'aria-label': _('Port map') }, all.map((p) => E('a', {
+				'class': `u-port ${wans.tone(p)}`, 'href': `${L.url('admin/ports')}#port=${encodeURIComponent(p.device)}`, 'aria-label': `${p.label}: ${state(p)}`, 'data-tip': `${p.label}: ${state(p)}`
+			}, [ wan(p) ? data.icon('globe') : '' ]))),
 			E('div', { 'class': 'u-legend' }, [
 				...tones.filter(([ t ]) => seen.has(t)).map(([ t, l ]) => E('span', {}, [ E('i', { 'class': `u-port ${t}` }), l ])),
 				E('span', {}, [ E('i', { 'class': 'u-port down' }), _('Disconnected') ]),
@@ -201,37 +196,18 @@ class DevicePanel {
 
 	/* what the system log of this start says: of the ports, or of who came and went */
 	history() {
-		const box = this.past ??= E('div', { 'class': 'u-plist' }, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]), s = this.snap;
-		const more = () => E('a', { 'href': L.url('admin/status/logs/events') }, [ _('See All') ]);
-		const draw = () => {
-			const of = (e) => {
-				const l = logwords.link(e), p = l && s.ports.find((x) => x.device == l.dev);
-
-				if (this.hist == 'clients') {
-					const mac = MACS.exec(e.msg)?.[1].toUpperCase(), c = mac && s.clients.find((x) => x.mac == mac), t = mac && logwords.tone(e) ? logwords.say(e, s) : null;
-
-					return t ? { who: c ? c.display : mac.toLowerCase(), href: c ? `${L.url('admin/clients')}#client=${mac}` : null, text: t, tone: logwords.tone(e) } : null;
-				}
-
-				return p ? { who: p.label, href: `${L.url('admin/ports')}#port=${encodeURIComponent(p.device)}`, text: l.up ? _('Connected') : _('Disconnected'), tone: l.up ? 'up' : 'down' } : null;
-			};
-			const list = this.log.map((e) => { const v = of(e); return v && { ...v, t: e.t }; }).filter(Boolean).reverse().slice(0, EVENTS);
-
-			dom.content(box, list.length ? E('ul', { 'class': 'u-plines' }, list.map((e) => E('li', {}, [
-				E('div', {}, [ e.href ? E('a', { 'href': e.href }, [ e.who ]) : e.who, ': ', e.text ]), E('small', {}, [ data.fmtDateTime(e.t / 1000) ]) ])).concat(E('li', { 'class': 'u-muted' }, [
-				list.length == 1 ? _('Showing 1 record.') : _('Showing %d records.').format(list.length), ' ', more() ])))
-				: cui.note(this.hist == 'clients' ? _('Nobody came or went since the log begins.') : _('No port went up or down since the log begins.'), more()));
-		};
+		const s = this.snap, past = this.past ??= new pastlog.PastLog();
 
 		this.hist ??= 'device';
-		if (!this.log || Date.now() - this.read > 30000) {
-			this.read = Date.now();
-			L.resolveDefault(fs.exec_direct('/sbin/logread'), '').then((text) => { this.log = String(text || '').split('\n').map((l) => cui.parseLog(l)).filter(Boolean); draw(); });
-		}
+
+		const draw = () => past.show((e) => this.hist == 'clients' ? past.client(e, s) : past.port(e, s),
+			this.hist == 'clients' ? _('Nobody came or went since the log begins.') : _('No port went up or down since the log begins.'));
+
+		draw();
 
 		return cui.section(_('History'), [
-			cui.cap([ { id: 'device', label: _('Device') }, { id: 'clients', label: _('Clients') } ], this.hist, (v) => { this.hist = v; if (this.log) draw(); }, 'u-cap-line'),
-			box
+			cui.cap([ { id: 'device', label: _('Device') }, { id: 'clients', label: _('Clients') } ], this.hist, (v) => { this.hist = v; draw(); }, 'u-cap-line'),
+			past.node
 		], { id: 'device.history' });
 	}
 

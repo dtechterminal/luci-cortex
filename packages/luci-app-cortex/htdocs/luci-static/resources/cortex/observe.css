@@ -1,0 +1,28 @@
+/* Clients > Observability (cortex/observe.js). Licensed to the public under the Apache License 2.0. */
+.u-obs { display: flex; align-items: flex-start; gap: 14px; }
+.u-obs > .u-tbl-wrap { flex: none; width: 280px; }
+.u-obs > .u-tbl-wrap .u-tbl { width: 100%; }
+.u-obs > .u-tbl-wrap .u-c-client-name { max-width: 210px; }
+.u-obs-main { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 0; }
+.u-obs-way { display: flex; align-items: center; gap: 12px; }
+.u-obs-way > i { flex: 1; height: 2px; background: var(--u-n04); }
+.u-obs-way > i.ok { background: var(--u-green); }
+.u-obs-stop { display: flex; flex-direction: column; align-items: center; flex: none; max-width: 30%; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-obs-stop > strong, .u-obs-stop > span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.u-obs-stop > strong { color: var(--u-t1); }
+.u-obs-stop > .cx-icon { width: 20px; height: 20px; color: var(--u-t2); }
+.u-obs-card { padding: 12px; border: 1px solid var(--u-div); border-radius: 8px; }
+.u-obs-h { margin: 8px 0; color: var(--u-t1); font-weight: 600; }
+.u-obs-logs .u-tbl th { position: static; }
+.u-obs-logs .u-obs-t { width: 220px; }
+@media (max-width: 1100px) {
+	.u-obs { flex-wrap: wrap; }
+	.u-obs > .u-tl { height: 320px; }
+	.u-obs-main { flex-basis: 100%; }
+}
+@media (max-width: 768px) {
+	.u-obs > .u-tbl-wrap, .u-obs > .u-tl { width: 100%; }
+	.u-obs > .u-tbl-wrap .u-tbl-viewport { max-height: 264px; overflow: auto; }
+	.u-obs-logs .u-obs-t { width: 110px; }
+	.u-obs-stop > span { font-size: 10px; }
+}

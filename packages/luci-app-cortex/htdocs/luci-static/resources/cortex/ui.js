@@ -538,7 +538,7 @@ const Timeline = baseclass.extend({
 		const n = this.events.length;
 		const up = Math.min(1440, (this.opts.uptime?.() || 0) / 60);
 
-		this.title.textContent = n ? _('Last 24h (%d Events)').format(n) : this.ok ? _('Last 24h (No Events)') : _('Last 24h');
+		this.title.textContent = n == 1 ? _('Last 24h (1 Event)') : n ? _('Last 24h (%d Events)').format(n) : this.ok ? _('Last 24h (No Events)') : _('Last 24h');
 
 		dom.content(this.track, [
 			/* solid while the router has been up (the span the log can cover), hatched before boot */

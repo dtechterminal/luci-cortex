@@ -48,10 +48,11 @@ cortex/flows.js	this.next(), 0	more of the list, when its end is on show
 cortex/latency.js	window.setTimeout(res, 0)	joins questions
 view/cortex/topology.js	this.size_()	draws
 view/cortex/devices.js	this.openRouter()	draws
+view/cortex/devices.js	this.usage(), 300	the sum of 24 hours from the charts' files, which nobody announces
 cortex/clientset.js	resolve(false), 2500	a limit
 cortex/clientlist.js	this.sync()	draws
 cortex/clientset.js	setTimeout(query, 200)	the end of typing
-view/cortex/ports.js	syncPanel	draws
+view/cortex/ports.js	window.setTimeout(sync, 0)	draws
 view/cortex/dashboard.js	this.testFeed(), 300	the speed test's drawing
 cortex/slot.js	node._tick	a clock that counts down
 cortex/speedtest.js	this.leave()	hides a result

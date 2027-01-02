@@ -13,7 +13,7 @@
 const upName = (u) => u.kind == 'fibre' || u.passed ? _('Fibre') : u.kind == 'repeater' ? _('WiFi Repeater') : data.netLabel(u.iface?.interface);
 
 /* the device whose counters a WAN has: on fibre that of its PPP session, if any */
-const wanDev = (w) => /^pon\d/.test(w.device || '') ? w.l3_device || w.device : w.device || w.l3_device;
+const wanDev = (w) => data.isPon(w.device) ? w.l3_device || w.device : w.device || w.l3_device;
 
 /* the line that is passed to a router behind; each WAN once, not the IPv6 companion of another
    one nor one that was switched off; and the LAN, where this router goes online through it */
@@ -58,4 +58,22 @@ function ask(s) {
 	return all.length < 2 ? null : data.ispWans(all.filter((w) => !w.passed).flatMap((w) => [ w.interface, `${w.interface}_6`, `${w.interface}6` ]));
 }
 
-return baseclass.extend({ upName, wanDev, connections, isUplink, isp, name, short, ask });
+/* which connection comes in at a port of the router: the WAN on it, or the line passed on */
+function at(p, s) {
+	const own = (w) => [ w.device, w.l3_device, w.passed?.pon ].some((d) => d && String(d).split('.')[0] == p.device);
+
+	return connections(s).find(own) ?? null;
+}
+
+/* the sockets of the router: its network ports, and the fibre's where it has one */
+function sockets(s) {
+	const f = connections(s).find((w) => data.isPon(w.passed?.pon || w.device)), dev = f && (f.passed?.pon || f.device).split('.')[0];
+
+	return [ ...s.ports, ...(f && !s.ports.some((p) => p.device == dev) ? [ {
+		device: dev, label: data.portLabel(dev), fibre: true, role: 'wan', up: !!f.up, speed: null, duplex: null, clients: [], stats: s.devices[dev]?.stats || {} } ] : []) ];
+}
+
+/* the colour of a socket; light in the fibre counts as a fast one */
+const tone = (p) => p.fibre ? p.up ? 'ge' : 'down' : data.portTone(p);
+
+return baseclass.extend({ at, sockets, tone, upName, wanDev, connections, isUplink, isp, name, short, ask });

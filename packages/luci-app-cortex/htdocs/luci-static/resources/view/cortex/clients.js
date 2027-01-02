@@ -198,7 +198,7 @@ return view.extend({
 		if (view == 'observability') {
 			this.door.close();
 			dom.content(this.listBox, E('div', { 'class': 'u-obs' }, [ this.table.node ]));
-			Promise.all([ L.require('cortex.observe'), this.door.get() ]).then(([ m ]) => {
+			Promise.all([ L.require('cortex.observe'), this.door.get(), data.loadCss('observe') ]).then(([ m ]) => {
 				this.obs ??= new m.Observe({ snap: () => this.snap, client: () => this.seen, history: (c) => this.door.panel.history(c) });
 				if (this.view != view) return;
 				this.listBox.firstChild.append(this.obs.timeline.node, this.obs.main);
