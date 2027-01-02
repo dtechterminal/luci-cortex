@@ -13,14 +13,14 @@ CHARON=$(find "$S" -name charon -type f -perm -u+x 2>/dev/null | head -n1); CTL=
 if [ "${IKEV2_APART:-}" != 1 ]; then
 	unshare -Urn ip link add x type xfrm if_id 1 2>/dev/null || { echo "skip the site-to-site tunnels (this kernel has no xfrm interface)"; exit 0; }
 	mkdir -p "$S/run"; O=$(mktemp -d); trap 'rm -rf "$O"' EXIT; bad=0
-	for p in ${*:-connect restart ciphers wrong networks names nat devices}; do
+	for p in ${*:-connect restart ciphers wrong networks names nat devices forged}; do
 		( IKEV2_APART=1 unshare -Urnmpf --kill-child=KILL --mount-proc sh "$0" $p > "$O/$p" 2>&1 || echo "FAIL in part $p" >> "$O/$p" ) &
 	done
 	wait
-	for p in ${*:-connect restart ciphers wrong networks names nat devices}; do cat "$O/$p"; ! grep -q '^FAIL' "$O/$p" || bad=1; done
+	for p in ${*:-connect restart ciphers wrong networks names nat devices forged}; do cat "$O/$p"; ! grep -q '^FAIL' "$O/$p" || bad=1; done
 	exit $bad
 fi
-PART=$1; case $PART in connect|restart|ciphers|wrong|networks|names|nat|devices) ;; *) echo "FAIL no part $PART"; exit 1 ;; esac
+PART=$1; case $PART in connect|restart|ciphers|wrong|networks|names|nat|devices|forged) ;; *) echo "FAIL no part $PART"; exit 1 ;; esac
 mount -t tmpfs none /run; mkdir -p /run/netns /run/lib/cortex
 fail=0
 ok() { echo "ok   $1"; }
@@ -298,6 +298,15 @@ t "and the tunnel is down" not across
 key B "$KEY"; uci A 203.0.113.1 "$A4,192.168.8.0/24,$A6" "$B4,$B6"; uci B 198.51.100.1 "$B4,$B6" "$A4,192.168.8.0/24,$A6"; reload
 t "without the VPN of devices the tunnel comes back" both
 [ "$(ctl A --list-conns | grep -c phone)" = 0 ] && ok "nothing of the phone is left" || bad "the phone is left"
+;;
+forged)
+# somebody on the way changes packets: none gets through, and the kernel counts each
+. "$here/forged.sh"
+for c in aes128:aes128 aes256:aes256 gcm:aes256gcm16; do
+	e="\"cortex_manual\": \"1\", \"cortex_esp_enc\": \"${c#*:}\""
+	good "$e" "$e"; reload; t "${c%:*}: connected" both 40; t "${c%:*}: the LANs reach each other" across
+	forged net isp1 B "${c%:*}" ip netns exec lanA ping -q -c5 -i0.05 -W0.5 192.168.20.2
+done
 ;;
 esac
 
