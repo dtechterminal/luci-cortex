@@ -8,13 +8,16 @@
 
 'use strict';
 
-import { readfile } from 'fs';
+import { readfile, stat } from 'fs';
 import { LOG, TARGET, parse } from 'cortex.health';
 
 const methods = {
 	status: {
 		call: function() {
 			const wans = {};
+
+			/* after a start, before the first check */
+			if (!stat(LOG)) system([ '/usr/libexec/cortex-health', '--load' ], 5000);
 
 			for (let l in split(trim(readfile(LOG) ?? ''), '\n')) {
 				const f = parse(l);

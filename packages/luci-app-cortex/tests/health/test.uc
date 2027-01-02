@@ -2,7 +2,7 @@
 'use strict';
 
 import { readfile } from 'fs';
-import { LOG, TARGET, format, parse, measurable } from 'cortex.health';
+import { LOG, LOG_OLD, TARGET, format, parse, measurable } from 'cortex.health';
 
 let failed = 0, passed = 0;
 
@@ -32,7 +32,8 @@ eq(measurable('pppoept'), false, 'measurable: not a WAN in passthrough (the rout
 eq(type(TARGET.name) == 'string' && match(TARGET.host, /^[0-9.]+$/) != null && TARGET.count > 0, true, 'target: name, address, count');
 
 const keep = split(readfile(PKG + '/root/lib/upgrade/keep.d/luci-app-cortex') ?? '', '\n');
-eq(index(keep, LOG) >= 0, true, 'keep.d/luci-app-cortex keeps LOG');
+eq(index(keep, LOG_OLD) >= 0, true, 'keep.d/luci-app-cortex keeps LOG_OLD');
+eq(match(LOG, /^\/var\/run\//) != null, true, 'LOG is in memory');
 
 /* and the custom logo directory of cortex-brand.uc (DIR) */
 const brand = readfile(PKG + '/root/usr/share/rpcd/ucode/cortex-brand.uc') ?? '';

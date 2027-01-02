@@ -20,7 +20,7 @@ LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
 # the live rates (cortex.activity): cortex-common has cortex.hwnat, cortex-conntrack
 # reads the connections, rtnl and nl80211 say who is where
 LUCI_DEPENDS:=+luci-base +luci-theme-cortex +luci-proto-wireguard +luci-lib-uqr \
-	+cortex-flowd +cortex-common +cortex-conntrack +ucode-mod-rtnl +ucode-mod-nl80211
+	+cortex-flowd +cortex-common +cortex-store +cortex-conntrack +ucode-mod-rtnl +ucode-mod-nl80211
 LUCI_PKGARCH:=all
 # csstidy is off (see luci-theme-cortex); comments and insignificant
 # whitespace are stripped instead.

@@ -1,9 +1,10 @@
 # store_build DIR: cortex.store for this computer, as DIR/cortex/store.so, for
 # its own tests and those of the packages that use it (-L "DIR/*.so"; every
 # store is then below CORTEX_STORE_ROOT). Not zero when something is missing,
-# STORE_WHY says what. To be sourced, with "here" the folder of the test.
+# STORE_WHY says what. To be sourced, with "here" the folder of the test
+# (or STORE_TOP the top of the repository).
 # SQLITE_PREFIX=DIR: the SQLite there (include, lib), not the system's.
-STORE_TOP=$(cd "$here/../../.." && pwd)
+STORE_TOP=${STORE_TOP:-$(cd "$here/../../.." && pwd)}
 H=${UCODE_HOST:-$STORE_TOP/openwrt/staging_dir/hostpkg}
 [ -d "$H/include/ucode" ] || [ -n "$UCODE_HOST" ] || ! command -v ucode >/dev/null 2>&1 || H=$(dirname "$(dirname "$(command -v ucode)")")
 
