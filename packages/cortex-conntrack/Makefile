@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-conntrack
 PKG_VERSION:=1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=Apache-2.0
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -18,13 +18,14 @@ define Package/cortex-conntrack
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Connection counters per device for Cortex (ucode module)
-  DEPENDS:=+libucode
+  DEPENDS:=+libucode +kmod-nf-conntrack-netlink
 endef
 
 define Package/cortex-conntrack/description
  The ucode module cortex.conntrack: what each device on the LAN sends and
- receives through the router, from /proc/net/nf_conntrack. It only reads;
- nlbwmon, which sets these counters to zero, is not disturbed.
+ receives through the router, from /proc/net/nf_conntrack; nlbwmon, which
+ sets these counters to zero, is not disturbed. It also ends the single
+ connections that a rule of the firewall refuses from now on.
 endef
 
 define Build/Prepare

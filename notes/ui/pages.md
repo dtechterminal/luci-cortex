@@ -162,7 +162,10 @@ search and a list for each facet; the page is new without losing it. Ours:
 **Objects** (`view/cortex/set/objects.js`, `cortex/netlists.js`). A list with an
 editor in the side panel; UniFi has the editor as a page. "No Internet", always
 or at set times, makes a policy of its own. Ours:
-- It refuses new connections. One that is open already goes on until it ends.
+- What is running ends when a block begins: switched on, by the clock, or when a
+  device joins the object. Only connections that the rule refuses, IPv4 and IPv6.
+  The same for Block on a client and for every other policy that refuses. Before,
+  only Block ended anything, and then all connections of the device.
 
 Left out of these pages, and what each would take:
 

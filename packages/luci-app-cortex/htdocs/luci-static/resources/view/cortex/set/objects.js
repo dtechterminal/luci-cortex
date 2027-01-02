@@ -109,7 +109,7 @@ return view.extend({
 				validate: (v, a) => a.kind != k || list(v).every((x) => MEMBER[k].test(x)) ? null : _('Separate entries with spaces.') });
 		});
 		f.radios('net', _('Internet'), own && own.enabled != '0' ? 'no' : 'yes', [ [ 'yes', _('Allowed') ], [ 'no', _('No Internet') ] ], { helpPopover: true,
-			help: _('No Internet makes a policy that refuses what these devices send to the Internet. The home network stays open to them. Connections that are open already go on until they end.') });
+			help: _('No Internet makes a policy that refuses what these devices send to the Internet. Your own networks stay open to them. What is running ends within a few seconds.') });
 		const saveSched = fw.sched(f, own, (v) => v.net == 'no');
 		f.check('enabled', _('Enabled'), s ? s.enabled != '0' : true);
 

@@ -308,7 +308,7 @@ const parts = {
 		dnsIn.hidden = !host?.name;
 
 		const block = () => ui.showModal(_('Block %s?').format(c.display), [
-			E('p', {}, [ _('Adds a firewall rule that rejects traffic this device sends through the router (MAC %s).').format(c.mac) ]),
+			E('p', {}, [ _('Adds a firewall rule that rejects traffic this device sends through the router (MAC %s), and ends its open connections.').format(c.mac) ]),
 			E('p', { 'class': 'u-muted' }, [ _('If this is the device you are using, you will lose access once the change is applied.') ]),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
@@ -320,8 +320,7 @@ const parts = {
 					uci.set('firewall', sid, 'src', '*');
 					uci.set('firewall', sid, 'src_mac', c.mac);
 					uci.set('firewall', sid, 'dest', '*');
-					/* without it fw4 takes TCP and UDP only; /etc/init.d/cortex-block
-					 * ends the connections that are open */
+					/* without it fw4 takes TCP and UDP only */
 					uci.set('firewall', sid, 'proto', 'all');
 					uci.set('firewall', sid, 'target', 'REJECT');
 					ui.hideModal();

@@ -1,0 +1,1 @@
+CT_DELETE|nf_conntrack'?\)?, *'w'	ending open connections: what the firewall refuses: cortex.refused and cortex.conntrack end() (/usr/libexec/cortex-block); those of a WAN's address: cortex-multiwan flush_conntrack()	cortex-conntrack/src/conntrack.c,cortex-multiwan/files/cortex-multiwan.uc	all	fs.open('/proc/net/nf_conntrack', 'w');

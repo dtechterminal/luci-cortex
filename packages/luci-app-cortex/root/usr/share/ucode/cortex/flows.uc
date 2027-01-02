@@ -63,7 +63,7 @@ export function passthrough_client() {
 
 /* The networks that are up: { name, zone, dev, nets, own, wan4, wan6 }.
  * own: the router's addresses; wan4, wan6: the default route goes there. */
-function networks(bus) {
+export function networks(bus) {
 	const dump = bus.call('network.interface', 'dump', {});
 
 	const zones = {};
@@ -92,7 +92,7 @@ function networks(bus) {
 		push(out, e);
 	}
 	return out;
-}
+};
 
 /* The network on an interface. IPv4 and IPv6 of a WAN are two on the same one
  * ("wan", "wan_6"): the one with a firewall zone, then the one with the shorter

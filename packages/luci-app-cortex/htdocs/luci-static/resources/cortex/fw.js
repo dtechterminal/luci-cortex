@@ -800,7 +800,7 @@ return baseclass.extend({
 		   policy and has no IPsec match or description field, so those
 		   choices are shown unavailable with the reason. */
 		f.radios('ctstate', _('Connection State'), 'all', [ [ 'all', _('All') ], [ 'ret', _('Return Traffic'), NA ], [ 'custom', _('Custom'), NA ] ],
-			{ help: _('Return traffic of allowed connections always passes before the policies, so a policy applies to new connections.') });
+			{ help: _('Return traffic of allowed connections always passes before the policies, so a policy applies to new connections. Open ones that it refuses are ended once it is saved, and when its time begins.') });
 		const ipsec = f.check('ipsec', '', false, _('Match IPsec'), { help: _('Unavailable: fw4 cannot match IPsec traffic.') });
 		ipsec.row.querySelector('input').disabled = true;
 		ipsec.row.querySelector('label').classList.add('u-fdis');

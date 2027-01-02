@@ -1,0 +1,87 @@
+#!/usr/bin/ucode -S
+// cortex-block: end the open connections that the firewall refuses by now
+// (cortex.refused says which, cortex.conntrack ends each one by itself).
+// /etc/init.d/cortex-block runs it when the rules have changed, and when one
+// begins by the clock. Prints the seconds until then, nothing without such a rule.
+'use strict';
+
+import * as fs from 'fs';
+import * as uci from 'uci';
+import * as ubus from 'ubus';
+import * as rtnl from 'rtnl';
+import { end } from 'cortex.conntrack';
+import { networks } from 'cortex.flows';
+import { load, refused, next_turn, now } from 'cortex.refused';
+
+const CONFIG = '/etc/config/firewall', STATE = '/var/run/fw4.state', LOCK = '/var/run/fw4.lock';	// fw4's own
+const WAIT = 20;	// seconds the firewall may take to load its rules
+const ROUNDS = 5;
+
+/* The firewall reloads on the same event. It writes its state while it holds the
+ * lock. A connection that is ended before the rule is there only opens again. */
+function loaded() {
+	for (let i = 0; i < WAIT; i++) {
+		const state = fs.stat(STATE);
+
+		if (state && state.mtime >= fs.stat(CONFIG)?.mtime) {
+			const lock = fs.open(LOCK, 'a');
+
+			lock?.lock('s');
+			lock?.close();
+			return true;
+		}
+		sleep(1000);
+	}
+
+	return false;
+}
+
+const cur = uci.cursor(), fw = load(cur);
+
+if (!fw)
+	exit(0);
+
+if (loaded()) {
+	const zones = {}, macs = {}, ways = {}, when = now();
+
+	for (let n in networks(ubus.connect()))
+		if (n.zone)
+			zones[n.dev] = n.zone;
+	cur.foreach('firewall', 'zone', (z) => {
+		for (let d in (type(z.device) == 'array' ? z.device : split(z.device ?? '', ' ')))
+			if (d != '' && z.name)
+				zones[d] ??= z.name;
+	});
+	for (let family in [ 2, 10 ])
+		for (let e in rtnl.request(rtnl.const.RTM_GETNEIGH, rtnl.const.NLM_F_DUMP, { family }) ?? [])
+			if (e.dst && e.lladdr)
+				macs[split(e.dst, '/')[0]] = e.lladdr;
+
+	/* the zone that an address is in, by the way to it; null for the router's own */
+	const zone = (a) => (ways[a] ??= [ zones[rtnl.request(rtnl.const.RTM_GETROUTE, 0, { dst: a })?.oif] ])[0];
+	const is_refused = (c) => {
+		const src_zone = zone(c.from), dest_zone = zone(c.to);
+
+		return src_zone && dest_zone && refused(fw, { ...c, src_zone, dest_zone, mac: macs[c.from], to_mac: macs[c.to] }, when);
+	};
+	let n, all = 0;
+
+	/* The far side may send first and so open it again the other way round: look
+	 * again until nothing is left. */
+	for (let i = 0; i < ROUNDS && (i == 0 || n); i++) {
+		if (i)
+			sleep(1000);
+		n = end('/proc/net/nf_conntrack', is_refused);
+		all += n ?? 0;
+	}
+
+	if (n == null)
+		warn('the open connections could not be ended\n');
+	else if (all)
+		warn(`${all} open connections ended: the firewall refuses them\n`);
+}
+
+const next = next_turn(fw, now());
+
+if (next != null)
+	print(next, '\n');
