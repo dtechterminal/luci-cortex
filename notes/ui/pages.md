@@ -97,6 +97,7 @@ second tab where it is installed. Ours:
 branch). Anchor by Clients lists the clients and the table shows their
 applications; by Applications the other way round, as in UniFi. Picked clients
 have a chart of their own (up to 8 added up). Ours:
+- Applications by the Hour is ours: the connections of each application in each of the last 24 hours. UniFi's table has bytes per application; here hardware NAT leaves none per connection, so the table stays with the ports nlbwmon knows.
 - The table covers the accounting period, the chart its range: nlbwmon books a month, not each hour. A USB drive adds 7 and 30 days. Sums of any range take a record of each application per hour.
 - An application is known by its port here, so most are HTTPS and QUIC.
 - Protocol and Vendor filters, the download and the hidden columns are extra.

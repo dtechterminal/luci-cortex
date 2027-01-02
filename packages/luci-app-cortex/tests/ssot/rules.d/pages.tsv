@@ -31,3 +31,4 @@ object: 'cortex\.clientid', method: 'air'|'u-air	a WiFi client's 24 hours: corte
 AP-STA-\(?(DIS|CONN)	the log lines of a WiFi client: cortex/logwords.js	cortex/logwords.js,cortex/logevents.js,cortex/clientid.js	ui	if (/AP-STA-CONNECTED/.test(l)) up++;
 object: 'cortex\.clientid', method: 'links'|rx_crc_errors|carrier_down_count	how sound a port's link is (damaged packets, lost links, score): cortex-clientid links.uc, shown by view/cortex/ports.js	cortex/ports.js,clientid/links.uc	all	const n = readfile('/sys/class/net/lan1/statistics/rx_crc_errors');
 object: 'cortex\.chanai', method: 'day'	a radio's 24 hours: cortex/radiostats.js	cortex/radiostats.js	ui	const day = rpc.declare({ object: 'cortex.chanai', method: 'day', params: [ 'radio' ] });
+method: 'app_hours'	applications by the hour: cortex/apphours.js	cortex/apphours.js	ui	const h = rpc.declare({ object: 'cortex.flows', method: 'app_hours' });

@@ -1,0 +1,15 @@
+/* Applications by the hour (cortex/apphours.js). Licensed to the public under the Apache License 2.0. */
+.u-aph { margin-bottom: 16px; padding: 12px; border: 1px solid var(--u-div); border-radius: 8px; }
+.u-aph[hidden] { display: none; }
+.u-aph-t { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 8px; }
+.u-aph-t strong { color: var(--u-t1); }
+.u-aph-t .u-muted { font-size: 12px; }
+.u-aph-r { display: grid; grid-template-columns: 160px 1fr 48px; align-items: center; gap: 12px; height: 28px; }
+.u-aph-r > span:last-child { color: var(--u-t2); text-align: right; }
+.u-aph-h { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; }
+.u-aph-h > i { position: relative; height: 16px; border-radius: 2px; }
+.u-aph-h > i.on { background: var(--u-blue); }
+.u-aph-h > i:not(.on) { background: var(--u-n03); opacity: .35; }
+.u-aph .u-side-links { margin: 0; padding: 4px 0 0; }
+.u-aph-x { height: 20px; color: var(--u-t3); font-size: 11px; }
+@media (max-width: 767px) { .u-aph-r { grid-template-columns: 104px 1fr 36px; gap: 8px; } .u-aph-h { gap: 1px; } }

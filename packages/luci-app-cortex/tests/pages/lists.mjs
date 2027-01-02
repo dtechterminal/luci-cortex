@@ -334,6 +334,20 @@ test('activity: applications, and who used them', 'g2425g', 'admin/insights', as
 	is(+await cell(p, 'all', 'Connections') > 100, 'more columns');
 }, home);
 
+test('activity: applications by the hour', 'g2425g', 'admin/insights', async (p, is) => {
+	await p.until(() => document.querySelector('.u-aph-r'), 'the hours');
+	const lines = () => p.eval(() => [ ...document.querySelectorAll('.u-aph-r:not(.u-aph-x)') ].map((r) => `${r.firstChild.textContent} ${r.lastChild.textContent} ${r.querySelectorAll('i').length}`));
+
+	is((await lines()).length == 5 && /^YouTube [\d.]+K 24$/.test((await lines())[0]), 'the busiest first, 24 hours each', await lines());
+	await press(p, '.u-aph button', 'Show All (13)');
+	is((await lines()).length == 13, 'all of them', await lines());
+}, home);
+
+test('activity: an older recorder knows no hours', 'g2425g', 'admin/insights', async (p, is) => {
+	await some(p);
+	is(await p.until(() => document.querySelector('.u-aph'), 'the box', 4000).then(() => true, () => false) && await p.eval(() => document.querySelector('.u-aph').hidden), 'nothing in its place');
+}, { ...home, change: (r) => { home.change?.(r); r.answers['cortex.flows.app_hours'] = {}; } });
+
 test('activity: clients of one application', 'g2425g', 'admin/insights', async (p, is) => {
 	await some(p);
 	await p.eval(() => [ ...document.querySelectorAll('input[name="ins-anchor"]') ][0].click());

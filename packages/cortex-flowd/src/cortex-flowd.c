@@ -4797,7 +4797,38 @@ static int handle_apps(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
+/* the same by the hour: { first: when the oldest hour began, hours: { name: [ 24 numbers ] } } */
+static int handle_app_hours(struct ubus_context *ctx, struct ubus_object *obj,
+			    struct ubus_request_data *req, const char *method,
+			    struct blob_attr *msg)
+{
+	(void)obj; (void)method; (void)msg;
+	blob_buf_init(&b, 0);
+	if (app_sums) {
+		apps_turn();
+		/* the router may run for less than a day: then the oldest hours are before its start */
+		int64_t first = ((int64_t)app_hour - (APP_HOURS - 1)) * 3600 + wall_offset();
+
+		blobmsg_add_u32(&b, "first", (uint32_t)first);
+		void *t = blobmsg_open_table(&b, "hours");
+		for (unsigned i = 1; i <= app_n; i++) {
+			uint32_t n = 0;
+
+			for (int h = 0; h < APP_HOURS; h++) n += app_sums[i][h];
+			if (!n) continue;
+			void *a = blobmsg_open_array(&b, app_names[i]);
+			for (uint32_t h = 1; h <= APP_HOURS; h++)
+				blobmsg_add_u32(&b, NULL, app_sums[i][(app_hour + h) % APP_HOURS]);
+			blobmsg_close_array(&b, a);
+		}
+		blobmsg_close_table(&b, t);
+	}
+	ubus_send_reply(ctx, req, b.head);
+	return 0;
+}
+
 static const struct ubus_method flows_methods[] = {
+	UBUS_METHOD_NOARG("app_hours", handle_app_hours),
 	UBUS_METHOD_NOARG("apps", handle_apps),
 	UBUS_METHOD("query", handle_query, query_policy),
 	UBUS_METHOD_NOARG("status", handle_status),

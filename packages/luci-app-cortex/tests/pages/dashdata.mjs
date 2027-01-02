@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 
 const NOW = () => Math.floor(Date.now() / 1000);
+/* the day of each application, mostly in the evening */
+const appHours = (d) => { const first = NOW() - 23 * 3600 - 1400; return { first, hours: Object.fromEntries(Object.entries(d.apps).map(([ name, n ]) => { const w = Array.from({ length: 24 }, (x, i) => first + (i + 1) * 3600 < d.since ? 0 : Math.max(0, rnd(name, i) - .35) * (.15 + Math.max(0, Math.sin((new Date((first + i * 3600) * 1000).getHours() - 9) / 15 * Math.PI)))), all = w.reduce((a, b) => a + b, 0) || 1; return [ name, w.map((v) => Math.round(v / all * n)) ]; })) }; };
 /* a number of 0 to 1 that depends on its arguments alone */
 const rnd = (...k) => { let h = 2166136261; for (const c of k.join('/')) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); return ((h ^ h >>> 15) >>> 0) / 2 ** 32; };
 const HOME = [ [ 'Desk PC', 'desktop', 'lan1' ], [ 'Living Room TV', 'tv', 'lan2' ], [ 'NAS', 'server', 'lan2' ], [ 'Anna\'s Phone', 'phone' ], [ 'Tablet', 'tablet' ], [ 'Work Laptop', 'laptop' ], [ 'Kitchen Speaker', 'speaker' ],
@@ -75,6 +77,7 @@ export function busy(r) {
 		'cortex.latency.history': (q) => ({ target: q.target, range: q.range, points: (a['cortex.latency.status'].longer ?? []).includes(q.range) ? probes(q.target, q.range == '1m' ? 2592000 : 604800, q.range == '1m' ? 9000 : 1800) : [] }),
 		'cortex.latency.histories': () => { const all = (span, step) => Object.fromEntries([ 't1', 't2', 't3' ].map((id) => [ id, probes(id, span, step).map((p) => p.map((v) => v ?? '-').join(' ')).join('\n') ])); return { '1h': all(3600, 60), '24h': all(86400, 300) }; },
 		'cortex.flows.kept': {},
+		'cortex.flows.app_hours': () => appHours(a['cortex.flows.apps']),
 		'cortex.flows.apps': { since: NOW() - 86400, other: 2100, apps: { YouTube: 3400, WhatsApp: 1800, Instagram: 1500, Google: 1200, Netflix: 960, Spotify: 700, GitHub: 440, 'Microsoft Teams': 300, Cloudflare: 220, 'Prime Video': 180, X: 90, Reddit: 50, TikTok: 20 } },
 		'cortex.flows.status': { mode: 'all', running: true, oldest: NOW() - 15 * 3600, entries: 8000 },
 		'cortex.flows.counts': (q) => {
@@ -133,6 +136,7 @@ export function firstDay(r) {
 		'cortex.latency.histories': () => { const all = (span, step) => Object.fromEntries([ 't1', 't2', 't3' ].map((id, k) => [ id, points(span, step).map((l) => l.replace(/^\d+/, (t) => +t + k * 7)).join('\n') ])); return { '1h': all(3600, 60), '24h': all(86400, 300) }; },
 		'cortex.flows.status': { mode: 'blocked', running: true, entries: 0, oldest: 0, oldest_memory: 0, list_max: 64, since: NOW() - up },
 		'cortex.flows.counts': (q) => { const n = q.step ? Math.ceil((NOW() - q.since) / q.step) : 0; return { total: 0, result: {}, bars: { from: q.since, step: q.step, allowed: Array(n).fill(0), blocked: Array(n).fill(0) } }; },
+		'cortex.flows.app_hours': () => appHours(a['cortex.flows.apps']),
 		'cortex.flows.apps': { since: NOW() - up, other: 210, apps: { YouTube: 340, WhatsApp: 180, Instagram: 150, Google: 120, Netflix: 96, Spotify: 70, GitHub: 44, 'Microsoft Teams': 30, Cloudflare: 22, Hotstar: 18, X: 9, Reddit: 5, TikTok: 2 } },
 		'cortex.update.status': { ...a['cortex.update.status'], installed: { release: 'test-1', flavour: 'release' }, compare: 'unknown', available: false },
 		'file.exec': (q) => {
