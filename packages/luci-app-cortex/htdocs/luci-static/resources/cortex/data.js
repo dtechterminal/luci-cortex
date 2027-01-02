@@ -1055,6 +1055,17 @@ return baseclass.extend({
 			[ arrow ? E('span', { 'class': 'u-arrow' }, [ arrow ]) : '', c.how == LEAST ? '≥ ' : '', this.fmtRate(c[key]) ]);
 	},
 
+	/* what went through in 24 hours, as the lists of devices, radios and clients show it: { bytes, tip } */
+	usageCell(u) {
+		return u ? E('span', { 'data-tip': u.tip }, [ this.fmtBytes(u.bytes) ]) : null;
+	},
+	/* of a client, from the collector's answer (cortex.clientid list); null where it keeps none */
+	clientDay(ident, mac) {
+		const b = ident?.day?.clients?.[mac];
+
+		return b ? { bytes: b[0] + b[1], tip: [ _('Since %s').format(this.fmtDateTime(ident.day.since)), `↓ ${this.fmtBytes(b[0])}  ↑ ${this.fmtBytes(b[1])}`, this.countNote(ident) ].filter(Boolean).join('\n') } : null;
+	},
+
 	/* said under totals of the bandwidth monitor, '' when they hold everything */
 	countNote(snap) {
 		const u = snap.uncounted;
@@ -1574,6 +1585,7 @@ return baseclass.extend({
 			c.how = nl && d.ident?.uncounted == 'all' ? (c.down + c.up > 0 ? LEAST : NONE) : null;
 			c.activity = (c.down != null) ? c.down + c.up : null;
 			c.conns = nl ? nl.conns : null;
+			c.day = this.clientDay(d.ident, mac);
 
 			/* A phone, tablet, watch or private address that is not on WiFi,
 			 * not in the bridge table and moves no traffic has left: only its

@@ -553,6 +553,23 @@ section('history');
 	}
 
 	// size bound for 64 clients
+	/* the running sum is what the slots hold, also over gaps and past 24 hours */
+	{
+		const g = hist.create({}), add = (mac) => { const q = hist.query(g, mac, '1d'); let a = 0, b = 0; for (let i, v in q.rx) { a += v ?? 0; b += q.tx[i] ?? 0; } return [ a, b ]; };
+		let v = 0, same = true;
+
+		eq(hist.day(g), null, 'no samples: no 24 hours');
+		for (let t = T0; t < T0 + 50 * 3600; t += (t % 7 ? 300 : 4200) + 30) {
+			v += t % 1000;
+			hist.sample(g, t, t < T0 + 20 * 3600 ? [ [ A, v, 2 * v ], [ B, v, 0 ] ] : [ [ A, v, 2 * v ] ]);
+			const d = hist.day(g).clients;
+			if (d[A] && sprintf('%J', d[A]) != sprintf('%J', add(A))) same = false;
+		}
+		ok(same, 'the sum of 24 hours is that of its slots, at every sample');
+		eq(hist.day(g).clients[B], [ 0, 0 ], 'one that left a day ago has nothing');
+		eq(g.last - hist.day(g).since < 86400, true, 'since 24 hours ago');
+	}
+
 	const big = hist.create({});
 	let rows = [];
 	for (let i = 0; i < 100; i++) push(rows, [ sprintf('00:00:5E:00:%02X:%02X', i >> 8, i & 255), 0, 0 ]);

@@ -23,3 +23,4 @@ const OFFLINE = { src: '*', dest: 'wan' };
 uci.sections('dhcp', 'host').filter((h) => h.ip == ip && h !== host)
 _('See Settings › Management › Backup and Restart.')
 uci.set('mdns_repeater', 'main', 'enabled', '1')
+render: (d) => E('span', { 'data-tip': d.usage.tip }, [ data.fmtBytes(d.usage.bytes) ])

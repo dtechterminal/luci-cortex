@@ -1241,7 +1241,7 @@ function sample_traffic() {
 	// live rates for the UI (rpcd "list" serves them as "rates"), so the
 	// browser does not run nlbw itself. uncounted: hardware NAT forwards
 	// traffic that no counter of a connection sees
-	const nat = hwnat(), o = { updated: now, uncounted: nat.on && nat.flows != null ? (nat.flows ? 'some' : 'all') : null, rates: hist.rates(rate_state, now, rows) };
+	const nat = hwnat(), o = { updated: now, uncounted: nat.on && nat.flows != null ? (nat.flows ? 'some' : 'all') : null, rates: hist.rates(rate_state, now, rows), day: hist.day(traffic) };
 
 	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
 		fs.rename(RATES + '.new', RATES);

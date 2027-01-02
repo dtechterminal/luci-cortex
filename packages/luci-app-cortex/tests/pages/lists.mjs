@@ -572,6 +572,14 @@ test('settings: USB on a phone, every action in sight', 'g2425g', 'admin/setting
 /* the rows of a form: { label: value } */
 const fields = (p) => p.eval(() => Object.fromEntries([ ...document.querySelectorAll('#view .u-frow') ].filter((r) => r.getClientRects().length).map((r) => [ r.querySelector('.u-flabel')?.firstChild?.textContent ?? '', r.lastChild.innerText.trim() ])));
 
+test('clients: what each used in 24 hours', 'g2425g', 'admin/clients', async (p, is) => {
+	await p.until(() => document.querySelectorAll('#view tbody tr').length > 5, 'the list');
+	const r = await p.eval(() => { const t = document.querySelector('#view table'), i = [ ...t.querySelectorAll('th') ].findIndex((h) => h.textContent.trim() == '24h Usage'); const c = [ ...t.querySelectorAll('tbody tr') ].map((x) => x.children[i]); return { i, have: c.filter((x) => /B$/.test(x.textContent.trim())).length, none: c.filter((x) => !/\d/.test(x.textContent)).length, tip: c.map((x) => x.querySelector('[data-tip]')?.dataset.tip).find(Boolean), total: [ ...t.querySelectorAll('th') ].some((h) => h.textContent.trim() == 'Total Usage') }; });
+	is(r.i > 0 && r.have > 5 && r.none >= 2, 'a figure for who was counted, none made up', r);
+	is(/^Since .*\n↓ .*↑ .*\nThese totals can be too low/s.test(r.tip), 'since when, and that it may be too low', r);
+	is(!r.total, 'the total of the month is a column to add');
+}, home);
+
 test('ours: a working phone line', 'g2425g', 'admin/settings/hardware/phone', async (p, is) => {
 	await p.until(() => document.querySelector('.u-stbl tbody tr'), 'the accounts');
 	const f = await fields(p), t = await p.eval(() => document.querySelector('#view').innerText);

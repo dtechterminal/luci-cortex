@@ -56,7 +56,7 @@ the router that were looked at.
 blocked client that is still on the network counts as Online too, as it is.
 Left out, with what each would take:
 - Signal, retries, roaming and sessions over time: a collector that keeps them per client.
-- Usage of the last 24 hours in the list: one answer with every client's sum (the history has them one by one).
+- 24h Usage: what the router counted of a client since a day ago, or since its last start (the tooltip says since when, and that it can be too low with hardware NAT). Kept for 64 clients; who is not among them has "-". The total of the accounting period is a column to add.
 - Groups, and changing several at once: a place for groups on the router.
 
 **Topology** (`view/cortex/topology.js`, `cortex/wans.js`). Same tree, colours,

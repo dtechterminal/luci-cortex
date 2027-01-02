@@ -61,7 +61,8 @@ return view.extend({
 			{ key: 'activity', w: 98, title: _('Activity'), phone: true, live: true, render: (c) => data.clientRate(c, 'activity') },
 			{ key: 'down', w: 98, title: _('Download'), live: true, render: (c) => data.clientRate(c, 'down', 'u-down', '↓') },
 			{ key: 'up', w: 98, title: _('Upload'), live: true, render: (c) => data.clientRate(c, 'up', 'u-up', '↑') },
-			{ key: 'usage', w: 114, title: _('Total Usage'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'), value: (c) => (c.rx_bytes != null) ? c.rx_bytes + c.tx_bytes : null, render: (c) => (c.rx_bytes != null) ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null },
+			{ key: 'day', w: 98, title: _('24h Usage'), value: (c) => c.day?.bytes, render: (c) => data.usageCell(c.day) },
+			{ key: 'usage', w: 114, title: _('Total Usage'), hidden: true, tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'), value: (c) => (c.rx_bytes != null) ? c.rx_bytes + c.tx_bytes : null, render: (c) => (c.rx_bytes != null) ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null },
 			{ key: 'uptime', w: 134, title: _('Uptime'), render: (c) => c.uptime ? data.fmtDuration(c.uptime, { long: true }) : null },
 			{ key: 'txrate', w: 94, title: _('Tx Rate'), render: (c) => c.txrate ? E('span', { 'class': 'u-down' }, [ data.fmtRate(c.txrate) ]) : null }
 		], {

@@ -26,3 +26,4 @@ _\('Blocked Only'\)	the names of what Flows records: cortex/flowdrive.js MODE	co
 => .*\b[a-z] !== (s|host|own)\b	uci.sections() gives copies: compare a section by its '.name'	-	ui	const used = list().filter((x) => x !== s);
 Settings › (System|Firewall|Security|Services)\b|› Backup and Restart	the pages that Settings has: root/usr/share/luci/menu.d/luci-app-cortex.json	-	ui	_('Set one under Settings › System › Password.')
 mdns_repeater	mDNS between networks: view/cortex/set/networks.js writes the switch and its networks; the rest is the firmware's start script	view/cortex/set/networks.js,acl.d/luci-app-cortex.json	all	uci.set('mdns_repeater', 'main', 'enabled', '1')
+\.usage\.tip|ident\.day\b	bytes of 24 hours in a list: cortex/data.js usageCell(), clientDay()	cortex/data.js	ui	render: (d) => E('span', { 'data-tip': d.usage.tip }, [ data.fmtBytes(d.usage.bytes) ])
