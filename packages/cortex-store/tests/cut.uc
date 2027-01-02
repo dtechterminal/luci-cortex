@@ -2,6 +2,7 @@
 // the next one finds: whole batches, and sums that fit the rows.
 'use strict';
 
+import { stdout } from 'fs';
 import * as store from 'cortex.store';
 
 const db = store.open('flows', { mount: `${getenv('CORTEX_STORE_ROOT')}/drive`, limit: 3 * 1048576 }) ?? die(store.error()), BATCH = 50;
@@ -14,8 +15,11 @@ const batch = () => {
 };
 
 if (ARGV[0] == 'write') {
-	printf('started\n');
-	while (true) { db.add(batch()); if (db.flush()) die(db.error()); }
+	for (let first = true; ; first = false) {
+		db.add(batch());
+		if (db.flush()) die(db.error());
+		if (first) { print('rows\n'); stdout.flush(); }
+	}
 }
 const i = db.info(), all = { col: 'dport', op: 'has_not', v: [ '9' ] };	/* holds for every row, and makes it look at them */
 const a = db.groups([ { name: 'x', col: 'site', where: [] } ], 1000).x, b = db.groups([ { name: 'x', col: 'site', where: [ all ] } ], 1000).x;
