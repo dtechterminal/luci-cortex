@@ -585,6 +585,20 @@ section('history');
 		eq(length(filter(air.query(a, C).signal, (v) => v != null)), 1, 'air: a clock set back begins anew');
 		for (let i = 0; i < 40; i++) go(60 + i, C, 'x' + i, -40, 1, 1);
 		eq([ length(a.aps), air.query(a, C).ap[287] ], [ 31, 31 ], 'air: more access points than names');
+
+		const r = air.create({}), R = { '0.2': [ 'phy0-ap0', 'phy0-ap1' ], '1.5': [ 'phy1-ap0' ] };
+		const both = (t, n) => air.sample(r, S + t, [ { mac: A, ap: 'phy0-ap0', signal: -50, packets: 900 * n, received: 2100 * n, retries: 100 * n }, { mac: B, ap: 'phy0-ap1', signal: -60, packets: 0, received: 0, retries: 0 } ], R);
+		const last = (ap) => { const q = air.radio(r, ap); return [ q.clients[287], q.packets[287], q.retries[287] ]; };
+
+		eq(air.means(r), [], 'radio: nothing yet');
+		both(0, 0); both(60, 1); both(120, 2);
+		eq([ last('phy0-ap0'), last('phy0-ap1') ], [ [ 2, 20, 0.1 ], [ 2, 20, 0.1 ] ], 'radio: both access points of a radio together');
+		eq(last('phy1-ap0'), [ 0, 0, null ], 'radio: on, and nobody there');
+		eq(air.radio(r, 'phy9-ap0').start, null, 'radio: an access point nobody knows');
+		both(300, 2); both(360, 3); air.sample(r, S + 420, [], R);
+		eq(air.means(r), [ { aps: R['0.2'], retries: 0.1 }, { aps: R['1.5'], retries: null } ], 'radio: the mean of the day');
+		air.sample(r, S + 90000, [], { '1.5': R['1.5'] });
+		eq(length(r.radios), 1, 'radio: one that was off for a day is gone');
 	}
 
 	/* ports: damaged packets and lost links of a day */

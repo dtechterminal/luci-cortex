@@ -282,12 +282,16 @@ test('radios: each one, and what it does', 'g2425g', 'admin/radios', async (p, i
 	is(/^-\d+ dBm$/.test(await cell(p, 'radio0', 'Avg. Signal')) && +await cell(p, 'radio0', 'Clients') > 0, 'its clients and their signal', await cell(p, 'radio0', 'Avg. Signal'));
 	is(await tick(p, '5 GHz') && (await rows(p)).join() == 'radio1', 'a filter', await rows(p));
 	await press(p, '.u-sidep-in button, .u-sidep-in a', 'Clear Filters');
-	is(await cell(p, 'radio0', 'Avg. Airtime') == '43.0%', 'the airtime of the hour', await cell(p, 'radio0', 'Avg. Airtime'));
+	is(await cell(p, 'radio0', 'Avg. Airtime') == '43.0%', 'the airtime of the day', await cell(p, 'radio0', 'Avg. Airtime'));
 	is([ await cell(p, 'radio0', 'MIMO'), await cell(p, 'radio0', 'WiFi Generation') ].join() == '2x2,WiFi 4', 'streams and generation', [ await cell(p, 'radio0', 'MIMO'), await cell(p, 'radio0', 'WiFi Generation') ]);
 	is(await tick(p, '2x2') && (await rows(p)).length == 2, 'the filter for streams', await rows(p));
 	await press(p, '.u-sidep-in button, .u-sidep-in a', 'Clear Filters');
 	await p.eval(() => document.querySelector('#view tr[data-key="radio0"]').click());
 	is(await p.until(() => /Transmit Power/.test(document.querySelector('.u-pnl')?.textContent), 'the settings', 5000).then(() => true, () => false), 'a radio opens the router\'s settings');
+	is(await p.until(() => document.querySelectorAll('.u-pnl .u-air-card .u-line').length >= 5, 'its charts', 5000).then(() => true, () => false), 'airtime, other networks, retries, packets and devices over the day', await p.eval(() => document.querySelectorAll('.u-pnl .u-air-card .u-line').length));
+	const pnl = () => p.eval(() => document.querySelector('.u-pnl').textContent);
+	is(/2\.4 GHz Key MetricsChannel: 6 \(20 MHz\)/.test(await pnl()) && /Airtime now: 45/.test(await pnl()) && !/5 GHz Key Metrics/.test(await pnl()), 'of the radio that was opened, and how busy it is now', (await pnl()).slice(0, 200));
+	is(await cell(p, 'radio0', 'Avg. TX Retries') == '16.7%', 'the retries of the day', await cell(p, 'radio0', 'Avg. TX Retries'));
 }, home);
 
 test('radios: nobody connected', 'rh821', 'admin/radios', async (p, is) => {

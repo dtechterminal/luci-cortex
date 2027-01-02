@@ -665,6 +665,8 @@ const clientUrl = (mac, view) => `${L.url('admin/clients')}#${view ? `view=${vie
 /* a part of one (0.085) -> "8.5%"; a load average of the kernel (16 bits of fraction) -> "0.42" */
 const fmtShare = (v) => v == null || !isFinite(v) ? null : `${(v * 100).toFixed(1)}%`;
 const fmtLoad = (v) => v == null ? null : (v / 2 ** 16).toFixed(2);
+/* a share of airtime or of frames lost: fine, noticeable, much */
+const shareTone = (v) => v <= .2 ? 'ok' : v <= .5 ? 'warn' : 'bad';
 
 /* "36 (5 GHz, 80 MHz)" */
 function chanText(channel, band, mhz) {
@@ -890,7 +892,7 @@ return baseclass.extend({
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
 	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
-	clientUrl, fmtShare, fmtLoad,
+	clientUrl, fmtShare, shareTone, fmtLoad,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
 	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, genName, radioGen, fmtMimo, widthOf, chanText,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,

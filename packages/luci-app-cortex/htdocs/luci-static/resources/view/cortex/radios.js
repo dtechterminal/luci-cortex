@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require rpc';
 'require cortex.dom as dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
@@ -15,11 +16,11 @@
  * License 2.0.
  */
 
+const callMeans = rpc.declare({ object: 'cortex.clientid', method: 'radio', params: [ 'ap' ], expect: { radios: [] } });
+
 const ON = _('On'), OFF = _('Off');
 const AGAIN = 60000;		/* Channel AI's measurements, ms */
-/* a share of airtime or frames lost: fine, noticeable, much */
-const tone = (v) => v <= .2 ? 'u-ok' : v <= .5 ? 'u-warn' : 'u-bad';
-const share = (v) => v == null ? null : E('span', { 'class': tone(v) }, [ data.fmtShare(v) ]);
+const share = (v) => v == null ? null : E('span', { 'class': `u-${data.shareTone(v)}` }, [ data.fmtShare(v) ]);
 const MIMO = [ 1, 2, 3, 4 ].map((n) => data.fmtMimo(n, n));
 const mean = (l) => l.length ? l.reduce((a, b) => a + b, 0) / l.length : null;
 
@@ -43,9 +44,9 @@ return view.extend({
 			{ key: 'clients', w: 103, title: _('Clients') },
 			{ key: 'signal', w: 129, title: _('Avg. Signal'), render: (r) => r.signal == null ? null : E('span', { 'class': `u-${data.signalLevel(r.signal).tone}` }, [ `${Math.round(r.signal)} dBm` ]) },
 			{ key: 'usage', w: 117, title: _('Past 24h'), value: (r) => r.usage?.bytes, render: (r) => data.usageCell(r.usage) },
-			{ key: 'ext', w: 140, title: _('Avg. Interference'), tip: _('How much of the time other networks keep the channel busy: the last hour, as Channel AI measures it.'), render: (r) => share(r.ext) },
-			{ key: 'air', w: 129, title: _('Avg. Airtime'), tip: _('How much of the time the channel is busy, with what this router sends and receives: the last hour, as Channel AI measures it.'), render: (r) => share(r.air) },
-			{ key: 'retries', w: 133, title: _('Avg. TX Retries'), tip: _('Frames sent again, over the devices that are connected.'), render: (r) => share(r.retries) },
+			{ key: 'ext', w: 140, title: _('Avg. Interference'), tip: _('How much of the time other networks keep the channel busy, over the last 24 hours or as long as Channel AI measures.'), render: (r) => share(r.ext) },
+			{ key: 'air', w: 129, title: _('Avg. Airtime'), tip: _('How much of the time the channel is busy, with what this router sends and receives, over the last 24 hours or as long as Channel AI measures.'), render: (r) => share(r.air) },
+			{ key: 'retries', w: 133, title: _('Avg. TX Retries'), tip: _('Frames sent again, over the last 24 hours.'), render: (r) => share(r.retries) },
 			{ key: 'uplink', w: 95, title: _('Uplink') },
 			{ key: 'model', w: 130, title: _('Model') },
 			{ key: 'mimo', w: 75, title: _('MIMO'), tip: _('How many streams the radio sends and receives at a time.') },
@@ -89,6 +90,7 @@ return view.extend({
 		if (Date.now() - (this.asked || 0) < AGAIN)
 			return;
 		this.asked = Date.now();
+		L.resolveDefault(callMeans(''), []).then((l) => { this.means = l; this.draw(); });
 		L.require('cortex.chanai').then((ai) => {
 			if (!this.ai)
 				ai.available().then((yes) => yes && dom.content(this.views, cui.cap([
@@ -114,7 +116,7 @@ return view.extend({
 
 	list() {
 		const s = this.snap, up = wans.main(s), uplink = up ? wans.name(up, { snap: s }) : null;
-		/* Channel AI's minutes of the last hour: [ time, others, noise, devices, airtime ] */
+		/* before it sent the mean of a day: Channel AI's minutes of the last hour: [ time, others, noise, devices, airtime ] */
 		const hour = (ai, i) => mean((ai?.samples || []).map((x) => x[i]).filter((v) => v != null));
 
 		return s.radios.map((r) => {
@@ -122,7 +124,7 @@ return view.extend({
 			const names = [ ...new Set(r.ifaces.map((w) => w.ssid).filter(Boolean)) ], of = (f) => mean(mine.map(f).filter((v) => v != null));
 
 			return { id: r.name, on, name: s.board?.hostname || '?', band: r.band, channel: r.channel == 'auto' ? _('Auto') : r.channel, width: data.widthOf(r.htmode), power: on ? r.txpower : null,
-				clients: on ? mine.length : null, signal: of((c) => c.signal), retries: of((c) => c.retries), ext: hour(ai, 1) ?? ai?.ext_busy, air: hour(ai, 4), uplink, mimo: hw.mimo(r, this.phys), gen: data.genName(data.radioGen(r)), noise: ai?.noise,
+				clients: on ? mine.length : null, signal: of((c) => c.signal), retries: on ? this.means?.find((m) => r.ifaces.some((w) => m.aps.includes(w.ifname)))?.retries ?? of((c) => c.retries) : null, ext: ai?.day?.ext ?? hour(ai, 1) ?? ai?.ext_busy, air: ai?.day?.air ?? hour(ai, 4), uplink, mimo: hw.mimo(r, this.phys), gen: data.genName(data.radioGen(r)), noise: ai?.noise,
 				usage: this.used[r.name], names, ssids: names.join(', '), modes: r.hwmodes, model: s.board?.model };
 		});
 	},
@@ -142,8 +144,8 @@ return view.extend({
 
 	open(id) {
 		return (this.coming ??= L.require('cortex.devicepanel').then((m) => this.panel = new m.DevicePanel({
-			know: () => this, online: () => true, closed: () => this.table.select(null)
-		}))).then((p) => { this.table.select(id); p.open('settings'); });
+			know: () => this, online: () => true, closed: () => this.table.select(null), radio: () => this.chosen
+		}))).then((p) => { this.chosen = id; this.table.select(id); p.open('settings'); });
 	},
 
 	handleSave: null,

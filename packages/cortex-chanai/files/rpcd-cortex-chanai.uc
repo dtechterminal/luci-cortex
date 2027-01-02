@@ -13,6 +13,8 @@
 //   apply        { radio, plan_id, force? }  -> { ok, queued, id } | { ok: false, error }
 //   dismiss      { radio, plan_id }          -> { ok, queued, id } | { ok: false, error }
 //   set_plan     { radio, channels: [int] }  -> { ok, staged, channels } | { ok: false, error }
+//   day          { radio }                   -> { step, start, air: [ 0..1 ], ext: [ 0..1 ] }, 24 hours in
+//                                               slots of 5 minutes, null where nothing was measured
 //   environment  { radio }                   -> { radio, t, neighbours }
 //
 // set_settings and set_plan stage uci in the caller's session (LuCI's
@@ -177,6 +179,15 @@ const BOOLS = [ 'enabled', 'nightly', 'nightly_apply', 'remember_channel' ];
 const OPT_BOOLS = [ 'overlap_2g' ];
 
 const methods = {
+	day: {
+		args: { radio: '' },
+		call: function(req) {
+			const d = read_json(`${RUN}/state.json`)?.day;
+
+			return ai.day_of(d?.radios?.[req.args?.radio ?? ''], d?.t);
+		}
+	},
+
 	status: {
 		args: { radio: '' },
 		call: function(req) {
