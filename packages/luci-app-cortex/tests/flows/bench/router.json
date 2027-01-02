@@ -339,7 +339,9 @@
      "proto": "pppoe",
      "device": "eth1"
     },
-    "wan6": {
+    "ptwan": { ".type": "interface", ".name": "ptwan", "proto": "pppoept", "device": "eth1.100", "downstream": "lan1.4051" },
+     "ptlan": { ".type": "interface", ".name": "ptlan", "proto": "none", "device": "lan1.4051" },
+     "wan6": {
      ".type": "interface",
      ".name": "wan6",
      "proto": "dhcpv6",

@@ -409,7 +409,7 @@ test('incoming flow', 'live', async (p, is) => {
 	is(!Object.keys(d).some((k) => /Data|Byte/.test(k)), 'no amount of data is claimed', d);
 	is(v('Direction') == 'Incoming', 'Direction', d);
 	is(d['Source/Region'] == 'Netherlands' && !d['Destination/Region'], 'the country is the source\'s', d);
-	is(v('Incoming Network / Interface') == 'WAN' && v('Outgoing Network / Interface') == 'ptlan', 'the networks: in by the WAN, out by the passthrough\'s port', d);
+	is(v('Incoming Network / Interface') == 'WAN' && v('Outgoing Network / Interface') == 'LAN 1', 'the networks: in by the WAN, out by the passthrough\'s port', d);
 });
 
 /* DNS said ui.com for that address; this connection asked for another site there */

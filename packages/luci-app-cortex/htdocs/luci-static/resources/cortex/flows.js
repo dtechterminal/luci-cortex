@@ -250,7 +250,10 @@ const asset = (name) => L.Request.get(`${L.resource('cortex/' + name)}?v=${L.env
 	.catch((e) => { console.warn('cortex.flows:', e); return null; });
 
 const isAddr = (v) => /^[\d.]+(,|$)|:/.test(v);
-const zoneLabel = (z) => z == '-' ? _('This router') : data.netLabel(z);
+/* a network as the other pages call it; the one of a passthrough's port has the port's name */
+let through = null;
+const netName = (n) => through?.own.includes(n) && n != through.iface && n != `${through.iface}_6` ? (through.port ? data.portLabel(through.port) : data.devName(through.downstream)) : data.netLabel(n);
+const zoneLabel = (z) => z == '-' ? _('This router') : netName(z);
 const zoneName = (s) => s.client?.kind == 'gateway' ? zoneLabel('-') : s.zone ? zoneLabel(s.zone) : null;
 
 const Flows = baseclass.extend({
@@ -731,6 +734,7 @@ const Flows = baseclass.extend({
 
 	setClients(snap) {
 		this.snap = snap;
+		through = data.passthroughWan(snap.netcfg);
 		snap.clients ??= [];
 		this.clients = {};
 		snap.clients.forEach((c) => [ c.mac?.toLowerCase(), c.ip, ...(c.ipaddrs || []), ...(c.ip6addrs || []) ].forEach((a) => { if (a) this.clients[a] = c; }));
@@ -764,7 +768,7 @@ const Flows = baseclass.extend({
 				country: far ? e.country : null, host: far ? e.hostname : null });
 		};
 		const src = side('src'), dst = side('dst'), live = this.mode == 'live', start = e.start;
-		const place = (k, dev) => k.client?.kind == 'gateway' ? null : k.net ? data.netLabel(k.net) : dev;
+		const place = (k, dev) => k.client?.kind == 'gateway' ? null : k.net ? netName(k.net) : dev;
 		const label = (s) => s.name || (s.host ? `${s.host} (${s.addr})` : s.addr);
 
 		return {
@@ -867,7 +871,7 @@ const Flows = baseclass.extend({
 		/* a name is asked for in full: "=" */
 		case 'destination': l = withIcon(merge(list(device))).map((o) => Object.assign(o, { value: isAddr(o.value) ? o.value : `=${o.value}` })); break;
 		case 'zone': l = merge(list((k) => nets[k]?.zone).map((o) => Object.assign(o, { value: o.label, label: zoneLabel(o.label) })), true); break;
-		case 'net': l = merge(list((k) => nets[k]?.name).map((o) => Object.assign(o, { value: o.label, label: o.label == '-' ? _('This router') : data.netLabel(o.label) })), true); break;
+		case 'net': l = merge(list((k) => nets[k]?.name).map((o) => Object.assign(o, { value: o.label, label: o.label == '-' ? _('This router') : netName(o.label) })), true); break;
 		case 'country': l = list(countryName).map((o) => Object.assign(o, { node: () => country(o.value) })); break;
 		case 'service': l = merge(list((k) => +k ? SERVICES[k] || null : 'ICMP')); break;
 		case 'protocol': l = list((k) => k == 'other' ? _('Other') : k.toUpperCase()); break;
@@ -1343,7 +1347,7 @@ const Flows = baseclass.extend({
 	},
 
 	detail() {
-		const { r, gone } = this.open, far = (s) => s.client?.kind != 'gateway' && s.net ? data.netLabel(s.net) : null;
+		const { r, gone } = this.open, far = (s) => s.client?.kind != 'gateway' && s.net ? netName(s.net) : null;
 		const chip = (t) => t ? data.chip(t, 'off') : null;
 		const who = (s) => !s.name ? null : s.client?.mac ?
 			E('a', { 'class': 'u-fl-who', 'href': `${L.url('admin/clients')}#client=${s.client.mac}` }, [ cui.client(s.client, 16), E('span', {}, [ s.name ]) ]) :
