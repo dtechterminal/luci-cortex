@@ -72,6 +72,33 @@ test('updates: a new release is found', 'g2425g', `${SET}updates`, async (p, is,
 	is(await has(p, 'v2026.12.9'), 'it is on the page');
 });
 
+/* another window has updated Cortex: this one has the offer open, a field that was typed in, or nothing */
+const offer = (r) => { for (const n of [ 'status', 'check' ]) r.answers[`cortex.update.${n}`] = { ...r.answers['cortex.update.status'], cortex: { installed: '1.1.1', available: true, latest: { version: '1.2.1', published: '2026-12-31T00:00:00Z', body: '' } } }; };
+const updated = (s) => { for (const n of [ 'status', 'check' ]) s.router.answers[`cortex.update.${n}`].cortex = { installed: '1.2.1', available: false, latest: { version: '1.2.1' } }; s.changed('update'); };
+const mark = (p) => p.eval(() => { window.__old = 1; }), again = (p) => p.until(() => !window.__old && !!document.querySelector('#view > *'), 'a new page', 15000).then(() => true, () => false);
+
+test('updates: an open window loads again, the offer of the update is no obstacle', 'g2425g', 'admin/dashboard', async (p, is, s) => {
+	await live(s);
+	is(await p.until(() => document.querySelector('.modal.u-upd-modal')?.innerText.includes('1.2.1'), 'the offer').then(() => true, () => false), 'the update is offered');
+	await mark(p);
+	s.router.answers['cortex.update.status'].cortex.progress = { phase: 'installing', updated: Math.floor(Date.now() / 1000) };
+	s.changed('update'); await sleep(1500);
+	is(await p.eval(() => !!window.__old), 'not while the router still installs');
+	updated(s);
+	is(await again(p), 'the new version is loaded');
+	is(await p.eval(() => !document.body.classList.contains('modal-overlay-active')), 'and nothing is offered any more');
+}, { change: offer });
+
+test('updates: what somebody has typed stays', 'g2425g', `${SET}management`, async (p, is, s) => {
+	const ok = await p.until(() => { const b = document.querySelector('.modal.u-upd-modal .btn'); b?.click(); return !!b; }, 'the offer').then(() => true, () => false);
+	is(ok, 'the update is offered');
+	await p.until(() => !!document.querySelector('#view input[type=text]'), 'a field');
+	await p.eval(() => document.querySelector('#view input[type=text]').focus()); await p.type('abc'); await p.eval(() => document.activeElement.blur());
+	await mark(p);
+	updated(s); await sleep(3000);
+	is(await p.eval(() => !!window.__old && document.querySelector('#view input[type=text]').value.includes('abc')), 'the page waits, and the text is there');
+}, { change: offer });
+
 test('logs: new lines', 'mt41p', 'admin/status/logs/events', async (p, is, s) => {
 	await wants(s, 'log');
 	const n = p.calls.length, at = new Date().toString().replace(/ GMT.*/, '').replace(/ (\d{4}) (.*)/, ' $2 $1');

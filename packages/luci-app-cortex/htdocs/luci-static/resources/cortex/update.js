@@ -515,9 +515,14 @@ function needsText(c) {
 		_('Cortex %s needs a newer firmware, which is not released yet.').format(c.latest.version);
 }
 
-/* Cortex was updated (by itself, or from another browser) while this page is
-   open: load it again, unless a dialog is open or something is not saved */
+/* Cortex was updated (by itself, or from another window) while this page is
+   open: load it again, unless a dialog is open or something is not saved. The
+   offer of an update is no such dialog: nothing is typed there */
 let shownVersion = null, watching = false;
+
+const unsaved = () => net.typed() || !!document.querySelector('.u-ebar:not([hidden])') ||
+	/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) ||
+	(document.body.classList.contains('modal-overlay-active') && !document.querySelector('#modal_overlay .modal.u-upd-modal'));
 
 function watch(st) {
 	shownVersion ??= st?.cortex?.installed;
@@ -526,22 +531,20 @@ function watch(st) {
 
 	watching = true;
 
-	let asked = Date.now();
+	let asked = Date.now(), due = false;	/* due: the router had news of an update while nobody saw this page */
 	const look = () => {
-		if (document.hidden || Date.now() - asked < 60000) return;
+		if (document.hidden || (!due && Date.now() - asked < 60000)) return;
 
 		asked = Date.now();
+		due = false;
 		L.resolveDefault(callStatus(), null).then((s) => {
 			const v = s?.cortex?.installed;
 
-			if (!v || v == shownVersion || cortexBusy(s)) return;
-			if (document.body.classList.contains('modal-overlay-active') || document.querySelector('.u-ebar:not([hidden])') ||
-			    /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
-
-			location.reload();
+			if (v && v != shownVersion && !cortexBusy(s) && !unsaved()) location.reload();
 		});
 	};
 
+	net.onNewsAlways('update', () => { due = true; look(); });
 	document.addEventListener('visibilitychange', look);
 	window.setInterval(look, 300000);
 }
