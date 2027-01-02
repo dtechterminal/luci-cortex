@@ -25,7 +25,7 @@ SO=${UCODE_HOST:-$top/openwrt/staging_dir/hostpkg}/lib/ucode
 printf 'export function cursor() { return null; }\n' >"$tmp/uci.uc"
 printf 'export function connect() { return null; }\n' >"$tmp/ubus.uc"
 for f in "$pkg/root/usr/share/rpcd/ucode/cortex-isp.uc" "$pkg/root/usr/share/rpcd/ucode/cortex-wan.uc" "$pkg/root/usr/libexec/cortex-isp"; do
-	"$UCODE" -S -L "$tmp/*.uc" -L "$pkg/root/usr/share/ucode/*.uc" -L "$SO/*.so" -c -o "$tmp/out.uc" "$f"
+	"$UCODE" -S -L "$tmp/*.uc" -L "$pkg/root/usr/share/ucode/*.uc" -L "$top/packages/cortex-common/files/lib/*.uc" -L "$SO/*.so" -c -o "$tmp/out.uc" "$f"
 done
 UCODE="$UCODE" SO="$SO" sh "$here/passed.sh"
 sh -n "$pkg/root/etc/hotplug.d/acme/50-cortex-web"

@@ -38,6 +38,7 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | The charts' data over a planned restart and an update (collectd, latency) | `root/usr/libexec/cortex-keep/charts` writes it once, `/etc/init.d/cortex-charts` brings it back. Never in between. Test: `tests/keepcharts` |
 | The history of Flows on a USB drive: who may write to it (the person, in Settings > Storage), sizes, how often, what happens when the drive fails | `root/usr/share/ucode/cortex/flowhistory.uc`; the service `cortex-flow-history` runs it, every access to the drive in a child process. Its words for the pages: `cortex/flowdrive.js`. Test: `tests/flows/history.uc` |
 | What is kept with it for a month: the latency points, each client's hours, the interfaces' hours (collectd), the daily totals of clients and applications (nlbwmon) | `root/usr/share/ucode/cortex/charthistory.uc`, run by the same service once an hour. Which longer ranges a page may offer: `cortex.common` `drive_ranges()`. Test: `tests/charthistory` |
+| How much went through each Internet line, by the day (and by the hour for the last two): what counts, the wait for the right time, how often it is written | `root/usr/share/ucode/cortex/lineusage.uc`, read once a minute by `cortex-live`, written by `/usr/libexec/cortex-keep/lines` and every six hours. Pages ask `cortex.wan usage`. Whether the router can count a device at all: `cortex.hwnat` `missed()`. Test: `tests/lines` |
 | News of the open pages: the ubus object `cortex.live`, its topics (`TOPICS`) and the event `cortex.changed` that daemons send | `packages/luci-app-cortex/root/usr/sbin/cortex-live`; `tests/ssot/rules.d/live.sh` checks the senders and `cortex/net.js`. A tab has one stream |
 | What changes all the time (live rates, totals), sent only to the pages that show it: the feeds | `cortex-live` (`FEEDS`), which opens an object per page (`cortex.live.page.<id>`); a page asks with `net.feed(name, fn)`. What only some may read comes here and never on `cortex.live`, whose news everybody hears: each feed names the right it needs. Flows is one of them: the recorder itself says what is new |
 | A service that tells the open pages that something changed | `cortex-common` `cortex.news` (`news('<topic>')`), from a shell script `ubus send cortex.changed`; the topic stands in `cortex-live` `TOPICS` |
@@ -118,7 +119,7 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand wifipower checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts pagereports hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in brand wifipower checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts lines pagereports hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
 ```

@@ -21,7 +21,7 @@
 				"cortex.brand": [ "logo" ],
 				"cortex.pagereports": [ "add" ],
 				"cortex.health": [ "status" ],
-				"cortex.wan": [ "certs" ],
+				"cortex.wan": [ "certs", "usage" ],
 				"cortex.wifi": [ "status" ],
 				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
 				"luci.upnp": [ "get_status" ]

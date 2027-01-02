@@ -25,11 +25,15 @@
 //       lets Internet IPv6 through the router in front (an OpenWrt modem)
 //       to this router only, over SSH (/usr/libexec/cortex-upstream6); the
 //       password is used for this call and never stored
+//   usage                -> { now, lines: { <interface>: { since, counted,
+//                             days, hours } } }
+//       the bytes of each Internet line (cortex.lineusage answer())
 'use strict';
 
 import { readfile, writefile, popen, open, access, lsdir, chmod } from 'fs';
 import { cursor } from 'uci';
 import { valid_netdev } from 'cortex.netdev';
+import { usage } from 'cortex.lineusage';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
 /* longest host name. Checked apart from its characters: as a repeat count in
@@ -101,6 +105,10 @@ const methods = {
 
 			return { ok: true, mtu: lo, device: dev, device_mtu: devmtu, target };
 		}
+	},
+
+	usage: {
+		call: () => usage()
 	},
 
 	certs: {
