@@ -26,9 +26,7 @@ return view.extend({
 	/* the first picture does without the WiFi and client details (cortex/net.js) */
 	late: [ 'luci-rpc.getWirelessDevices', 'cortex.clientid.list' ],
 
-	load() {
-		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), data.isp(null) ]).then((r) => { this.isp = r[2]; return r[1]; });
-	},
+	load() { return data.start(this); },
 
 	render(snap) {
 		this.rates = {};

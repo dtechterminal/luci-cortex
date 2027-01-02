@@ -60,7 +60,7 @@ const RANGES = {
 		tip: data.TIMEOFDAY },
 	'1d': { label: '1D', start: '-1d', res: 300, every: 14400, axis: HOUR,
 		tip: data.DATETIME },
-	'1w': { label: '1W', start: '-1w', res: 2100, every: 86400, axis: { weekday: 'short' },
+	'1w': { label: '1W', start: '-1w', res: 2100, every: data.SPAN['1d'], axis: { weekday: 'short' },
 		tip: Object.assign({ weekday: 'short' }, data.DATETIME) },
 	'1m': { label: '1M', start: '-30d', res: 2100, every: 432000, axis: { month: 'short', day: 'numeric' },
 		tip: data.DATETIME }
@@ -613,7 +613,7 @@ return baseclass.extend({
 	/* what went through a device of the router in 24 hours: { bytes, tip } or null */
 	day(host, dev) {
 		return Promise.all([ '1h', '1d' ].map((r) => L.resolveDefault(this.rrd(data.rrdPath(host, dev), r), null))).then((l) => {
-			const t = total(l, Date.now() - 86400000);
+			const t = total(l, Date.now() - data.SPAN['1d'] * 1000);
 
 			return t.since == null ? null : { bytes: t.bytes, tip: _('Since %s').format(data.fmtDateTime(t.since / 1000)) };
 		});

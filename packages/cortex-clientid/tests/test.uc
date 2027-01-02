@@ -795,7 +795,7 @@ section('single sources');
 		groups[m[1]] = m[2];
 
 	eq(groups, fp.GROUP, 'data.js CLASS_GROUP is fingerprint.uc GROUP');
-	eq(+(match(clients, /Sampled every ([0-9]+) seconds/)?.[1]), hist.SAMPLE_S, 'Clients page text names history.uc SAMPLE_S');
+	eq(match(clients, /[Ee]very [0-9]+ seconds/), null, 'the Clients page does not repeat history.uc SAMPLE_S');
 
 	eq([ st.icons_on(null), st.icons_on('1'), st.icons_on('on'), st.icons_on('true'), st.icons_on('0'), st.icons_on('') ],
 		[ true, true, true, true, false, false ], 'device icons default on');

@@ -63,7 +63,7 @@ function sevBar(n) {
 function when(d) {
 	const now = new Date();
 	const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-	const diff = Math.round((day(now) - day(d)) / 86400000);
+	const diff = Math.round((day(now) - day(d)) / 1000 / data.SPAN['1d']);
 	const time = data.fmtDateTime(d.getTime() / 1000, { format: Object.assign({ second: '2-digit' }, data.TIMEOFDAY) });
 
 	if (diff == 0) return `${_('Today at')} ${time}`;
@@ -270,7 +270,7 @@ return view.extend({
 	},
 
 	draw() {
-		const q = this.query, earliest = Date.now() - this.days * 86400000, on = this.picked;
+		const q = this.query, earliest = Date.now() - this.days * data.SPAN['1d'] * 1000, on = this.picked;
 		const inTime = this.rows.filter((r) => r.t.getTime() >= earliest), general = inTime.filter((r) => r.said);
 		const searched = (this.type == 'general' ? general : inTime.filter((r) => !r.said)).filter((r) => r.level >= this.minLevel &&
 			(!q || [ r.text, r.raw, r.prog, r.cat, r.event ].some((v) => String(v).toLowerCase().includes(q))));
