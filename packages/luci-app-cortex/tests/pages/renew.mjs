@@ -19,10 +19,12 @@ const SET = 'admin/settings/';
 
 test('fibre: the light level', 'g2425g', `${SET}internet#fibre`, async (p, is, s) => {
 	await wants(s, 'gpon');
-	const a = s.router.answers['cortex.gpon.status'], n = p.calls.filter((c) => c.call == 'cortex.gpon.status').length;
+	const a = s.router.answers['cortex.gpon.status'];
 	const old = a.rx_power_dbm;
 	await p.click('#view details summary', 'Fibre hardware details');
 	is(await has(p, String(old)), 'the level of now');
+	/* from here on: a slow computer may still be loading the page before this */
+	const n = p.calls.filter((c) => c.call == 'cortex.gpon.status').length;
 	a.rx_power_dbm = -27.43;
 	s.tell('gpon');
 	is(await has(p, '-27.4'), 'the new one');
