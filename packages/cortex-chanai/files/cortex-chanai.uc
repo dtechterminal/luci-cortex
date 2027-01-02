@@ -15,9 +15,9 @@
 // in the window and the "Optimize now" requests rpcd drops into
 // /var/run/cortex-chanai/req/, and moves channels only by CSA.
 // RAM: /var/run/cortex-chanai/{status,history,state}.json.
-// Flash: /etc/cortex/chanai-history.jsonl and, with "Remember channel",
+// Flash: the store "chanai" (KEEPER) and, with "Remember channel",
 // wireless.<radio>.channel; together at most once per 10 minutes.
-// Test options: --run DIR, --persist FILE, --sysfs DIR (/sys/class/ieee80211).
+// Test options: --run DIR, --persist FILE, --keeper COMMAND, --sysfs DIR (/sys/class/ieee80211).
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -27,7 +27,7 @@ import * as libubus from 'ubus';
 import * as sys from 'cortex.chanai.sys';
 import * as engine from 'cortex.chanai.engine';
 
-const opt = { run: sys.RUN, persist: sys.PERSIST };
+const opt = { run: sys.RUN, persist: sys.PERSIST, keeper: sys.KEEPER };
 const args = [];
 
 for (let i = 0; i < length(ARGV); i++) {
@@ -70,15 +70,17 @@ function daemon() {
 	}
 
 	const queue = [];
-	const env = sys.create({ ubus: ubus, run: opt.run, persist: opt.persist, events: queue, sysfs: opt.sysfs });
+	const env = sys.create({ ubus: ubus, run: opt.run, persist: opt.persist, keeper: split(opt.keeper, ' '), events: queue, sysfs: opt.sysfs });
 	const st = sys.read_json(`${opt.run}/state.json`);
 	const eng = engine.create(env, type(st) == 'object' ? st : null);
 
-	/* history: the RAM copy survives a daemon restart, the flash copy a reboot */
+	/* history: the RAM copy survives a daemon restart, the store a reboot */
 	let h = sys.read_json(`${opt.run}/history.json`);
 
-	if (type(h) != 'array')
-		h = sys.history_read(opt.persist);
+	if (type(h) != 'array') {
+		system([ ...split(opt.keeper, ' '), 'load', '--run', opt.run, '--persist', opt.persist ], 30000);
+		h = sys.read_json(`${opt.run}/history.json`);
+	}
 
 	eng.load_history(h);
 

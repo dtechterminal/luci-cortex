@@ -85,12 +85,10 @@ radio is disabled.
     for at most 30 minutes.
 - Flash writes are rate-limited:
   - history is kept in RAM;
-  - it is copied to `/etc/cortex/chanai-history.jsonl` at most once per run:
-    nothing is written while a run is going on (a confirming scan, a move,
-    its post-checks, or a switch-back), and the whole run goes out in one
-    write when it ends;
-  - every event marks the history for that write, including radar and
-    outside channel changes;
+  - what is new goes to the store `chanai` (`cortex.store`) once a day, never
+    while a run is going on (a confirming scan, a move, its post-checks, or a
+    switch-back), and before a restart or an upgrade. A power cut costs the
+    events since the last write;
   - no two flash writes happen within 600 s;
   - a move is written to `/etc/config/wireless` only with "Remember channel"
     on, and only when the radio has a fixed channel (an `auto` radio is never
@@ -112,7 +110,9 @@ radio is disabled.
 | `/var/run/cortex-chanai/status.json` | status, rewritten every tick (RAM) |
 | `/var/run/cortex-chanai/history.json` | history, up to 7 days or 500 events (RAM) |
 | `/var/run/cortex-chanai/req/` | requests from rpcd to the daemon; one older than 120 s is dropped, not run |
-| `/etc/cortex/chanai-history.jsonl` | persisted history, the last 200 events; kept over sysupgrade |
+| `/etc/cortex/store/chanai.db` | the history on the flash, up to 500 events; kept over sysupgrade |
+| `/etc/cortex/chanai-history.jsonl` | the history of older versions: read, left alone, removed when its 7 days are over |
+| `/usr/libexec/cortex-keep/chanai` | takes the history to the flash and back |
 
 The daemon runs under procd at nice 10. The tick is every 60 s, sooner while
 a move is being checked. Each radio keeps the last 120 one-minute samples in

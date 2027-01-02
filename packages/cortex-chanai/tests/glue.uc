@@ -112,7 +112,7 @@ delete global.STUB.uci['cortex-chanai'].settings.nightly;
 section('sys');
 
 const ubus = connect();
-const env = sys.create({ ubus: ubus, run: `${TMP}/sys`, persist: `${TMP}/sys/persist.jsonl`, events: [], sysfs: SYSFS });
+const env = sys.create({ ubus: ubus, run: `${TMP}/sys`, persist: `${TMP}/sys/persist.jsonl`, keeper: KEEPER, events: [], sysfs: SYSFS });
 const radios = env.radios();
 const r1 = filter(radios, (r) => r.name == 'radio1')[0];
 
@@ -207,8 +207,27 @@ global.STUB.uci.wireless.radio1.channel = '36';
 
 eq(env.calls().active, false, 'no asterisk on the host: no call');
 
-ok(env.persist_history([ { t: 1, radio: 'radio1', type: 'move' } ]), 'persist history');
-eq(sys.history_read(`${TMP}/sys/persist.jsonl`), [ { t: 1, radio: 'radio1', type: 'move' } ], 'persisted JSON lines');
+/* memory -> store -> memory, with what the file of before has */
+const t7 = time(), old = { t: t7 - 3600, radio: 'radio0', type: 'radar', to: { channel: 52 } };
+const e1 = { t: t7 - 60, radio: 'radio1', type: 'move', result: 'ok', from: { channel: 36 } }, e2 = { ...e1, t: t7 - 30, result: 'failed' };
+const load = () => { fs.unlink(`${TMP}/sys/history.json`); return system([ ...KEEPER, 'load', '--run', `${TMP}/sys`, '--persist', `${TMP}/sys/persist.jsonl` ]) == 0 ? sys.read_json(`${TMP}/sys/history.json`) : null; };
+const dbsum = () => { const p = fs.popen(`cksum ${getenv('CORTEX_STORE_ROOT')}/etc/cortex/store/chanai.db`); const s = p.read('all'); p.close(); return s; };
+fs.writefile(`${TMP}/sys/persist.jsonl`, sprintf('%J\n{broken\n%J\n', { ...old, t: t7 - 8 * 86400 }, old));
+eq(load(), [ old ], 'the history of before, the last 7 days');
+env.write_history([ old, e1 ]);
+ok(env.persist_history(), 'persist history');
+eq(load(), [ old, e1 ], 'it comes back');
+const before = dbsum();
+ok(env.persist_history() && dbsum() == before, 'nothing new: no write');
+env.write_history([ old, e1, e2 ]);
+env.persist_history();
+eq(load(), [ old, e1, e2 ], 'only what is new is added');
+ok(fs.stat(`${TMP}/sys/persist.jsonl`), 'the file of before stays while it counts');
+fs.writefile(`${TMP}/sys/persist.jsonl`, sprintf('%J\n', { ...old, t: t7 - 8 * 86400 }));
+env.persist_history();
+ok(!fs.stat(`${TMP}/sys/persist.jsonl`), 'and goes when it does not');
+fs.unlink(`${TMP}/sys/history.json`);
+ok(env.persist_history(), 'no history in memory: nothing to do');
 
 const tn = time();
 
@@ -241,6 +260,7 @@ const RUN = `${TMP}/rpc`;
 fs.mkdir(RUN);
 global.CHANAI_RUN = RUN;
 global.CHANAI_PERSIST = `${TMP}/rpc-persist.jsonl`;
+global.CHANAI_KEEPER = KEEPER;
 
 const now = time();
 const status = {
