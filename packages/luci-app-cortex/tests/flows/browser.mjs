@@ -603,9 +603,9 @@ test('phone', 'live', async (p, is) => {
 		heads: [ ...document.querySelectorAll('.u-fl-t th') ].filter((e) => e.offsetWidth).map((e) => { const s = e.querySelector('.u-fl-h > span'); return s.textContent + (s.scrollWidth > s.clientWidth ? '...' : ''); }) }));
 	const a = await look();
 	is(a.wide == 390 && a.side.right <= 0, 'no sideways scrolling, no filters in the way', a);
-	is(same(a.heads, [ 'Source', 'Destination', 'Dir.' ]), 'Source, Destination and Dir.', a.heads);
+	is(same(a.heads, [ 'Source', 'Destination', 'Service', 'Application', 'Dir.', 'In', 'Out', 'Action', 'Date / Time' ]), 'every column is there, also on a phone', a.heads);
 	const cut = await p.eval(() => [ ...document.querySelectorAll('.u-fl-c-dst_name .u-fl-side > span:last-child') ].filter((e) => e.scrollWidth > e.clientWidth).map((e) => getComputedStyle(e).textOverflow + e.getBoundingClientRect().right));
-	is(cut.length > 3 && cut.every((c) => c.startsWith('ellipsis') && +c.slice(8) <= 390), 'long names end in "..."', cut);
+	is(cut.length > 3 && cut.every((c) => c.startsWith('ellipsis') && +c.slice(8) <= 350), 'long names end in "..."', cut);
 	await p.click('.u-fl-filters');
 	await sleep(400);
 	const b = await look();
@@ -616,11 +616,92 @@ test('phone', 'live', async (p, is) => {
 	await sleep(400);
 	const c = await look();
 	is(c.side.right <= 0 && await count(p) == LIVE.filter((f) => f.land == 'SE' && f.dir == 'Outgoing').length, 'a tap beside them closes them; the filter stays', c);
-	await p.click(`${TABLE}:nth-child(1)`);
+	await p.click(`${TABLE}:nth-child(1) td`);
 	await p.until(() => document.querySelector('.u-pnl .u-kv'), 'the panel');
 	await sleep(300);
 	is((await p.eval(() => document.querySelector('.u-pnl').getBoundingClientRect().width)) == 390, 'a flow opens over the whole screen');
 }, { page: { width: 390, height: 844, phone: true } });
+
+/* A finger on the page, in the sizes of phones, also held sideways. Chromium's
+ * touch, not an iPhone's */
+[ [ 360, 780 ], [ 390, 844 ], [ 430, 932 ], [ 780, 360 ], [ 844, 390 ], [ 932, 430 ] ].forEach(([ width, height ], i) => test(`a finger, ${width} x ${height}`, 'history', async (p, is) => {
+	const at = () => p.eval(() => { const q = document.querySelector('.u-fl-pane'), d = document.documentElement;
+		return { x: Math.round(q.scrollLeft), y: Math.round(q.scrollTop), end: q.scrollWidth - q.clientWidth, more: q.classList.contains('more'), cards: Math.round(document.querySelector('.u-fl-cards').scrollLeft),
+			page: [ scrollX, scrollY, d.scrollWidth - innerWidth, d.scrollHeight - innerHeight ] }; });
+	const still = (a) => a.page.every((v) => v <= 0), y = height - 30, left = width > height ? 60 : 10;
+	/* the columns that are whole between the edges */
+	const whole = () => p.eval(() => { const b = document.querySelector('.u-fl-pane').getBoundingClientRect();
+		return [ ...document.querySelectorAll('.u-fl-t th') ].filter((t) => { const r = t.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1; }).map((t) => t.textContent); });
+	const all = await p.eval(() => [ ...document.querySelectorAll('.u-fl-t th') ].map((t) => t.textContent)), seen = new Set(await whole());
+	let a = await at();
+	is(a.end > 50 && a.more && still(a), 'more to the right, and it shows; the page itself is as wide as the phone', a);
+	is(await p.eval(() => { const b = document.querySelector('.u-fl-edge button').getBoundingClientRect(); return b.right <= innerWidth + 1 && document.elementFromPoint(b.right - 12, b.top + 16)?.closest('.u-fl-edge') != null; }), 'with an arrow at the right edge');
+
+	/* the table, step by step to its end and back */
+	for (let n = 0; n < 12 && (a = await at()).x < a.end; n++) {
+		await p.drag(left + 190, y, left + 60, y);
+		(await whole()).forEach((t) => seen.add(t));
+	}
+	a = await at();
+	is(a.x == a.end && !a.more && still(a) && a.y == 0, 'a finger moves it to its last column, and nothing else moves', a);
+	is(all.length == 9 && all.every((t) => seen.has(t)), 'each column came by', all.filter((t) => !seen.has(t)));
+	for (let n = 0; n < 12 && (await at()).x > 0; n++) await p.drag(left + 20, y, left + 260, y);
+	is((await at()).x == 0, 'and back');
+	await p.until(() => document.querySelector('.u-fl-pane.more'), 'the arrow again');
+	const b = await p.eval(() => document.querySelector('.u-fl-edge button').getBoundingClientRect().toJSON());
+	await p.tap(b.right - 12, b.top + 16);
+	await p.until(() => document.querySelector('.u-fl-pane').scrollLeft > 40, 'the arrow moves it');
+	await sleep(500);
+	is(!await p.eval(() => document.querySelector('.u-pnl.open, .u-pnl .u-kv')), 'no row was opened by all that');
+
+	/* the cards have a movement of their own, and stay in sight */
+	const x = (await at()).x, c = await p.eval(() => document.querySelector('.u-fl-cards').getBoundingClientRect().toJSON());
+	is(c.left >= 0 && c.right <= width + 1, 'the cards stay when the table moves', c);
+	await p.drag(left + 260, c.top + 90, left + 20, c.top + 90);
+	a = await at();
+	is(a.cards > 60 && a.x == x && still(a), 'a finger on the cards moves the cards only', a);
+
+	/* up and down */
+	await p.drag(left + 150, height - 20, left + 150, height - 220);
+	await p.drag(left + 150, height - 20, left + 150, height - 220);
+	a = await at();
+	is(a.y > 150 && a.x == x && still(a), 'up and down as well', a);
+	is(await p.eval(() => { const q = document.querySelector('.u-fl-pane').getBoundingClientRect(), t = document.querySelector('.u-fl-t th').getBoundingClientRect(); return t.top - q.top; }) >= -1, 'the titles stay');
+
+	/* the page numbers */
+	await p.eval(() => { const q = document.querySelector('.u-fl-pane'); q.scrollTop = q.scrollHeight; });
+	await sleep(100);
+	const out = (sel) => p.eval((sel) => [ ...document.querySelectorAll(sel) ].filter((e) => e.offsetWidth).map((e) => [ e.className || e.tagName, e.getBoundingClientRect() ]).filter(([ , r ]) => r.left < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map(([ n ]) => n), sel);
+	is(!(await out('.u-fl-foot, .u-fl-foot > *')).length, 'the page numbers are in sight', await out('.u-fl-foot, .u-fl-foot > *'));
+	const next = await p.eval(() => document.querySelectorAll('.u-fl-step')[1].getBoundingClientRect().toJSON());
+	await p.tap(next.left + 13, next.top + 13);
+	await p.until(() => /^101-/.test(document.querySelector('.u-fl-more').textContent), 'the second page');
+	is((await at()).y == 0, 'from its top');
+
+	/* the filters, with the buttons of time */
+	const f = await p.eval(() => document.querySelector('.u-fl-filters').getBoundingClientRect().toJSON());
+	await p.tap(f.left + 20, f.top + 16);
+	await sleep(500);
+	const wide = await p.eval(() => { const s = document.querySelector('#u-side').getBoundingClientRect();
+		return [ s.left, ...[ ...document.querySelectorAll('#u-side .u-fl-seg > button, #u-side .u-fl-q') ].filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.left < s.left || r.right > s.right; }).map((e) => e.textContent) ]; });
+	is(wide.length == 1 && wide[0] >= 0, 'the time and the quick buttons fit', wide);
+	const top = () => p.eval(() => document.querySelector('.u-fl-scroll').scrollTop);
+	await p.drag(left + 130, height - 120, left + 130, height - 240);
+	is(await top() > 60 && still(await at()), 'the filters move up and down', await top());
+	await p.tap(width - 15, height - 40);
+	await sleep(400);
+
+	/* one flow */
+	await p.tap(left + 100, height - 50);
+	await p.until(() => document.querySelector('.u-pnl .u-kv'), 'the panel');
+	await sleep(400);
+	const pn = await p.eval(() => { const b = document.querySelector('.u-pnl-body'), r = document.querySelector('.u-pnl').getBoundingClientRect(); return [ b.scrollWidth - b.clientWidth, r.left, r.right - innerWidth, b.scrollHeight - b.clientHeight ]; });
+	is(pn[0] <= 0 && pn[1] >= 0 && pn[2] <= 0, 'the details fit', pn);
+	if (pn[3] > 40) {
+		await p.drag(width - 100, height - 30, width - 100, height - 200);
+		is(await p.eval(() => document.querySelector('.u-pnl-body').scrollTop) > 20, 'and move up and down');
+	}
+}, { page: { width, height, phone: true, dark: !!(i % 2) } }));
 
 test('digits', 'history', async (p, is) => {
 	await p.click(`${TABLE}:nth-child(2)`);
