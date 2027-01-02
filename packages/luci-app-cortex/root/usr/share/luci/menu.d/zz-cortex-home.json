@@ -1,0 +1,13 @@
+{
+	"admin/status/overview": {
+		"action": {
+			"type": "function",
+			"module": "luci.controller.cortex.home",
+			"function": "overview"
+		},
+		"depends": {
+			"acl": [ "luci-mod-status-index" ],
+			"fs": { "/usr/share/ucode/luci/template/admin_status/index.ut": "file" }
+		}
+	}
+}
