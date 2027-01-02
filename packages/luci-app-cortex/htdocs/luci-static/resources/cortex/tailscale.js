@@ -45,6 +45,8 @@ const FORMATS = {
 
 const v4 = (ips) => (ips || []).filter((a) => a.indexOf(':') < 0)[0] || '';
 const traffic = (rx, tx) => `↓ ${data.fmtBytes(rx)} ↑ ${data.fmtBytes(tx)}`;
+/* buttons under the fields of a form */
+const acts = (...nodes) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, nodes) ]);
 const btn = (label, fn, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': fn }, [ label ]);
 
 return baseclass.extend({
@@ -61,7 +63,7 @@ return baseclass.extend({
 	/* host: the page (draw() re-renders it); returns the tab's nodes */
 	render(host) {
 		this.host = host;
-		this.root = this.root || E('div', {}, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
+		this.root = this.root || E('div', { 'class': 'u-fold' }, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
 		this.refresh();
 		return [ this.root ];
 	},
@@ -131,10 +133,10 @@ return baseclass.extend({
 			if (s.running && (st == 'NeedsLogin' || st == 'NoState' || st == 'NeedsMachineAuth'))
 				nodes.push(this.bindBox());
 			if (s.running && s.prefs && (st == 'Running' || st == 'Stopped')) {
+				nodes.push(this.devicesBox());
 				nodes.push(this.settingsBox());
 				nodes.push(this.ipBox());
 				if (this.s.keep_state) nodes.push(this.keepBox());
-				nodes.push(this.devicesBox());
 			}
 		}
 		if (s.job?.state == 'failed')
@@ -162,6 +164,7 @@ return baseclass.extend({
 	statusBox() {
 		const s = this.s, b = s.backend || {}, self = b.self || {};
 		const up = s.running && b.state == 'Running';
+		const f = new set.Form();
 		const rows = [
 			[ _('Status'), set.status(up, !s.running ? (s.enabled ? _('Not running') : _('Turned off')) :
 				{ Running: _('Connected'), Stopped: _('Disconnected'), NeedsLogin: _('Not bound to an account'),
@@ -169,10 +172,11 @@ return baseclass.extend({
 			[ _('Version'), E('span', {}, [ s.version || '-', s.latest && s.version && s.latest != s.version.split('-')[0] ?
 				E('span', {}, [ ' · ', set.chip(_('%s available').format(s.latest), 'warn'), ' ',
 					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.act(callJob('install'), _('Updating Tailscale…')) }, [ _('Update') ]) ]) : '' ]) ],
-			self.ips?.length ? [ _('Tailscale IP'), self.ips.join(', ') ] : null,
+			self.ips?.length ? [ _('Tailscale IP'), set.few(self.ips) ] : null,
 			self.dns ? [ _('Name'), self.dns ] : null,
 			b.tailnet ? [ _('Tailnet'), b.tailnet ] : null
 		].filter(Boolean);
+		rows.forEach(([ k, v ]) => f.text(k, v));
 		const health = (b.health || []).map((h) => set.info(h));
 
 		const links = [
@@ -188,8 +192,7 @@ return baseclass.extend({
 		];
 
 		return set.box(_('Tailscale'), 'waypoints', [
-			E('table', { 'class': 'u-kv' }, rows.map(([ k, v ]) => E('tr', {}, [ E('th', {}, [ k ]), E('td', {}, [ v ]) ]))),
-			...health
+			f.node, ...health
 		], links);
 	},
 
@@ -254,6 +257,7 @@ return baseclass.extend({
 		const cur = exits.filter((x) => x.id == p.exit_node_id || v4(x.ips) == p.exit_node_ip)[0];
 		const f = new set.Form();
 
+		f.tips = true;
 		f.select('exit_node', _('Use Exit Node'), cur ? v4(cur.ips) : '', [ [ '', _('None') ] ].concat(exits.map((x) =>
 			[ v4(x.ips), `${x.name}${x.online ? '' : ` (${_('offline')})`}` ])), {
 			help: exits.length ? _('Send all Internet traffic of this router and its clients through this device.') :
@@ -272,6 +276,7 @@ return baseclass.extend({
 		f.check('shields_up', _('Shields Up'), p.shields_up, _('Block incoming connections from the tailnet'));
 		f.check('auto_update', _('Auto-Update'), p.auto_update, _('Let Tailscale update itself'));
 
+		f.refresh();
 		const apply = () => {
 			if (!f.validate()) return;
 			const v = f.values();
@@ -280,14 +285,14 @@ return baseclass.extend({
 				v.shields_up, v.ssh, v.auto_update), _('Tailscale settings applied.'));
 		};
 
-		return set.box(_('Settings'), 'settings', [ f.node,
-			E('div', { 'class': 'u-slinks' }, [ btn(_('Apply Changes'), apply, 'cbi-button-positive important') ]) ], null, 'ts-settings');
+		return set.box(_('Settings'), 'settings', [ f.node, acts(btn(_('Apply Changes'), apply, 'cbi-button-positive important')) ], null, 'ts-settings');
 	},
 
 	ipBox() {
 		const self = this.s.backend?.self || {};
 		const f = new set.Form();
 
+		f.tips = true;
 		f.input('ip', _('Tailscale IPv4'), v4(self.ips), { placeholder: '100.64.0.1',
 			help: _('Give this router another address in your tailnet (100.64.0.0 – 100.127.255.255). Uses the Tailscale API.'),
 			validate: (v) => data.inCidr(v, data.TAILNET4) ? null : _('Enter an address from 100.64.0.0 to 100.127.255.255.') });
@@ -297,7 +302,7 @@ return baseclass.extend({
 
 		/* the result next to the button: a notification would open at the top
 		 * of the page, out of sight of this box */
-		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status', 'style': 'margin-top:8px' });
+		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status' });
 		const say = (text, bad) => {
 			msg.style.color = bad ? 'var(--u-red)' : '';
 			dom.content(msg, [ text ]);
@@ -329,28 +334,27 @@ return baseclass.extend({
 		}, 'cbi-button-positive important');
 
 		return set.box(_('Change IP Address'), 'pencil', [ f.node,
-			E('div', { 'class': 'u-slinks' }, [
+			acts(
 				go,
 				this.s.api_key ? btn(_('Forget Token'), () => this.act(callApiKey(''))) : '',
-				E('a', { 'class': 'btn', 'href': `https://login.tailscale.com/admin/machines/${v4(self.ips) || ''}`, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('Change in Admin Console') ])
-			]), msg ], null, 'ts-ip');
+				E('a', { 'class': 'btn', 'href': `https://login.tailscale.com/admin/machines/${v4(self.ips) || ''}`, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('Change in Admin Console') ]), msg) ], null, 'ts-ip');
 	},
 
 	/* keep the login through factory resets and flashes without settings */
 	keepBox() {
 		const k = this.s.keep_state || {};
-		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status', 'style': 'margin-top:8px' }, [
-			this.s.keep && k.saved ? (k.time ? _('Saved %s.').format(new Date(k.time * 1000).toLocaleString()) : _('Saved.')) :
+		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status' }, [
+			this.s.keep && k.saved ? (k.time ? _('Saved %s.').format(data.fmtDateTime(k.time)) : _('Saved.')) :
 			this.s.keep ? _('Not saved yet: it is saved within a few minutes.') : _('Off.')
 		]);
 		const f = new set.Form();
 
+		f.tips = true;
 		f.check('keep', _('Keep Login'), !!this.s.keep, _('Keep the Tailscale login through factory resets and firmware flashes'), {
 			help: _('A copy of this router\'s Tailscale login is kept in a small flash area that a factory reset or a flash does not erase. Afterwards the router reinstalls Tailscale once online and returns as the same device, with the same name and Tailscale IP. While this is on, a factory reset does not remove the router from your tailnet: before you sell or give it away, turn this off, or remove the router in the Tailscale admin console. A recovery from the bootloader (U-Boot) may erase it.') });
 
-		return set.box(_('Factory Reset'), 'refresh', [ f.node,
-			E('div', { 'class': 'u-slinks' }, [
-				btn(_('Save'), async (ev) => {
+		return set.box(_('Factory Reset'), 'refresh-cw', [ f.node,
+			acts(btn(_('Save'), async (ev) => {
 					const on = !!f.values().keep;
 					ev.target.disabled = true;
 					dom.content(msg, [ on ? _('Saving…') : _('Erasing…') ]);
@@ -362,7 +366,7 @@ return baseclass.extend({
 						msg.style.color = 'var(--u-red)';
 						dom.content(msg, [ e.message || String(e) ]);
 					} finally { ev.target.disabled = false; }
-				}, 'cbi-button-positive important') ]), msg ], null, 'ts-keep');
+				}, 'cbi-button-positive important'), msg) ], null, 'ts-keep');
 	},
 
 	devicesBox() {

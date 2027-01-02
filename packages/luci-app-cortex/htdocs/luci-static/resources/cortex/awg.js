@@ -73,7 +73,7 @@ async function fromVpnKey(key) {
 return baseclass.extend({
 	render(host) {
 		this.host = host;
-		this.root = E('div', { 'data-own': '' }, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
+		this.root = E('div', { 'class': 'u-fold', 'data-own': '' }, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
 		L.resolveDefault(callStatus(), {}).then((s) => { this.st = s || {}; this.draw(); });
 		return [ this.root ];
 	},
@@ -84,7 +84,6 @@ return baseclass.extend({
 		const peer = (n) => live[n]?.peers?.[0];
 
 		dom.content(this.root, [ set.box(_('AmneziaWG'), 'shield', [
-			E('p', { 'class': 'u-muted' }, [ _('WireGuard with traffic obfuscation, for networks that block VPNs. Import the configuration from your Amnezia server or provider.') ]),
 			!st.installed ? set.info(_('AmneziaWG is not installed in this firmware.')) : '',
 			set.table([
 				[ _('Name'), (s) => set.status(s.disabled != '1' && !!live[s['.name']], data.netLabel(s['.name'])) ],
@@ -92,9 +91,10 @@ return baseclass.extend({
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => wg.handshake(peer(s['.name'])?.latest_handshake) ],
 				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${data.fmtBytes(peer(s['.name']).rx)} ↑ ${data.fmtBytes(peer(s['.name']).tx)}` : '-' ]
-			], rows, (s) => this.edit(s), _('No AmneziaWG tunnels yet.')),
-			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
-		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
+			], rows, (s) => this.edit(s), _('No AmneziaWG tunnels yet. Import the configuration from your Amnezia server or provider.')),
+			st.installed ? E('div', { 'class': 'u-slinks' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.edit(null) }, [ _('Import') ]),
+				st.version ? E('span', { 'class': 'u-muted' }, [ st.version ]) : '' ]) : ''
+		]) ]);
 	},
 
 	freeName: () => set.nextIfName('awg'),
