@@ -52,7 +52,7 @@ class Live:
     def __init__(self):
         self.lock, self.tabs, self.opened, self.now, self.sent = threading.Lock(), {}, 0, 0, 0
         pipe = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment())
-        self.names = subprocess.Popen([UCODE, '-L', str(BENCH / 'rpcd/*.uc'), '-L', str(ROOT / 'usr/share/ucode/*.uc'), '-L', str(WORK / 'real/*.so'),
+        self.names = subprocess.Popen([UCODE, '-L', str(BENCH / 'rpcd/*.uc'), '-L', str(ROOT / 'usr/share/ucode/*.uc'), '-L', str(PACKAGES / 'cortex-common/files/lib/*.uc'), '-L', str(WORK / 'real/*.so'),
                                        '-L', str(BENCH / 'mods/*.uc'), '-L', str(SO) + '/*.so', str(BENCH / 'names.uc')], **pipe)
         self.recorder = subprocess.Popen([WORK / 'recorder', BENCH / 'connections.tsv', 'serve'], **pipe)
         self.path = str(WORK / 'recorder.sock')
