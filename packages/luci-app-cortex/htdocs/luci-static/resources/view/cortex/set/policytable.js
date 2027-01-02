@@ -49,7 +49,11 @@ return view.extend({
 		const caps = { '*': '', 'z:': _('Zones'), 'a:': _('IP Addresses') }, kind = (v) => v == '*' ? '*' : v.slice(0, 2), ends = (k) => k == 'src' || k == 'dst';
 
 		this.filter = new sf.SideFilter({ id: 'pt', search: _('Search Policy Table'), create: [ _('Create New Policy'), () => this.create() ],
-			extra: E('label', { 'class': 'u-check u-pt-defs' }, [ E('input', { 'type': 'checkbox', 'checked': '', 'change': (ev) => { this.defs = ev.target.checked; this.pg.page = 0; this.list(); } }), this.defText ]),
+			extra: E('div', {}, [
+				E('label', { 'class': 'u-check u-pt-defs' }, [ E('input', { 'type': 'checkbox', 'checked': '', 'change': (ev) => { this.defs = ev.target.checked; this.pg.page = 0; this.list(); } }), this.defText ]),
+				E('label', { 'class': 'u-check u-pt-defs', 'data-tip': _('How often each policy matched since the firewall was last loaded. A connection that was let through counts once.') },
+					[ E('input', { 'type': 'checkbox', 'change': (ev) => { this.hits = ev.target.checked ? {} : null; this.count(); } }), E('span', {}, [ _('View Hits') ]) ])
+			]),
 			title: _('Policy Type'), types: TYPES, facets: FACETS, vals: this.vals,
 			name: (k, v) => !ends(k) ? { label: v } : v == '*' ? { label: _('Any') } : { label: this.who(v.slice(2))[0], cap: caps[kind(v)] },
 			order: (a, b, k) => (ends(k) ? '*za'.indexOf(a.value[0]) - '*za'.indexOf(b.value[0]) : 0) || b.n - a.n || a.label.localeCompare(b.label),
@@ -57,10 +61,21 @@ return view.extend({
 			redraw: () => { this.pg.page = 0; this.list(); } });
 		this.root = E('div', { 'class': 'u-set u-full u-pt' }, [ this.filter.node, this.main ]);
 		this.list();
-		renew.page(this, { draw: this.list, keep: () => true, uci: [ 'firewall', 'network', 'dhcp' ], load: () => fw.load().then((m) => { this.m = m; this.list(); }) });
+		renew.page(this, { draw: this.list, keep: () => true, uci: [ 'firewall', 'network', 'dhcp' ], load: () => fw.load().then((m) => { this.m = m; this.count(); }) });
 
 		return this.root;
 	},
+
+	/* the router looks it up in the firewall: only while somebody wants to see it */
+	count() {
+		this.uncounted = false;
+		this.list();
+		if (this.hits)
+			data.exec('/usr/libexec/cortex-policyhits').then((r) => JSON.parse(r.stdout)).catch((e) => { console.warn(e); this.uncounted = true; return {}; }).then((h) => { if (this.hits) { this.hits = h; this.list(); } });
+	},
+
+	/* two policies of one name can not be told apart */
+	hit(r, all) { return [ 'rule', 'redirect', 'nat' ].includes(r.type) && !r.builtin && all.filter((x) => x.name == r.name).length == 1 ? this.hits[r.name] ?? null : null; },
 
 	/* Every policy as a row: { type, sub, name, enabled, builtin, action, proto, srcZone, src[], dstZone, dst[], dport[], iface[], open() } */
 	rows() {
@@ -143,6 +158,7 @@ return view.extend({
 		const many = (a) => a.length ? set.few(a.map((x) => this.who(x))) : _('Any');
 
 		dom.content(this.main, [
+			this.hits && this.uncounted ? cui.note(_('The router did not answer how often the policies matched.')) : '',
 			set.table([
 				[ _('Name'), (r) => E('span', { 'class': `u-pt-name${r.enabled ? '' : ' u-muted'}`, 'data-tip': r.enabled ? null : _('Disabled') }, [ r.name ]) ],
 				[ _('Policy Type'), (r) => r.sub ],
@@ -153,7 +169,8 @@ return view.extend({
 				[ _('Dst. Zone'), (r) => r.dstZone || '-' ],
 				[ _('Destination'), (r) => many(r.dst) ],
 				[ _('Dst. Port'), (r) => r.type == 'dns' ? '-' : r.dport.join(', ') || _('Any') ],
-				[ _('Interface'), (r) => r.iface.length ? r.iface.join(', ') : '-' ]
+				[ _('Interface'), (r) => r.iface.length ? r.iface.join(', ') : '-' ],
+				...(this.hits ? [ [ _('Hits'), (r) => { const n = this.hit(r, all); return n == null ? '-' : E('span', { 'data-tip': n.toLocaleString() }, [ data.fmtCount(n) ]); } ] ] : [])
 			], shown, (r) => r.open(), _('No matching policies.')),
 			foot,
 			set.links([ [ _('Zones'), L.url('admin/settings/policy/zones') ], [ _('Manage'), L.url('admin/network/firewall/rules') ] ])

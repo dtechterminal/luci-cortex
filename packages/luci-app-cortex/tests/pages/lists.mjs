@@ -527,6 +527,10 @@ test('settings: zones, a pair and the search', 'g2425g', 'admin/settings/policy/
 }, home);
 
 test('settings: the policy table, its search and filters', 'g2425g', 'admin/settings/policy/table', async (p, is, s) => {
+	const exec = s.router.answers['file.exec'];
+	let looked = 0;
+
+	s.router.answers['file.exec'] = (q) => { if (/policyhits/.test(q.command)) looked++; return exec(q); };
 	const names = () => p.eval(() => [ ...document.querySelectorAll('.u-pt-main tbody tr') ].map((r) => r.cells[0].textContent));
 	const find = (v) => p.eval((v) => { const i = document.querySelector('.u-pt-side > .u-search input'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); }, v);
 	const choose = (group, of) => p.eval((g, of) => { const b = [ ...document.querySelectorAll('.u-pt-side .u-fgrp') ].find((x) => x.firstChild.textContent == g); [ ...b.querySelectorAll('.u-check') ].find((c) => c.dataset.of == of)?.querySelector('input').click(); }, group, of);
@@ -544,6 +548,13 @@ test('settings: the policy table, its search and filters', 'g2425g', 'admin/sett
 	is((await names()).join() == 'NAS web,DNS to this router', 'a filter', await names());
 	await press(p, '.u-pt-side button', 'Clear Filters');
 	is((await names()).length == 25, 'and all again');
+	const heads = () => p.eval(() => [ ...document.querySelectorAll('.u-pt-main th') ].map((t) => t.textContent).join());
+	const hits = () => p.eval(() => Object.fromEntries([ ...document.querySelectorAll('.u-pt-main tbody tr') ].map((r) => [ r.cells[0].textContent, r.cells[r.cells.length - 1].textContent ])));
+
+	is(!/Hits/.test(await heads()) && !looked, 'nobody asked how often they matched');
+	await p.eval(() => [ ...document.querySelectorAll('.u-pt-side .u-check') ].find((c) => c.textContent == 'View Hits').querySelector('input').click());
+	await p.until(() => [ ...document.querySelectorAll('.u-pt-main tbody tr') ].some((r) => r.lastChild.textContent == '1.2K'), 'the hits');
+	is((await hits())['Kids: No Internet'] == '1.2K' && (await hits())['NAS web'] == '37' && (await hits())['nas.lan'] == '-' && looked == 1, 'and then how often', await hits());
 }, home);
 
 test('settings: routes, also one that refuses', 'g2425g', 'admin/settings/policy/routing', async (p, is) => {

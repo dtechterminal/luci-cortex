@@ -39,6 +39,7 @@
 				"/usr/libexec/nlbwmon-action periods": [ "exec" ],
 				"/usr/libexec/nlbwmon-action download *": [ "exec" ],
 				"/usr/share/nlbwmon/protocols": [ "read" ],
+				"/usr/libexec/cortex-policyhits": [ "exec" ],
 				"/sbin/logread": [ "exec" ],
 				"/usr/sbin/g2425g-logs list": [ "exec" ],
 				"/usr/sbin/g2425g-logs read *": [ "exec" ],
