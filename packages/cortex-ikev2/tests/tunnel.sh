@@ -227,6 +227,13 @@ inside Android 4 "ikev2_droid|AES_CBC 128 HMAC_SHA2_256_128"
 t "a device with AES-GCM only: connects" conn droid.$RID 198.51.100.1 aes256gcm16-prfsha256-x25519 aes256gcm16
 t "a device with AES-GCM only: reaches the LAN" ping4 dev 192.168.1.2 192.168.8.4
 
+# somebody on the way changes packets of the device
+. "$here/forged.sh"
+for c in gcm:aes256gcm16 aes128:aes128-sha256 aes256:aes256-sha256; do
+	[ "$c" = gcm:aes256gcm16 ] || t "changed packets, ${c%:*}: connected" conn droid.$RID 198.51.100.1 aes256-sha256-x25519 "${c#*:}"
+	forged net out0 router "a device, ${c%:*}" ip netns exec dev ping -q -c5 -i0.05 -W0.5 -I 192.168.8.4 192.168.1.2
+done
+
 t "old ciphers for the connection are refused" not conn droid.$RID 198.51.100.1 aes128-sha1-modp1024,3des-sha1-modp1024 aes256-sha256
 t "old ciphers for the data are refused" not conn droid.$RID 198.51.100.1 aes256-sha256-x25519 aes256-sha1,3des-sha1
 t "the key of one device does not open another's name" not conn pc.$RID 198.51.100.1 aes256-sha256-x25519 aes256-sha256
