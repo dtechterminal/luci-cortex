@@ -84,6 +84,20 @@ const svc = (pid) => cx.services({ a: { instances: { i: { running: true, pid, co
 eq(cx.stale(svc(1), svc(1), [ '/usr/share/ucode/cortex/two.uc' ]), [ 'a' ], 'a service whose module changed starts again');
 eq(cx.stale(svc(1), svc(2), [ '/usr/share/ucode/cortex/two.uc' ]), [], 'not twice');
 eq(cx.stale(svc(1), svc(1), [ '/www/x.js' ]), [], 'others go on');
+
+/* start scripts that an update took away */
+const g = trim(fs.popen('mktemp -d', 'r').read('all'));
+system(`mkdir -p ${g}/lib/apk/db ${g}/etc/init.d ${g}/etc/rc.d`);
+fs.writefile(`${g}/lib/apk/db/installed`, 'C:x\nP:cortex-a\nV:1\nF:etc/init.d\nR:cortex-old\na:0:0:755\nZ:x\nR:cortex-stays\nF:etc/init.d/sub\nR:no\nF:usr/sbin\nR:cortex-tool\n\n' +
+	'C:x\nP:dropbear\nF:etc/init.d\nR:dropbear\n\nC:x\nP:cortex-by-hand\nF:etc/init.d\nR:by-hand\n\nC:x\nP:cortex-b\nR:top\nF:etc/init.d\nR:$(reboot)\nR:cortex-b\n\n');
+for (let n in [ 'cortex-stays', 'cortex-b' ]) fs.writefile(`${g}/etc/init.d/${n}`, '');
+for (let n in [ 'S95cortex-old', 'K9cortex-old', 'S95cortex-older', 'S95cortex-stays', 'S19dropbear', 'S50by-hand' ]) fs.symlink('../init.d/' + replace(n, /^[SK][0-9]+/, ''), `${g}/etc/rc.d/${n}`);
+fs.writefile(`${g}/etc/rc.d/S11cortex-old`, 'a file, no link');
+const own = cx.scripts([ 'cortex-a', 'cortex-b' ], g);
+eq(own, [ 'cortex-old', 'cortex-stays', 'cortex-b' ], 'the start scripts of our packages, none of the firmware or of a person');
+eq(map(cx.gone(own, g), (s) => [ s.name, sort(s.links) ]), [ [ 'cortex-old', [ '/etc/rc.d/K9cortex-old', '/etc/rc.d/S95cortex-old' ] ] ], 'the one that is gone, with its links only');
+eq([ cx.scripts([ 'cortex-a' ], g + '/none'), cx.gone([], g), cx.gone([ '../x', '' ], g) ], [ [], [], [] ], 'nothing to say');
+system(`rm -rf ${g}`);
 system(`rm -rf '${d}'`);
 
 eq(cx.grants({ g: { read: { ubus: { o: [ 'f' ] } }, write: { uci: [ 'c' ] } } }),

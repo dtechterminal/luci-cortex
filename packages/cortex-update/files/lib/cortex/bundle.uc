@@ -38,6 +38,8 @@ export const TWIN_FILE = '/usr/share/cortex/version';
 export const PACKAGES_FILE = LIB + '/packages';
 export const LAST_FILE = LIB + '/last';
 export const ARCH_FILE = '/etc/apk/arch';
+/* apk's list of what is installed, and the folders of start scripts and their links */
+const DB = '/lib/apk/db/installed', INITD = '/etc/init.d/', RCD = '/etc/rc.d/';
 
 const NAME = /^[a-z0-9][a-z0-9+._-]{0,63}$/;
 
@@ -262,6 +264,39 @@ export function stale(before, now, changed) {
 	return filter(keys(now), (n) => now[n].running &&
 		length(filter(now[n].pids, (p) => p in (before[n]?.pids ?? []))) &&
 		length(filter(changed, (f) => now[n].files[f] || before[n]?.files?.[f])));
+}
+
+/* the start scripts that these packages own, and no other package: apk's
+   database has "P:name", then "F:folder" and below it "R:file" */
+export function scripts(names, root) {
+	const f = fs.open((root ?? '') + DB, 'r'), out = [];
+	let ours = false, here = false, l;
+
+	while (f && (l = f.read('line')) != null && length(l)) {
+		const v = trim(substr(l, 2), '\n');
+
+		switch (substr(l, 0, 2)) {
+		case 'P:': ours = v in names; here = false; break;
+		case 'F:': here = `/${v}/` == INITD; break;
+		case 'R:': if (ours && here && match(v, NAME)) push(out, v); break;
+		}
+	}
+
+	f?.close();
+
+	return out;
+}
+
+/* of these services those whose start script is not there any more, with the
+   start links that stayed: [ { name, links: [ path ] } ]. apk takes the script
+   away and leaves the program running */
+export function gone(names, root) {
+	const r = root ?? '', there = fs.lsdir(r + RCD) ?? [];
+
+	return map(filter(names, (n) => match(n, NAME) && !fs.lstat(r + INITD + n)), (n) => ({
+		name: n,
+		links: map(filter(there, (l) => match(l, /^[SK][0-9]/) && fs.readlink(r + RCD + l) == '../init.d/' + n), (l) => RCD + l)
+	}));
 }
 
 /*

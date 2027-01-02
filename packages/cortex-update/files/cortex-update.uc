@@ -839,6 +839,19 @@ function cortex_restart(files, before, changed) {
 	run('/etc/init.d/rpcd reload');
 }
 
+/* services of the packages that this version does not have any more: procd
+   stops them, and nothing starts them again. names: only what belonged to a
+   Cortex package (cx.scripts()) */
+function cortex_gone(names) {
+	for (let s in cx.gone(names)) {
+		run(`ubus -t 5 call service delete ${shq(sprintf('%J', { name: s.name }))}`);
+
+		for (let l in s.links) fs.unlink(l);
+
+		log(`the service ${s.name} is not in this version: stopped`);
+	}
+}
+
 /* new pages may need new rights: give them to the people who are logged in
    with all rights, as the next login would */
 function cortex_rights(changed) {
@@ -997,7 +1010,8 @@ function cortex_install(src, P) {
 	fs.writefile(`${d}/files`, join('\n', files) + '\n');
 	fs.writefile(`${d}/changed`, join('\n', map(changed, (f) => substr(f, 1))) + '\n');
 
-	const before = cortex_services(files);
+	const before = cortex_services(files), scripts = cx.scripts(names);
+	const added = map(cx.gone(map(filter(files, (f) => match(f, /^etc\/init\.d\//)), (f) => fs.basename(f))), (s) => s.name);
 	const objects = lines(run('ubus -t 5 list').out);
 	const own = lines(fs.readfile(cx.LIB + '/own-files'));
 	const want = {
@@ -1060,12 +1074,14 @@ function cortex_install(src, P) {
 		const now = cortex_services(files), b = run(`${cx.UNDO} back ${why}`);
 
 		cortex_restart(files, now, changed);
+		if (b.rc == 0) cortex_gone(added);
 		system(`rm -rf ${shq(d)}`);
 
 		return { ok: false, back: b.rc == 0, error: bad };
 	}
 
 	run(`${cx.UNDO} keep`);
+	cortex_gone(scripts);
 	cortex_rights(changed);
 	/* kept over firmware updates: a firmware that brings an older one is noticed */
 	run(`uci set ${up.CONF}.${up.SECTION}.cortex=${shq(info.version)} && uci commit ${up.CONF}`);

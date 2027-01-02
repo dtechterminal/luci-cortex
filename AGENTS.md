@@ -168,6 +168,11 @@ sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, d
   switched off, and so the service stays away after the next restart. A new one
   switches itself on: in the package's `postinst`, or in `root/etc/uci-defaults`
   for luci-app-cortex (`tests/keepcharts` looks).
+- A start script that a new version does not have any more: the updater stops the
+  service and removes its start links (`cortex.bundle` `scripts()`, `gone()`).
+  It is the updater of the version before that does so, and it cannot run the
+  script's own `stop` any more: rules or files that the service left behind are
+  for a file in `uci-defaults`.
 - ucode notes:
   - Use ES modules.
   - No `\s \d \w` inside `[...]`.
