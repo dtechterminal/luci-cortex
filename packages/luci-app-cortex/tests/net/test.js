@@ -5,6 +5,8 @@ const src = require('fs').readFileSync(process.argv[2], 'utf8');
 let bad = 0;
 const ok = (c, w) => { if (!c) { bad++; console.log('FAIL', w); } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms || 5));
+/* for what takes longer on a busy computer */
+const until = async (fn) => { for (let i = 0; i < 400 && !fn(); i++) await wait(); };
 
 /* one browser tab: store is its sessionStorage, sid the LuCI session */
 /* live: the router's event stream, { hang() } to refuse it */
@@ -371,6 +373,7 @@ const request_apply = (t) => t.raw('/cgi-bin/luci/admin/uci/apply_rollback', { m
 			t.net.feed('gpon', () => {});
 			t.net.onNews('gpon', () => heard++);
 			await wait(40);
+			await until(() => t.lines[t.lines.length - 1]?.say);
 			const l = t.lines[t.lines.length - 1], gpon = () => t.call('cortex.gpon', 'status');
 			l.say('gpon', { all: true, of: [ 'cortex.gpon.status', {} ], r: { rx: 2 } });
 			await wait(10);
