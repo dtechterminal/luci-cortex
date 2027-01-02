@@ -5,6 +5,7 @@
  * Made up; the addresses are those for documentation.
  */
 import { APPS, busy } from './dashdata.mjs';
+import { tsPeer } from './routers.mjs';
 
 export const mac = (i) => `02:00:5E:00:00:${(16 + i).toString(16).toUpperCase().padStart(2, '0')}`;
 export const PHONE = mac(3), BLOCKED = mac(17), AWAY = '02:00:5E:00:00:70';
@@ -18,6 +19,7 @@ export function lists(r) {
 	const sec = (type, name, o) => ({ [name]: { '.name': name, '.type': type, '.anonymous': true, ...o } });
 	const more = {
 		dhcp: { ...sec('host', 'cfg_nas', { mac: mac(2), ip: '192.0.2.12', name: 'nas' }), ...sec('host', 'cfg_printer', { mac: mac(8), ip: '192.0.2.18' }), ...sec('host', 'cfg_away', { mac: AWAY, ip: '192.0.2.70', name: 'holiday-laptop' }) },
+		network: sec('interface', 'awg0', { proto: 'amneziawg', addresses: [ '198.51.100.130/32' ] }),
 		firewall: sec('rule', 'cfg_block', { name: 'Block Old Laptop', src: '*', src_mac: BLOCKED, dest: '*', proto: 'all', target: 'REJECT' })
 	};
 	const ids = Object.fromEntries(Object.entries(list.clients).map(([ m, c ], i) => [ m, { ...c, vendor: MAKERS[i] ?? c.vendor, model: MODEL[i] ?? null, os: /phone/.test(c.class) ? 'Example OS 9' : null, ...(i == 9 ? { name: 'Anna\'s Phone' } : {}) } ]));
@@ -39,6 +41,7 @@ export function lists(r) {
 		return [ m, p, port, 20 + i + k, Math.round(b), 1e4, Math.round(b * (.04 + (i + k) % 5 * .05)), 1e4 ];
 	})) };
 
+	inUse(a);
 	Object.assign(a, {
 		'uci.get': (q) => { const v = typeof uci == 'function' ? uci(q) : uci; return more[q.config] && v?.values ? { values: { ...v.values, ...more[q.config] } } : v; },
 		'cortex.clientid.list': { ...list, clients: ids },
@@ -47,5 +50,34 @@ export function lists(r) {
 			return { ...s, rx: as(s.rx), tx: as(s.tx) }; }) }),
 		'cortex.chanai.status': { running: true, enabled: true, radios: [ { name: 'radio0', band: '2g', channel: 6, state: 'idle', ext_busy: .31, noise: -91, samples: [ [ 1, .29, -91, 1, .41 ], [ 2, .33, -91, 1, .45 ] ] }, { name: 'radio1', band: '5g', channel: 36, state: 'idle', ext_busy: .08, noise: -95, samples: [ [ 1, .08, -95, 1, .17 ] ] } ] },
 		'file.exec': (q) => { const x = typeof exec == 'function' ? exec(q) : exec; if ([ q.command, ...q.params ?? [] ].join(' ').includes('download -g mac,proto,port')) return { code: 0, stdout: JSON.stringify(traffic) }; return /logread/.test([ q.command, ...q.params ?? [] ].join(' ')) ? { code: 0, stdout: (x?.stdout ?? '') + log } : x; }
+	});
+}
+
+/* the router's own services with something to do: the phone, its provider's
+   server, the browser as a phone, a tailnet and an AmneziaWG tunnel */
+function inUse(a) {
+	const now = Math.floor(Date.now() / 1000), vs = a['cortex.voice.status'], ts = a['cortex.tailscale.status'];
+	const acc = vs.accounts[0], call = (id, ago, o) => ({ id, time: now - ago, answered: true, status: 'answered', number: '100', name: '', duration: 95, account: 'a1', device: 'line0', ...o });
+	const log = [ [ 120, 'SetParameterValues', 'InternetGatewayDevice.Services.VoiceService.1.VoiceProfile.1.Enable', 'voice', 'Enabled', 'applied' ], [ 130, 'SetParameterValues', 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID', 'wifi', 'Example', 'recorded' ],
+		[ 9000, 'Download', '1 Firmware Upgrade Image', 'firmware', null, 'faked' ] ].map(([ t, rpc, name, cat, value, action ]) => ({ t: now - t, rpc, name, cat, value, action }));
+
+	Object.assign(a, {
+		'cortex.hw.fxs': { ...a['cortex.hw.fxs'], enabled: false, mode: 'voice', dt: { pcm: 'okay', csi: 'okay', dxs: 'okay' }, firmware: [ 'DXS_FW.bin', 'DXS_BBD_IBB12.bin' ], modules: { 'en75xx-pcm': true, 'en75xx-voice': true }, devices: [ 'dxs10' ], reset_gpios: true },
+		'cortex.voice.status': { ...vs, phone_port: true,
+			service: { ...vs.service, installed: true, firmware_missing: [], line_device: true, state: 'running', detail: null },
+			voice: { ...vs.voice, interfaces: [ { name: 'voip', proto: 'dhcp', up: true, ipv4: true, ipv6: false }, { name: 'wan', proto: 'pppoe', up: true, ipv4: true, ipv6: true } ], asterisk: { installed: true, running: true } },
+			webphone: { ...vs.webphone, active: true, password_set: true, websocket: true },
+			lines: [ { ...vs.lines[0], callerid_name: 'Home', callerid_number: '100' } ],
+			accounts: [ { ...acc, display_name: 'Home', user: '100', offer: { auto: true, provider: 'example', provider_label: 'Example', codecs: [ 'alaw' ] } },
+				{ ...acc, id: 'a2', display_name: 'Office', user: '200', registrar: 'pbx.example.net', registration: { state: 'unreachable', server: 'pbx.example.net' } } ],
+			cwmp: { ...vs.cwmp, mode: 'provision', running: true, acs: { ...vs.cwmp.acs, host: 'acs.example.net', username_set: true, password_set: true, periodic_enable: true, periodic_interval: 3600 }, connreq: { port: 7547, username_set: true, password_set: true }, identity: { source: 'ri' },
+				last_inform: { time: now - 900, stage: 'done', result: 'ok', retry_count: 0 }, last_provisioning: { time: now - 120, count: 4 }, rejected: 0, last_rejected: null,
+				pushed: { summary: { updated: now - 120, sessions: 12, counts: { voice: { applied: 9 }, wan: { applied: 4, kept: 1 }, wifi: { recorded: 3 }, firmware: { faked: 1 } }, firmware: [ { t: now - 9000, file_type: '1 Firmware Upgrade Image', host: 'files.example.net', size: 30000000 } ] }, log: log.reverse() } } },
+		'cortex.voice.call_log': { ok: true, enabled: true, keep: true, available: true, seen: now - 7000, missed: 1, calls: [ call('4', 600, { direction: 'in', answered: false, status: 'missed', name: 'Desk', duration: 0 }), call('3', 5000, { direction: 'out', number: '300' }), call('2', 9000, { direction: 'in', number: '400', device: 'webphone', duration: 754 }), call('1', 90000, { direction: 'out', number: '500', answered: false, status: 'busy', duration: 0 }) ] },
+		'cortex.voice.call_log_seen': { ok: true },
+		'cortex.voice.webphone_login': { ok: true, username: 'webphone', password: 'made-up', port: 8089, extension: '101', line_extension: '200', ws_path: '/ws' },
+		'cortex.tailscale.status': { ...ts, prefs: { ...ts.prefs, advertise_routes: [ '192.0.2.0/24' ], accept_dns: true }, keep: true, keep_state: { saved: true, time: now - 90000 }, backend: { ...ts.backend, peers: [
+			tsPeer('annas-phone', 'iOS', 11, { direct: '203.0.113.60:41641' }), tsPeer('cottage', 'linux', 12, { exit_node_option: true }), tsPeer('laptop', 'macOS', 13, { direct: '192.0.2.10:41641' }), tsPeer('old-tablet', 'android', 14, { online: false, rx: 0, tx: 0 }) ] } },
+		'cortex.awg.status': { ...a['cortex.awg.status'], tunnels: { awg0: { public_key: 'x', listen_port: 51000, peers: [ { public_key: 'y', endpoint: '203.0.113.70:51820', allowed_ips: [ '0.0.0.0/0' ], latest_handshake: now - 40, rx: 31e7, tx: 24e6 } ] } } }
 	});
 }

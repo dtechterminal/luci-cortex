@@ -7,6 +7,9 @@ const PC = '02:00:5E:00:00:10', TV = '02:00:5E:00:00:11', NAS = '02:00:5E:00:00:
 const GIB = 2 ** 30, MIB = 2 ** 20;
 const NOW = () => Math.floor(Date.now() / 1000);
 
+/* a device as cortex.tailscale status sends it */
+export const tsPeer = (name, os, n, o) => ({ id: `n${n}`, name, host: name, dns: `${name}.example.net`, ips: [ `198.51.100.${n}`, `2001:db8:7::${n}` ], os, online: true, exit_node: false, exit_node_option: false, last_seen: '', rx: n * 3e6, tx: n * 4e5, relay: 'par', direct: null, ...o });
+
 /* uplink: how this one reaches the Internet; ax: its radios are WiFi 6, the others' WiFi 4 and WiFi 5 */
 export const ROUTERS = {
 	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, ike: true, sites: true, crypt: 'used', port: 'hub', uncounted: 'some', optics: 'ux3320' },
@@ -219,7 +222,7 @@ export function router(id) {
 	const codecs = [ { id: 'alaw', name: 'G.711', label: 'G.711 A-law', installed: true }, { id: 'g722', name: 'G.722', label: 'G.722', installed: true } ];
 	const voice = { voice: { installed: true, enabled: true, region: 'in', wan_interface: 'voip', interfaces: [ { name: 'voip', up: true, device: 'pon0.830', address: '198.51.100.200' }, { name: 'wan', up: true, device: l3, address: '203.0.113.20' } ], codecs: [ 'alaw' ], config_source: 'manual' },
 		service: { enabled: true, running: true }, webphone: { enabled: true, srtp: true, extension: '101', line_extension: '200', port: '8089' }, lines: [ { id: 'line0', device: 'EN75xx/1', callerid_name: '', callerid_number: '' } ],
-		accounts: [ { id: 'a1', enabled: true, user: 'user', registrar: 'sip.example.net', registration: 'registered', status: 'registered', password_set: true, line: 'line0', transport: 'udp', offer: {} } ],
+		accounts: [ { id: 'a1', enabled: '1', user: 'user', registrar: 'sip.example.net', registration: { state: 'registered', server: 'sip.example.net' }, source: 'manual', password_set: true, line: 'line0', transport: 'udp', offer: {}, errors: [] } ],
 		call_log: { enabled: true, keep: false, missed: 1, seen: 0 }, cwmp: { mode: 'off', installed: true, acs: { periodic_min: 300, periodic_max: 604800 }, connreq: {}, identity: {}, wan_bridge: null, wan_passthrough: null, interfaces: [ { name: 'wan', device: l3 } ] },
 		catalog: { codecs, default: [ 'alaw' ], auto: [ 'alaw' ], providers: [ { id: 'example', label: 'Example', codecs: [ 'alaw' ] } ], transports: [ 'udp', 'tcp', 'tls' ], ip_versions: [ 'auto', '4', '6' ], dtmf_modes: [ 'rfc4733' ], regions: [ { id: 'in', iso: 'IN', alias: null } ], max_accounts: 4,
 			tone_default: 'in', webphone: { defaults: { extension: '101', line_extension: '200', port: '8089' }, port_reserved: [ '80' ], test_extensions: [ '600' ], user: 'webphone', ws_path: '/ws' }, number_re: '^[0-9]{1,32}$', callerid_re: '^[0-9]{1,32}$', line_re: '^line[0-9]$',
@@ -271,7 +274,8 @@ export function router(id) {
 		...crypt,
 		...R.port ? usbport(R.port) : { 'cortex.usb.status': null },
 		'cortex.report.status': { state: 'idle', phase: null, ready: false, busy: false, repo: 'dtechterminal/g2425g-openwrt', file: '/tmp/cortex-report/report.txt', sip_trace_seconds: 60 },
-		'cortex.tailscale.status': { installed: true, version: '1.90', latest: '1.90', running: true, enabled: true, job: null, api_key: false, backend: { BackendState: 'Running', Self: { HostName: 'router', DNSName: 'router.example.net.', TailscaleIPs: [ '198.51.100.9' ], Online: true }, Peer: {} }, prefs: {}, formats: {} },
+		'cortex.tailscale.status': { installed: true, version: '1.90', latest: '1.90', running: true, enabled: true, job: null, api_key: false, keep: false, keep_state: { saved: false, time: null }, backend: { state: 'Running', auth_url: null, tailnet: 'user@example.net', magic_dns: 'example.net', health: [], self: tsPeer('router', 'linux', 9), peers: [] },
+			prefs: { want_running: true, hostname: 'router', exit_node_id: '', exit_node_ip: '', exit_node_allow_lan: false, advertise_routes: [], advertise_exit_node: false, accept_routes: false, accept_dns: false, shields_up: false, ssh: false, auto_update: false } },
 		'cortex.ikev2.status': () => R.ike ? { installed: true, types: [ 'apple', 'windows', 'android', 'other' ], max: 32, ports: [ 500, 4500 ], running: ikeUp, ready: ikeUp, error: null, shared: R.ike != true, server: R.ike == true ? '203.0.113.20' : null, ipsec,
 			sites: R.sites ? { ipsec1: { problem: null, since: 266400, from: '203.0.113.77', rx: 5.2e9, tx: 1.1e9, cipher: 'AES_CBC 128 HMAC_SHA2_256_128' }, ipsec2: { problem: null, why: 'key' }, ipsec3: { problem: null, why: null } } : {},
 			devices: !ikeUp ? {} : { ikev2_phone_0a1b: { profile: true, making: false, made: false, since: 4200, from: '203.0.113.78', rx: 3e7, tx: 4e8, cipher: 'AES_CBC 128 HMAC_SHA2_256_128', address: [ '198.51.100.130' ] }, ikev2_laptop_2c3d: { profile: true, making: false, made: false },
@@ -279,9 +283,9 @@ export function router(id) {
 		'cortex.ikev2.make': (a) => { made[a.sid] = a.type; return { ok: true }; },
 		'cortex.ikev2.key': () => ({ ok: true }),
 		'cortex.ikev2.take': (a) => ({ profile: { type: made[a.sid], ext: { apple: 'mobileconfig', windows: 'ps1' }[made[a.sid]] ?? 'p12', mime: 'text/plain', data: 'eA==', server: 'home.example.net', id: 'phone.vpn-0a1b2c.internal', router: 'vpn-0a1b2c.internal', ...made[a.sid] in { apple: 1, windows: 1 } ? {} : { password: '0123456789abcdef' } } }),
-		'cortex.awg.status': { installed: true, version: '1', name_re: '^[a-z0-9]{1,15}$', tunnels: {} },
 		'cortex.wifi.status': { far: 6, radios: Object.fromEntries(Object.entries(radios).map(([ n, r ]) => [ n, { band: r.config.band, country: 'IN', up: true, channel: +r.config.channel || 36, max: 27, top: 27, now: 27, choice: null, levels: { high: 27, medium: 21, low: 15 }, saved: null, uncalibrated: false } ])) },
 		'cortex.wan.usage': { now: NOW(), lines: {} },
+		'cortex.awg.status': { installed: true, version: 'amneziawg-tools v1.0.0', name_re: '^[a-z][a-z0-9_]{0,14}$', tunnels: {} },
 		'cortex.wan.certs': { certs: [], dir: '/etc/ssl/acme' },
 		'cortex.hw.gpon': { ri: { partition: 'ri', readable: true, checksum: true, vendor_id: 'XXXX', model: R.model }, pon: { supported: !!R.pon } },
 		'cortex.hw.radios': { phys: { phy0: [ { mhz: 2412, tx: 2, rx: 2 } ], phy1: [ { mhz: 5180, tx: R.streams ?? 2, rx: R.streams ?? 2 } ] } },

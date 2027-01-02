@@ -363,7 +363,7 @@ function shown(p) {
 	const more = p.behind.length ? p.behind.concat(p.again.map(run)) : [];
 
 	if (more.length && p.view.redraw)
-		more.push(run(() => redraw(p)));
+		more.push(run(() => redraw(p).catch((e) => console.warn(e))));
 
 	p.shown.forEach(run);
 
