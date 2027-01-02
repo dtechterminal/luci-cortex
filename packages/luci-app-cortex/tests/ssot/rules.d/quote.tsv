@@ -1,0 +1,4 @@
+# quote: one function makes a text a word of a shell command, for every ucode service.
+# The others allowed are copies in packages that a patch of DTTOS-wrt-main (configs/feed-patches/cortex)
+# or an open branch changes as well; each goes with the next change of its package.
+replace\([^()]*, *["'`]'["'`], *["'`]'?\\\\''?["'`]?	cortex.common quote() (packages/cortex-common/files/lib/cortex/common.uc)	packages/cortex-common/files/lib/cortex/common.uc,packages/cortex-nas/files/cortex-nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-report/files/cortex-report.uc,packages/cortex-report/files/lib/cortex/report.uc,packages/cortex-update/files/cortex-update.uc,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-wan.uc	all		return "'" + replace('' + s, "'", "'\\''") + "'";

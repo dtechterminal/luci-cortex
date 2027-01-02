@@ -26,11 +26,12 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 |---|---|
 | Shared UI facts and helpers: band names, IPv4/IPv6/MAC/hostname checks, CIDR maths, tailnet and private ranges, formatters (`fmtBytes`, `fmtRate`, `ago`, `fmtMs`, `fmtCount`, `fmtCallDur`, `fmtDateTime`, `linkSpeed`), signal tiers, the ranges' lengths (`SPAN`), fibre state, `pon0`, network names (`netLabel`) and what a port or device of the kernel is called on a page (`DEVICES`: `portLabel`, `devName`, `wayName`, `plainText`; no page shows `lan1` or `pppoe-wan`), repo URL, `chip`, `store`, `svgEl` | `htdocs/luci-static/resources/cortex/data.js` (import nothing heavier than baseclass/rpc/poll/uci into it) |
 | How a page shows text: strings are shown as written, links have a known scheme | `cortex/dom.js`; `'require cortex.dom as dom'`, `'require cortex.e as E'`, `'require cortex.modal as ui'` instead of LuCI's own (rule `names-as-text`) |
-| Databases: which stores there are, their tables, limits, clean-up and repair, and all SQL | `packages/cortex-store/src/store.c` (module `cortex.store`). Others call `open`, `add`, `find`, `total`, `groups`; no SQL anywhere else (rule `store`). Its tests build it with `packages/cortex-store/tests/build.sh`, and so do those of its users |
+| Databases: which stores there are, their tables, limits, clean-up and repair, and all SQL | `packages/cortex-store/src/store.c` (module `cortex.store`). Others call `open`, `add`, `find`, `total`, `groups`; no SQL anywhere else (rule `store`). A table only grows, by columns at its end, or every router loses that history: `tests/ssot/rules.d/store.tables` has the released columns. Its tests build it with `packages/cortex-store/tests/build.sh`, and so do those of its users |
 | Settings rules: protocol lists (`WAN_PROTO`, `VPN_PROTO`, `EDITABLE_PROTO`, `PROTO_LABEL`), WAN zone, zone name limit, DHCP defaults and options (`dhcpOpt()`, `putDhcpOpt()`), VLAN/MTU bounds, admin password minimum, WiFi security names and sets (`SEC_NAME`, `PERSONAL_SEC`, `OPEN_ENC`), `Form` | `cortex/set.js` |
 | A service's choices, defaults and limits | that service's ucode module, e.g. `cortex-multiwan/files/lib/cortex/multiwan.uc` or `cortex-latency/.../latency.uc`, sent to the UI in its rpcd `status` |
-| Helpers several ucode packages share: `router_seed`, `spread`, `parse_time`, crontab helpers, public resolvers, probe targets | `packages/cortex-common/files/lib/cortex/common.uc` (`import * as common from 'cortex.common'`, plus `+cortex-common` in `DEPENDS`) |
+| Helpers several ucode packages share: `router_seed`, `spread`, `parse_time`, crontab helpers, `quote` (a text as a word of a shell command), the room left free on the flash (`flash_room`), public resolvers, probe targets | `packages/cortex-common/files/lib/cortex/common.uc` (`import * as common from 'cortex.common'`, plus `+cortex-common` in `DEPENDS`) |
 | Facts the router owns: voice codecs, providers, regions, phone number rules, TR-069 modes and limits, fibre status | the firmware (`g2425g-voice` `voice.uc`, `cortex.gpon`), sent in `cortex.voice status` (`catalog`, `cwmp`) and `cortex.gpon status` |
+| Where data is kept: settings in uci; what is measured over time in `cortex.store` (long histories on the person's USB drive, a few rows on the flash); what was learned about the devices in one JSON file, written whole once a day | `store.c` (`DEFS`), `cortex-clientid/files/lib/cortex/clientid/state.uc` (`PERSIST`). What a service holds back for a day it saves from `/usr/libexec/cortex-keep/<name>`, before a restart or an upgrade |
 | Flows: when a connection began (`start`, or `before`: nobody saw it, it was open by then), its direction, the country and name of its far side, the filters and their counts | the recorder, `packages/cortex-flowd/src/cortex-flowd.c`, sent through `cortex.flows`; the page (`cortex/flows.js`) only shows them. Names, networks and zones of both sides: `root/usr/share/ucode/cortex/flows.uc`, for the lists and the news alike |
 | Applications: their names, kinds and the key of each icon | `cortex/applications.json`, read by the recorder and by `cortex/apps.js`, which gives every page the icon (`icon()`), or the picture of a protocol (`kind()`). The icons: `cortex/appicons.svg`, made by `tools/gen-appicons.py`; licences in `appicons-licence.txt`. Test: `tests/data/apps.js` |
 | How many connections each application had in the last 24 hours, also while only blocked ones are recorded | `cortex-flowd.c` (`app_sums`), `cortex.flows apps`. Connections, not bytes: hardware NAT and nlbwmon leave no bytes per connection |
@@ -47,7 +48,7 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | The router's country, its default (saved, else the browser's time zone), the one field for it and the tone region's | `cortex/country.js`, `cortex/tones.js` (the firmware: `voice.uc` `COUNTRY_UCI`, `94-g2425g-country`) |
 | WireGuard IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell) and `cortex/wg.js`, checked against each other |
 
-The guard rules are the complete index: about 250 rules in
+The guard rules are the complete index:
 `packages/luci-app-cortex/tests/ssot/rules.tsv` and `rules.d/*.tsv`.
 Column 2 of each rule says where its fact lives. Read them before adding a
 constant.
@@ -115,7 +116,7 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in brand checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts pagereports hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
 ```

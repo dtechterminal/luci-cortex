@@ -19,6 +19,7 @@
 
 import * as fs from 'fs';
 import * as socket from 'socket';
+import { quote as sh_quote } from 'cortex.common';
 
 // The package's choices and defaults, one copy: the daemon, rpcd (which
 // sends them to the web UI in cortex.latency status) and the CLI read them
@@ -970,10 +971,6 @@ export function html_icons(html, base) {
 	}
 
 	return map(sort(out, (a, b) => a.score - b.score), (x) => x.url);
-}
-
-export function sh_quote(s) {
-	return "'" + replace(s, "'", "'\\''") + "'";
 }
 
 /*

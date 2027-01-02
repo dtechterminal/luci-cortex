@@ -1,0 +1,2 @@
+const q = (s) => `'${replace(s, "'", "'\\''")}'`;
+function shq(v) { return "'" + replace(`${v}`, "'", "'\\''") + "'"; }

@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-tailscale
 PKG_VERSION:=1.0
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=Apache-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -24,7 +24,7 @@ define Package/cortex-tailscale
   CATEGORY:=Network
   SUBMENU:=VPN
   TITLE:=Tailscale (official build) for the Cortex UI
-  DEPENDS:=+kmod-tun +ca-bundle +curl +jsonfilter +rpcd +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci \
+  DEPENDS:=+kmod-tun +ca-bundle +curl +jsonfilter +rpcd +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci +cortex-common \
 	+kmod-nft-nat +kmod-nft-core
   CONFLICTS:=tailscale
   PKGARCH:=all

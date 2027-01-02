@@ -28,6 +28,14 @@ eq([ global.NEWS, signal('TERM') ], [ [ [ 'cortex.changed', { what: 'update' } ]
 ok(signal('INT') !== 'default', 'news: a handler somebody else has is left alone');
 signal('INT', 'default');
 
+/* one word of a shell command, whatever it is: the shell itself says so */
+for (let s in [ 'plain', "it's", "''", "'; touch /nope; '", '$(id) `id` $HOME \\ "x"', "a\nb", '-n', '' ]) {
+	const p = fs.popen(`printf '%s|' ${common.quote(s)} end`), got = p.read('all');
+	p.close();
+	eq(got, `${s}|end|`, 'quote: the shell gets the text');
+}
+eq(common.quote(5), "'5'", 'quote: a number');
+
 /* the flash: room for the settings stays */
 const vfs = (blocks, free) => ({ frsize: 4096, blocks: blocks, bavail: free });
 eq([ common.flash_room('/', 4096, vfs(10000, 129)), common.flash_room('/', 4096, vfs(10000, 128)) ], [ true, false ], 'flash: 512 KB stay free');

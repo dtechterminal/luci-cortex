@@ -35,6 +35,7 @@
 
 import * as fs from 'fs';
 import * as st from 'cortex.speedtest';
+import { quote as shq } from 'cortex.common';
 import * as history from 'cortex.speedhistory';
 import { news } from 'cortex.news';
 
@@ -124,10 +125,6 @@ function kernel_driver() {
 	}
 
 	return fs.access(st.KDEV) ? st.kernel_open() : null;
-}
-
-function shq(s) {
-	return "'" + replace('' + s, "'", "'\\''") + "'";
 }
 
 /* ------------------------------------------------------------------ */

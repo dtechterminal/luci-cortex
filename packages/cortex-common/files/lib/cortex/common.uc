@@ -6,6 +6,7 @@
 //   CRONTAB_LOCK,         the one lock directory every writer of root's
 //   crontab_merge,        crontab takes, and the locked rewrite
 //   crontab_update
+//   quote                 a text as one word of a shell command
 //   FLASH_FREE, flash_room
 //                         room on the flash that is left for the settings
 //   PUBLIC_RESOLVERS      well-known public DNS resolvers (IPv4)
@@ -107,6 +108,12 @@ export function crontab_update(line, tag, path, install, lockdir) {
 
 	return { changed: text != old, ok: ok };
 }
+
+/* any text as one word for the shell: between single quotes, where nothing has
+ * a meaning but the quote itself */
+export function quote(s) {
+	return "'" + replace('' + s, "'", "'\\''") + "'";
+};
 
 /* The flash keeps this much room for the settings (or a quarter of it, when
  * that is less): nothing that only was learned or measured is written into it.
