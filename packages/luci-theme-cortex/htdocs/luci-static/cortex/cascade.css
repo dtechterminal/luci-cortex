@@ -467,7 +467,7 @@ span.u-logo, span.u-login-logo {
 	flex-direction: column;
 	justify-content: space-between;
 	width: var(--u-rail-w);
-	padding: 0 5px;
+	padding: 12px 5px;
 	border-right: 1px solid var(--u-div);
 	background: var(--u-page);
 }

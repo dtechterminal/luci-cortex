@@ -659,6 +659,29 @@ return baseclass.extend({
 	widget: (o) => new Widget(o),
 	status: () => callStatus().then((s) => Array.isArray(s?.targets) ? learn(s) : null).catch(() => null),
 	history,
+
+	/* the delay to the internet over time, the mean of all targets; for any page */
+	card(o) {
+		return chart.card({
+			title: _('Internet Latency'), height: 160, poll: 60, ranges: [ '1h', '1d' ], fmt: ms, ...o,
+			series: [ { label: _('Avg. Latency'), cls: 'lat' } ],
+			empty: [ _('Needs More Data'), _('The router has not measured the delay to the internet for long enough, or does not measure it.') ],
+			load: (range) => callStatus().then((s) => Promise.all((s?.targets || []).filter((t) => t.enabled).map((t) => history(t.id, range == '1d' ? '24h' : range)))).then((all) => {
+				const at = new Map();
+
+				/* the targets are asked some seconds apart */
+				all.forEach((h) => (h?.points || []).forEach((p) => {
+					const t = Math.round(p[0] / 60) * 60, v = at.get(t) ?? at.set(t, []).get(t);
+
+					if (p[1] != null) v.push(p[1]);
+				}));
+
+				const times = [ ...at.keys() ].sort((a, b) => a - b);
+
+				return { times: times.map((t) => t * 1000), values: [ times.map((t) => at.get(t).length ? at.get(t).reduce((a, b) => a + b, 0) / at.get(t).length : null) ] };
+			}).catch(() => null)
+		});
+	},
 	/* level(t) -> good, fair, poor or none; label(level) -> its word */
 	fmt: { ms, pct, level, label: (l) => LEVEL[l] },
 	/* the grades in ms: good up to GOOD, fair up to FAIR */

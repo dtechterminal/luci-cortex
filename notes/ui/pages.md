@@ -1,0 +1,60 @@
+# Every other page next to UniFi Network 11.2
+
+Looked at on 2027-01-02 at 2200 x 1307, dark, by eye and by measuring boxes, type
+and colours. The dashboard and Insights > Flows are in dashboard.md. Nothing of
+UniFi's code, icons, fonts or pictures is in ours, and nothing of the console or
+the router that were looked at.
+
+## What all pages share
+
+| Part | UniFi | Ours before | Data |
+|---|---|---|---|
+| Rail | Icons start 12 px below the bar, every 44 px | The first touches the bar (2 px) | - |
+| Filter column | 252 px wide at 12 px; labels and check boxes 8 px in; 28 px a row; text 8 px after the box; the count beside the name: "Online (31)" | 246 px; 4 px in; text 16 px after the box; the count at the far right | - |
+| Filters | Only what exists. A choice nobody can make is not there | Rows that can never apply: Pending Adoption, Bulk Update Management, PoE, STP, Install Date | - |
+| Long filter (vendors) | A box with a search, "Selected (0)", Select All | A plain list | yes |
+| Links under the filters | Follow the last filter | Stand at the bottom of the window | - |
+| Table head | 13 px, semibold, white; the sorted one blue, no arrow | Grey, medium weight; arrow | - |
+| Table row | 33 px, 13 px | 33 px, 13 px | - |
+| Pages of a list | Two 26 px arrows, "1-31 of 31", a box of 74 px; nothing for a short list on most pages | "Previous", "Next" and a box of 345 px, always | - |
+| Side panel | 400 px, title 13 px semibold, tabs 32 px, cards without an edge | The same | - |
+| Settings | Cards 1330 px wide; type 13 px; columns on a fixed grid | 1120 px; columns by content | - |
+| Settings menu | 66 px from the top, the version follows the list | 58 px; the version at the bottom | - |
+
+## Page by page
+
+| Page | UniFi | Ours before | Data |
+|---|---|---|---|
+| Clients | Sorted by Activity. Online ticked at the start, Blocked, Offline. Connection, Groups, Access Points, WiFi Broadcasts, VLANs, Vendors, Device Type. Columns: picture 25 px, Name, Vendor, Connection (blue), Network, WiFi, Experience, Technology, Channel, IP Address, Activity, Download (blue, arrow), Upload (violet, arrow), Total Usage, Internet Usage, Uptime, Tx Rate | Online and offline mixed, unsorted. Small grey line icon. No Blocked, no Tx Rate; rates without colour; an empty Groups with a dead link; sliders that are off | All but Groups (UniFi's own idea). One usage figure: what nlbwmon counted |
+| Client panel | Picture 64 px, model and MAC, channel; Open Observability; Signal, Standard, Live Throughput over a live plot; one list of facts. Insights: experience bar, performance, sessions, flows. Settings: name, note, IP, actions, Block, Remove | A small icon; two columns cut off; facts folded away. Insights shows raw log lines | Signal and rate live; no history of signal per client |
+| Clients > Observability | Names, timeline, client/device/site charts | A list and one chart | Traffic per client; no packet counters per client |
+| Clients > IP Table | Name, Hostname, Local DNS, Status, IP, MAC, Lease Type, Expiration | No such tab; fixed addresses only in Settings | yes |
+| Topology | Pictures, 11 px names, thin lines, dashed for WiFi; filters for clients by band, VLAN, WiFi, vendor; time machine | 13 px type with a second line; labels that do not apply (STP Priority) | yes, but no past states |
+| Devices | Name first, Type in words, Status white, 24h Usage, Download, Upload, Experience; only filters that apply | Type is an icon; no traffic; six filters that can never apply; a notice | yes (collectd) |
+| Device panel | Ports, clients with their port, facts, WAN, radios | Ports, facts; no clients | yes |
+| Ports | In Use ticked. Port block without a number, Connection with picture (blue), connected MAC and IP, Native VLAN, profile; Time Machine | STP, PoE "Unavailable", Anomaly always empty; no MAC and IP | No anomaly score, no PoE, no STP state |
+| Radios | Table: band, channel, width, power, clients, signal, 24h, interference, airtime, retries | The rail opens Settings > WiFi; no such page | Band, channel, width, power, clients, signal, interference (Channel AI), retries of the clients |
+| Channel AI | Channels as a bar per access point | Settings > WiFi > Channel AI | yes |
+| Insights > Activity | Plot over the whole width; table with app pictures, "All Traffic" first, blue and violet; ranges act on both | Times as bare hours; grey figures; an accounting period beside the range | Apps without a time range: nlbwmon keeps days |
+| Logs | 24 px rows that fill the page, scroll on; events in words; severity; filter by event and client | 25 a page; raw daemon lines and program names ("dispatcher.uc") | yes, needs words for the common lines |
+| Settings > Overview | WiFi, Networks, Internet, VPN Server, Content Filter, Network Lists | No Internet card on a router that passes its line on; no Content Filter | yes |
+| Settings > WiFi | List, Channel Plan, speeds, more | The same; the plan is smaller, its text is cut | No mesh, no speed limit per WiFi |
+| Settings > Networks | List, posture, mDNS, IGMP, lists, switch | The same; rows of fixed "off" settings | No RADIUS, no 802.1X |
+| Settings > Internet | List, ports as blocks, assignment, WAN mode, one line each | Passthrough first, list below; long texts; narrow tables | yes |
+| Settings > VPN | Cards at the left: server, client, site-to-site | Tabs | yes; also Tailscale and AmneziaWG |
+| Settings > CyberSecure | Cards at the left; short rows | One long page with paragraphs | No intrusion prevention, no region blocking |
+| Policy Engine > Zones | Picture, zones, matrix, policies over the whole width; Allow Return is blue | The same at half the width; Allow Return is amber | No hit counts |
+| Policy Engine > Objects | Object manager | List and a box "Compared with UniFi" | No such layer in OpenWrt |
+| Policy Engine > Policy Table, Routing Table | Search, filters, table over the whole width | Half the width; the last column is cut; "unreachable/32" | yes |
+| Settings > Updates | Two tables, one line each | The same, with four lines of small text | yes |
+| Settings > Management | Memory as two blocks; form 256 px + 336 px | Bars; the same form | yes |
+
+## Ours without a counterpart
+
+Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup
+assistant: they get the same parts and sizes.
+
+## UniFi's without one of ours
+
+High Availability, Matter, UniFi Endpoint, Integrations, Automations, Admins,
+Roaming, Groups: nothing on the router stands behind them.

@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('assert').strict;
 const read = (n) => require('fs').readFileSync(process.argv[n], 'utf8');
-const ui = read(2), from = ui.indexOf('const LOG_LINE'), to = ui.indexOf("/* netifd's link events */");
+const ui = read(2), from = ui.indexOf('const LOG_LINE'), to = ui.indexOf('const Timeline');
 const { parseLog, joinLog } = new Function(`${ui.slice(from, to)}; return { parseLog, joinLog };`)();
 const line = (n) => `Thu Dec 31 10:${String(n).padStart(2, '0')}:00 2026 daemon.info x: line ${n}\n`;
 const lines = (a, b) => Array.from({ length: b - a }, (_, i) => line(a + i)).join('');

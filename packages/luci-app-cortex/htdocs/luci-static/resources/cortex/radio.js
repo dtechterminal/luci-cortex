@@ -18,8 +18,7 @@
  * Apache License 2.0.
  */
 
-/* "VHT80" -> "80" */
-const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
+const widthOf = data.widthOf;
 const on = (v) => v == '1' || v === true;
 
 /* hostapd rejects association below this (rssi_reject_assoc_rssi); the
