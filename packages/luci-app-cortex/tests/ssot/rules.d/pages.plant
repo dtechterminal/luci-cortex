@@ -3,3 +3,6 @@ observe: (mac) => { location.href = `${L.url('admin/clients')}#view=observabilit
 { label: _('Download'), cls: 'down', arrow: '↓' }
 (info.load || []).map((l) => (l / 65536).toFixed(2))
 const ONLINE = _('Online'), OFFLINE = _('Offline');
+[ _('Broadcasting APs'), (l) => 1 ]
+cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.')
+const KINDS = [ [ 'mac', _('Devices') ] ]

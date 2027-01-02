@@ -111,18 +111,24 @@ return baseclass.extend({
 	/* what a country field starts with that has no value of its own */
 	value() { return saved() || this.guess()?.cc || ''; },
 
+	/* the choices of a country field with value val */
+	options(val) {
+		const list = choices();
+
+		if (val && !list.some(([ k ]) => k == val))
+			list.unshift([ val, this.label(val) ]);
+
+		return [ [ '', mixed() ? _('Different on each radio') : _('Select a country') ] ].concat(list);
+	},
+
 	/* The router's country on form f, key "country". val: a choice of this
 	 * page that is not saved yet; required: the form needs one; help: what it
 	 * is for on this page. A suggestion counts as a change, so it can be saved. */
 	field(f, label, o) {
 		const g = this.guess();
 		const val = o?.val || this.value();
-		const list = choices();
 
-		if (val && !list.some(([ k ]) => k == val))
-			list.unshift([ val, this.label(val) ]);
-
-		return f.select('country', label, val, [ [ '', mixed() ? _('Different on each radio') : _('Select a country') ] ].concat(list), {
+		return f.select('country', label, val, this.options(val), {
 			unsaved: !!g && val == g.cc,
 			help: [ g && val == g.cc ? this.guessText(g) : null, !saved() && image ? _('The radios use %s from the firmware until you save a country.').format(this.label(image)) : null,
 				o?.help ].filter(Boolean).join(' '),

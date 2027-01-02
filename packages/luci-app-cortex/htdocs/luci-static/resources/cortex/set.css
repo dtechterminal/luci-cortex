@@ -3,7 +3,7 @@
  * (or body.u-fallback in app.css). Licensed under the Apache License 2.0.
  */
 
-.u-set { max-width: 1120px; padding: 0 16px; }
+.u-set { max-width: 1330px; padding: 0 16px; }
 /* boxes and the tab strip reach the 16 px gutter; rows, notes and links stay inset */
 .u-set .u-sbox { margin-inline: -16px; }
 .u-set h2 { margin: 0; color: var(--u-t1); font-size: 16px; font-weight: 600; line-height: 24px; }
@@ -49,6 +49,8 @@
 .u-form { padding: 4px 0; }
 .u-frow { display: grid; grid-template-columns: 256px minmax(0, 345px); column-gap: 0; min-height: 40px; }
 .u-frow[hidden] { display: none; }
+.u-frow.wide { grid-template-columns: 256px minmax(0, 544px); }
+.u-frow.wide .u-slinks { margin-top: 6px; }
 .u-flabel { padding: 10px 16px 0 0; color: var(--u-t2); font-size: 13px; line-height: 20px; }
 .u-fctl { padding: 4px 0; min-width: 0; }
 .u-fctl > input, .u-fctl > select, .u-pw > input { width: 100%; height: 32px; }
@@ -73,7 +75,8 @@
 .u-ferr:empty { display: none; }
 .u-invalid input, .u-invalid select { box-shadow: inset 0 0 0 1px var(--u-red); }
 .u-fcheck { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--u-t1); font-size: 13px; cursor: pointer; }
-.u-fcheck > input { flex: none; margin: 0; }
+.u-fcheck > input:is([type=radio], [type=checkbox]) { flex: none; margin: 0; }
+.u-fctl > :is(a, .u-muted) { display: inline-block; padding-top: 6px; }
 .u-fcheck.u-fdis { color: var(--u-t3); cursor: default; }
 .u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
 /* ordered pick list (set.order): one row per choice, up/down at the end */
@@ -142,8 +145,8 @@ button.u-fold[aria-expanded="true"] .cx-icon { transform: rotate(180deg); }
 .u-sbox.u-alert { border-color: var(--u-orange); }
 
 @media (max-width: 768px) {
-	.u-set { padding: 12px 12px 0 16px; }
-	.u-set .u-sbox { margin-inline: -16px 0; }
+	.u-set { padding: 0 4px; }
+	.u-set .u-sbox { margin-inline: -4px; }
 	.u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 6px 0; }
 	.u-flabel { padding: 0 0 4px; }
 	.u-fctl { padding: 0; }
@@ -450,7 +453,29 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-mem-h:first-child { margin-top: 0; }
 
 /* Internet: ISP cell of the WAN table */
-.u-isp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.u-isp { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; white-space: nowrap; }
+.u-peak { display: inline-flex; gap: 8px; white-space: nowrap; }
+.u-clip { display: block; overflow: hidden; text-overflow: ellipsis; }
+.u-chip.plain { background: var(--u-n02); color: var(--u-t1); font-size: 13px; }
+
+/* Settings > Overview */
+.u-ov .u-sbox { padding: 6px 12px 12px; }
+.u-ov .u-sbox-h { margin-bottom: 6px; padding: 0 4px; }
+.u-ov .u-stbl :is(th, td) { padding-inline: 4px; }
+.u-stbl th { border-top: 0; }
+.u-ov .u-slinks { min-height: 20px; }
+.u-ov .u-sempty { padding: 8px 4px; }
+.u-count { display: inline-flex; vertical-align: middle; align-items: center; gap: 6px; color: var(--u-blue); }
+.u-count .cx-icon { width: 16px; height: 16px; }
+/* the columns of cortex/settables.js stand in one grid of 1300 px */
+.u-stat .u-dot { margin-right: 3px; }
+@media (min-width: 1100px) {
+	.u-grid > .u-sbox .u-stbl { table-layout: fixed; }
+	.u-grid > .u-sbox .u-stbl td { overflow: hidden; text-overflow: ellipsis; }
+	.u-grid > .u-sbox .c100 { width: 7.69%; } .u-grid > .u-sbox .c150 { width: 11.54%; } .u-grid > .u-sbox .c200 { width: 15.38%; } .u-grid > .u-sbox .c250 { width: 19.23%; } .u-grid > .u-sbox .c450 { width: 34.62%; }
+}
+@media (max-width: 768px) { .u-grid .u-chips-ro { flex-wrap: nowrap; } }
+
 .u-isp-logo { flex: none; width: 16px; height: 16px; object-fit: contain; }
 
 /* CyberSecure › DNS: the DoH server list under the switches */

@@ -11,7 +11,7 @@
 'require cortex.hw as hw';
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
-'require cortex.chart as chart';
+'require cortex.wancells as cells';
 'require cortex.multiwan as multiwan';
 'require cortex.usbport as usbport';
 'require cortex.wifiwan as wifiwan';
@@ -128,63 +128,7 @@ return view.extend({
 	wans() { const away = usbport.away(this.usb); return wan.wans().filter((s) => !away.includes(s['.name'])); },
 	bridge: () => wan.bridge(),
 
-	/*
-	 * UniFi's Peak Util.: the highest 5-minute throughput of the last day
-	 * (collectd's MAX archive of the WAN's device) against the line's
-	 * capacity, download / upload. Capacity: the Smart Queues rates when a
-	 * queue is on for this WAN, else the newest speed test that went out
-	 * through it (older results without an interface count for the
-	 * uplink); without either the cell shows the peak rate itself and says
-	 * why. Filled in once the RRD is read.
-	 */
-	peakUtil(s) {
-		const i = this.live[s['.name']];
-		const host = this.snap?.board?.hostname;
-		const dev = i?.l3_device || i?.device;
-
-		if (!i?.up || !dev || !host)
-			return null;
-
-		const q = uci.sections('sqm', 'queue').filter((x) => x.enabled == '1' && [ dev, i.device, s['.name'] ].indexOf(x.interface) >= 0)[0];
-		const mine = (r) => r.iface ? [ dev, i.device ].indexOf(r.iface) >= 0 : this.isUplink(s['.name']);
-		const t = (this.hist || []).filter((r) => r.down > 0 && r.up > 0 && mine(r)).sort((a, b) => b.time - a.time)[0];
-		/* Mbit/s */
-		const cap = q && +q.download && +q.upload ? { down: +q.download / 1000, up: +q.upload / 1000, src: _('Smart Queues rates') }
-			: t ? { down: +t.down, up: +t.up, src: _('speed test of %s').format(new Date(t.time * 1000).toLocaleString()) } : null;
-		const cell = E('span', {}, [ '-' ]), old = (this.peaks ??= {})[dev];
-
-		/* a day's peaks: read again every five minutes, however often the page is drawn */
-		if (!old || Date.now() - old.at > 300000)
-			this.peaks[dev] = { at: Date.now(), rrd: chart.rrd(data.rrdPath(host, dev), '1d', 'MAX') };
-		this.peaks[dev].rrd.then((r) => {
-			/* if_octets: rx, tx bytes/s; the WAN's rx is the download */
-			const peak = (k) => Math.max(0, ...((r?.cols?.[k] || []).filter((v) => v != null))) * 8 / 1e6;
-			const d = peak(0), u = peak(1);
-
-			if (!r || (!d && !u))
-				return cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.');
-			if (!cap) {
-				cell.dataset.tip = _('Peak in the last day: ↓ %s, ↑ %s Mbit/s. Run a speed test through this WAN (or set Smart Queues rates) to see it against the line capacity.').format(d.toFixed(1), u.toFixed(1));
-				return dom.content(cell, `${data.fmtMbit(d)} / ${data.fmtMbit(u)}`);
-			}
-
-			const pct = (v, c) => `${Math.round(v / c * 100)}%`;
-			const hi = Math.max(d / cap.down, u / cap.up) >= 1;
-
-			cell.className = hi ? 'u-dwarn' : '';
-			cell.dataset.tip = _('Peak in the last day: ↓ %s, ↑ %s Mbit/s, against ↓ %s, ↑ %s Mbit/s (%s)').format(d.toFixed(1), u.toFixed(1), cap.down.toFixed(0), cap.up.toFixed(0), cap.src);
-			dom.content(cell, `${pct(d, cap.down)} / ${pct(u, cap.up)}`);
-		});
-
-		return cell;
-	},
-
-	/* is interface n (or its DHCPv6 child) the router's default route */
-	isUplink(n) {
-		const cur = this.snap?.uplink?.iface?.interface;
-
-		return !!cur && (n == cur || `${n}_6` == cur);
-	},
+	isUplink(n) { return cells.isUplink(this, n); },
 
 	/*
 	 * The ISP of a WAN row: the uplink's from cortex.isp status (the
@@ -216,19 +160,9 @@ return view.extend({
 		if (!this.live[s['.name']]?.up || !this.isp?.enabled)
 			return null;
 
-		const cell = E('span', { 'class': 'u-isp' });
+		const cell = E('span', {});
 		const fill = () => {
-			const isp = this.ispOf(s);
-
-			if (!isp)
-				return dom.content(cell, '-');
-
-			const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
-				'src': data.ispLogo(isp.asn) });
-
-			img.addEventListener('error', () => img.remove());
-			cell.dataset.tip = `AS${+isp.asn}`;
-			dom.content(cell, [ isp.asn ? img : '', isp.name ]);
+			dom.content(cell, cells.provider(this.ispOf(s)));
 		};
 
 		fill();
@@ -300,23 +234,7 @@ return view.extend({
 		const isPt = (s) => !!pt && s['.name'] == pt.iface;
 		const wans = this.wans();
 		const gw = this.snap?.uplink;
-		/* the uplink: the Internet Latency targets; another WAN: the
-		 * failover probe's round trip through it (WAN Mode) */
-		const lat = (s) => {
-			const n = s['.name'];
-
-			if (!this.live[n]?.up || isBr(s) || isPt(s))
-				return null;
-			if (this.isUplink(n)) {
-				const t = this.lat?.targets?.filter((x) => x.enabled !== false && x.current != null)[0];
-
-				return t ? `${Math.round(t.current)} ms` : null;
-			}
-
-			const m = (this.mwan?.wans || []).filter((w) => w.name == n && w.up && w.rtt != null)[0];
-
-			return m ? `${Math.round(m.rtt)} ms` : null;
-		};
+		const own = (fn) => (s) => isBr(s) || isPt(s) ? null : fn(this, s['.name']);
 		const cols = [
 			[ _('ISP'), (s) => isBr(s) || isPt(s) ? null : this.ispCell(s) ],
 			[ _('Name'), (s) => {
@@ -328,16 +246,8 @@ return view.extend({
 				return el;
 			} ],
 			[ _('Interface'), (s) => isBr(s) ? _('Bridge') : TYPE[s.proto] || s.proto ],
-			[ _('IPv4 Address'), (s) => isPt(s) ? this.pts?.address : (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
-			[ _('IPv6 Address'), (s) => {
-				if (isBr(s)) return null;
-				if (isPt(s)) return this.pts?.prefix;
-				const n = s['.name'], ifs = [ this.live[`${n}6`], this.live[`${n}_6`], this.live[n] ].filter(Boolean);
-				const a = ifs.flatMap((i) => i['ipv6-address'] || []).filter((x) => !data.isLinkLocal(x.address))[0];
-				const p = ifs.flatMap((i) => i['ipv6-prefix'] || [])[0];
-
-				return a ? a.address : p ? `${p.address}/${p.mask}` : (ifs.flatMap((i) => i['ipv6-address'] || [])[0] || {}).address;
-			} ],
+			[ _('IPv4 Address'), (s) => isPt(s) ? this.pts?.address : cells.ip4(this, s['.name']) ],
+			[ _('IPv6 Address'), (s) => isBr(s) ? null : isPt(s) ? this.pts?.prefix : cells.ip6(this, s['.name']) ],
 			[ _('Port'), (s) => {
 				if (isBr(s)) return _('Bridge mode: %s').format(data.bridgeText(br));
 				if (isPt(s)) return data.passthroughText(pt);
@@ -347,9 +257,9 @@ return view.extend({
 				return u ? `${_('WiFi')} · ${data.BAND[data.bandOf(uci.get('wireless', u.radio))] || ''}` :
 					dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null;
 			} ],
-			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
-			[ _('Peak Util.'), (s) => isBr(s) || isPt(s) ? null : this.peakUtil(s) ],
-			[ _('Latency'), lat ]
+			[ _('Uptime'), (s) => cells.uptime(this, s['.name']) ],
+			[ _('Peak Util.'), own(cells.peak) ],
+			[ _('Latency'), own(cells.latency) ]
 		];
 		const wanOf = (dev) => wans.filter((s) => wan.baseDev(s.device).split('.')[0] == dev).map((s) => data.netLabel(s['.name']))
 			.concat(br && (br.lan || []).indexOf(dev) >= 0 ? [ _('Bridge mode (%s)').format(data.netLabel(br.iface)) ] : [])

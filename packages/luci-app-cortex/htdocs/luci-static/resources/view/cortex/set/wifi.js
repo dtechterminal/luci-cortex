@@ -14,6 +14,7 @@
 'require cortex.country as country';
 'require cortex.wifiwan as wifiwan';
 'require cortex.repeater as repeater';
+'require cortex.settables as tables';
 'require cortex.e as E';
 
 /*
@@ -110,7 +111,7 @@ return view.extend({
 		this.freq = {};
 		uci.sections('wireless', 'wifi-device').forEach((d, i) => this.freq[d['.name']] = (freqs || [])[i] || []);
 		this.snap = snap;
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set u-grid' });
 
 		const hash = location.hash;
 		const m = /^#radio=(\w+)/.exec(hash);
@@ -184,30 +185,8 @@ return view.extend({
 			_('This radio carries the WiFi Internet connection, so it uses the channel of the network it joined. The channel set here and the Channel Plan apply only while it is not connected, and its own WiFi is off until it connects.') : null;
 	},
 
-	/* wifi-iface sections grouped by name (access points) */
-	groups() {
-		const by = {};
-
-		uci.sections('wireless', 'wifi-iface').forEach((s) => {
-			const k = (s.mode || 'ap') == 'ap' ? `ap\0${s.ssid}` : `x\0${s['.name']}`;
-
-			(by[k] ??= { ssid: s.ssid || '?', mode: s.mode || 'ap', ifaces: [] }).ifaces.push(s);
-		});
-
-		return Object.values(by);
-	},
-
-	clients(g) {
-		const secs = g.ifaces.map((s) => s['.name']);
-
-		return (this.snap?.wifaces || []).filter((w) => secs.indexOf(w.section) >= 0).reduce((n, w) => n + w.clients.length, 0);
-	},
-
 	list() {
 		const devs = this.devices();
-		const dev = (s) => devs.find((d) => d['.name'] == s.device);
-		const band = (s) => BAND[dev(s)?.band] || _('WiFi');
-		const groups = this.groups();
 
 		history.replaceState(null, '', location.pathname);
 		/* Channel AI is reached from the Channel Plan (its own page keeps the
@@ -215,23 +194,8 @@ return view.extend({
 		dom.content(this.root, [
 			/* a radio that is far weaker than it could be says so first */
 			...devs.map((d) => radio.trouble(d, this.power)).filter(Boolean).map((t) => set.info(t)),
-			set.box(null, null, set.table([
-				[ _('Name'), (g) => E('strong', {}, [ g.ssid ]), 'u-wfc-n' ],
-				[ _('Network'), (g) => L.toArray(g.ifaces[0].network).map((n) => this.netName(n)).join(', '), 'u-wfc-net' ],
-				[ _('Broadcasting APs'), (g) => this.snap?.wifaces && g.mode == 'ap' ?
-					(this.snap.wifaces.some((w) => w.up && g.ifaces.some((s) => s['.name'] == w.section)) ? 1 : 0) : null, 'u-wfc-ap' ],
-				/* a band whose radio is off is greyed out (Channel Plan and the
-				   width rows below say "Off" too), so no separate notice */
-				[ _('Radio Band'), (g) => E('span', { 'class': 'u-chips-ro' }, g.ifaces.map((s) => {
-					const c = set.chip(band(s), on(s.disabled) || on(dev(s)?.disabled) ? 'off' : '');
-					if (on(dev(s)?.disabled)) c.title = _('Radio Off');
-					return c;
-				})), 'u-wfc-b' ],
-				[ _('Clients'), (g) => String(this.clients(g)), 'u-wfc-c' ],
-				/* a station joins another network: the WiFi Internet connection */
-				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) :
-					g.mode == 'sta' ? (g.ifaces.some((x) => x['.name'] == repeater.find()?.sid) ? _('WiFi Repeater') : _('Internet connection')) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
-			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = g.mode == 'sta' ? `${L.url('admin/settings/internet')}#wifi` : L.url('admin/network/wireless'),
+			set.box(null, null, set.table(tables.wifi(Object.assign(this, { relay: repeater.find()?.sid })), tables.wifiGroups(),
+				(g) => g.mode == 'ap' ? this.edit(g) : location.href = g.mode == 'sta' ? `${L.url('admin/settings/internet')}#wifi` : L.url('admin/network/wireless'),
 			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
 			devs.length ? this.plan(devs) : '',
 			devs.length ? this.globals(devs) : '',
@@ -244,14 +208,14 @@ return view.extend({
 	 * frequency list: a row per channel width with the channel blocks that
 	 * width uses. Clicking a channel number leaves it out of the radio's
 	 * plan: wireless.<radio>.chanlist, which hostapd uses for Auto channel
-	 * (ACS at start-up) and Channel AI for its moves. A block is "Left out"
+	 * (ACS at start-up) and Channel AI for its moves. A block is "Excluded"
 	 * when any of its channels is; "Not available" when the regulatory flags
 	 * rule it out (no_ir, no_ht40±, no_80mhz, no_160mhz), when it touches a
 	 * DFS channel and the radio has no usable radar detection, or when it
 	 * would run past the band edge; "In Use" only while the radio is on.
 	 */
 	plan(devs) {
-		const pending = Object.keys(this.cpEdit).length > 0;
+		const pending = Object.keys(this.cpEdit).length > 0 || this.cpCountry != null;
 		/* every band's notes go in one list under the legend, so the
 		   grids stay compact and line up like the reference */
 		const allNotes = [];
@@ -259,7 +223,7 @@ return view.extend({
 			const name = d['.name'];
 			const fl = (this.freq[name] || []).filter((c) => c.channel);
 			const head = (extra) => E('div', { 'class': 'u-cp-h' }, [
-				E('button', { 'type': 'button', 'class': 'u-link', 'data-tip': _('Edit this radio'), 'click': () => this.editRadio(name) }, [ BAND[d.band] || d.band ]),
+				E('button', { 'type': 'button', 'class': 'u-link u-cp-b', 'data-tip': _('Edit this radio'), 'click': () => this.editRadio(name) }, [ BAND[d.band] || d.band ]),
 				...extra ]);
 
 			if (!fl.length)
@@ -295,10 +259,10 @@ return view.extend({
 				const out = cs.some((c) => off.has(c.channel));
 				const used = live && curW == w && cs.some((c) => c.channel == curC);
 				/* usable blocks that touch a DFS channel get their own state */
-				const st = used ? 'use' : bad ? 'na' : out ? 'off' : cs.some(dfs) ? 'dfs' : 'on';
+				const st = used ? 'use' : bad ? 'na' : out ? 'off' : 'on';
 				const label = cs.length > 1 ? `${cs[0].channel}-${cs[cs.length - 1].channel}` : String(cs[0].channel);
-				return E('span', { 'class': `u-cp-c u-cp-${st}`, 'style': `grid-column:${col(cs[0].channel) + 2} / span ${cs.length}`,
-					'title': `${label} · ${w} MHz · ${used ? _('In Use') : bad ? `${_('Not available')}: ${bad}` : out ? _('Left out') : st == 'dfs' ? `${_('Enabled')} · ${_('DFS')}` : _('Enabled')}` });
+				return E('span', { 'class': `u-cp-c u-cp-${st}${cs.some(dfs) ? ' u-cp-dfs' : ''}`, 'style': `grid-column:${col(cs[0].channel) + 2} / span ${cs.length}`,
+					'title': `${label} · ${w} MHz · ${used ? _('In Use') : bad ? `${_('Not available')}: ${bad}` : out ? _('Excluded') : cs.some(dfs) ? `${_('Enabled')} · ${_('DFS')}` : _('Enabled')}` });
 			};
 			const blocks = chanai.blocks(this.ai);
 			const rows = widths.map((w) => [ E('span', { 'class': 'u-cp-w' }, [ `${w} MHz` ]), ...blocksOf(fl, d.band, w, blocks).map((b) => cell(b, w)) ]);
@@ -318,7 +282,7 @@ return view.extend({
 				this.list();
 			};
 			const notes = [
-				curC != null && off.has(curC) ? _('Channel %d is set in the radio editor and is left out. Pick another channel, or Auto, in the radio editor.').format(curC) : null,
+				curC != null && off.has(curC) ? _('Channel %d is set in the radio editor and is excluded. Pick another channel, or Auto, in the radio editor.').format(curC) : null,
 				d.band == '2g' ? this.note2g(fl, off) : null,
 				off.size && !blocksOf(fl, d.band, curW, blocks).some((b) => !why(b, curW) && !b.some((c) => off.has(c.channel))) ?
 					_('At %d MHz no whole channel block is left on, so Auto channel and Channel AI have nothing to choose from.').format(curW) : null,
@@ -331,11 +295,11 @@ return view.extend({
 			return E('div', { 'class': 'u-cp-band' }, [
 				head([ E('span', { 'class': 'u-muted' }, [ `${lo}-${hi} MHz` ]), live ? '' : set.chip(_('Radio Off'), 'off'),
 					this.cpEdit[name] ? set.chip(_('Not saved')) : '' ]),
-				E('div', { 'class': 'u-cp-grid', 'style': `grid-template-columns:56px repeat(${fl.length}, minmax(14px, 1fr))` }, [
+				E('div', { 'class': 'u-cp-grid', 'style': `grid-template-columns:60px repeat(${fl.length}, 16px)` }, [
 					E('span', { 'class': 'u-cp-w' }, [ _('Channels') ]),
 					...fl.map((c) => E('button', { 'type': 'button', 'class': `u-cp-n u-cp-tog${off.has(c.channel) ? ' off' : ''}`,
 						'aria-pressed': String(!off.has(c.channel)),
-						'aria-label': off.has(c.channel) ? _('Channel %d, left out. Turn on').format(c.channel) : _('Channel %d, on. Leave out').format(c.channel),
+						'aria-label': off.has(c.channel) ? _('Channel %d, excluded. Turn on').format(c.channel) : _('Channel %d, on. Exclude').format(c.channel),
 						'title': `${c.channel} (${c.mhz} MHz)${dfs(c) ? ` · ${_('DFS')}` : ''}`, 'click': () => toggle(c) }, [ String(c.channel) ])),
 					...[].concat(...rows)
 				])
@@ -344,16 +308,20 @@ return view.extend({
 		const anyOff = devs.some((d) => this.excluded(d, (this.freq[d['.name']] || []).filter((c) => c.channel)).size > 0);
 		const msg = this.cpMsg ? E('span', { 'class': `u-cp-msg ${this.cpMsg[1]}`, 'role': 'status' }, [ this.cpMsg[0] ]) : '';
 
+		const cc = this.cpCountry ?? country.saved() ?? '';
 		const box = set.box(_('Channel Plan'), null, [
-			E('div', { 'class': 'u-muted u-cp-sub' }, [ _('Click a channel number to leave it out of automatic selection.') ]),
+			E('div', { 'class': 'u-muted u-cp-sub' }, [ _('Click on a channel to exclude it from automatic use') ]),
 			E('div', { 'class': 'u-cp' }, grids),
-			E('div', { 'class': 'u-cp-legend' }, [ [ 'use', _('In Use') ], [ 'on', _('Enabled') ], [ 'dfs', _('DFS') ], [ 'na', _('Not available') ], [ 'off', _('Left out') ] ]
+			E('div', { 'class': 'u-cp-legend' }, [ [ 'use', _('In Use') ], [ 'on', _('Enabled') ], [ 'dfs', _('DFS') ], [ 'na', _('Not available') ], [ 'off', _('Excluded') ] ]
 				.map(([ k, t ]) => E('span', {}, [ E('i', { 'class': `u-cp-${k}` }), t ]))),
 			allNotes.length ? E('ul', { 'class': 'u-cp-notes' }, allNotes.map((t) => E('li', {}, [ t ]))) : '',
+			/* the router's one country (cortex/country.js), for every radio */
+			E('label', { 'class': 'u-cp-cc' }, [ _('Country/Region:'), E('select', { 'data-own': '', 'change': (ev) => { this.cpCountry = ev.target.value || null; this.cpMsg = null; this.list(); } },
+				country.options(cc).map(([ k, t ]) => E('option', { 'value': k, 'selected': k == cc ? '' : null }, [ t ]))) ]),
 			E('div', { 'class': 'u-slinks' }, [
 				pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.savePlan() }, [ _('Save Channel Plan') ]) : '',
-				pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { this.cpEdit = {}; this.cpMsg = null; this.list(); } }, [ _('Discard') ]) : '',
-				E('button', { 'type': 'button', 'class': 'u-link', 'disabled': anyOff ? null : '', 'data-tip': anyOff ? null : _('Nothing is left out.'),
+				pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { this.cpEdit = {}; this.cpCountry = null; this.cpMsg = null; this.list(); } }, [ _('Discard') ]) : '',
+				E('button', { 'type': 'button', 'class': 'u-link', 'disabled': anyOff ? null : '', 'data-tip': anyOff ? null : _('Nothing is excluded.'),
 					'click': () => {
 						devs.filter((d) => this.excluded(d, (this.freq[d['.name']] || []).filter((c) => c.channel)).size)
 							.forEach((d) => { this.cpEdit[d['.name']] = new Set(); });
@@ -423,8 +391,11 @@ return view.extend({
 			set.put('wireless', name, 'chanlist', keep.length ? keep.map(String) : null);
 		});
 
+		country.put(this.cpCountry);
+
 		return uci.save().then(() => ui.changes.init()).then(() => {
 			this.cpEdit = {};
+			this.cpCountry = null;
 			this.cpMsg = [ _('Saved. Apply it with Save & Apply under Unsaved Changes; WiFi on the changed radios restarts for a few seconds.'), 'u-ok' ];
 			this.list();
 		}).catch((e) => {
@@ -440,12 +411,6 @@ return view.extend({
 	 * no installed equivalent on this router and are left out.
 	 */
 	globals(devs) {
-		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
-			E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
-				E('input', { 'type': 'radio', 'name': name, 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ])));
-		const check = (on_, tip, text) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
-			E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on_ ? '' : null }), text ? E('span', {}, [ text ]) : '' ]);
-		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
 		const speeds = E('div', { 'class': 'u-wf-speeds' }, devs.map((d) => {
 			const cur = widthOf(d.htmode);
 			return E('div', { 'class': 'u-wf-band' }, [
@@ -460,26 +425,15 @@ return view.extend({
 		const dfs = devs.filter((d) => d.band == '5g').map((d) => [ d, this.caps(d) ]).filter(([ , c ]) => c);
 
 		return E('div', { 'class': 'u-form u-wf-glob' }, [
-			row(_('Default WiFi Speeds'), E('div', {}, [
-				radio('wf-speed', [ [ 'max', _('Maximum Speed') ], [ 'cons', _('Conservative') ], [ 'custom', _('Custom') ] ], 'custom',
-					_('Each radio keeps its own width; set it per band below.')),
+			set.row(_('Default WiFi Speeds'), [
+				set.radio([ [ 'max', _('Maximum Speed') ], [ 'cons', _('Conservative') ], [ 'custom', _('Custom') ] ], 'custom'),
 				E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width (MHz)') ]), speeds,
 				...dfs.map(([ d, c ]) => E('div', {}, [
 					/* the DFS and 160 MHz explanation is in the Channel Plan notes above */
-					check(c.dfs.available, `${c.dfs.text} ${c.w160.text}`, dfs.length > 1 ? `${_('Extended 5 GHz Spectrum (DFS)')} · ${BAND[d.band] || d.band}` : _('Extended 5 GHz Spectrum (DFS)'))
+					set.check(c.dfs.available, dfs.length > 1 ? `${_('Extended 5 GHz Spectrum (DFS)')} · ${BAND[d.band] || d.band}` : _('Extended 5 GHz Spectrum (DFS)'), `${c.dfs.text} ${c.w160.text}`)
 				]))
-			]))
+			], _('Each radio keeps its own width; set it per band below.'))
 		]);
-	},
-
-	/* "GUEST (VLAN 20)": an SSID on a VLAN network joins the LAN bridge as an
-	   untagged member of that VLAN (netifd, through br-lan.N) */
-	netName(n) {
-		this.vm ??= vlan.model(vui.io);
-
-		const v = this.vm?.vidOfNet(n);
-
-		return v != null && this.vm.nets.length > 1 ? `${vui.label(n)} (VLAN ${v})` : vui.label(n);
 	},
 
 	/* preset 'iot': a new network set up for IoT devices */
@@ -494,12 +448,12 @@ return view.extend({
 			? SEC
 			: [ [ currentSecurity, _('Current Setting: %s').format(SEC_NAME[currentSecurity] || currentSecurity) ], ...SEC ];
 
-		const nets = set.lans().map((s) => [ s['.name'], this.netName(s['.name']) ]);
+		const nets = set.lans().map((s) => [ s['.name'], tables.netName(s['.name']) ]);
 		const defaultNetwork = nets.find(([ name ]) => name == 'lan')?.[0] ?? (nets.length == 1 ? nets[0][0] : '');
 		const network = g ? L.toArray(source.network)[0] || '' : defaultNetwork;
 		const choices = [ [ '', g && !network ? _('Unassigned') : _('Select a Network') ], ...nets ];
 		if (network && !nets.some(([ name ]) => name == network))
-			choices.push([ network, this.netName(network) ]);
+			choices.push([ network, tables.netName(network) ]);
 
 		const enabledRadios = devs.filter((d) => !on(d.disabled));
 		const selected = g ? g.ifaces.map((s) => s.device) : (enabledRadios.length ? enabledRadios : devs).map((d) => d['.name']);
@@ -517,7 +471,7 @@ return view.extend({
 				const bad = set.vSSID(v);
 				if (bad)
 					return bad;
-				if (v != g?.ssid && this.groups().some((other) => other.mode == 'ap' && other.ssid == v))
+				if (v != g?.ssid && tables.wifiGroups().some((other) => other.mode == 'ap' && other.ssid == v))
 					return _('A WiFi network with this name already exists.');
 				return null;
 			}

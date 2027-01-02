@@ -1452,7 +1452,7 @@ function internetPage(w, st) {
 		E, Object.assign({ url: (x) => x }, L), _, { hash: '', pathname: '' }, { replaceState() {} }, {}, () => {});
 
 	Object.assign(page, { live: { wan: { interface: 'wan', up: true, uptime: 60, 'ipv4-address': [ { address: '169.254.40.51' } ] } }, snap: { ports: [ { device: 'lan1', up: true }, { device: 'lan2', up: false }, { device: 'pon0', up: true } ] },
-		pts: st, ports: [], fibre: () => '', ponIdentity: () => '', offload: () => '', wanAccess: () => '', upstream6: () => '', ispCell: () => 'isp', peakUtil: () => 'peak' });
+		pts: st, ports: [], fibre: () => '', ponIdentity: () => '', offload: () => '', wanAccess: () => '', upstream6: () => '', ispCell: () => 'isp' });
 	page.list();
 	return out;
 }
