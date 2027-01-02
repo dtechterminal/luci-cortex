@@ -467,4 +467,30 @@ test('settings: zones, a pair and the search', 'g2425g', 'admin/settings/policy/
 	is((await names()).length == all, 'and all again', (await names()).length);
 }, home);
 
+test('settings: the policy table, its search and filters', 'g2425g', 'admin/settings/policy/table', async (p, is, s) => {
+	const names = () => p.eval(() => [ ...document.querySelectorAll('.u-pt-main tbody tr') ].map((r) => r.cells[0].textContent));
+	const find = (v) => p.eval((v) => { const i = document.querySelector('.u-pt-side > .u-search input'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+	const choose = (group, of) => p.eval((g, of) => { const b = [ ...document.querySelectorAll('.u-pt-side .u-fgrp') ].find((x) => x.firstChild.textContent == g); [ ...b.querySelectorAll('.u-check') ].find((c) => c.dataset.of == of)?.querySelector('input').click(); }, group, of);
+	await p.until(() => document.querySelector('.u-pt-main tbody tr'), 'the policies');
+	const l = await names();
+	is(l[0] == 'nas.lan' && l.includes('Allow Return External to Internal') && l.indexOf('Allow Return External to Internal') + 1 == l.indexOf('Reject External to Internal'), 'the own ones first, and two lines where only answers pass', l);
+	is(!/WAN, WAN|, WAN, .*WAN/.test(await p.eval(() => document.querySelector('.u-pt-main tbody').textContent)), 'no connection twice');
+	await find('kids');
+	is((await names()).join() == 'Kids: No Internet', 'the search', await names());
+	s.changed('config');
+	await sleep(1500);
+	is((await names()).join() == 'Kids: No Internet' && await p.eval(() => document.querySelector('.u-pt-side > .u-search input').value) == 'kids', 'still there when the page is new');
+	await find('');
+	await choose('Action', 'Forward');
+	is((await names()).join() == 'NAS web,DNS to this router', 'a filter', await names());
+	await press(p, '.u-pt-side button', 'Clear Filters');
+	is((await names()).length == 25, 'and all again');
+}, home);
+
+test('settings: routes, also one that refuses', 'g2425g', 'admin/settings/policy/routing', async (p, is) => {
+	await p.until(() => document.querySelector('.u-pt-main tbody tr'), 'the routes');
+	const l = await p.eval(() => [ ...document.querySelectorAll('.u-pt-main tbody tr') ].map((r) => [ ...r.cells ].map((c) => c.textContent).join('|')));
+	is(l.includes('2001:db8:1::/56|-|-|Connected|-|Refused: no network uses these addresses') && !l.some((x) => /unreachable/.test(x)), 'in words', l);
+}, home);
+
 await run();

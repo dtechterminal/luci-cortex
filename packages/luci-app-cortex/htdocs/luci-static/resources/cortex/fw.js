@@ -85,6 +85,27 @@ function ports(p) {
 	return /tcp|udp/.test(p);
 }
 
+/* when a rule is in force: its fields in form f. r: the rule or null; shown(values): is it asked at all?
+   Returns (put, values) => void, which writes them */
+function sched(f, r, shown = () => true) {
+	const cur = !r ? 'always' : (r.start_date || r.stop_date || list(r.monthdays).length || r.utc_time == '1') ? 'custom'
+		: list(r.weekdays).length ? 'weekly' : (r.start_time || r.stop_time) ? 'daily' : 'always';
+	const timed = (v) => shown(v) && (v.sched == 'daily' || v.sched == 'weekly');
+
+	f.radios('sched', _('Schedule'), cur, [ [ 'always', _('Always') ], [ 'daily', _('Daily') ], [ 'weekly', _('Weekly') ] ].concat(cur == 'custom' ? [ [ 'custom', _('Custom (kept as is)') ] ] : []), { show: shown });
+	f.multi('weekdays', _('Days'), list(r?.weekdays), DAYS, { show: (v) => shown(v) && v.sched == 'weekly', validate: (v) => v.length ? null : _('Pick at least one day.') });
+	f.input('start_time', _('From'), r?.start_time || '', { show: timed, placeholder: '08:00', validate: vTime });
+	f.input('stop_time', _('To'), r?.stop_time || '', { show: timed, placeholder: '17:00',
+		validate: (v, all) => vTime(v) || (all.sched == 'daily' && !v && !all.start_time ? _('Enter a start or end time.') : null), help: _('Router time (System › Time Zone).') });
+
+	return (put, v) => {
+		if (v.sched == 'custom') return;
+		put('weekdays', v.sched == 'weekly' ? v.weekdays.join(' ') : null);	/* fw4: an option, not a list */
+		put('start_time', v.sched == 'always' ? null : v.start_time);
+		put('stop_time', v.sched == 'always' ? null : v.stop_time);
+	};
+}
+
 /* "1.2.3.4", "1.2.3.0/24", "!1.2.3.4", "a-b" -> 4 | 6 | null (invalid) */
 function family(a) {
 	a = String(a).replace(/^!/, '');
@@ -301,6 +322,9 @@ const Model = baseclass.extend({
 			const why = s == GW ? _('Outgoing policy of zone %s').format(d) : d == GW ? _('Incoming policy of zone %s').format(s) : s == d ? _('Forward policy of zone %s').format(s)
 				: this.forwardings(s, d).length ? _('Forwarding %s → %s').format(s, d) : _('Default forward policy');
 
+			/* fw4 lets answers pass before it looks at any policy */
+			if (this.result(s, d) == 'ret')
+				bi(s, d, 'ACCEPT', _('Allow Return %s to %s').format(this.label(s), this.label(d)), _('Answers to connections that %s opened').format(this.label(d)));
 			bi(s, d, b, name, why);
 		}));
 
@@ -342,6 +366,7 @@ return baseclass.extend({
 	protoKey: protoKey,
 	protoVal: protoVal,
 	on: on,
+	sched: sched,
 
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'firewall', 'network' ]), set.ifaces() ]).then(([ , , ifaces ]) => new Model(ifaces));
@@ -496,13 +521,9 @@ return baseclass.extend({
 		const step = (icon, label, d, on) => E('button', { 'type': 'button', 'class': 'btn', 'aria-label': label, 'disabled': on ? null : '',
 			'click': () => { pg.page += d; redraw(); } }, [ data.icon(icon) ]);
 
-		return [ rows.slice(start, end), E('div', { 'class': 'u-tbl-bar' }, E('div', { 'class': 'u-tbl-pager' }, [
-			step('chevron-left', _('Previous'), -1, pg.page > 0),
-			E('span', {}, [ _('%d–%d of %d').format(start + 1, end, rows.length) ]),
-			step('chevron-right', _('Next'), 1, pg.page < last),
-			E('label', { 'class': 'u-tbl-pagesize' }, [ _('Rows per page'), E('select', { 'change': (ev) => { pg.size = +ev.target.value; pg.page = 0; redraw(); } },
-				[ 25, 50, 100 ].map((n) => E('option', { 'value': n, 'selected': n == size ? '' : null }, [ String(n) ]))) ])
-		])) ];
+		return [ rows.slice(start, end), E('div', { 'class': 'u-tbl-bar u-tbl-foot' }, [ cui.pagerNode(step('chevron-left', _('Previous'), -1, pg.page > 0), step('chevron-right', _('Next'), 1, pg.page < last),
+			E('span', {}, [ _('%d-%d of %d').format(start + 1, end, rows.length) ]),
+			E('select', { 'change': (ev) => { pg.size = +ev.target.value; pg.page = 0; redraw(); } }, cui.SIZES.map((n) => E('option', { 'value': n, 'selected': n == size ? '' : null }, [ String(n) ])))) ]) ];
 	},
 
 	/*
@@ -713,8 +734,6 @@ return baseclass.extend({
 		const sk = ob('src') ? 'object' : list(r?.src_ip).length && list(r?.src_mac).length ? 'both' : list(r?.src_mac).length ? 'mac' : list(r?.src_ip).length ? 'ip' : 'any';
 		/* a new policy matches every protocol, as UniFi's; fw4's own default for a rule without proto is TCP/UDP */
 		const pk = r ? protoKey(r) : 'all';
-		const sched = !r ? 'always' : (r.start_date || r.stop_date || list(r.monthdays).length || r.utc_time == '1') ? 'custom'
-			: list(r.weekdays).length ? 'weekly' : (r.start_time || r.stop_time) ? 'daily' : 'always';
 		const tcpudp = (v) => ports(v.proto == 'custom' ? v.proto_custom : v.proto);
 
 		/* FP03: the 10.6 policy panel order: Name, Source Zone, Action,
@@ -787,11 +806,7 @@ return baseclass.extend({
 		ipsec.row.querySelector('label').classList.add('u-fdis');
 		f.check('log', _('Syslog Logging'), r?.log == '1', _('Log matching packets'));
 
-		f.radios('sched', _('Schedule'), sched, [ [ 'always', _('Always') ], [ 'daily', _('Daily') ], [ 'weekly', _('Weekly') ] ].concat(sched == 'custom' ? [ [ 'custom', _('Custom (kept as is)') ] ] : []));
-		f.multi('weekdays', _('Days'), list(r?.weekdays), DAYS, { show: (v) => v.sched == 'weekly', validate: (v) => v.length ? null : _('Pick at least one day.') });
-		f.input('start_time', _('From'), r?.start_time || '', { show: (v) => v.sched == 'daily' || v.sched == 'weekly', placeholder: '08:00', validate: vTime });
-		f.input('stop_time', _('To'), r?.stop_time || '', { show: (v) => v.sched == 'daily' || v.sched == 'weekly', placeholder: '17:00',
-			validate: (v, all) => vTime(v) || (all.sched == 'daily' && !v && !all.start_time ? _('Enter a start or end time.') : null), help: _('Router time (System › Time Zone).') });
+		const saveSched = sched(f, r);
 		f.text(_('Description'), E('textarea', { 'class': 'cbi-input-textarea', 'rows': 3, 'disabled': '', 'aria-label': _('Description') }),
 			{ help: _('Unavailable: fw4 keeps no description for a policy; describe it in the name.') });
 
@@ -838,11 +853,7 @@ return baseclass.extend({
 
 					if (!/icmp/.test(String(p))) put('icmp_type', null);
 
-					if (v.sched != 'custom') {
-						put('weekdays', v.sched == 'weekly' ? v.weekdays.join(' ') : null);	/* fw4: an option, not a list */
-						put('start_time', v.sched == 'always' ? null : v.start_time);
-						put('stop_time', v.sched == 'always' ? null : v.stop_time);
-					}
+					saveSched(put, v);
 
 					if (v.log || !(r?.log && String(r.log).substring(0, 6) == 'flows '))
 						put('log', v.log ? '1' : null);

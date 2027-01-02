@@ -203,6 +203,8 @@ export function router(id) {
 		sec('rule', 'rule1', { name: 'Block TV', src: 'lan', dest: 'wan', src_mac: TV, proto: 'all', target: 'REJECT' }),
 		sec('rule', 'rule2', { name: 'Mark voice', src: 'lan', device: 'br-lan', direction: 'in', proto: 'udp', target: 'MARK', set_mark: '1' }),
 		sec('redirect', 'cortex_dns_redirect', { name: 'DNS to this router', src: 'lan', proto: 'tcp udp', src_dport: '53', dest_port: '53', target: 'DNAT', enabled: '1' }),
+		sec('ipset', 'set1', { name: 'Kids', match: [ 'src_mac' ], entry: [ TV, '02:00:5e:00:00:77', '02:00:5e:00:00:78', '02:00:5e:00:00:79' ] }),
+		sec('rule', 'rule3', { name: 'Kids: No Internet', src: '*', dest: 'wan', proto: 'all', target: 'REJECT', ipset: 'Kids src', weekdays: 'Mon Tue', start_time: '21:00', stop_time: '07:00' }),
 		sec('nat', 'nat1', { name: 'Static out', src: 'wan', device: l3, target: 'SNAT', snat_ip: '203.0.113.20' }));
 	const wireless = conf(...[ 0, 1 ].map((n) => sec('wifi-device', `radio${n}`, { type: 'mac80211', band: n ? '5g' : '2g', channel: n ? '36' : '6', htmode: ht(n), country: 'IN' })),
 		sec('wifi-iface', 'ap00', { device: 'radio0', mode: 'ap', network: 'lan', ssid: 'Home', encryption: 'psk2', key: 'x' }),
@@ -304,7 +306,7 @@ export function router(id) {
 			return { code: 0, stdout: '' };
 		},
 		'uci.get': (a) => ({ network, firewall, wireless, system: conf(sec('system', 'system', { hostname: 'Router', zonename: 'UTC', timezone: 'UTC' })),
-			dhcp: conf(sec('dnsmasq', 'dnsmasq', { domain: 'lan' }), sec('dhcp', 'lan', { interface: 'lan', start: '10', limit: '150', leasetime: '12h' }), sec('dhcp', 'guest', { interface: 'guest', start: '10', limit: '50' }), sec('host', 'h1', { name: 'NAS', mac: NAS, ip: ip(2) })),
+			dhcp: conf(sec('dnsmasq', 'dnsmasq', { domain: 'lan' }), sec('domain', 'dns1', { name: 'nas.lan', ip: ip(2) }), sec('dhcp', 'lan', { interface: 'lan', start: '10', limit: '150', leasetime: '12h' }), sec('dhcp', 'guest', { interface: 'guest', start: '10', limit: '50' }), sec('host', 'h1', { name: 'NAS', mac: NAS, ip: ip(2) })),
 			sqm: conf(sec('queue', 'q1', { enabled: '1', interface: l3, download: '400000', upload: '380000', qdisc: 'cake' })), cortex: conf(sec('setup', 'setup', { done: '1' })), ddns: conf(), upnpd: conf(sec('upnpd', 'config', { enabled: '1' })),
 			dropbear: conf(sec('dropbear', 'main', { Port: '22', Interface: 'lan' })), 'adblock-fast': conf(sec('adblock-fast', 'config', { enabled: '1', blocked_domain: [ 'ads.example.net' ], allowed_domain: [ 'shop.example.com', 'news.example.org' ] }),
 				sec('file_url', 'list1', { name: 'Example list', url: 'https://lists.example.net/ads', enabled: '1' }), sec('file_url', 'list2', { name: 'Another list', url: 'https://lists.example.net/all', enabled: '0' })),

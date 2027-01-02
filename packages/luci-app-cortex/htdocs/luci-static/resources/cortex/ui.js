@@ -19,6 +19,8 @@ const svgEl = data.svgEl, store = data.store;
 
 /* rows on a page */
 const SIZES = [ 25, 50, 100 ];
+const pagerNode = (previous, next, range, size) => E('div', { 'class': 'u-tbl-pager' }, [ E('span', { 'class': 'u-tbl-steps' }, [ previous, next ]), range,
+	E('label', { 'class': 'u-tbl-pagesize' }, [ _('Rows Per Page:'), size ]) ]);
 
 const Table = baseclass.extend({
 	/*
@@ -53,10 +55,7 @@ const Table = baseclass.extend({
 			this.update(this.rows);
 			this.content.scrollTop = 0;
 		} }, SIZES.map((n) => E('option', { 'value': n, 'selected': n == this.pageSize ? '' : null }, [ String(n) ])));
-		this.foot = E('div', { 'class': 'u-tbl-foot', 'hidden': '' }, [
-			E('div', { 'class': 'u-tbl-pager' }, [ E('span', { 'class': 'u-tbl-steps' }, [ this.previous, this.next ]), this.range,
-				E('label', { 'class': 'u-tbl-pagesize' }, [ _('Rows Per Page:'), this.size ]) ])
-		]);
+		this.foot = E('div', { 'class': 'u-tbl-foot', 'hidden': '' }, [ pagerNode(this.previous, this.next, this.range, this.size) ]);
 	},
 
 	pageButton(label, icon, step) {
@@ -586,6 +585,7 @@ return baseclass.extend({
 	minus: minus,
 	parseLog: parseLog,
 	joinLog: joinLog,
+	SIZES, pagerNode,
 	chip: (t, cls, attrs) => data.chip(t, cls, attrs),
 	/* data.js's, for modules that reach data.js through this one */
 	BAND: data.BAND,

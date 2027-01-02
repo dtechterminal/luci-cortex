@@ -8,14 +8,15 @@
 'require cortex.renew as renew';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
+'require cortex.sidefilter as sf';
 'require cortex.e as E';
 
 /*
  * Settings > Policy Engine > Policy Table (UniFi Network 11.1): every
  * policy in one table: firewall rules (and, with View Default Policies,
  * the zone verdicts and masquerading), port forwards, NAT rules, DNS
- * records, policy-based routes and static routes, with 11.1's filter
- * column (Policy Type, Action, Protocols, Source, Destination, Interface).
+ * records, policy-based routes and static routes, with a filter column
+ * (cortex/sidefilter.js).
  * Firewall rules, port forwards and DNS records open their editors in the
  * drawer; edits are staged as UCI. Replaces Firewall & Security
  * (admin/settings/security). Licensed to the public under the Apache
@@ -30,38 +31,48 @@ const list = data.splitList;
 const FWD_PROTO = fw.PROTO.filter(([ k ]) => k == fw.PROTO_DEFAULT || k == 'tcp' || k == 'udp');
 const TYPES = [ [ 'all', _('All Policies') ], [ 'dns', _('DNS Records') ], [ 'rule', _('Firewall') ], [ 'nat', _('NAT Rules') ],
 	[ 'pbr', _('Policy-Based Routes') ], [ 'redirect', _('Port Forwarding') ], [ 'route', _('Static Routes') ] ];
-const TNAME = Object.fromEntries(TYPES);
 const FACETS = [ [ 'action', _('Action') ], [ 'proto', _('Protocols') ], [ 'src', _('Source') ], [ 'dst', _('Destination') ], [ 'iface', _('Interface') ] ];
 
 return view.extend({
 	load() {
-		return Promise.all([ fw.load(), set.quiet(uci.load('dhcp'), null) ]).then(([ m ]) => m);
+		return Promise.all([ fw.load(), set.leases(), set.quiet(uci.load('dhcp'), null) ]);
 	},
 
-	render(m) {
+	render([ m, leases ]) {
 		this.m = m;
-		this.type = 'all';
+		this.leases = leases?.dhcp_leases || [];
 		this.defs = true;
-		this.sel = {};
 		this.pg = {};
-		this.root = E('div', { 'class': 'u-set u-pt' });
+		this.defText = E('span');
+		this.main = E('div', { 'class': 'u-pt-main' });
+
+		const caps = { '*': '', 'z:': _('Zones'), 'a:': _('IP Addresses') }, kind = (v) => v == '*' ? '*' : v.slice(0, 2), ends = (k) => k == 'src' || k == 'dst';
+
+		this.filter = new sf.SideFilter({ id: 'pt', search: _('Search Policy Table'), create: [ _('Create New Policy'), () => this.create() ],
+			extra: E('label', { 'class': 'u-check u-pt-defs' }, [ E('input', { 'type': 'checkbox', 'checked': '', 'change': (ev) => { this.defs = ev.target.checked; this.pg.page = 0; this.list(); } }), this.defText ]),
+			title: _('Policy Type'), types: TYPES, facets: FACETS, vals: this.vals,
+			name: (k, v) => !ends(k) ? { label: v } : v == '*' ? { label: _('Any') } : { label: this.who(v.slice(2))[0], cap: caps[kind(v)] },
+			order: (a, b, k) => (ends(k) ? '*za'.indexOf(a.value[0]) - '*za'.indexOf(b.value[0]) : 0) || b.n - a.n || a.label.localeCompare(b.label),
+			text: (r) => [ r.name, r.sub, r.action, r.proto, r.srcZone, r.dstZone, ...[ ...r.src, ...r.dst ].flatMap((x) => this.who(x)), ...r.dport, ...r.iface ].join(' '),
+			redraw: () => { this.pg.page = 0; this.list(); } });
+		this.root = E('div', { 'class': 'u-set u-full u-pt' }, [ this.filter.node, this.main ]);
 		this.list();
-		renew.page(this, { draw: this.list, uci: [ 'firewall', 'network', 'dhcp' ], load: () => fw.load().then((m) => { this.m = m; }) });
+		renew.page(this, { draw: this.list, keep: () => true, uci: [ 'firewall', 'network', 'dhcp' ], load: () => fw.load().then((m) => { this.m = m; this.list(); }) });
 
 		return this.root;
 	},
 
-	/* Every policy as a row: { type, sub, name, enabled, builtin, action, proto, srcZone, src[], dstZone, dst[], dport[], iface, open() } */
+	/* Every policy as a row: { type, sub, name, enabled, builtin, action, proto, srcZone, src[], dstZone, dst[], dport[], iface[], open() } */
 	rows() {
 		const m = this.m;
 		const back = () => this.list();
-		const nets = (z) => m.nets(m.zone(z)).map(data.netLabel).join(', ');
+		const nets = (z) => [ ...new Set(m.nets(m.zone(z)).map(data.netLabel)) ], one = (n) => n ? [ n ] : [];
 		const go = (path) => () => location.href = L.url(path);
 		const out = m.policies().map((p) => ({
 			type: p.kind == 'redirect' ? 'redirect' : 'rule', sub: p.kind == 'redirect' ? _('Port Forwarding') : _('Firewall'), builtin: p.kind == 'builtin',
 			name: p.name, enabled: p.enabled !== false, action: fw.ACTION[p.action] || p.action, proto: p.protoText,
 			srcZone: m.label(p.src), src: p.srcAddr, dstZone: m.label(p.dest), dst: p.destAddr, dport: p.destPort,
-			iface: p.kind == 'redirect' ? nets(p.src) : data.devName(p.s?.device),
+			iface: p.kind == 'redirect' ? nets(p.src) : one(data.devName(p.s?.device)),
 			open: p.kind == 'rule' ? () => fw.editRule(this.root, m, p.s, null, back) : p.kind == 'redirect' ? () => this.editFwd(p.s)
 				: () => location.href = L.url('admin/settings/policy/zones') + fw.pairHash(p.src, p.dest)
 		}));
@@ -76,7 +87,7 @@ return view.extend({
 			out.push({ type: 'nat', sub: t == 'MASQUERADE' ? _('Masquerade NAT') : _('Source NAT'), name: s.name || s['.name'], enabled: on(s),
 				action: fw.ACTION[t == 'MASQUERADE' ? 'SNAT' : t] || t, proto: s.proto ? m.protoText(s) : _('All'), srcZone: s.src ? m.label(s.src) : '',
 				src: list(s.src_ip), dstZone: s.dest ? m.label(s.dest) : '', dst: list(s.dest_ip), dport: list(s.dest_port),
-				iface: data.devName(s.device) || (s.src ? nets(s.src) : ''), open: go(s['.type'] == 'nat' ? 'admin/network/firewall/snats' : 'admin/network/firewall/forwards') });
+				iface: s.device ? one(data.devName(s.device)) : s.src ? nets(s.src) : [], open: go(s['.type'] == 'nat' ? 'admin/network/firewall/snats' : 'admin/network/firewall/forwards') });
 		});
 
 		uci.sections('dhcp', 'domain').concat(uci.sections('dhcp', 'cname')).forEach((s) => {
@@ -85,19 +96,19 @@ return view.extend({
 
 			out.push({ type: 'dns', sub: cname ? _('DNS Alias (CNAME)') : String(to || '').indexOf(':') >= 0 ? _('DNS Host (AAAA)') : _('DNS Host (A)'),
 				name: (cname ? s.cname : s.name) || s['.name'], enabled: true, action: _('Resolve'), proto: '', srcZone: '', src: [], dstZone: '',
-				dst: list(to), dport: [], iface: '', open: cname ? go('admin/network/dhcp') : () => this.editDns(s) });
+				dst: list(to), dport: [], iface: [], open: cname ? go('admin/network/dhcp') : () => this.editDns(s) });
 		});
 
 		uci.sections('network', 'rule').concat(uci.sections('network', 'rule6')).forEach((s) => out.push({ type: 'pbr', sub: _('Policy-Based Route'),
 			name: s.name || _('Lookup table %s').format(s.lookup || '-'), enabled: s.disabled != '1', action: _('Route'), proto: s.ipproto || _('All'),
-			srcZone: '', src: list(s.src), dstZone: '', dst: list(s.dest), dport: list(s.dest_port), iface: data.netLabel(s.in || s.out || ''),
+			srcZone: '', src: list(s.src), dstZone: '', dst: list(s.dest), dport: list(s.dest_port), iface: one(s.in || s.out ? data.netLabel(s.in || s.out) : ''),
 			open: go('admin/network/routes') }));
 
 		uci.sections('network', 'route').concat(uci.sections('network', 'route6')).forEach((s) => {
 			const dst = s.target ? (s.netmask && s.target.indexOf('/') < 0 ? `${s.target}/${set.mask2bits(s.netmask)}` : s.target) : _('Any');
 
-			out.push({ type: 'route', sub: _('Static Route'), name: dst, enabled: s.disabled != '1', action: s.gateway ? _('Route via %s').format(s.gateway) : _('Route'),
-				proto: _('All'), srcZone: '', src: [], dstZone: '', dst: [ dst ], dport: [], iface: data.netLabel(s.interface || ''),
+			out.push({ type: 'route', sub: _('Static Route'), name: dst, enabled: s.disabled != '1', action: _('Route'),
+				proto: _('All'), srcZone: '', src: [], dstZone: '', dst: [ dst ], dport: [], iface: one(s.interface ? data.netLabel(s.interface) : ''),
 				open: () => location.href = `${L.url('admin/settings/policy/routing')}#route=${encodeURIComponent(s['.name'])}` });
 		});
 
@@ -108,82 +119,44 @@ return view.extend({
 	vals(r, k) {
 		const ends = (z, a) => (z && z != _('Any') ? [ `z:${z}` ] : []).concat(a.length ? a.map((x) => `a:${x}`) : [ '*' ]);
 
-		return k == 'src' ? ends(r.srcZone, r.src) : k == 'dst' ? ends(r.dstZone, r.dst) : k == 'iface' ? list(r.iface) : r[k] ? [ r[k] ] : [];
+		return k == 'src' ? ends(r.srcZone, r.src) : k == 'dst' ? ends(r.dstZone, r.dst) : k == 'iface' ? r.iface : r[k] ? [ r[k] ] : [];
+	},
+
+	/* a device's address by its name: as somebody set it, else as it gave it */
+	who(a) {
+		const h = data.MAC.test(a) && uci.sections('dhcp', 'host').find((h) => h.name && list(h.mac).some((m) => m.toLowerCase() == a.toLowerCase()));
+
+		const name = h?.name ?? (data.MAC.test(a) && this.leases.find((l) => l.macaddr?.toLowerCase() == a.toLowerCase())?.hostname);
+
+		return name ? [ name, a ] : [ a ];
 	},
 
 	list() {
-		const all = this.rows().filter((r) => this.defs || !r.builtin);
-		const n = (t) => all.filter((r) => t == 'all' || r.type == t).length;
+		const all = this.rows(), kinds = TYPES.map(([ k ]) => k);
 
-		if (!n(this.type)) this.type = 'all';
+		dom.content(this.defText, [ _('View Default Policies (%d)').format(all.filter((r) => r.builtin).length) ]);
 
-		const typed = all.filter((r) => this.type == 'all' || r.type == this.type);
-		const pass = (r, skip) => FACETS.every(([ k ]) => k == skip || !this.sel[k]?.size || this.vals(r, k).some((v) => this.sel[k].has(v)));
-		const rows = typed.filter((r) => pass(r));
-		const redraw = () => { this.pg.page = 0; this.list(); };
-		const defs = this.rows().filter((r) => r.builtin).length;
-		const radio = ([ k, t ]) => E('label', { 'class': `u-check${n(k) || k == 'all' ? '' : ' u-fdis'}` }, [
-			E('input', { 'type': 'radio', 'name': 'u-ptype', 'checked': this.type == k ? '' : null, 'disabled': n(k) || k == 'all' ? null : '',
-				'change': () => { this.type = k; redraw(); } }),
-			E('span', {}, [ k == 'all' ? t : `${t} (${n(k)})` ]) ]);
-		/* one facet: its values with counts (over the rows the other filters leave) */
-		const facet = ([ k, title ]) => {
-			const cnt = new Map();
-			const sel = this.sel[k] || new Set();
+		/* in the order of the types, what the router makes by itself last */
+		const rows = this.filter.apply(all.filter((r) => this.defs || !r.builtin)).map((r, i) => [ r, i ])
+			.sort(([ a, i ], [ b, j ]) => !!a.builtin - !!b.builtin || kinds.indexOf(a.type) - kinds.indexOf(b.type) || i - j).map(([ r ]) => r);
+		const [ shown, foot ] = fw.pager(rows, this.pg, () => this.list(), cui.SIZES[0]);
+		const many = (a) => a.length ? set.few(a.map((x) => this.who(x))) : _('Any');
 
-			typed.filter((r) => pass(r, k)).forEach((r) => new Set(this.vals(r, k)).forEach((v) => cnt.set(v, (cnt.get(v) || 0) + 1)));
-			sel.forEach((v) => cnt.has(v) || cnt.set(v, 0));
-
-			if (!cnt.size)
-				return '';
-
-			const kinds = k == 'src' || k == 'dst' ? [ [ '*', _('Any') ], [ 'z:', _('Zones') ], [ 'a:', _('IP Addresses') ] ] : [ [ '', '' ] ];
-			const body = [];
-
-			kinds.forEach(([ pre, cap ]) => {
-				const vs = [ ...cnt.keys() ].filter((v) => pre == '*' ? v == '*' : v != '*' && v.startsWith(pre)).sort((a, b) => cnt.get(b) - cnt.get(a) || a.localeCompare(b));
-
-				if (!vs.length) return;
-				if (cap) body.push(E('div', { 'class': 'u-pt-cap' }, [ cap ]));
-
-				vs.forEach((v) => body.push(cui.check(v == '*' ? _('Any') : v.replace(/^[za]:/, ''), cnt.get(v), sel.has(v), (c) => {
-					c ? sel.add(v) : sel.delete(v);
-					this.sel[k] = sel;
-					redraw();
-				})));
-			});
-
-			return cui.group(`pt-${k}`, title, body);
-		};
-		const [ shown, foot ] = fw.pager(rows, this.pg, () => this.list(), 25);
-		const many = (a) => a.length ? a.join(', ') : _('Any');
-
-		dom.content(this.root, [
-			E('div', { 'class': 'u-pt-side' }, [
-				E('button', { 'type': 'button', 'class': 'btn u-pt-new', 'click': () => this.create() }, [ _('Create New Policy') ]),
-				E('label', { 'class': 'u-check u-pt-defs' }, [ E('input', { 'type': 'checkbox', 'checked': this.defs ? '' : null,
-					'change': (ev) => { this.defs = ev.target.checked; redraw(); } }), E('span', {}, [ _('View Default Policies (%d)').format(defs) ]) ]),
-				cui.group('pt-type', _('Policy Type'), E('div', { 'role': 'radiogroup', 'aria-label': _('Policy Type') }, TYPES.map(radio))),
-				...FACETS.map(facet),
-				E('button', { 'type': 'button', 'class': 'u-link u-pt-clear', 'disabled': Object.values(this.sel).some((s) => s.size) ? null : '',
-					'click': () => { this.sel = {}; redraw(); } }, [ _('Clear Filters') ])
-			]),
-			E('div', { 'class': 'u-pt-main' }, [
-				set.table([
-					[ _('Name'), (r) => E('span', { 'class': `u-sc-name${r.enabled ? '' : ' u-muted'}` }, [ r.name ]) ],
-					[ _('Policy Type'), (r) => r.sub ],
-					[ _('Action'), (r) => r.action ],
-					[ _('Protocol'), (r) => r.proto || '-' ],
-					[ _('Src. Zone'), (r) => r.srcZone || '-' ],
-					[ _('Source'), (r) => r.type == 'dns' ? '-' : many(r.src) ],
-					[ _('Dst. Zone'), (r) => r.dstZone || '-' ],
-					[ _('Destination'), (r) => many(r.dst) ],
-					[ _('Dst. Port'), (r) => r.type == 'dns' ? '-' : many(r.dport) ],
-					[ _('Interface'), (r) => r.iface || '-' ]
-				], shown, (r) => r.open(), _('No matching policies.')),
-				foot,
-				set.links([ [ _('Zones'), L.url('admin/settings/policy/zones') ], [ _('Manage'), L.url('admin/network/firewall/rules') ] ])
-			])
+		dom.content(this.main, [
+			set.table([
+				[ _('Name'), (r) => E('span', { 'class': `u-pt-name${r.enabled ? '' : ' u-muted'}`, 'data-tip': r.enabled ? null : _('Disabled') }, [ r.name ]) ],
+				[ _('Policy Type'), (r) => r.sub ],
+				[ _('Action'), (r) => r.action ],
+				[ _('Protocol'), (r) => r.proto || '-' ],
+				[ _('Src. Zone'), (r) => r.srcZone || '-' ],
+				[ _('Source'), (r) => r.type == 'dns' ? '-' : many(r.src) ],
+				[ _('Dst. Zone'), (r) => r.dstZone || '-' ],
+				[ _('Destination'), (r) => many(r.dst) ],
+				[ _('Dst. Port'), (r) => r.type == 'dns' ? '-' : r.dport.join(', ') || _('Any') ],
+				[ _('Interface'), (r) => r.iface.length ? r.iface.join(', ') : '-' ]
+			], shown, (r) => r.open(), _('No matching policies.')),
+			foot,
+			set.links([ [ _('Zones'), L.url('admin/settings/policy/zones') ], [ _('Manage'), L.url('admin/network/firewall/rules') ] ])
 		]);
 	},
 

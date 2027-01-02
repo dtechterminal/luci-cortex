@@ -376,8 +376,6 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 .u-psec-form .u-ebar .btn { flex: 1; }
 .u-psec-form .u-ebar-msg { flex-basis: 100%; }
 
-.u-snote { display: flex; gap: 8px; margin: 0 0 8px; padding: 8px; border-radius: 4px; background: var(--u-tint); color: var(--u-t2); font-size: 13px; line-height: 20px; }
-.u-snote .cx-icon { flex: none; width: 16px; height: 20px; color: var(--u-blue); }
 .u-pwarn { display: flex; gap: 12px; color: var(--u-t2); }
 .u-pwarn .cx-icon { flex: none; width: 20px; height: 20px; color: var(--u-orange); }
 .u-pwarn strong { color: var(--u-t1); }
@@ -1230,7 +1228,6 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 	.u-wf-glob .u-fradios, .u-nw-glob .u-fradios { flex-wrap: wrap; }
 }
 /* B05: speed-limit table as wide as the reference's, level with its label */
-@media (min-width: 769px) { .u-wf-sl { margin-top: -4px; } }
 @media (max-width: 768px) { .u-wf-glob { margin-right: 24px; } }
 
 /* Firewall & Security (SC02): empty line under the kept table header */
