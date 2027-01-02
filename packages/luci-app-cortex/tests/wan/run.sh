@@ -19,7 +19,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 python3 -I "$here/isp-names.py" "$top/tools/asn/gen-asn-names.py" >"$tmp/names.json"
 SO=${UCODE_HOST:-$top/openwrt/staging_dir/hostpkg}/lib/ucode
-"$UCODE" -S -L "$pkg/root/usr/share/ucode/*.uc" -L "$SO/*.so" "$here/isp.uc" "$pkg/root/usr/share/cortex/asn-words.txt" "$tmp/names.json"
+"$UCODE" -S -L "$pkg/root/usr/share/ucode/*.uc" -L "$pkg/../cortex-common/files/lib/*.uc" -L "$SO/*.so" "$here/isp.uc" "$pkg/root/usr/share/cortex/asn-words.txt" "$tmp/names.json"
 
 # the rpcd plugins and the helper compile (uci and ubus are stubbed: the host has neither)
 printf 'export function cursor() { return null; }\n' >"$tmp/uci.uc"
