@@ -15,7 +15,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-chanai
 PKG_VERSION:=1.0
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -26,7 +26,7 @@ define Package/cortex-chanai
   CATEGORY:=Network
   TITLE:=Channel AI (automatic Wi-Fi channel optimisation) for Cortex
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-log +ucode-mod-nl80211 +ucode-mod-ubus +ucode-mod-uci \
-	+ucode-mod-uloop +rpcd +rpcd-mod-ucode +cortex-speedtest +cortex-common
+	+ucode-mod-uloop +rpcd +rpcd-mod-ucode +cortex-speedtest +cortex-common +cortex-store
   PKGARCH:=all
 endef
 
@@ -48,14 +48,16 @@ define Build/Compile
 endef
 
 define Package/cortex-chanai/install
-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config $(1)/lib/upgrade/keep.d \
+	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/libexec/cortex-keep $(1)/etc/init.d $(1)/etc/config $(1)/lib/upgrade/keep.d \
 		$(1)/usr/share/ucode/cortex/chanai $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_BIN) ./files/cortex-chanai.uc $(1)/usr/sbin/cortex-chanai
+	$(INSTALL_BIN) ./files/cortex-chanai-keep.uc $(1)/usr/libexec/cortex-keep/chanai
 	$(INSTALL_BIN) ./files/cortex-chanai.init $(1)/etc/init.d/cortex-chanai
 	$(INSTALL_CONF) ./files/cortex-chanai.config $(1)/etc/config/cortex-chanai
 	$(INSTALL_DATA) ./files/lib/cortex/chanai.uc $(1)/usr/share/ucode/cortex/chanai.uc
 	$(INSTALL_DATA) ./files/lib/cortex/chanai/engine.uc $(1)/usr/share/ucode/cortex/chanai/engine.uc
 	$(INSTALL_DATA) ./files/lib/cortex/chanai/sys.uc $(1)/usr/share/ucode/cortex/chanai/sys.uc
+	$(INSTALL_DATA) ./files/lib/cortex/chanai/kept.uc $(1)/usr/share/ucode/cortex/chanai/kept.uc
 	$(INSTALL_DATA) ./files/rpcd-cortex-chanai.uc $(1)/usr/share/rpcd/ucode/cortex-chanai.uc
 	$(INSTALL_DATA) ./files/acl-cortex-chanai.json $(1)/usr/share/rpcd/acl.d/cortex-chanai.json
 	$(INSTALL_DATA) ./files/cortex-chanai.keep $(1)/lib/upgrade/keep.d/cortex-chanai

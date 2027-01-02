@@ -33,6 +33,7 @@ const ubus = connect();
 const CONF = ai.CONF;
 const RUN = global.CHANAI_RUN ?? ai.RUN;
 const PERSIST = global.CHANAI_PERSIST ?? ai.PERSIST;
+const KEEPER = global.CHANAI_KEEPER ?? [ ai.KEEPER ];
 
 const STALE = 300;	/* status older than this: the daemon is not running */
 
@@ -42,21 +43,6 @@ function read_json(path) {
 	try { v = json(readfile(path) ?? ''); } catch (e) { v = null; }
 
 	return v;
-}
-
-function history_read(path) {
-	const out = [];
-
-	for (let l in split(readfile(path) ?? '', '\n')) {
-		if (l == '') continue;
-
-		let r;
-
-		try { r = json(l); } catch (e) { r = null; }
-		if (type(r) == 'object') push(out, r);
-	}
-
-	return out;
 }
 
 function yes(v) {
@@ -247,8 +233,11 @@ const methods = {
 
 			let h = read_json(`${RUN}/history.json`);
 
-			if (type(h) != 'array')
-				h = history_read(PERSIST);
+			if (type(h) != 'array') {
+				/* after a start, before the daemon */
+				system([ ...KEEPER, 'load', '--run', RUN, '--persist', PERSIST ], 10000);
+				h = read_json(`${RUN}/history.json`) ?? [];
+			}
 
 			const cut = time() - (range == '7d' ? 7 * 86400 : 86400);
 			let ev = filter(h, (e) => type(e) == 'object' && e.t >= cut && (!a.radio || e.radio == a.radio));

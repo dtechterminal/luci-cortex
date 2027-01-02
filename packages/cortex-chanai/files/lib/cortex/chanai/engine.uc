@@ -19,7 +19,7 @@
 //   tz_offset() -> seconds east of UTC (optional),
 //   calls() -> parse_calls(), csa(r, args) -> { ok, error },
 //   remember(r, channel) -> { ok, skipped, error },
-//   persist_history(events) -> bool, events() -> [{ type, ifname, freq, t }],
+//   persist_history() -> bool, events() -> [{ type, ifname, freq, t }],
 //   requests() -> [{ id, cmd, radio, plan_id, force }],
 //   write_status(obj), write_history(events), write_state(obj), log(msg)
 //
@@ -36,6 +36,7 @@ export function create(env, saved) {
 		radios: {},
 		history: [],
 		last_flash: saved?.last_flash ?? 0,
+		last_history: saved?.last_history ?? 0,
 		dirty: false,
 		pending_remember: saved?.pending_remember ?? {},
 		night: saved?.night ?? { key: null, done: {}, retry: {}, pending: {} },
@@ -66,7 +67,7 @@ export function create(env, saved) {
 	}
 
 	/* every event goes to flash with the next persist() (which waits for
-	 * the run to end and for FLASH_GAP); ram_only events never cause a
+	 * the run to end, for FLASH_GAP and HISTORY_GAP); ram_only events never cause a
 	 * flash write by themselves */
 	function event(e, ram_only) {
 		push(S.history, e);
@@ -849,7 +850,7 @@ export function create(env, saved) {
 	}
 
 	/* --------------------------------------------------------------
-	 * flash: remembered channel and history, one write per 10 min
+	 * flash: remembered channel, one write per 10 min, and the history, one a day
 	 * ----------------------------------------------------------- */
 
 	/* a run (confirming scan, move, post-checks, switch-back) is going on */
@@ -884,11 +885,15 @@ export function create(env, saved) {
 			log(`${name}: channel ${ch} not remembered (${res?.skipped ?? res?.error ?? 'error'})`);
 		}
 
-		if (S.dirty) {
-			if (env.persist_history(slice(S.history, -ai.PERSIST_CAP)))
-				S.last_flash = now;
+		if (S.dirty && now - S.last_history >= ai.HISTORY_GAP) {
+			S.last_history = now;
 
-			S.dirty = false;
+			/* it takes the copy in memory */
+			env.write_history?.(S.history);
+			if (env.persist_history()) {
+				S.last_flash = now;
+				S.dirty = false;
+			}
 		}
 	}
 
@@ -1023,7 +1028,7 @@ export function create(env, saved) {
 	}
 
 	function dump() {
-		return { last_flash: S.last_flash, pending_remember: S.pending_remember, night: S.night };
+		return { last_flash: S.last_flash, last_history: S.last_history, pending_remember: S.pending_remember, night: S.night };
 	}
 
 	function tick() {

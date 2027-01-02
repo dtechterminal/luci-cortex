@@ -24,12 +24,23 @@ SO="$wrt/staging_dir/hostpkg/lib/ucode"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+. "$top/packages/cortex-store/tests/build.sh"
+store_build "$tmp/so" || { [ -z "$CI" ] || exit 1; echo "skip cortex-chanai: $STORE_WHY"; exit 0; }
+LIBS="$LIBS -L $H/lib/ucode/*.so -L $tmp/so/*.so"
+mkdir "$tmp/root"; export CORTEX_STORE_ROOT="$tmp/root"
+# the program between memory and flash, as the daemon and rpcd start it
+cat > "$tmp/keeper" <<K
+#!/bin/sh
+set -f
+exec "$UCODE" -S $LIBS "$pkg/files/cortex-chanai-keep.uc" "\$@"
+K
+chmod +x "$tmp/keeper"
 
 echo "== scorer, planner, engine"
 "$UCODE" -S $LIBS -D FIXTURES="$here/fixtures" "$here/test.uc"
 
 echo "== glue: sys env, CLI, rpcd plugin (stub modules)"
-"$UCODE" -S -L "$here/stubs/*.uc" $LIBS -D FIXTURES="$here/fixtures" -D TMP="$tmp" -D PKG="$pkg" "$here/glue.uc"
+"$UCODE" -S -L "$here/stubs/*.uc" $LIBS -D FIXTURES="$here/fixtures" -D TMP="$tmp" -D PKG="$pkg" -D "KEEPER=[\"$tmp/keeper\"]" "$here/glue.uc"
 
 echo "== channel plan: the web UI's planOf() reads a plan like plan_from_uci()"
 # Settings > WiFi parses the staged wireless config itself (set/wifi.js
@@ -66,10 +77,11 @@ else
 fi
 
 echo "== daemon CLI on the stub router"
+mkdir "$tmp/root2"; export CORTEX_STORE_ROOT="$tmp/root2"
 cli() { CHANAI_STUB=$tmp/stub.json CHANAI_STUB_LOG=$tmp/stub.log "$UCODE" -S -L "$here/stubs/*.uc" $LIBS "$pkg/files/cortex-chanai.uc" "$@"; }
 cli optimize radio1 --run "$tmp/d" > "$tmp/q.json"
 cli optimize 'radio1;x' --run "$tmp/d" > "$tmp/bad.json"
-cli daemon --run "$tmp/d" --persist "$tmp/d/persist.jsonl" --sysfs "$tmp/ieee80211"
+cli daemon --run "$tmp/d" --persist "$tmp/d/persist.jsonl" --keeper "$tmp/keeper" --sysfs "$tmp/ieee80211"
 cli status --run "$tmp/d" > "$tmp/status.json"
 python3 - "$tmp" <<'PY'
 import json, os, sys

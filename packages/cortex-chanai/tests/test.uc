@@ -428,7 +428,7 @@ function fake(o) {
 			return { ok: true };
 		},
 		remember: (r, ch) => { push(F.remember_log, { t: F.t, ch: ch }); return { ok: true }; },
-		persist_history: (h) => { push(F.persist_log, { t: F.t, n: length(h) }); return true; },
+		persist_history: () => { push(F.persist_log, { t: F.t }); return true; },
 		events: () => { const e = F.ev; F.ev = []; return e; },
 		requests: () => { const q = F.req; F.req = []; return q; },
 		write_status: (s) => { F.status = s; },
@@ -783,6 +783,11 @@ F.run_until(T0 + 120);
 push(F.ev, { type: 'radar', ifname: 'phy1-ap0', freq: 5745, t: F.t });
 F.run_until(T0 + 1500);
 eq(length(F.persist_log), 1, 'a radar event is persisted');
+push(F.ev, { type: 'radar', ifname: 'phy1-ap0', freq: 5745, t: F.t });
+F.run_until(F.t + 1500);
+eq(length(F.persist_log), 1, 'a second one the same day waits');
+F.run_until(F.persist_log[0].t + ai.HISTORY_GAP + 120);
+eq(length(F.persist_log), 2, 'and goes out after a day');
 
 /* the sample ring stays small */
 F = fake();

@@ -64,12 +64,13 @@ export const LIMITS = {
  * status sends each radio's busy flag from them */
 export const BUSY_STATES = [ 'scanning', 'confirming', 'applying', 'checking', 'rollback' ];
 
-/* the uci config, the run directory (RAM: status, requests, history) and
- * the history kept over reboots and upgrades (cortex-chanai.keep names
- * the same file; the host tests check it) */
+/* the uci config, the run directory (RAM: status, requests, history), the
+ * history of before the store (cortex.chanai.kept; cortex-chanai.keep names
+ * the same file, the host tests check it) and the program between both */
 export const CONF = 'cortex-chanai';
 export const RUN = '/var/run/cortex-chanai';
 export const PERSIST = '/etc/cortex/chanai-history.jsonl';
+export const KEEPER = '/usr/libexec/cortex-keep/chanai';
 
 export const CSA_COUNT = 10;		/* beacons before the switch */
 export const CHECK_1 = 60;		/* post-checks after a move, s */
@@ -79,6 +80,7 @@ export const RETRY = 600;		/* deferred nightly run: try again in 10 min */
 export const PLAN_TTL = 7200;		/* a proposal can be applied for 2 h */
 export const NIGHT_PLAN_TTL = 86400;	/* a nightly one that waits for the user: 24 h */
 export const FLASH_GAP = 600;		/* at most one flash write per 10 min */
+export const HISTORY_GAP = 86400;	/* the history: one a day */
 export const RADAR_BAN = 1800;		/* radar on a channel: 30 min ban */
 export const RADAR_DECAY = 7 * 86400;
 export const CONFIRM_SAMPLES = 3;
@@ -89,7 +91,6 @@ export const ROLLBACK_RETRY = 30;	/* a switch-back waiting for a call: retry eve
 export const ROLLBACK_SOFT_MAX = 1800;	/* busy devices delay a switch-back at most 30 min */
 export const HISTORY_CAP = 500;
 export const HISTORY_AGE = 7 * 86400;
-export const PERSIST_CAP = 200;
 
 /* 160 MHz on a radio needs passed box tests recorded in the build; none
  * have passed on any radio this firmware supports */

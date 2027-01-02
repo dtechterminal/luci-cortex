@@ -15,7 +15,7 @@
 //  - wireless.<radio>.channel, committed with libuci (no ubus config event,
 //    so nothing reloads), only for "Remember channel";
 //  - its own files: RAM under /var/run/cortex-chanai and the history in
-//    /etc/cortex/chanai-history.jsonl (rate-limited by the engine).
+//    the store (KEEPER, rate-limited by the engine).
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -37,6 +37,7 @@ try {
 /* cortex.chanai's (the rpcd plugin reads the same files) */
 export const RUN = ai.RUN;
 export const PERSIST = ai.PERSIST;
+export const KEEPER = ai.KEEPER;
 export const CONF = ai.CONF;
 
 const NL = nl80211.const;
@@ -75,22 +76,6 @@ export function seed() {
  * this feed, and ucode's require() cannot load an ES module (one that
  * uses export), so a guarded require would always fall back to this. */
 const ASTERISK_BIN = '/usr/sbin/asterisk';
-
-/* JSON-lines history file -> array (same format as cortex-speedtest's) */
-export function history_read(path) {
-	const out = [];
-
-	for (let l in split(fs.readfile(path) ?? '', '\n')) {
-		if (l == '') continue;
-
-		let r;
-
-		try { r = json(l); } catch (e) { r = null; }
-		if (type(r) == 'object') push(out, r);
-	}
-
-	return out;
-}
 
 /*
  * The phy of a wifi-device from its config, read-only, the way wifi-scripts'
@@ -163,13 +148,14 @@ export function listen(queue, wake) {
 
 /*
  * The env for cortex.chanai.engine. opts: { ubus (connection), run: dir,
- * persist: file, events: [] (queue the daemon fills), log: fn,
+ * persist: file, keeper: command, events: [] (queue the daemon fills), log: fn,
  * sysfs: /sys/class/ieee80211 }.
  */
 export function create(opts) {
 	const ubus = opts.ubus;
 	const run = opts.run ?? RUN;
 	const persist = opts.persist ?? PERSIST;
+	const keeper = opts.keeper ?? [ KEEPER ];
 	const queue = opts.events ?? [];
 	const sysfs = opts.sysfs;
 
@@ -411,11 +397,8 @@ export function create(opts) {
 			return c.commit('wireless') ? { ok: true } : { ok: false, error: 'uci commit failed' };
 		},
 
-		persist_history: function(events) {
-			fs.mkdir(replace(persist, /\/[^\/]*$/, ''));
-
-			return write_atomic(persist, join('\n', map(events, (e) => sprintf('%J', e))) + '\n');
-		},
+		/* a program of its own: the database stays out of this daemon */
+		persist_history: () => system([ ...keeper, '--run', run, '--persist', persist ], 30000) == 0,
 
 		events: function() {
 			const out = [ ...queue ];
