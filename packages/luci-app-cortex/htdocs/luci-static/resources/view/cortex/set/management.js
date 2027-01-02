@@ -324,7 +324,7 @@ return view.extend({
 			help: _('Client pictures are loaded by the browser from Ubiquiti\'s server (static.ui.com); the router downloads Ubiquiti\'s device list once a day to match clients. Off: the built-in icons only, nothing is fetched.')
 		});
 		af.check('ispOn', _('ISP lookup'), this.ispOn, _('Show the name and logo of your Internet provider'), {
-			help: _('The router asks Cloudflare (speed.cloudflare.com) once a day, and when the Internet connection changes, for the AS number of its public address, and names it from a built-in list of Indian providers. For a line that is passed on to another router it asks Team Cymru (cymru.com, over DNS) instead, with the first 32 bits of the line\'s IPv6 prefix: the provider\'s part, not yours. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
+			help: _('The router asks Cloudflare (speed.cloudflare.com) once a day, and when the Internet connection changes, for the AS number of its public address, and names it from a built-in list of Indian providers. For a line that is passed on to another router it asks Team Cymru (cymru.com, over DNS) instead, with the first 32 bits of the line\'s IPv6 prefix, and once more with the first 40 if nobody is known for those: a part that many customers share, never your whole prefix. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
 		});
 		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. %s, up to %d KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.')
 			.format(brand.LOGO_TYPES.map((t) => t.toUpperCase()).join(_(' or ')), brand.LOGO_MAX / 1024) });

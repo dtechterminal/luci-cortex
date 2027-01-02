@@ -101,7 +101,8 @@ repositories. Set `DTTOS_MAIN` to a checkout of it (default: beside this one).
   are separate lookups, on purpose (owner, 2026-12-08). One case of `cortex-isp`
   asks Team Cymru too (owner, 2027-01-02): a line that is passed on to another
   router, which Cloudflare cannot name, as it names the one who asks. Only the
-  first 32 bits of its IPv6 prefix are sent, over DNS, under the same setting.
+  first 32 bits of its IPv6 prefix are sent, over DNS, under the same setting,
+  and 40 where nobody is known for those, never more (`isp.uc` `PART_BITS`).
 
 Owner decisions of 2026-12-08, now one value each:
 - Latency is good up to `latency.js` GOOD (50 ms); the dashboard health bar

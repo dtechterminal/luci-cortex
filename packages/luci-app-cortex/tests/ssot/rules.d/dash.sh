@@ -15,6 +15,10 @@ done
 key=$(sed -n "s/^export const PASSED = '\(.*\)';/\1/p" "$app/root/usr/share/ucode/cortex/isp.uc")
 [ -n "$key" ] && grep -rqF "isps?.['$key']" "$res" || no "no page reads the provider under isp.uc PASSED ($key)"
 
+# how much of its prefix is sent: the help text says what isp.uc does
+bits=$(sed -n "s/^export const PART_BITS = \[ \([0-9]*\), \([0-9]*\) \];/first \1 bits .* first \2 /p" "$app/root/usr/share/ucode/cortex/isp.uc")
+[ -n "$bits" ] && grep -q "Team Cymru.*$bits" "$res/view/cortex/set/management.js" || no "management.js: the help of ISP lookup does not say how many bits are sent (isp.uc PART_BITS: $bits)"
+
 # what is kept over a restart lies where the pages and the probes have it
 keep=$app/root/usr/libexec/cortex-keep/charts
 rrd=$(sed -n "s/^const RRD_DIR = '\(.*\)';/\1/p" "$res/cortex/data.js")

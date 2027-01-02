@@ -23,10 +23,11 @@
 //   /tmp/cortex/isp.json (without curl it is asked along the router's own
 //   route, as with no device).
 //
-//        cortex-isp <key> @passed <8 hex digits>
+//        cortex-isp <key> @passed <provider_part()>
 //   The line that is passed on to another router: nothing can be asked through
-//   it, so Team Cymru is asked over DNS who announces the first 32 bits of its
-//   IPv6 prefix (isp.uc provider_part()). Only for this case (owner, 2027-01-02).
+//   it, so Team Cymru is asked over DNS who announces the first bits of its
+//   IPv6 prefix, and a few more where nobody is known for those (isp.uc
+//   PART_BITS). Only for this case (owner, 2027-01-02).
 //
 // Licensed to the public under the Apache License 2.0.
 
@@ -65,19 +66,28 @@ function write(files, res) {
 
 if (ARGV[1] == isp.PASSED) {
 	const txt = (name) => {
-		const p = name ? popen(`nslookup -type=TXT ${name} 2>/dev/null`, 'r') : null, out = p?.read('all');
+		const p = name ? popen(`nslookup -type=TXT ${name} 2>/dev/null`, 'r') : null, text = p?.read('all');
 
-		p?.close();
-		return out;
+		return { text, code: p?.close() };
 	};
-	const asn = isp.origin_asn(txt(isp.origin_name(ARGV[2])));
+	let asn = null, unknown = false;
+
+	for (let bits in isp.PART_BITS) {
+		const r = txt(isp.origin_name(ARGV[2], bits));
+
+		asn = isp.origin_asn(r.text);
+		unknown = isp.origin_unknown(r.text, r.code);
+		if (!unknown)
+			break;
+	}
+
 	let name = asn ? known_name(asn) : null, org = null;
 
 	if (asn && !name) {
-		org = isp.as_org(txt(isp.as_name(asn)));
+		org = isp.as_org(txt(isp.as_name(asn)).text);
 		name = isp.short_name(org ?? `AS${asn}`, isp.asn_words());
 	}
-	write(isp.paths(isp.PASSED), asn ? { asn, name, org } : { error: 'no answer' });
+	write(isp.paths(isp.PASSED), asn ? { asn, name, org } : { error: unknown ? isp.UNKNOWN : 'no answer' });
 	exit(0);
 }
 
