@@ -17,6 +17,8 @@ import * as fs from 'fs';
 import * as ubus from 'ubus';
 import { cursor } from 'uci';
 import { passthrough_client } from 'cortex.flows';
+import * as charts from 'cortex.charthistory';
+import { drive_ranges } from 'cortex.common';
 
 /* MB on the drive. One file of FAT32 ends at 4 GB */
 export const SIZES = [ 256, 1024, 2048, 3900 ];
@@ -46,6 +48,8 @@ export function settings() {
 	const s = c.get_all('cortex', 'flows') ?? {}, size = +s.history_size;
 
 	return {
+		/* the charts that are kept with it (cortex.charthistory) do not need the recorder */
+		charts: length(drive_ranges(c)) > 0 && !!match(s.history_drive ?? '', UUID_RE),
 		on: s.history == '1' && !!match(s.history_drive ?? '', UUID_RE) && s.mode != 'off',
 		drive: match(s.history_drive ?? '', UUID_RE) ? s.history_drive : null,
 		name: s.history_name ?? null,
@@ -184,14 +188,14 @@ function find_mount(uuid) {
 
 /* fn(database) with the drive's database open. -> what it gives, or { error }:
  * gone, readonly, full, damaged, io (the module's words), clock */
-function with_store(a, fn) {
+function with_store(a, fn, name, limit) {
 	const s = store(), m = s ? find_mount(a.drive) : null;
 
 	if (!s) return { error: 'missing' };
 	if (!m) return { error: 'gone' };
 	if (m.ro) return { error: 'readonly' };
 
-	const db = s.open('flows', { mount: m.mount, limit: a.size * 1048576 });
+	const db = s.open(name ?? 'flows', { mount: m.mount, limit: limit ?? a.size * 1048576 });
 	if (!db) return { error: s.error() ?? 'io' };
 
 	let r;
@@ -293,15 +297,45 @@ function ask(a) {
 function info(a) { return with_store(a, facts); }
 
 function clear(a) {
-	return with_store(a, (db) => ({ error: db.clear() ?? null, rows: 0, bytes: 0, oldest: null, newest: null }));
+	const r = with_store(a, (db) => ({ error: db.clear() ?? null, rows: 0, bytes: 0, oldest: null, newest: null }));
+
+	for (let name in [ 'latency', 'traffic' ])
+		if (!r.error)
+			r.error = with_store(a, (db) => ({ error: db.clear() ?? null }), name, charts.LIMIT).error;
+	return r;
 }
 
-export const JOBS = { write, ask, info, clear };
+/* -- the charts -- */
+
+const lat = () => { try { return loadstring('import * as l from "cortex.latency"; return l;')(); } catch (e) { return null; } };
+/* a target's points of the last day, from the files of cortex-latency */
+const day = (l, id, host) => charts.points(l?.points_text(`${l.RUN_DIR}/hist`, `${l.RUN_DIR}/day`, id, host, '24h', time()));
+const hours = (after) => ubus.connect()?.call('cortex-clientid', 'hours', { after })?.hours ?? [];
+
+/* what the two services have and the drive does not */
+function keep(a) {
+	if (time() < CLOCK_MIN) return { error: 'clock' };
+
+	const l = lat(), targets = {};
+	cursor().foreach('cortex-latency', 'target', (t) => { if (l && t.host && t.enabled != '0') targets[t.host] = day(l, t['.name'], t.host); });
+
+	const r = with_store(a, (db) => ({ error: charts.keep_latency(db, targets, time()) }), 'latency', charts.LIMIT);
+	return r.error ? r : with_store(a, (db) => ({ error: charts.keep_traffic(db, hours(db.info().newest ?? 0), time()) }), 'traffic', charts.LIMIT);
+}
+
+/* { kind: 'latency', id, host, range } or { kind: 'traffic', mac, range } */
+function chart(a) {
+	return with_store(a, (db) => a.kind == 'latency'
+		? { points: charts.latency(db, a.host, a.range, time(), day(lat(), a.id, a.host)) }
+		: charts.traffic(db, a.mac, a.range, time(), hours(db.info().newest ?? 0)), a.kind, charts.LIMIT);
+}
+
+export const JOBS = { write, ask, info, clear, keep, chart };
 
 /* -- the service: when which job runs -- */
 
 const MAX_WAIT = 8;
-const LATE = { write: 120, clear: 120, info: 60, ask: 20 };	/* s */
+const LATE = { write: 120, clear: 120, info: 60, ask: 20, keep: 60, chart: 20 };	/* s */
 
 /*
  * env: { run(job, args, done) -> { kill, alive }, now(), call(object, method,
@@ -312,6 +346,8 @@ export function service(cfg, env) {
 	const s = { state: cfg.on ? 'start' : 'off', oldest: null, newest: null, rows: 0, bytes: 0, written: null, missed: 0, restarted: false };
 	const queue = [];
 	let at = env.load(), busy = null, mounts = null, held = 0, last = 0;
+	/* the charts: when they were kept, whether that went well, and the drives then */
+	let kept = null, kept_ok = false, kept_mounts = null;
 
 	let next;
 	next = () => {
@@ -369,7 +405,14 @@ export function service(cfg, env) {
 				j.done({ error: 'slow' });
 				for (let q in splice(queue, 0)) q.done({ error: 'slow' });
 			}
-			if (!cfg.on || busy || env.now() < held) return;
+			if (busy || env.now() < held) return;
+			/* once an hour; sooner when it did not work and another drive is there */
+			if (cfg.charts && (kept == null || env.now() - kept >= charts.EVERY || (!kept_ok && env.mounts() != kept_mounts))) {
+				kept = env.now();
+				kept_mounts = env.mounts();
+				add('keep', {}, (r) => { kept_ok = !r.error; });
+			}
+			if (!cfg.on) return;
 			if (s.state == 'gone' && env.mounts() == mounts) return;
 
 			const r = last && s.state == 'ok' ? env.call('cortex-flowd', 'records', { limit: 0 }) : null;
@@ -380,6 +423,11 @@ export function service(cfg, env) {
 		ask: (a, done) => {
 			if (!cfg.on || s.state in [ 'off', 'start', 'gone', 'slow', 'missing' ] || !at || env.now() < held) return done({ error: s.state });
 			add('ask', a, done, true);
+		},
+		chart: (a, done) => {
+			if (!cfg.charts || s.state == 'slow' || env.now() < held || !(a.range in keys(charts.RANGES)) || !(a.kind in [ 'latency', 'traffic' ]))
+				return done({ error: s.state });
+			add('chart', a, done, true);
 		},
 		clear: (done) => add('clear', {}, (r) => {
 			if (!r.error) {

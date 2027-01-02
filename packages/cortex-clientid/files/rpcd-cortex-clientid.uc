@@ -43,6 +43,7 @@
 import { readfile, writefile, access } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
+import { drive_ranges } from 'cortex.common';
 import { CLASSES, ICONS, valid_icon, valid_class, icon_for, icon_class } from 'cortex.clientid.classify';
 import { normmac, clean, is_private_mac } from 'cortex.clientid.wire';
 import * as fp from 'cortex.clientid.fingerprint';
@@ -298,14 +299,22 @@ const methods = {
 		args: { mac: '', range: '' },
 		call: function(req) {
 			const mac = normmac(req.args?.mac);
-			const range = req.args?.range ?? '1h';
+			const range = req.args?.range ?? '1h', longer = drive_ranges(cursor());
 
-			if (!mac || (range != '1h' && range != '1d'))
+			if (!mac || !(range in [ '1h', '1d', ...longer ]))
 				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			/* from the USB drive. One can be slow: rpcd answers others meanwhile */
+			if (range in longer) {
+				const bus = connect();
+
+				return bus.defer('cortex-flow-history', 'chart', { kind: 'traffic', mac, range },
+					(rc, d) => req.reply({ mac, range, longer, ...(rc || !d ? { error: 'slow' } : d) }));
+			}
 
 			const r = daemon_call('history', { mac: mac, range: range });
 
-			return r ?? { mac: mac, range: range, running: false };
+			return { ...(r ?? { mac: mac, range: range, running: false }), longer };
 		}
 	},
 

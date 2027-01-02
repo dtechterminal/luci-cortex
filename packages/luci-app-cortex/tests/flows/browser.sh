@@ -37,7 +37,7 @@ python3 "$here/news.py" "$work/w"
 mkdir -p "$work/drive"
 BENCH=$here/bench BENCH_STATE=$work/w BENCH_DRIVE=$work/drive RECORDER=$work/w/recorder FLOWS_MODE=all FLOWS_EPOCH=$(date +%s) \
 	"$UCODE" -L "$here/bench/drive/*.uc" -L "$here/bench/rpcd/*.uc" -L "$top/packages/luci-app-cortex/root/usr/share/ucode/*.uc" \
-	-L "$top/packages/cortex-nas/files/lib/*.uc" -L "$work/w/real/*.so" -L "$here/bench/mods/*.uc" -L "$UCODE_SO/*.so" "$here/history.uc" 120
+	-L "$top/packages/cortex-nas/files/lib/*.uc" -L "$top/packages/cortex-common/files/lib/*.uc" -L "$top/packages/cortex-latency/files/lib/*.uc" -L "$work/w/real/*.so" -L "$here/bench/mods/*.uc" -L "$UCODE_SO/*.so" "$here/history.uc" 120
 
 node=${NODE:-}
 for n in "$(command -v node || true)" "$HOME"/.local/lib/nodejs/*/bin/node "$HOME"/.nvm/versions/node/*/bin/node; do

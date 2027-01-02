@@ -521,6 +521,9 @@ return view.extend({
 			fmt: (v) => data.fmtRate(v),
 			empty: [ _('Needs More Data'), _('Sampled every 30 seconds from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
 			load: (range) => L.resolveDefault(callHistory(c.mac, range), null).then((h) => {
+				/* a week and a month: with a USB drive that keeps them */
+				node.ranges([ '1h', '1d', ...(h?.longer || []) ]);
+
 				if (!h || h.start == null || !Array.isArray(h.rx))
 					return null;
 

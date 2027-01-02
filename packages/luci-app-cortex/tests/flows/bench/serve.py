@@ -187,7 +187,7 @@ def call(obj, method, args):
             return [4]
         with lock:
             out = ucode(str(BENCH / 'call.uc'), str(ROOT / 'usr/share/rpcd/ucode/cortex-flows.uc'), method, json.dumps(args),
-                        mods=('-L', str(BENCH / 'rpcd/*.uc'), *(('-L', str(BENCH / 'drive/*.uc'), '-L', str(PACKAGES / 'cortex-nas/files/lib/*.uc')) if state.get('drive') else ()), '-L', str(ROOT / 'usr/share/ucode/*.uc'), '-L', str(WORK / 'real/*.so')))
+                        mods=('-L', str(BENCH / 'rpcd/*.uc'), *(('-L', str(BENCH / 'drive/*.uc'), '-L', str(PACKAGES / 'cortex-nas/files/lib/*.uc')) if state.get('drive') else ()), '-L', str(ROOT / 'usr/share/ucode/*.uc'), '-L', str(PACKAGES / 'cortex-common/files/lib/*.uc'), '-L', str(WORK / 'real/*.so')))
         return [0, renamed(json.loads(out))] if out else [2]
     if obj == 'cortex.nas' and method == 'status':
         disk = {'device': '/dev/sda1', 'label': 'Stick', 'uuid': '1234-ABCD', 'type': 'exfat', 'mount': '/mnt/sda1', 'ro': False, 'size': 31e9, 'used': 2e9, 'avail': 29e9, 'share': 'Stick'}

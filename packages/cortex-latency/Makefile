@@ -13,7 +13,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-latency
 PKG_VERSION:=1.0
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -23,7 +23,7 @@ define Package/cortex-latency
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Internet latency monitor (Google, Microsoft, Cloudflare) for Cortex
-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uci \
+  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uci +ucode-mod-ubus \
 	+curl +rpcd +rpcd-mod-ucode +cortex-common
   PKGARCH:=all
 endef

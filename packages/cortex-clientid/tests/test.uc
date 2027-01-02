@@ -536,6 +536,22 @@ section('history');
 	q = hist.query(h, B, '1h');
 	eq([ q.rx[59], q.rx[0], length(filter(q.rx, (v) => v)) ], [ 60, 0, 1 ], 'long gap clears old minutes');
 
+	// whole hours, for the history on a drive
+	{
+		const g = hist.create({}), H0 = T0 - T0 % 3600;
+
+		eq(hist.hours(g, 0), [], 'no samples: no hours');
+		for (let t = H0 + 1800, v = 0; t <= H0 + 4 * 3600 + 60; t += 30, v += 10)
+			hist.sample(g, t, [ [ A, v, 2 * v ], [ B, t < H0 + 7200 ? 0 : 7, 0 ] ]);
+		const q = hist.hours(g, 0);
+		eq(map(q, (x) => x[0] - H0), [ 3600, 7200, 10800 ], 'the first, half hour and the running one are not in it');
+		eq(q[1][1][A], [ 1200, 2400 ], 'the sum of an hour');
+		eq([ q[0][1][B], q[1][1][B], q[2][1][B] ], [ null, [ 7, 0 ], null ], 'only with traffic');
+		eq(map(hist.hours(g, H0 + 7200), (x) => x[0] - H0), [ 10800 ], 'only the newer ones');
+		hist.sample(g, H0 + 30 * 3600 + 60, [ [ A, 999999, 0 ], [ B, 7, 0 ] ]);
+		eq(hist.hours(g, 0)[0][0] - H0, 7 * 3600, 'not further back than the slots');
+	}
+
 	// size bound for 64 clients
 	const big = hist.create({});
 	let rows = [];

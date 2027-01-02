@@ -7,6 +7,7 @@
 //                                     avg, min, max, jitter, loss, spark: [[t, ms, loss%]],
 //                                     icon: { state: ok|pending|failed|none, mtime, type } }] }
 //   history { target, range: 1h|24h } -> { target, range, step, points: [[t, avg, min, max, loss%]] }
+//           range 1w|1m: from the USB drive, when status has them in "longer"
 //   histories { ranges: [ 1h, 24h ] } -> { "1h": { id: lines }, "24h": { id: lines } }
 //                                   every enabled target's points in one answer, as text:
 //                                   one line "t avg min max loss%" per point, "-" for none
@@ -27,6 +28,8 @@
 
 import { readfile, stat, writefile, mkdir } from 'fs';
 import { cursor } from 'uci';
+import { connect } from 'ubus';
+import { drive_ranges } from 'cortex.common';
 import * as lat from 'cortex.latency';
 
 const CONF = 'cortex-latency';
@@ -115,6 +118,7 @@ const methods = {
 				defaults: lat.DEFAULTS,
 				intervals: lat.INTERVALS,
 				tcp_port: lat.TCP_PORT,
+				longer: drive_ranges(c),
 				targets: map(cfg.targets, (t) => {
 					/* the daemon's data only while it is for this host */
 					const d = ts[t.id]?.host == t.host ? ts[t.id] : null;
@@ -142,13 +146,23 @@ const methods = {
 			if (!id)
 				return { error: 'target must be a target id' };
 
-			if (!(range in STEP))
+			const c = cursor(), longer = drive_ranges(c);
+
+			if (!(range in STEP) && !(range in longer))
 				return { error: 'range must be 1h or 24h' };
 
-			const host = cursor().get(CONF, id, 'host');
+			const host = c.get(CONF, id, 'host');
 
 			if (!host)
 				return { error: 'no such target' };
+
+			/* a drive can be slow: rpcd answers others meanwhile */
+			if (range in longer) {
+				const bus = connect();
+
+				return bus.defer('cortex-flow-history', 'chart', { kind: 'latency', id, host, range },
+					(rc, d) => req.reply({ target: id, range, points: d?.points ?? [], error: rc || !d ? 'slow' : d.error }));
+			}
 
 			return { target: id, range, step: STEP[range], points: lat.parse_points(points(id, host, range)) };
 		}

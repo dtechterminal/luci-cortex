@@ -169,10 +169,39 @@ if (!REAL) is(JOBS.write({ drive: args.drive, size: 0.005, at: { ...at, run: 'be
 	const off = service({ on: false, drive: 'D', size: 1024 }, env);
 	for (let i = 0; i < 5; i++) { clock += 600; off.tick(); }
 	is(length(jobs) == 8 && off.status().state == 'off', 'off: nothing is written');
+	off.chart({ kind: 'latency', range: '1w' }, (r) => got = r);
+	is(got.error && length(jobs) == 8, 'off: no charts either');
 	off.clear((r) => got = r);
 	is(jobs[8].job == 'clear', 'Delete History works when it is off');
 	jobs[8].done({ error: null, rows: 0, bytes: 0, oldest: null, newest: null });
 	is(saved.upto == 319 && saved.shift == -319, 'what is in memory is not written again after it', saved);
+}
+/* -- the charts that are kept with it -- */
+{
+	let clock = 1000, mounts = 'a', got = null;
+	const jobs = [];
+	const s = service({ on: false, charts: true, drive: 'D', size: 1024 }, { now: () => clock, mounts: () => mounts, call: () => null, load: () => null, save: () => null,
+		run: (job, a, done) => { const j = { job, a, done }; push(jobs, j); return { kill: () => null }; } });
+	s.tick();
+	is(length(jobs) == 1 && jobs[0].job == 'keep' && jobs[0].a.drive == 'D', 'charts: kept also without the recorder', map(jobs, (j) => j.job));
+	jobs[0].done({ error: null });
+	clock += 1800; s.tick();
+	is(length(jobs) == 1, 'charts: not twice an hour');
+	clock += 1800; s.tick();
+	is(length(jobs) == 2, 'charts: once an hour');
+	jobs[1].done({ error: 'gone' });
+	clock += 30; s.tick();
+	is(length(jobs) == 2, 'charts: no drive, nobody looks for it');
+	mounts = 'b'; s.tick();
+	is(length(jobs) == 3, 'charts: one came');
+	jobs[2].done({ error: null });
+	s.chart({ kind: 'latency', id: 't', host: 'example.net', range: '1w' }, (r) => got = r);
+	is(jobs[3].job == 'chart' && jobs[3].a.host == 'example.net', 'charts: a question');
+	jobs[3].done({ points: [] });
+	is(got.points, 'charts: an answer');
+	s.chart({ kind: 'names', range: '1w' }, (r) => got = r);
+	s.chart({ kind: 'traffic', range: '1y' }, (r) => got = r);
+	is(got.error && length(jobs) == 4, 'charts: only these two, and their ranges');
 }
 printf('history on a drive: %d passed, %d failed\n', n - bad, bad);
 exit(bad ? 1 : 0);
