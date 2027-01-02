@@ -105,7 +105,7 @@ function recorder_args(a) {
 		if (v === false) bad = true;
 		else if (v != null) p[k] = v;
 	}
-	for (let k in [ 'offset', 'limit', 'since', 'before', 'dport', 'from' ])
+	for (let k in [ 'offset', 'limit', 'since', 'before', 'dport', 'from', 'step' ])
 		if (type(a[k]) == 'int' && a[k] > 0)
 			p[k] = a[k];
 
@@ -288,8 +288,9 @@ const methods = {
 		call: flow_list('live')
 	},
 
+	/* step: with since, also "bars", the flows of each so many seconds (400 at most) */
 	counts: {
-		args: { ...FILTER_ARGS, filter: '', limit: 0, live: false },
+		args: { ...FILTER_ARGS, filter: '', limit: 0, live: false, step: 0 },
 		call: function(req) {
 			const p = recorder_args(req.args ?? {});
 			if (p && req.args?.live === true) p.live = true;

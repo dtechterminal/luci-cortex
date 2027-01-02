@@ -1,0 +1,146 @@
+/*
+ * The dashboard in a real browser (Chromium), on a busy made-up home
+ * (dashdata.mjs): the chart's views, choices and hover box, the connections'
+ * tabs, the folding column, the widgets, and a phone moved with a finger.
+ *   node dash.mjs <chromium>
+ */
+import { sleep } from './cdp.mjs';
+import { suite } from './suite.mjs';
+import { busy } from './dashdata.mjs';
+
+const { test, run } = await suite('dashboard');
+const PHONE = { page: { width: 390, height: 844, phone: true } };
+const chart = (p) => p.until(() => document.querySelector('.u-plot .u-line.down')?.getAttribute('d')?.length > 50, 'the chart');
+const lines = (p) => p.eval(() => [ 'u-line.down', 'u-line.up', 'u-line.lat', 'u-line.loss', 'u-blocks', 'u-bars' ].filter((c) => document.querySelector(`.u-plot .${c}`)).join(' '));
+const kv = (p, name) => p.eval((name) => [ ...document.querySelectorAll('.u-dcol .u-kv') ].find((r) => r.firstChild.textContent.startsWith(name))?.lastChild.textContent, name);
+const text = (p, sel) => p.eval((sel) => document.querySelector(sel)?.textContent ?? '', sel);
+const open = { change: busy };
+
+test('the chart: what it has, and what its boxes take away', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await chart(p);
+	await p.until(() => document.querySelector('.u-plot .u-line.lat') && document.querySelector('.u-plot .u-blocks'), 'latency and devices');
+	is(await lines(p) == 'u-line.down u-line.up u-line.lat u-line.loss u-blocks', 'all five of them', await lines(p));
+	for (const [ box, gone ] of [ [ 'Avg. Latency', 'u-line.lat' ], [ 'Packet Loss', 'u-line.loss' ], [ 'WiFi Devices', 'u-blocks' ] ]) {
+		await p.click(`.u-dbox[aria-label="${box}"]`);
+		is(!(await lines(p)).includes(gone), `${box}: gone without its box`);
+	}
+	await p.eval(() => { const s = document.querySelector('.u-dway select'); s.value = 'down'; s.dispatchEvent(new Event('change')); });
+	is(await lines(p) == 'u-line.down', 'download alone', await lines(p));
+	const b = await p.box('.u-plot .u-chart');
+	await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x + b.w * .5, y: b.y + 90 });
+	await p.until(() => !document.querySelector('.u-dash-tip').hidden, 'the box with the values');
+	const tip = await text(p, '.u-dash-tip');
+	is(/Avg\. Download↓.*bps.*Max\. Download↓.*bps/.test(tip) && !/Upload|Latency/.test(tip), 'the hover box says what is drawn', tip);
+}, open);
+
+test('the chart: another range, and where the data begins', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await chart(p);
+	await p.click('.u-drange button', '1M');
+	is(await p.until(() => /^Data since /.test(document.querySelector('.u-plot-note:not([hidden])')?.textContent), 'the note').catch(() => false), 'a month says since when there is data');
+	is(await p.until(() => document.querySelector('.u-dbox[aria-label="Avg. Latency"]').disabled == !document.querySelector('.u-plot .u-line.lat'), 'latency').catch(() => false), 'latency: a box only with its data');
+	await p.click('.u-drange button', '1h');
+	await p.until(() => document.querySelector('.u-plot-note').hidden, 'no note');
+	is((await text(p, '.u-plot .u-chart-x')).endsWith('Now'), 'the time axis ends now');
+}, open);
+
+test('the chart: WiFi and Flows', 'g2425g', 'admin/dashboard', async (p, is, s) => {
+	await chart(p);
+	await p.click('.u-chart-bar .u-cap button', 'WiFi');
+	is(await p.eval(() => [ ...document.querySelector('.u-chart-bar > select').options ].map((o) => o.text).join()) == 'All Radios,2.4 GHz,5 GHz', 'its radios');
+	is(!(await text(p, '.u-dboxes')).includes('Latency'), 'no latency of WiFi');
+	await p.click('.u-chart-bar .u-cap button', 'Flows');
+	await p.until(() => document.querySelector('.u-plot .u-bars.allowed') && document.querySelector('.u-plot .u-bars.blocked'), 'columns');
+	is(/Allowed[\d,.\s]+Blocked[\d,.\s]+/.test(await text(p, '.u-dboxes')), 'both totals', await text(p, '.u-dboxes'));
+	s.router.answers['cortex.flows.status'] = { mode: 'off', running: false };
+	await p.click('.u-drange button', '1W');
+	is(await p.until(() => /Not Recorded/.test(document.querySelector('.u-chart-box').textContent), 'the reason').catch(() => false), 'not recorded: it says so');
+	const count = s.router.answers['cortex.flows.counts'];
+	s.router.answers['cortex.flows.status'] = { mode: 'all', running: true, oldest: 1 };
+	s.router.answers['cortex.flows.counts'] = (q) => ({ ...count(q), bars: undefined });
+	await p.click('.u-drange button', '1D');
+	is(await p.until(() => /Needs an Update/.test(document.querySelector('.u-chart-box').textContent), 'the reason').catch(() => false), 'an older recorder: it says so');
+	await p.click('.u-chart-bar .u-cap button', 'Internet');
+	await chart(p);
+}, open);
+
+test('the connections: tabs and health bars', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await chart(p);
+	await p.until(() => document.querySelectorAll('.u-dhealth i').length > 5, 'the health bars');
+	const n = await p.eval(() => document.querySelectorAll('.u-dtabs button').length);
+	is(n == 2 && n == await p.eval(() => document.querySelectorAll('.u-dhrow').length), 'a tab and a bar for each connection', n);
+	is(await p.eval(() => { const b = document.querySelector('.u-dhealth').getBoundingClientRect(), c = document.querySelector('.u-plot .u-chart').getBoundingClientRect(); return Math.abs(b.left - c.left) < 2 && Math.abs(b.right - c.right) < 2; }), 'the bars line up with the chart');
+	const was = await kv(p, 'IPv4 Address');
+	await p.click('.u-dtabs button:last-child');
+	is(await kv(p, 'IPv4 Address') != was, 'the other one has its own address');
+	is(!(await p.eval(() => !!document.querySelector('.u-dcol .u-dlat'))), 'latency is not measured there');
+	await p.click('.u-dtabs button:first-child');
+	is(await kv(p, 'IPv4 Address') == was && await p.eval(() => !!document.querySelector('.u-dcol .u-dlat')), 'and back');
+}, open);
+
+test('the column folds and stays so', 'mt41p', 'admin/dashboard', async (p, is) => {
+	await chart(p);
+	const wide = () => p.eval(() => Math.round(document.querySelector('.u-dmain').getBoundingClientRect().width));
+	const was = await wide();
+	await p.click('.u-dfold');
+	is(await wide() == was + 288, 'the chart has its place', await wide() - was);
+	await p.send('Page.reload'); await sleep(300); await chart(p);
+	is(await p.eval(() => !document.querySelector('.u-dcol').offsetWidth), 'still folded after a new load');
+	await p.click('.u-dfold');
+	is(await wide() == was, 'and back');
+}, open);
+
+test('widgets: as many pictures as fit, chosen and moved in the drawer', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await p.until(() => document.querySelectorAll('.u-dtop-c.clients .u-tile-i').length == 17, 'the clients');
+	const inside = () => p.eval(() => { const r = document.querySelector('.u-dtop').getBoundingClientRect().right; return [ ...document.querySelectorAll('.u-dtop .u-tile-i:not([hidden])') ].every((t) => t.getBoundingClientRect().right <= r); });
+	is(await inside(), 'none is cut off');
+	is(await p.eval(() => !document.querySelector('.u-dband button:nth-child(3)')), 'no button for a band that the router does not have');
+	await p.click('.u-dlink');
+	await p.click('.u-wgroup[data-k="channels"] label');
+	is(await p.until(() => document.querySelector('.u-dchanw'), 'channels').catch(() => false), 'a widget more');
+	await p.click('.u-wreorder');
+	await p.eval(() => document.querySelector('.u-wgroup[data-k="wifi"] .u-wgrip').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' })));
+	is(await p.eval(() => document.querySelector('.u-dgrid').firstChild.classList.contains('u-dwifi')), 'WiFi first');
+	await p.click('.u-wrestore');
+	is(await p.eval(() => document.querySelector('.u-dgrid').firstChild.classList.contains('u-dtop') && !document.querySelector('.u-dchanw')), 'as it was');
+}, open);
+
+test('a phone: a finger moves the pictures, never the page sideways', 'g2425g', 'admin/dashboard', async (p, is) => {
+	await chart(p);
+	await p.until(() => document.querySelectorAll('.u-dtop-c.clients .u-tile-i').length == 17, 'the clients');
+	const drag = async (sel, dx, dy) => {
+		await p.eval((sel) => document.querySelector(sel).scrollIntoView({ block: 'center', behavior: 'instant' }), sel);
+		await sleep(300);
+		const b = await p.eval((sel) => { const b = document.querySelector(sel).getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }, sel), x = b.x + Math.min(b.w, 360) * .8, y = b.y + Math.min(b.h / 2, 300);
+		await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [ { x, y } ] });
+		for (let i = 1; i <= 8; i++) { await p.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [ { x: x + dx * i / 8, y: y + dy * i / 8 } ] }); await sleep(16); }
+		await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		await sleep(250);
+	};
+	const side = () => p.eval(() => [ window.scrollX, document.documentElement.scrollWidth - innerWidth ].join());
+
+	await drag('.u-dtop-r', -220, 0);
+	is(await p.eval(() => document.querySelector('.u-dtop-r').scrollLeft) > 100, 'the row of pictures moved');
+	is(await side() == '0,0', 'the page did not', await side());
+	is(await p.eval(() => innerWidth) == 390, 'the page is as wide as the screen', await p.eval(() => innerWidth));
+	for (const sel of [ '.u-chart-bar', '.u-plot', '.u-dwifi', '.u-console' ]) {
+		await drag(sel, -200, 0);
+		is(await side() == '0,0', `nor at ${sel}`, await side());
+	}
+	const top = await p.eval(() => scrollY);
+	await drag('.u-plot', 0, -200);
+	is(await p.eval(() => scrollY) != top, 'over the chart the page still moves up and down');
+}, { ...open, ...PHONE });
+
+for (const id of [ 'g2425g', 'mt41p', 'h660', 'rh821' ])
+	for (const dark of [ false, true ])
+		test(`${id}, ${dark ? 'dark' : 'light'}: nothing sticks out at any width`, id, 'admin/dashboard', async (p, is) => {
+			await chart(p);
+			for (const width of [ 1900, 1310, 1000, 800 ]) {
+				await p.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+				await sleep(150);
+				const out = await p.eval(() => [ ...document.querySelectorAll('.u-dash .u-box') ].filter((b) => { const r = b.getBoundingClientRect(); return [ ...b.querySelectorAll('*') ].some((e) => { const q = e.getBoundingClientRect(); return q.width && !e.closest('.u-chart-bar, .u-tiles') && q.right > r.right + 1; }); }).map((b) => b.className));
+				is(!out.length && await p.eval(() => document.documentElement.scrollWidth <= innerWidth), `${width} px`, out.join());
+			}
+		}, { ...open, page: { dark } });
+
+await run();

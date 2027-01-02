@@ -51,7 +51,6 @@
 /* the protocols the editor manages and their short names: cortex/set.js */
 const TYPE = set.PROTO_LABEL;
 const EDITABLE = set.EDITABLE_PROTO;
-const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: [ 'interfaces' ], expect: { wans: {} } });
 
 /* lets Internet IPv6 through an OpenWrt router in front, to this one only */
 const callUpstream6 = rpc.declare({ object: 'cortex.wan', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
@@ -237,7 +236,7 @@ return view.extend({
 			(this.ispFills ??= []).push(fill);
 			if (!this.ispP) {
 				const names = this.wans().map((x) => x['.name']).flatMap((x) => [ x, `${x}_6`, `${x}6` ]);
-				const ask = () => L.resolveDefault(callIspWans(names), null).then((w) => {
+				const ask = () => data.ispWans(names).then((w) => {
 					if (w) this.ispW = w;
 					this.ispFills.forEach((f) => f());
 					return w;
