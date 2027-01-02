@@ -13,7 +13,7 @@ import { router } from './routers.mjs';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const { UCODE, UCODE_SO, CORTEX_PACKAGES, LUCI_WWW } = process.env;
-const WWW = [ join(CORTEX_PACKAGES, 'luci-app-cortex/htdocs'), join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), LUCI_WWW ];
+const WWW = [ ...process.env.HOME_ROOT ? [ join(process.env.HOME_ROOT, 'www') ] : [], join(CORTEX_PACKAGES, 'luci-app-cortex/htdocs'), join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), LUCI_WWW ];
 const THEME = join(CORTEX_PACKAGES, 'luci-theme-cortex/ucode/template/themes/cortex');
 const MENU = JSON.parse(readFileSync(join(CORTEX_PACKAGES, 'luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json'), 'utf8'));
 /* the feeds that are a service's answer: name -> [ call, arguments ], from cortex-live itself */
@@ -39,7 +39,7 @@ function menu() {
 function page(path) {
 	if (!pages.has(path))
 		pages.set(path, execFileSync(UCODE, [ '-L', join(HERE, 'mods/*.uc'), '-L', join(UCODE_SO, '*.so'), join(HERE, 'page.uc'), VIEWS[path] ?? 'cortex/dashboard', path, MENU[path]?.title ?? '' ],
-			{ env: { ...process.env, DOCUMENT_ROOT: WWW[1], THEME_TEMPLATES: THEME }, maxBuffer: 1 << 26 }));
+			{ env: { ...process.env, DOCUMENT_ROOT: join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), THEME_TEMPLATES: THEME }, maxBuffer: 1 << 26 }));
 	return pages.get(path);
 }
 
@@ -85,6 +85,8 @@ export async function serve(id, change) {
 
 	const srv = http.createServer((q, a) => {
 		const path = decodeURIComponent(new URL(q.url, 'http://x').pathname);
+		/* tests/home: LuCI itself answers, not page.uc */
+		if (s.luci && (path == '/' || /^\/cgi-bin\/luci(\/|$)/.test(path))) return s.luci(q, a);
 		const send = (body, type = 'application/json', code = 200) => { a.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); a.end(body); };
 
 		if (q.method == 'POST') {

@@ -38,6 +38,7 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | A service that tells the open pages that something changed | `cortex-common` `cortex.news` (`news('<topic>')`), from a shell script `ubus send cortex.changed`; the topic stands in `cortex-live` `TOPICS` |
 | How a page stays new: on news and feeds, with a timer only for a router without the stream | `data.follow()`, `net.next()` for a job's steps, and `cortex/renew.js` `page()` for a settings page (it draws the state again and leaves forms alone); every other timer stands with its reason in `tests/ssot/rules.d/timers.list` |
 | Live traffic per device: which counter counts what, and how sure it is | `packages/luci-app-cortex/root/usr/share/ucode/cortex/activity.uc`; what hardware NAT counts per router: `cortex-common` `cortex.hwnat` |
+| The first page: the router's address, the sign-in and the logo lead to the dashboard, the first entry of the menu. LuCI's own overview opens from its links only | `root/usr/share/ucode/luci/controller/cortex/home.uc`, for every theme; menu entry `zz-cortex-home.json`. Test: `tests/home` |
 | Theme colours | the tokens in `luci-theme-cortex/.../cascade.css`; JS and app CSS use `var(--u-...)` |
 | The router's country, its default (saved, else the browser's time zone), the one field for it and the tone region's | `cortex/country.js`, `cortex/tones.js` (the firmware: `voice.uc` `COUNTRY_UCI`, `94-g2425g-country`) |
 | WireGuard IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell) and `cortex/wg.js`, checked against each other |
@@ -104,7 +105,7 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand checking country reset vlan wan ssot data flows theme net voice vpn health hw relay live pages; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in brand checking country reset vlan wan ssot data flows theme net voice vpn health hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
 ```
@@ -113,6 +114,8 @@ sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, d
   (`tests/pages/routers.mjs`); it needs `LUCI_WWW` (luci-base's `htdocs`) and
   is skipped without a browser. One page by hand:
   `node tests/pages/look.mjs mt41p admin/clients out.png`.
+- `home` needs the same and the rest of LuCI's source around `LUCI_WWW`. It runs LuCI's
+  own dispatcher, and again with the other routers' patches (`DTTOS_MAIN`).
 - `cortex-update` also needs `FWTOOL`. The setup and some data tests need
   `node`.
 - `flows` also opens the Flows page in Chromium (`tests/flows/browser.sh` says
