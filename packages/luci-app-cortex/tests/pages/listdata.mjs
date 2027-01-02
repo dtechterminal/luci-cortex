@@ -25,7 +25,11 @@ export function lists(r) {
 	const at = (ago) => { const d = new Date(Date.now() - ago * 1000).toString().split(' '); return `${d[0]} ${d[1]} ${String(+d[2]).padStart(2)} ${d[4]} ${d[3]}`; };
 	const m = PHONE.toLowerCase(), log = [ [ 7300, `daemon.notice hostapd: phy0-ap0: AP-STA-DISCONNECTED ${m}` ], [ 4010, `daemon.info hostapd: phy0-ap0: STA ${m} IEEE 802.11: associated (aid 3)` ],
 		[ 4009, `daemon.notice hostapd: phy0-ap0: AP-STA-CONNECTED ${m} auth_alg=open` ], [ 4007, `daemon.info dnsmasq-dhcp[1]: DHCPREQUEST(br-lan) 192.0.2.13 ${m}` ], [ 4007, `daemon.info dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.13 ${m} Annas-Phone` ],
-		[ 900, `daemon.info dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.10 ${mac(0).toLowerCase()} desk-pc` ], [ 600, 'daemon.notice netifd: Network device \'lan3\' link is down' ] ]
+		[ 900, `daemon.info dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.10 ${mac(0).toLowerCase()} desk-pc` ], [ 600, 'daemon.notice netifd: Network device \'lan3\' link is down' ],
+		[ 20000, 'daemon.notice netifd: Interface \'wan\' is now down' ], [ 19990, 'daemon.err pppd[2100]: LCP terminated by peer' ], [ 19900, 'daemon.notice netifd: Interface \'wan\' is now up' ], [ 15000, `daemon.notice hostapd: phy1-ap0: AP-STA-POSSIBLE-PSK-MISMATCH ${mac(4).toLowerCase()}` ],
+		[ 9000, 'authpriv.warn dropbear[900]: Bad password attempt for \'root\' from 192.0.2.10:50122' ], [ 8990, 'authpriv.notice dropbear[900]: Pubkey auth succeeded for \'root\' with ssh-ed25519 key SHA256:made-up from 192.0.2.10:50124' ],
+		[ 8800, 'daemon.info uhttpd[1200]: [info] luci: accepted login on /admin for root from 192.0.2.10' ], ...[ 5000, 4800, 4600 ].map((t) => [ t, 'kern.warn kernel: [  900.5] reject wan in: IN=pppoe-wan OUT= SRC=198.51.100.7 DST=203.0.113.20 LEN=40 PROTO=TCP SPT=4000 DPT=23' ]),
+		[ 3000, 'user.notice cortex-update: version 1.2 is ready to install' ] ].sort((a, b) => b[0] - a[0])
 		.map(([ t, l ]) => `${at(t)} ${l}\n`).join('');
 
 	/* what each has used of each application; no two alike */

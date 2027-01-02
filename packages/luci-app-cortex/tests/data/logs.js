@@ -18,11 +18,11 @@ assert.equal(joinLog(lines(0, 1) + same, same.slice(line(1).length * 2)), lines(
 assert.equal(joinLog(lines(0, 3), lines(5, 8)), lines(0, 3) + lines(5, 8));
 assert.equal(joinLog(lines(0, 3), ''), lines(0, 3));
 
-const view = new Function('view', 'dom', 'fs', 'ui', 'data', 'cui', '_', 'L', 'E', read(3));
+const view = new Function('view', 'dom', 'fs', 'ui', 'data', 'cui', '_', 'L', 'E', 'ev', read(3));
 const page = (answer) => {
 	const asked = [];
 	const v = view({ extend: (o) => o }, {}, { exec_direct: (c, a) => { asked.push([ c, ...(a || []) ].join(' ')); return answer(c, a); } }, {}, { plainText: String }, { parseLog, joinLog }, (s) => s,
-		{ resolveDefault: (p, d) => Promise.resolve(p).catch(() => d) }, () => ({}));
+		{ resolveDefault: (p, d) => Promise.resolve(p).catch(() => d) }, () => ({}), { of: (e) => ({ text: e.msg }) });
 
 	return Object.assign(v, { asked, draw() { this.drawn = (this.drawn || 0) + 1; }, text: '', rows: [], days: 1, kept: 0 });
 };
@@ -35,7 +35,7 @@ const wait = () => new Promise((r) => setTimeout(r, 5));
 	assert.equal(p.rows.length, 10);
 	p.older(); await wait();
 	assert.equal(p.rows.length, 20);
-	assert.equal(p.rows[0].msg, 'line 19');
+	assert.equal(p.rows[0].text, 'line 19');
 	/* logread forgets, the page does not; nor is anything there twice */
 	live = lines(15, 30); await p.refresh();
 	assert.equal(p.rows.length, 30);

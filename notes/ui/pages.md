@@ -96,6 +96,14 @@ have a chart of their own (up to 8 added up). Ours:
 - An application is known by its port here, so most are HTTPS and QUIC.
 - Protocol and Vendor filters, the download and the hidden columns are extra.
 
+**Logs** (`view/cortex/logs.js`, `cortex/logevents.js`, `logwords.js`). Each
+line of the system log is an event: a category, what happened and to whom.
+Filters by event and client, Similarity Grouping. Ours:
+- "Technical" stands where UniFi has Audit: lines nobody has words for yet, as the program wrote them. Errors among them show under General too. Audit takes a record of who changed what: rpcd and uci tell nobody who called, so it takes a hook in rpcd's login session and a table in the store.
+- Time connected, data used and signal are not in the router's log lines.
+- Push Notification Settings and Export to SIEM Server are gone: the first had nothing behind it. "Send to a Log Server" leads to the setting OpenWrt has.
+- Links to the plain logs, the ones saved on the flash and a download are extra.
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup
