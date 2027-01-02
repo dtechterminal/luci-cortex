@@ -70,5 +70,49 @@ l = ch.latency(db, hosts[5], '1m', T0 + 31 * DAY, []);
 eq([ length(l), l[0][0] ], [ 360, T0 + DAY ], 'the whole month is there');
 db.close();
 
+/* -- the interfaces' traffic (collectd) -- */
+eq(ch.fetched('        rx    tx\n\n1798848300: 1.0000000000e+03 2.5e+01\n1798848600: -nan -nan\n1798848900: nan 1\n'), [ [ T0 + 300, 1000.0, 25.0 ] ], 'the output of rrdtool');
+db = open('ports');
+const steps = (from, to, rx, tx) => { const l = []; for (let t = from + 300; t <= to; t += 300) push(l, [ t, rx, tx ]); return l; };
+now = T0 + 2 * HOUR + 700;
+const wan = { avg: [ ...steps(T0, T0 + HOUR, 100, 10), ...steps(T0 + HOUR, now, 300, 30) ], max: [ [ T0 + 300, 900, 90 ] ] };
+eq(ch.keep_ports(db, { wan, lan1: { avg: steps(T0 + HOUR, T0 + 2 * HOUR, 1, 2), max: [] } }, now), null, 'kept');
+eq(ch.ports(db, 'wan', '1w', now), [ [ T0, 100, 10, 900, 90 ], [ T0 + HOUR, 300, 30, 300, 30 ] ], 'whole hours: the mean and the peak');
+eq(ch.ports(db, 'lan1', '1m', now), [ [ T0 + HOUR, 1, 2, 1, 2 ] ], 'another interface');
+eq(ch.keep_ports(db, { wan }, now), null, 'again');
+eq(db.total([]), 3, 'nothing twice');
+db.close();
+
+/* -- the totals of clients and applications (nlbwmon) -- */
+const nl = (rows) => ch.totals(sprintf('%J', { columns: [ 'mac', 'proto', 'port', 'conns', 'rx_bytes', 'rx_pkts', 'tx_bytes', 'tx_pkts' ], data: rows }));
+const t1 = nl([ [ lc(A), 'TCP', 443, 3, 1000, 1, 100, 1 ], [ B, 'UDP', 53, 3, 50, 1, 5, 1 ] ]);
+eq(t1, { [`${A}|TCP 443`]: [ 1000, 100 ], [`${B}|UDP 53`]: [ 50, 5 ] }, 'what nlbw says');
+eq([ ch.totals('no'), ch.totals('{}') ], [ null, null ], 'no answer of it');
+const t2 = nl([ [ A, 'TCP', 443, 3, 1500, 1, 100, 1 ], [ B, 'UDP', 53, 3, 50, 1, 5, 1 ], [ B, 'TCP', 22, 1, 7, 1, 7, 1 ] ]);
+eq(ch.moved(t2, t1), { [`${A}|TCP 443`]: [ 500, 0 ], [`${B}|TCP 22`]: [ 7, 7 ] }, 'what moved since');
+eq(ch.moved(t1, t2)[`${A}|TCP 443`], [ 1000, 100 ], 'less than before: begun anew');
+db = open('usage');
+now = T0 + 10 * HOUR;
+eq(ch.keep_usage(db, ch.moved(t1, {}), now), null, 'kept');
+eq(ch.keep_usage(db, ch.moved(t2, t1), now + HOUR), null, 'an hour later');
+eq(ch.keep_usage(db, {}, now + HOUR), null, 'nothing moved');
+eq(db.total([]), 3, 'one row a day');
+eq(ch.keep_usage(db, { [`${A}|TCP 443`]: [ 1, 1 ] }, now + DAY), null, 'the next day');
+eq(db.total([]), 4, 'has a row of its own');
+let u = ch.usage(db, '1w', now + DAY);
+eq(filter(u.data, (r) => r[0] == A), [ [ A, 'TCP', 443, null, 1501, 101 ] ], 'the sums, as nlbw has them');
+eq(length(filter(ch.usage(db, '1w', now + 8 * DAY).data, (r) => r[0] == A)), 1, 'eight days later: the second day');
+eq(ch.usage(db, '1w', now + 9 * DAY).data, [], 'then none');
+const many = {};
+for (let i = 1; i <= 300; i++) many[`${A}|TCP ${i}`] = [ 1000 - i, 0 ];
+eq(ch.keep_usage(db, many, now + 2 * DAY), null, 'many');
+eq(db.total([]), 4 + 201, 'the largest have a row, the others share one');
+u = ch.usage(db, '1m', now + 2 * DAY);
+let all = 0; for (let r in u.data) all += r[4] + r[5];
+let want = 1500 + 100 + 50 + 5 + 7 + 7 + 2; for (let i = 1; i <= 300; i++) want += 1000 - i;
+eq(all, want, 'not one byte is missing');
+eq(ch.keep_usage(db, {}, now), 'clock', 'rows from later: not now');
+db.close();
+
 printf('charthistory: %d passed, %d failed\n', n - bad, bad);
 exit(bad ? 1 : 0);

@@ -11,6 +11,7 @@ import { connect } from 'ubus';
 import * as uci from 'uci';
 import { dhcp_hosts, interfaces, merge, parse_cidr, passthrough_client, surroundings } from 'cortex.flows';
 import * as history from 'cortex.flowhistory';
+import { drive_ranges } from 'cortex.common';
 
 function daemon_call(method, args) {
 	const c = connect();
@@ -323,6 +324,20 @@ const methods = {
 			cur.commit('cortex');
 			system('/etc/init.d/cortex-flow-history restart');
 			return { ok: true };
+		}
+	},
+
+	/* what is kept with it, for the pages whose own source is in memory only:
+	 * kind ports (dev) or usage; range 1w or 1m. {}: no drive was chosen */
+	kept: {
+		args: { kind: '', dev: '', range: '' },
+		call: function(req) {
+			const a = req.args ?? {}, cur = uci.cursor(), longer = drive_ranges(cur);
+
+			if (!length(longer) || !(a.range in longer) || !(a.kind in [ 'ports', 'usage' ])) return { longer };
+			const c = connect();
+			return c.defer('cortex-flow-history', 'chart', { kind: a.kind, dev: a.dev, range: a.range },
+				(rc, d) => req.reply({ longer, ...(rc || !d ? { error: 'slow' } : d) }));
 		}
 	},
 

@@ -7,6 +7,7 @@
 'require cortex.flows as flows';
 'require cortex.nlbw as nlbw';
 'require cortex.net as net';
+'require rpc';
 'require cortex.e as E';
 
 /*
@@ -19,6 +20,9 @@ function share(n, total) {
 	var pct = total ? n / total * 100 : 0;
 	return E('span', { 'class': 'u-share' }, [ E('span', { 'class': 'u-bar' }, [ E('i', { 'style': 'width:' + pct.toFixed(1) + '%' }) ]), pct.toFixed(pct < 10 ? 1 : 0) + ' %' ]);
 }
+
+const callKept = rpc.declare({ object: 'cortex.flows', method: 'kept', params: [ 'kind', 'range' ], expect: { '': {} } });
+const KEPT = { '1w': _('Last 7 days (USB drive)'), '1m': _('Last 30 days (USB drive)') };
 
 return view.extend({
 	load() {
@@ -80,8 +84,17 @@ return view.extend({
 	},
 
 	drawSide() {
+		/* the sums of the USB drive, when one keeps them */
+		if (!this.kept) {
+			this.kept = [];
+			L.resolveDefault(callKept('', ''), null).then((k) => {
+				this.kept = k?.longer || [];
+				if (this.kept.length && this.view != 'flows') this.drawSide();
+			});
+		}
+
 		const sel = E('select', { 'aria-label': _('Accounting period'), 'change': (ev) => { this.period = ev.target.value; this.follow(); this.fetch(); } },
-			[ E('option', { 'value': '' }, [ _('Current period') ]) ].concat(this.periods.map((p) => E('option', { 'value': p, 'selected': p == this.period ? '' : null }, [ `${_('Period from')} ${p}` ]))));
+			[ E('option', { 'value': '' }, [ _('Current period') ]) ].concat(this.kept.filter((id) => KEPT[id]).map((id) => E('option', { 'value': id, 'selected': id == this.period ? '' : null }, [ KEPT[id] ])), this.periods.map((p) => E('option', { 'value': p, 'selected': p == this.period ? '' : null }, [ `${_('Period from')} ${p}` ]))));
 		this.metric = E('span', { 'class': 'u-ins-metric-v' });
 
 		dom.content(this.sideBox, [
@@ -187,12 +200,13 @@ return view.extend({
 
 	fetch() {
 		const now = this.now;
+		const period = this.period;
 		const args = [ 'download', '-g', 'mac,proto,port', '-o', '-rx_bytes' ];
 
 		if (this.period)
 			args.push('-t', this.period);
 
-		return nlbw.run(args).then((j) => {
+		return (KEPT[period] ? L.resolveDefault(callKept('usage', period), null) : nlbw.run(args)).then((j) => {
 			var rows = [];
 
 			if (j && Array.isArray(j.columns)) {
@@ -205,21 +219,23 @@ return view.extend({
 			}
 
 			/* meanwhile another period was chosen */
-			if (now !== this.now)
+			if (now !== this.now || period != this.period)
 				return;
-			this.raw = j ? rows : null;
+			this.raw = Array.isArray(j?.columns) ? rows : null;
 			if (j) now?.read(rows);
 			this.draw();
 		});
 	},
 
 	appName(proto, port) {
+		/* what the USB drive keeps as one row a day (cortex/charthistory.uc) */
+		if (proto == '-') return _('Other');
 		var service = [ proto || _('Protocol'), port || null ].filter(Boolean).join('/');
 		return this.names[nlbw.key(proto, port)] || _('Unknown (%s)').format(service);
 	},
 
 	download() {
-		var period = this.period || _('Current period');
+		var period = KEPT[this.period] || this.period || _('Current period');
 		var subject = this.mode == 'clients' ? _('Client') : _('Application');
 		var columns = [ subject, _('Period'), _('Download bytes'), _('Upload bytes'), _('Connections') ];
 		var rows = (this.table.rows || []).map((row) => [ row.name, period, row.rx, row.tx, row.conns ]);
@@ -324,7 +340,7 @@ return view.extend({
 			canOpen: (r) => r.mac != '00:00:00:00:00:00',
 			noData: [ _('There is no traffic on this network.'), '' ],
 			unavailable: () => this.raw == null ? [ _('Activity unavailable'),
-				_('The bandwidth monitor (nlbwmon) is not running or returned no data.') ] : null
+				KEPT[this.period] ? _('The USB drive does not answer.') : _('The bandwidth monitor (nlbwmon) is not running or returned no data.') ] : null
 		};
 		this.table.sort = cui.store('cortex.sort.ins-' + this.mode) || { key: 'total', dir: -1 };
 

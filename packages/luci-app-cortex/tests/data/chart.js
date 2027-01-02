@@ -6,7 +6,7 @@
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const data = { store: () => null, svgEl: () => ({}), DATETIME: {}, TIMEOFDAY: {} };
-const mod = new Function('baseclass', 'dom', 'poll', 'data', 'E', '_', src)({ extend: (o) => o }, {}, {}, data, () => ({}), (s) => s);
+const mod = new Function('baseclass', 'dom', 'poll', 'rpc', 'data', 'E', '_', src)({ extend: (o) => o }, {}, {}, { declare: () => () => null }, data, () => ({}), (s) => s);
 const eq = (a, b, w) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x != y) { console.log('FAIL', w, x, '!=', y); process.exitCode = 1; } };
 const ok = (c, w) => { if (!c) { console.log('FAIL', w); process.exitCode = 1; } };
 
@@ -49,6 +49,16 @@ ok(!/C/.test(mod.linear([ [ 0, 1 ], [ 1, 5 ], [ 2, 1 ] ])), 'no curves');
 		const lo = Math.min(pts[i][1], pts[i + 1][1]) - 0.05, hi = Math.max(pts[i][1], pts[i + 1][1]) + 0.05;
 		ok(+c[2] >= lo && +c[2] <= hi && +c[4] >= lo && +c[4] <= hi, `no overshoot in segment ${i}`);
 	});
+}
+
+/* a week whose start is only on the USB drive */
+{
+	const H = 3600, t = [ H + 600, 2 * H, 2 * H + 600, 3 * H + 600 ].map((x) => x * 1000), hours = [ [ H, 5, 6, 50, 60 ], [ 2 * H, 7, 8, 70, 80 ] ];
+	const d = () => ({ times: t, cols: [ [ null, null, null, 1 ], [ null, null, 3, 2 ] ] });
+	eq(JSON.stringify(mod.fill(d(), hours, 1).cols), '[[5,5,null,1],[6,6,3,2]]', 'missing times from their hour, the others stay');
+	eq(JSON.stringify(mod.fill(d(), hours, 3).cols[0]), '[50,50,null,1]', 'the peaks');
+	eq(JSON.stringify(mod.fill(d(), undefined, 1)), JSON.stringify(d()), 'no drive');
+	eq(mod.fill(null, hours, 1), null, 'no collectd');
 }
 
 if (!process.exitCode)
