@@ -532,4 +532,45 @@ test('settings: USB on a phone, every action in sight', 'g2425g', 'admin/setting
 	is(await out() == 0 && await p.eval(() => [ ...document.querySelectorAll('.u-usb .u-stbl .btn') ].some((b) => /Eject/.test(b.textContent))), 'Eject too', await out());
 }, home);
 
+/* the rows of a form: { label: value } */
+const fields = (p) => p.eval(() => Object.fromEntries([ ...document.querySelectorAll('#view .u-frow') ].filter((r) => r.getClientRects().length).map((r) => [ r.querySelector('.u-flabel')?.firstChild?.textContent ?? '', r.lastChild.innerText.trim() ])));
+
+test('ours: a working phone line', 'g2425g', 'admin/settings/hardware/phone', async (p, is) => {
+	await p.until(() => document.querySelector('.u-stbl tbody tr'), 'the accounts');
+	const f = await fields(p), t = await p.eval(() => document.querySelector('#view').innerText);
+	is(f.Status == 'Running' && f['SIP Interface']?.includes('VoIP (DHCP, IPv4)'), 'the service in one line', f);
+	is(t.includes('Registered with sip.example.net') && t.includes('pbx.example.net does not answer') && !/Hardware Status|Asking/.test(t), 'both accounts, and nothing of the hardware', t.slice(0, 300));
+	await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+	await sleep(300);
+	is(await p.eval(() => [ ...document.querySelectorAll('#view .u-stbl td') ].every((c) => c.getBoundingClientRect().right <= innerWidth)), 'on a phone no column is out of sight');
+}, home);
+
+test('ours: TR-069, what the provider did', 'g2425g', 'admin/settings/management#cwmp', async (p, is) => {
+	await p.until(() => document.querySelector('.u-stbl tbody tr'), 'the record');
+	const f = await fields(p), fw = await p.eval(() => [ ...document.querySelectorAll('.u-stbl tbody tr') ].find((r) => r.cells[0].textContent == 'Firmware')?.cells[3].textContent);
+	is(/Completed$/.test(f['Last Session']), 'the last session in words', f['Last Session']);
+	is(fw == '1', 'a firmware that was not installed counts as ignored', fw);
+	is(await p.eval(() => { const c = document.querySelector('.u-cap').getBoundingClientRect(); return c.top >= 0; }), 'the tabs are in sight');
+}, home);
+
+test('ours: Tailscale', 'g2425g', 'admin/settings/vpn#tailscale', async (p, is) => {
+	await p.until(() => document.querySelector('.u-stbl tbody tr'), 'the devices');
+	const f = await fields(p);
+	is(f.Status == 'Connected' && f.Tailnet == 'user@example.net' && !!f['Use Exit Node'], 'its state', f);
+	is(!await p.eval(() => document.querySelector('#view').innerText.includes('Keep LAN access')), 'a choice for an exit node only with one');
+}, home);
+
+test('ours: the fibre', 'g2425g', 'admin/settings/internet#fibre', async (p, is) => {
+	await p.until(() => document.querySelector('#u-fibre .u-frow'), 'the fibre');
+	const f = await fields(p);
+	is(f.Status == 'Registered with your provider (O5)' && /dBm/.test(f['Receive Power']) && f.Laser == 'On', 'its state first', f);
+	is(!await p.eval(() => document.querySelector('#u-fibre .u-sinfo')), 'no advice for what is set up');
+}, home);
+
+test('ours: the Web Phone stands beside Phone', 'g2425g', 'admin/webphone', async (p, is) => {
+	await p.until(() => document.querySelector('.u-wp-pad'), 'the keys');
+	is(await p.eval(() => [ ...document.querySelectorAll('.u-snav .active, #u-snav-list .active') ].map((a) => a.textContent.trim()).filter((t, i, l) => l.indexOf(t) == i).join()) == 'Web Phone', 'in the menu');
+	is(await p.eval(() => !document.querySelector('.u-wp-help details').open), 'the causes are folded');
+}, home);
+
 await run();

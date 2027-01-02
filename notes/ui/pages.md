@@ -200,8 +200,21 @@ actions as links at its end; on a phone each row is a card (`u-fold` in
 `set.css`, for every table that needs it). **Phone**: the port's hardware comes
 when the phone service has answered, not before, so nothing moves.
 
-Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup
-assistant: they get the same parts and sizes.
+The others follow the same pattern: the state is the first row of the form,
+what a row means stands behind its "i" (`Form.tips` in `cortex/set.js`), a
+coloured strip comes only when something is wrong, and long advice is folded.
+
+- **Phone**: service, accounts and line fit one screen; the calls and the web
+  phone's settings have a tab.
+- **TR-069** (Management, and Phone > TR-069): the last session in words. A
+  firmware that was answered as done and not done counts as ignored.
+- **Web Phone**: in the sidebar below Phone, where a router has a phone port.
+  The usual causes open by themselves when the check finds something.
+- **Fibre**: registered or not, the power both ways, temperature and laser; the
+  rest is under "Fibre hardware details".
+- **Tailscale**: its devices come before its settings. **AmneziaWG**: one table.
+- **Setup assistant**: already has the look of UniFi's; only names of pages
+  that are gone were wrong in it.
 
 ## UniFi's without one of ours
 

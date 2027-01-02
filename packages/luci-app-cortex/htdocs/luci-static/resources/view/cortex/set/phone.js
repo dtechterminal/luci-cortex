@@ -46,7 +46,7 @@ return view.extend({
 		this.vs = this.asking ? null : vs;
 		this.staged = {};
 		this.tab = location.hash.slice(1);
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set u-fold' });
 		this.list();
 		/* the service, the line and the SIP accounts; the phone hardware on its tab */
 		renew.page(this, { on: 'services calls', every: 30, draw: this.list, feed: () => [ 'voice' ].concat(this.tab == 'hardware' ? 'phone' : []),

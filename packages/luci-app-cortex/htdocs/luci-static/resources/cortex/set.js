@@ -120,13 +120,16 @@ const Form = baseclass.extend({
 		this.node = E('div', { 'class': 'u-form' });
 	},
 
+	/* help behind the "i" of every row's label */
+	tips: false,
+
 	/* f: { key, label, help, helpPopover, icon, show(values), validate(v, values), get(), set(v), ctl }
 	   icon: a sprite icon name, drawn in a tile in front of the row */
 	add(f, label) {
 		const err = E('div', { 'class': 'u-ferr' });
 		const hint = f.help && E('div', { 'class': 'u-fhelp' }, Array.isArray(f.help) ? f.help : [ f.help ]);
 		const heading = E('div', { 'class': 'u-flabel' }, [ label || '' ]);
-		const popover = hint && f.helpPopover && typeof label == 'string' && label && 'showPopover' in HTMLElement.prototype;
+		const popover = hint && (f.helpPopover ?? this.tips) && typeof label == 'string' && label && 'showPopover' in HTMLElement.prototype;
 		if (popover) {
 			const id = `u-field-help-${++nextHelpId}`;
 			hint.id = id;

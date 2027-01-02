@@ -174,6 +174,8 @@ const CATS = { voice: _('VoIP'), wan: _('Internet (WAN)'), iptv: _('IPTV'), wifi
 	ddns: _('Dynamic DNS'), diagnostics: _('Diagnostics'), firmware: _('Firmware'), config: _('Configuration file'), other: _('Other') };
 const ACTIONS = { applied: _('Applied'), recorded: _('Recorded, not applied'), ignored: _('Ignored'), kept: _('Kept (set by hand)'), invalid: _('Invalid value'),
 	refused: _('Refused'), faked: _('Answered as done, not done'), note: _('Note'), fetched: _('Fetched'), failed: _('Failed'), 'rolled back': _('Rolled back') };
+/* easycwmp's state file: how far a session that failed had come */
+const FAILED = { connect: _('Failed: the server did not answer'), inform: _('Failed: the server did not accept the Inform'), rpc: _('Failed while the server asked') };
 const KEEP = _('Set; leave empty to keep');
 
 const FWDOC = data.repoUrl('#phone-port-fxs');
@@ -346,6 +348,7 @@ return baseclass.extend({
 		const PORTS = [ 'registrar_port', 'proxy_port', 'outbound_proxy_port' ];
 		const sipPort = (t) => cat.sip_port[t] || cat.sip_port[cat.transports[0]] || '';
 		const f = new set.Form(() => lock());
+		f.tips = true;
 		const lock = () => {
 			const v = f.values();
 
@@ -529,24 +532,11 @@ return baseclass.extend({
 		const sv = st.service;
 		const missing = sv.firmware_missing || [];
 		const f = new set.Form();
-		let state, icon, cls;
 
-		if (missing.length) {
-			state = [ E('strong', {}, [ _('Phone service: Firmware missing.') ]), ' ',
-				_('The voice chip needs %s, extracted from the stock firmware.').format(missing.join(', ')), ' ',
-				E('a', { 'href': FWDOC, 'target': '_blank', 'rel': 'noreferrer' }, [ _('How to extract it') ]) ];
-			icon = 'triangle-alert'; cls = ' warn';
-		}
-		else if (sv.running) {
-			state = [ E('strong', {}, [ _('Phone service: Running') ]) ];
-			icon = 'circle-check'; cls = '';
-		}
-		else {
-			state = [ E('strong', {}, [ _('Phone service: Stopped') ]), sv.enabled && sv.detail ? ` (${sv.detail})` : '' ];
-			icon = 'info'; cls = sv.enabled ? ' warn' : '';
-		}
-
-		f.check('enabled', _('Enable'), !!sv.enabled, _('Run the phone service, now and at boot'));
+		f.tips = true;
+		f.text(_('Status'), E('span', { 'data-state': missing.length ? 'firmware' : sv.running ? 'running' : 'stopped' }, [
+			set.status(sv.running && !missing.length, missing.length ? _('Firmware missing') : sv.running ? _('Running') : sv.enabled && sv.detail ? _('Stopped (%s)').format(sv.detail) : _('Stopped')) ]));
+		f.check('enabled', _('Phone Service'), !!sv.enabled, _('Run the phone service, now and at boot'), { toggle: true });
 
 		/* the interface SIP accounts register through: the internet (wan),
 		 * or the provider's separate voice connection (a VLAN interface) */
@@ -558,22 +548,23 @@ return baseclass.extend({
 		if (ifs.length)
 			f.select('wan_interface', _('SIP Interface'), vo.wan_interface || 'wan', ifs.map((i) => [ i.name,
 				i.missing ? _('%s (missing)').format(data.netLabel(i.name)) :
-				`${data.netLabel(i.name)} (${[ i.proto, i.up ? null : _('down'), i.ipv4 ? 'IPv4' : null, i.ipv6 ? 'IPv6' : null ].filter(Boolean).join(', ')})` ]),
+				`${data.netLabel(i.name)} (${[ set.PROTO_LABEL[i.proto] ?? i.proto, i.up ? null : _('down'), i.ipv4 ? 'IPv4' : null, i.ipv6 ? 'IPv6' : null ].filter(Boolean).join(', ')})` ]),
 				{ help: _('Accounts register through this interface: the internet connection, or your provider\'s separate voice connection (for example its VoIP VLAN). IPv6 accounts use its IPv6 address.') });
 
 		const init = f.values();
 
 		return [
 			this.addon(st),
-			E('div', { 'class': `u-sinfo${cls}`, 'data-state': missing.length ? 'firmware' : sv.running ? 'running' : 'stopped' }, [ data.icon(icon), E('span', {}, state) ]),
-			E('details', { 'class': 'u-hw-details' }, [ E('summary', {}, [ _('Phone service controls') ]),
-				...card(f, (v) => {
-					const n = (v.enabled != init.enabled ? 1 : 0) + (v.wan_interface != null && v.wan_interface != init.wan_interface ? 1 : 0);
+			missing.length ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+				_('The voice chip needs %s, extracted from the stock firmware.').format(missing.join(', ')), ' ',
+				E('a', { 'href': FWDOC, 'target': '_blank', 'rel': 'noreferrer' }, [ _('How to extract it') ]) ]) ]) : '',
+			...card(f, (v) => {
+				const n = (v.enabled != init.enabled ? 1 : 0) + (v.wan_interface != null && v.wan_interface != init.wan_interface ? 1 : 0);
 
-					return Promise.resolve(v.wan_interface != null && v.wan_interface != init.wan_interface ? callVoice({ wan_interface: v.wan_interface }).then(check(f)) : null)
-						.then(() => v.enabled != init.enabled ? callService({ enabled: v.enabled }).then(check(f)) : null)
-						.then(() => n);
-				}) ])
+				return Promise.resolve(v.wan_interface != null && v.wan_interface != init.wan_interface ? callVoice({ wan_interface: v.wan_interface }).then(check(f)) : null)
+					.then(() => v.enabled != init.enabled ? callService({ enabled: v.enabled }).then(check(f)) : null)
+					.then(() => n);
+			})
 		];
 	},
 
@@ -600,20 +591,23 @@ return baseclass.extend({
 			_('A port number, 1-65535, other than %s.').format(w.port_reserved.join(', '));
 		let state, icon = 'info', cls = '';
 
+		f.tips = true;
 		if (!wp.srtp) {
 			state = _('The installed voice add-on has no secure media (SRTP), which browsers require. Install the voice add-on of this firmware\'s release to use the web phone.');
 			icon = 'triangle-alert'; cls = ' warn';
 		}
 		else if (wp.active)
-			state = [ _('On. Open the Web Phone page on any computer on your network to make and take calls.'), ' ',
-				E('a', { 'href': L.url('admin/webphone') }, [ _('Open the Web Phone') ]) ];
+			state = null;
 		else if (wp.enabled)
 			state = st.service?.running ? _('Enabled, but the phone service has not started it yet. Apply any staged change, or restart the phone service.')
 				: _('Enabled. It starts with the phone service.');
 		else
 			state = _('Off. When on, a browser on your network becomes a phone: calls out through your SIP account, and it rings with the phone port.');
 
-		f.check('enabled', _('Enable'), !!wp.enabled, _('Let browsers on the LAN use the phone service'));
+		if (!state)
+			f.text(_('Status'), E('span', { 'class': 'u-two-in' }, [ set.status(true, _('On')), E('a', { 'href': L.url('admin/webphone') }, [ _('Open the Web Phone') ]) ]),
+				{ help: _('The Web Phone page makes and takes calls on any computer on your network.') });
+		f.check('enabled', _('Web Phone'), !!wp.enabled, _('Let browsers on the LAN use the phone service'), { toggle: true });
 		f.input('extension', _('Web Phone Number'), wp.extension || w.defaults.extension, { validate: ext, help: _('The extension the web phone has on the router. Dial it from the phone port to ring every open Web Phone page.') });
 		f.input('line_extension', _('Phone Port Number'), wp.line_extension || w.defaults.line_extension, { validate: ext, help: _('Dial this from the web phone to ring the phone port.') });
 		f.input('port', _('Secure Port'), String(wp.port || w.defaults.port), { validate: port,
@@ -624,7 +618,7 @@ return baseclass.extend({
 		const init = f.values();
 
 		return [
-			E('div', { 'class': `u-sinfo${cls}` }, [ data.icon(icon), E('span', {}, [].concat(state)) ]),
+			state ? E('div', { 'class': `u-sinfo${cls}` }, [ data.icon(icon), E('span', {}, [ state ]) ]) : '',
 			...card(f, (v) => {
 				const req = {};
 
@@ -647,6 +641,8 @@ return baseclass.extend({
 		const ln = (st.lines || [])[0] || { id: cat.default_line };
 		const f = new set.Form();
 		const num = numberCheck(cat.callerid_re);
+
+		f.tips = true;
 
 		const before = tones.regionSet(st);
 
@@ -768,6 +764,7 @@ return baseclass.extend({
 		/* call_log settings, staged and applied like the rest of the page */
 		const f = new set.Form();
 
+		f.tips = true;
 		f.check('call_log', _('Call Log'), cl.enabled !== false, _('Keep a record of calls'));
 		f.check('call_log_keep', _('Keep After Restart'), cl.keep !== false, _('Also save it on the router\'s flash (at most hourly, only when a call came in or went out)'),
 			{ show: (v) => v.call_log });
@@ -825,6 +822,8 @@ return baseclass.extend({
 		const known = Object.keys(info).filter((k) => info[k].login == 'user');
 		const preset0 = known.includes(c.preset) ? c.preset : '';
 		const own = (v) => on(v) && !v.provider;
+
+		f.tips = true;
 		/* the login in this router's own stock firmware: nothing to type */
 		const stock = (v) => !!info[v.provider]?.stock;
 		const typed = (v) => on(v) && (!v.provider || !stock(v) || !!v.other);
@@ -909,13 +908,15 @@ return baseclass.extend({
 		const li = c.last_inform;
 		const lp = c.last_provisioning;
 		const f = new set.Form();
-		const when = (t) => t ? new Date(t * 1000).toLocaleString() : '-';
+		const when = (t) => t ? data.fmtDateTime(t) : '-';
 
+		f.tips = true;
 		f.text(_('Client'), set.status(c.running, c.running ? _('Running') : _('Not running')));
 		f.text(_('ACS Host'), c.acs?.host || c.acs?.dhcp_host || '-');
-		f.text(_('Last Session'), li ? [ when(li.time), li.stage, li.result, li.retry_count ? _('%d retries').format(li.retry_count) : '' ].filter(Boolean).join(' · ') : _('Never'));
+		f.text(_('Last Session'), li ? [ when(li.time), li.result == 'ok' ? _('Completed') : FAILED[li.stage] || _('Failed'), li.retry_count ? _('%d retries').format(li.retry_count) : '' ].filter(Boolean).join(' · ') : _('Never'));
 		f.text(_('Last Phone Change'), lp ? _('%s: %d parameter(s)').format(when(lp.time), lp.count || 0) : _('None'));
-		f.text(_('Refused Requests'), c.last_rejected ? _('%d (last: %s, fault %s)').format(c.rejected, c.last_rejected.method, c.last_rejected.fault) : String(c.rejected || 0));
+		f.text(_('Refused Requests'), c.last_rejected ? _('%d (last: %s, fault %s)').format(c.rejected, c.last_rejected.method, c.last_rejected.fault) : String(c.rejected || 0),
+			{ help: _('Requests from the ACS that this mode does not allow, e.g. Reboot or Download in Voice only.') });
 		f.refresh();
 
 		return f.node;
@@ -930,7 +931,7 @@ return baseclass.extend({
 		const p = st.cwmp?.pushed || {};
 		const sm = p.summary;
 		const log = (p.log || []).slice().reverse();
-		const when = (t) => t ? new Date(t * 1000).toLocaleString() : '-';
+		const when = (t) => t ? data.fmtDateTime(t) : '-';
 		const counts = Object.entries(sm?.counts || {}).map(([ k, a ]) => ({ cat: k, a }));
 		const total = (a, ...ks) => ks.reduce((n, k) => n + (a[k] || 0), 0);
 		const fw = (sm?.firmware || []).slice().reverse();
@@ -938,13 +939,13 @@ return baseclass.extend({
 		if (!sm && !log.length)
 			return E('div', { 'class': 'u-sempty' }, [ _('Nothing pushed by the provider yet.') ]);
 
-		return E('div', {}, [
+		return E('div', { 'class': 'u-fold' }, [
 			sm ? E('p', { 'class': 'u-muted' }, [ _('Last update %s, %d session(s). Kept across reboots without any values.').format(when(sm.updated), sm.sessions || 0) ]) : '',
 			set.table([
 				[ _('Category'), (r) => CATS[r.cat] || r.cat ],
 				[ _('Applied'), (r) => String(total(r.a, 'applied')) ],
 				[ _('Recorded'), (r) => String(total(r.a, 'recorded')) ],
-				[ _('Ignored'), (r) => String(total(r.a, 'ignored', 'kept', 'invalid', 'refused')) ]
+				[ _('Ignored'), (r) => String(total(r.a, 'ignored', 'kept', 'invalid', 'refused', 'faked', 'failed', 'rolled back')) ]
 			], counts.sort((x, y) => x.cat < y.cat ? -1 : 1), null, _('No counts yet.')),
 			fw.length ? E('div', { 'class': 'u-fhead' }, [ _('Firmware Pushes (ignored)') ]) : '',
 			fw.length ? set.table([
@@ -971,8 +972,6 @@ return baseclass.extend({
 		const c = st.cwmp;
 		const r = cwmpRules(c);
 		const f = new set.Form();
-		const li = c.last_inform;
-		const rj = c.last_rejected;
 		const inform = E('button', { 'type': 'button', 'class': 'btn', 'disabled': c.running ? null : '',
 			'title': c.running ? null : _('The TR-069 client is not running (mode Off or no ACS URL).') }, [ _('Inform Now') ]);
 		const imsg = E('span', { 'class': 'u-ebar-msg' });
@@ -996,15 +995,7 @@ return baseclass.extend({
 			])
 		]));
 
-		f.head(_('Status'));
-		f.text(_('Client'), set.status(c.running, c.running ? _('Running') : _('Not running')));
-		f.text(_('ACS Host'), c.acs?.host || c.acs?.dhcp_host || '-');
-		f.text(_('Last Inform'), li ? [ li.time ? new Date(li.time * 1000).toLocaleString() : '-', li.stage, li.result, li.retry_count ? _('%d retries').format(li.retry_count) : '' ].filter(Boolean).join(' · ') : _('Never'));
-		f.text(_('Rejected Requests'), rj ? _('%d (last: %s, fault %s)').format(c.rejected, rj.method, rj.fault) : String(c.rejected || 0),
-			{ help: _('Requests from the ACS that this mode does not allow, e.g. Reboot or Download in Voice only.') });
-		f.head(_('Provisioning actions'));
-		f.text('', E('div', { 'class': 'u-sacts' }, [ inform, imsg ]));
-
+		f.tips = true;
 		f.head(_('Mode'));
 		f.radios('mode', _('TR-069'), c.mode || 'off', r.modes.map((m) => [ m, MODE_TEXT[m] || m ]), { help: _('Off: nothing runs and nothing listens. Voice only: the provider may read the device and set up the phone service, nothing else. VoIP, Internet and IPTV: those settings are taken, everything else the provider sends is recorded (Settings > Management). Full: standard TR-069.') });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
@@ -1048,7 +1039,7 @@ return baseclass.extend({
 
 		[ 'source', 'manufacturer', 'oui', 'product_class', 'serial_number', 'model_name' ].forEach((k) => { keys[`identity.${k}`] = `id_${k}`; });
 
-		return card(f, (v) => {
+		return [ this.session(st), E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ inform, imsg ]) ]), ...card(f, (v) => {
 			const acs = {};
 			const id = {};
 			let n = 0;
@@ -1066,6 +1057,6 @@ return baseclass.extend({
 			return Promise.resolve(mode ? callMode({ mode: v.mode, allow_firmware_download: false }).then(check(f, keys)) : null)
 				.then(() => n ? callAcs({ ...acs, mode: v.mode }).then(check(f, keys)) : null)
 				.then(() => n + (mode ? 1 : 0));
-		});
+		}) ];
 	}
 });

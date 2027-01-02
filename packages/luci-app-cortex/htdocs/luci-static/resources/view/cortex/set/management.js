@@ -119,7 +119,7 @@ return view.extend({
 			this.refeed?.();
 		}
 
-		const node = id && this.root.querySelector(`[data-sec="${id}"]`);
+		const node = id == 'cwmp' ? null : id && this.root.querySelector(`[data-sec="${id}"]`);
 
 		if (id == 'password')
 			this.pwOpen(true);
