@@ -21,6 +21,9 @@ const busy = (n) => n.nodeType == 1 && (n.contains(document.activeElement) || [ 
 /* rows that act on what they were drawn from */
 const acts = (n) => n.nodeType == 1 && !!n.querySelector('tr.u-click, td button');
 
+/* a form and its bar (set.editor()) belong together: both stay, or both are new */
+const fields = (n) => [ ...n.querySelectorAll(CTL) ].map((e) => e.nodeName + (e.ariaLabel ?? '')).join();
+
 /* what somebody opened stays open */
 const folds = (n) => [ n, ...n.querySelectorAll?.('details') ?? [] ].filter((e) => e.nodeName == 'DETAILS');
 function unfold(old, now) {
@@ -40,7 +43,7 @@ function plain(old, now, parent, before) {
 			if (n.nodeType == 3) {
 				if (n.data != m.data) n.data = m.data;
 			}
-			else if (n.nodeType != 1 || n.matches('[data-own], .u-sbox-h') || (n.isEqualNode(m) && !acts(n)) || n === document.activeElement)
+			else if (n.nodeType != 1 || n.matches('[data-own], .u-sbox-h, .u-ebar, .u-ferr') || (n.isEqualNode(m) && !acts(n)) || n === document.activeElement)
 				return;
 			/* a form shows and hides its rows itself; what has the focus keeps it, the rest around it is new */
 			else if (n.contains(document.activeElement) || n.classList.contains('u-frow') || n.classList.contains('u-sbox') || n.classList.contains('u-sbox-b') || n.classList.contains('u-sbox-inner'))
@@ -69,6 +72,7 @@ function children(a, b) {
 	}
 	x.forEach((n, i) => {
 		if (i % 2 && n.nodeName == 'DETAILS') return children(n, y[i]);
+		if (i % 2 && n.matches('.u-editor') && fields(n) != fields(y[i])) return busy(n) || n.replaceWith(y[i]);
 		if (!(i % 2)) plain(n, y[i], a, x[i + 1] || null);
 		else if (!n.matches(CTL) && !n.hasAttribute('data-own')) children(n, y[i]);
 	});

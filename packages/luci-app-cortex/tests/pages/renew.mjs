@@ -173,4 +173,17 @@ const quiet = (id, path) => test(`${id} ${path}: no question by the clock`, id, 
 QUIET.forEach((path) => quiet('g2425g', path));
 [ 'dashboard', 'devices', 'ports', 'settings/internet', 'settings/wifi' ].forEach((x) => quiet('mt41p', `admin/${x}`));
 
+test('a form that is being filled in keeps its bar', 'g2425g', `${SET}cybersecure#filter`, async (p, is, s) => {
+	const apply = () => p.eval(() => [ ...document.querySelectorAll('.u-ebar button') ].some((b) => b.textContent == 'Apply Changes' && b.getClientRects().length > 0));
+	const again = async (status, text) => { s.router.answers['luci.adblock-fast.getInitStatus'] = { 'adblock-fast': { status } }; s.changed('services'); return has(p, text); };
+	await live(s);
+	await p.eval(() => { const t = document.querySelector('textarea[aria-label="Blocked Domains"]'); t.value = 'not a domain!'; t.dispatchEvent(new Event('input', { bubbles: true })); });
+	is(await apply(), 'Apply Changes is there');
+	is(await again('statusStopped', 'Stopped'), 'the page is new');
+	is(await apply() && await p.eval(() => document.querySelector('textarea[aria-label="Blocked Domains"]').value) == 'not a domain!', 'what was typed and its bar are still there');
+	await p.eval(() => [ ...document.querySelectorAll('.u-ebar button') ].find((b) => b.textContent == 'Apply Changes').click());
+	is(await has(p, 'Enter domains'), 'the bar works');
+	is(await again('statusPaused', 'Paused') === true && await has(p, 'Enter domains'), 'what is wrong stays there too');
+});
+
 await run(8);
