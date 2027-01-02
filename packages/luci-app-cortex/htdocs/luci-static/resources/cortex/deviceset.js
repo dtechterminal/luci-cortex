@@ -86,7 +86,7 @@ const DeviceSettings = baseclass.extend({
 			cui.section(_('Manage'), [
 				manage(_('Load Configuration'), L.url('admin/system/flash'), _('Restore a configuration backup (Backup / Flash Firmware).')),
 				manage(_('Manual Firmware Update'), L.url('admin/settings/updates'), _('Install firmware from Settings › Updates; the firmware slots are under Management.')),
-				manage(_('Restart'), L.url('admin/settings/management') + '#maintenance', _('Restart from Settings › Management › Backup and Restart, with a confirmation.'))
+				manage(_('Restart'), L.url('admin/settings/management') + '#maintenance', _('Restart from Settings › Management, with a confirmation.'))
 			], { id: 'device.manage' })
 		];
 	}

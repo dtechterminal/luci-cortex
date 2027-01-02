@@ -306,10 +306,10 @@ return baseclass.extend({
 			anyway ? E('p', {}, [ _('The router could not confirm that this firmware works. First see for yourself that your network, WiFi and Internet do.') ]) : '',
 			...(o ? [
 				E('p', {}, [ _('This version (slot %s) becomes the firmware this router starts by default, and the automatic return to %s is switched off.').format(o.running, version(o)) ]),
-				E('p', {}, [ _('%s stays in slot %s until the next update. You can start it again from Settings › Management › Backup and Restart.').format(version(o), o.other) ])
+				E('p', {}, [ _('%s stays in slot %s until the next update. You can start it again from Settings › Management.').format(version(o), o.other) ])
 			] : [
 				E('p', {}, [ _('OpenWrt (slot B) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.') ]),
-				E('p', {}, [ _('The stock firmware stays untouched in slot A. You can return to it from Settings › System › Firmware at any time.') ])
+				E('p', {}, [ _('The stock firmware stays untouched in slot A. You can return to it from Settings › Management at any time.') ])
 			])
 		], anyway ? _('Use it anyway') : _('Keep OpenWrt'), 'cbi-button-positive important', (res) => {
 			ui.hideModal();

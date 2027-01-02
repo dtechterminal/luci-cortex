@@ -421,7 +421,7 @@ function confirmReplace(st, force, s) {
 		E('p', {}, [ _('The router has room for two firmware versions. It can now write %s over %s and keep %s, which runs now, as the way back. Later updates take turns in the same way.').format(st.latest.tag, name, installedLabel(st)) ]),
 		nodes[0],
 		E('p', {}, [ _('Do not unplug the router during the update.') ]),
-		E('p', {}, [ _('Or keep %s: then this update replaces the version that runs, as before, and if it fails the router goes back to %s. You can change this later under Settings › Management › Backup and Restart.').format(name, name) ]),
+		E('p', {}, [ _('Or keep %s: then this update replaces the version that runs, as before, and if it fails the router goes back to %s. You can change this later under Settings › Management.').format(name, name) ]),
 		nodes[1],
 		E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ', keep, ' ', go ])
 	]);
@@ -655,7 +655,7 @@ return baseclass.extend({
 		});
 	},
 
-	/* Settings › System › Firmware: the Updates card */
+	/* Settings › Updates */
 	card(st, redraw) {
 		useStyles();
 
