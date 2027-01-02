@@ -42,6 +42,9 @@ for seed in 1 2; do (uc "$tmp/$seed" "$here/test.uc" $seed >"$tmp/log$seed" 2>&1
 		rm -f "$tmp/started"
 		# exec: the kill is for the writer, not for a shell around it
 		(CORTEX_STORE_ROOT=$tmp/3; export CORTEX_STORE_ROOT; exec "$UCODE" -S -L "$tmp/so/*.so" -L "$H/lib/ucode/*.so" "$here/cut.uc" write) >"$tmp/started" 2>&1 & p=$!
+		# every other time at any moment, also while it opens; else, and the first time,
+		# when its first rows are on the disk, however slow that is today
+		[ $((i % 2)) = 0 ] || until grep -qs rows "$tmp/started" || ! kill -0 $p; do sleep 0.05; done
 		sleep "0.$((i * 7 % 10))$i"; kill -9 $p; wait $p 2>/dev/null || true
 		uc "$tmp/3" "$here/cut.uc" check
 	done >"$tmp/log3" 2>&1; echo $? >"$tmp/rc3") 2>/dev/null &
