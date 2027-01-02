@@ -6,7 +6,7 @@
 			"uci": [ "network", "firewall" ]
 		},
 		"write": {
-			"ubus": { "cortex.ikev2": [ "make", "take" ] },
+			"ubus": { "cortex.ikev2": [ "make", "take", "key" ] },
 			"uci": [ "network", "firewall" ]
 		}
 	}

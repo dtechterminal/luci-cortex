@@ -27,6 +27,8 @@ const callTake = rpc.declare({ object: 'cortex.ikev2', method: 'take', params: [
 /* the protocol, which is also the name of the one server there is, and its
    rules in the firewall. cortex-ikev2's module has the same names (its tests compare) */
 const PROTO = 'ikev2', IFACE = 'ikev2';
+/* the site-to-site tunnels (cortex/ipsec.js): the same daemon, and the same two rules. Also the start of their names */
+const SITE = 'ipsec';
 const DEVICE = `${PROTO}_${IFACE}`;
 const RULES = [ [ 'Allow-IKEv2', 'udp' ], [ 'Allow-IKEv2-ESP', 'esp' ] ];
 
@@ -69,7 +71,7 @@ const HOW = {
 	other: (p) => [
 		_('The file is a PKCS#12 container with the key of the device, its certificate and the certificate of this router. It opens with the password below.'),
 		_('Server: %s. Identity of the server: %s. Identity of the device: %s.').format(p.server, p.router, p.id),
-		_('Sign in with the certificate (RSA). Use AES-256 with SHA-256, and ask for an address from the server.')
+		_('Sign in with the certificate (RSA). Use AES-256 with SHA-256 for the connection and AES-128 with SHA-256 for the data, and ask for an address from the server.')
 	]
 };
 
@@ -85,7 +87,7 @@ function save(p, name) {
 }
 
 return baseclass.extend({
-	PROTO, IFACE, DEVICE, RULES, fresh,
+	PROTO, IFACE, DEVICE, RULES, SITE, fresh, status: () => callStatus(),
 
 	render(host) {
 		this.host = host;
@@ -186,8 +188,7 @@ return baseclass.extend({
 				set.put('network', IFACE, 'cortex_ip6share', v.all && v.v6 ? '1' : null);
 				set.put('network', IFACE, 'cortex_dns', v.dns);
 				set.put('network', IFACE, 'disabled', v.enabled ? null : '1');
-				/* off: the ports are closed as well */
-				RULES.forEach(([ n ]) => { const r = rule(n); if (r) set.put('firewall', r['.name'], 'enabled', v.enabled ? null : '0'); });
+				this.ports();
 			},
 			remove: s ? () => this.drop() : null,
 			removeLabel: _('Remove VPN Server'),
@@ -195,26 +196,42 @@ return baseclass.extend({
 		}));
 	},
 
-	/* the interface, in the LAN's zone as WireGuard's servers, and its two
-	   rules: key exchange (UDP) and data without NAT in between (ESP) */
+	/* the interface, in the LAN's zone as WireGuard's servers */
 	create() {
 		const z = uci.sections('firewall', 'zone').filter((x) => x.name == 'lan')[0];
 
 		uci.add('network', 'interface', IFACE);
 		uci.set('network', IFACE, 'proto', PROTO);
 		if (z) uci.set('firewall', z['.name'], 'network', L.toArray(z.network).concat(IFACE));
-		for (const [ name, proto ] of RULES) {
-			const r = rule(name)?.['.name'] || uci.add('firewall', 'rule');
+		this.ports();
+	},
 
-			[ [ 'name', name ], [ 'src', 'wan' ], [ 'proto', proto ], [ 'target', 'ACCEPT' ] ].forEach(([ k, v ]) => uci.set('firewall', r, k, v));
-			if (proto == 'udp') uci.set('firewall', r, 'dest_port', (this.st?.ports || []).join(' '));
+	/* the two rules, key exchange (UDP) and data without NAT in between (ESP):
+	   there while the VPN of devices or a tunnel between sites is set up, and
+	   open while one of them is on */
+	ports(ports) {
+		const users = uci.sections('network', 'interface').filter((s) => s.proto == PROTO || s.proto == SITE);
+
+		for (const [ name, proto ] of RULES) {
+			let r = rule(name)?.['.name'];
+
+			if (!users.length) {
+				if (r) uci.remove('firewall', r);
+				continue;
+			}
+			if (!r) {
+				r = uci.add('firewall', 'rule');
+				[ [ 'name', name ], [ 'src', 'wan' ], [ 'proto', proto ], [ 'target', 'ACCEPT' ] ].forEach(([ k, v ]) => uci.set('firewall', r, k, v));
+				if (proto == 'udp') uci.set('firewall', r, 'dest_port', (ports || this.st?.ports || []).join(' '));
+			}
+			set.put('firewall', r, 'enabled', users.some((s) => s.disabled != '1') ? null : '0');
 		}
 	},
 
 	drop() {
 		devices().forEach((d) => uci.remove('network', d['.name']));
 		uci.remove('network', IFACE);
-		RULES.forEach(([ n ]) => { const r = rule(n); if (r) uci.remove('firewall', r['.name']); });
+		this.ports();
 		set.zonesOf(IFACE).forEach((z) => set.put('firewall', z['.name'], 'network', L.toArray(z.network).filter((n) => n != IFACE)));
 	},
 

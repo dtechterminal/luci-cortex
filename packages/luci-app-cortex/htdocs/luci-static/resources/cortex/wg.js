@@ -60,7 +60,7 @@ const overlap = (a, b) => a && b && a[0] < b[0] + b[1] && b[0] < a[0] + a[1];
 
 return baseclass.extend({
 	KEY, PROTO, PORT, SUBNET_FIRST, V6_WG,
-	range, peerType, subnetAt, RULE,
+	range, overlap, peerType, subnetAt, RULE,
 
 	/* a failed call (RPC error, expired session) gets the same plain
 	   sentence as a bad answer; the raw error goes to the console */
@@ -125,7 +125,7 @@ return baseclass.extend({
 	clash(cidr, skip) {
 		const r = range(cidr);
 		const lan = set.lans().filter((s) => s.proto == 'static' && overlap(r, range(set.subnet(s))))[0];
-		const vpn = uci.sections('network', 'interface').filter((s) => set.VPN_PROTO.test(s.proto || '') && s['.name'] != skip && L.toArray(s.addresses).some((a) => overlap(r, range(a))))[0];
+		const vpn = uci.sections('network', 'interface').filter((s) => set.VPN_PROTO.test(s.proto || '') && s['.name'] != skip && [ ...L.toArray(s.addresses), ...L.toArray(s.remote_nets) ].some((a) => overlap(r, range(a))))[0];
 
 		if (lan) return _('This subnet overlaps the network %s.').format(data.netLabel(lan['.name']));
 		if (vpn) return _('This subnet overlaps the VPN %s.').format(data.netLabel(vpn['.name']));

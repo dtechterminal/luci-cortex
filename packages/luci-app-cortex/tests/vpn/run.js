@@ -68,7 +68,9 @@ function world(confs, opts = {}) {
 
 	const ike = load('ikev2.js', [ 'L', 'baseclass', 'dom', 'rpc', 'uci', 'set', 'ui', 'cui', 'data', 'net', 'wg', '_', 'E' ], L, B, {}, rpc, uci, set, {}, {}, data, {}, wg, _, E);
 
-	return { uci, data, set, wg, awg, ike, ts, confs, calls };
+	const site = load('ipsec.js', [ 'L', 'baseclass', 'dom', 'rpc', 'uci', 'set', 'cui', 'data', 'wg', 'ikev2', '_', 'E' ], L, B, {}, rpc, uci, set, {}, data, wg, ike, _, E);
+
+	return { uci, data, set, wg, awg, ike, site, ts, confs, calls };
 }
 
 const base = () => ({
@@ -169,6 +171,49 @@ fs.readFileSync(PLAN, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z0-9_
 		eq(data.netLabel('ikev2'), 'IKEv2 VPN', 'its name on the pages');
 		await ike.drop();
 		eq(JSON.stringify(w.confs), before, 'removed: the settings are as before');
+	});
+
+	/* site-to-site tunnels (ipsec.js): what a form stages, the firewall around
+	   it, and that removing leaves nothing. The two rules are also the device VPN's */
+	await t('site-to-site: made, changed, removed, beside the IKEv2 VPN', async () => {
+		const conf = base();
+
+		conf.network.push({ '.name': 'shed', '.type': 'interface', proto: 'static', ipaddr: '192.168.30.1', netmask: '255.255.255.0' });
+		conf.firewall.push({ '.name': 'zshed', '.type': 'zone', name: 'shed', network: [ 'shed' ] });
+		const w = world(conf), before = JSON.stringify(w.confs), { ike, site, uci, wg, data, set } = w;
+		const d = { ike_enc: 'aes256', esp_enc: 'aes128', ike_life: 28800, esp_life: 3600, dpd: 30, mtu: 1380 };
+		const v = (o) => ({ name: 'Office <1>', enabled: true, remote: 'office.example.net', local_id: '', remote_id: '', start: '1', selectors: 'list', manual: '0', ike_enc: 'aes256', ike_hash: 'sha256',
+			ike_dh: 'modp2048', esp_enc: 'aes128', esp_hash: 'sha256', esp_dh: 'modp2048', ike_life: '28800', esp_life: '3600', dpd: '30', mtu: '1380', remotes: '192.168.20.0/24, 2001:db8:20::/48', router: false, ...o });
+		const ways = () => uci.sections('firewall', 'forwarding').map((f) => `${f.src}>${f.dest}`).sort();
+		const rules = () => uci.sections('firewall', 'rule').filter((r) => /IKEv2/.test(r.name)).map((r) => [ r.proto, r.dest_port || '', r.enabled ?? 1 ].join());
+
+		site.st = ike.st = { ports: [ 500, 4500 ] };
+		site.stage('ipsec1', v(), '00112233445566aa', [ '192.168.1.0/24' ], d);
+		eq(uci.get('network', 'ipsec1'), { '.name': 'ipsec1', '.type': 'interface', proto: 'ipsec', cortex_name: 'Office <1>', cortex_remote: 'office.example.net', cortex_key: '00112233445566aa',
+			local_nets: [ '192.168.1.0/24' ], remote_nets: [ '192.168.20.0/24', '2001:db8:20::/48' ] }, 'only what is no default');
+		eq(set.VPN_PROTO.test(site.PROTO), true, 'a VPN for the other pages');
+		eq(set.lans().map((s) => s['.name']), [ 'lan', 'shed' ], 'no network of its own');
+		eq([ set.zoneOf('ipsec1').input, set.zoneOf('ipsec1').forward, set.zoneOf('ipsec1').masq ?? '', set.zoneOf('ipsec1').mtu_fix ], [ 'REJECT', 'REJECT', '', '1' ], 'its zone');
+		eq(ways(), [ 'ipsec1>lan', 'lan>ipsec1' ], 'open to the LAN, both ways');
+		eq(rules(), [ 'udp,500 4500,1', 'esp,,1' ], 'open: key exchange and ESP');
+		eq(/overlaps the VPN/.test(wg.clash('192.168.20.1/24')), true, 'a VPN server cannot take the other side\'s subnet');
+		eq([ data.netLabel('ipsec1'), data.netLabel('ipsec2') ], [ 'Site-to-Site VPN', 'Site-to-Site VPN 2' ], 'its name on the pages');
+		const no = (list, local, skip) => site.vRemote(list, local || [ '192.168.1.0/24' ], skip);
+		eq([ no([ '192.168.21.0/24' ]), no([ '192.168.20.0/24' ], null, 'ipsec1') ], [ null, null ], 'networks that are free');
+		eq([ no([ '192.168.1.128/25' ]), no([ '192.168.0.0/16' ]), no([ '192.168.20.9' ]), no([ '10.0.0.0/8' ], [ '10.1.0.0/16' ]), no([]), no([ 'office' ]), no([ '0.0.0.0/0' ]), no([ '10.1.0.0/33' ]) ].filter((x) => !x), [], 'networks that are not');
+		site.stage('ipsec1', v({ selectors: 'pairs', manual: '1', esp_dh: 'none', dpd: '0', mtu: '1300', router: true, start: '0' }), 'aa', [ '192.168.30.0/24' ], d);
+		eq(ways(), [ 'ipsec1>shed', 'shed>ipsec1' ], 'open to the other network instead');
+		const n = uci.get('network', 'ipsec1');
+		eq([ n.cortex_selectors, n.cortex_manual, n.cortex_esp_enc, n.cortex_esp_dh, n.cortex_dpd, n.mtu, n.cortex_start, set.zoneOf('ipsec1').input ], [ 'pairs', '1', 'aes128', 'none', '0', '1300', '0', 'ACCEPT' ], 'by hand');
+		ike.create();
+		site.stage('ipsec1', v({ enabled: false }), 'aa', [ '192.168.1.0/24' ], d);
+		eq(rules(), [ 'udp,500 4500,1', 'esp,,1' ], 'the tunnel is off: still open for devices');
+		await ike.drop();
+		eq(rules(), [ 'udp,500 4500,0', 'esp,,0' ], 'nobody is left that needs them');
+		await site.drop('ipsec1');
+		eq(JSON.stringify(w.confs), before, 'removed: the settings are as before');
+		const k = site.newKey();
+		eq([ k.length, /^[A-Za-z0-9]+$/.test(k), k == site.newKey() ], [ 40, true, false ], 'a strong key');
 	});
 
 	/* earlier prefixes (#148): remember() keeps the last IP6_KEEP, newest last,

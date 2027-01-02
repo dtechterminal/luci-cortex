@@ -1,7 +1,10 @@
 #!/bin/sh
-# netifd protocol "ikev2": the interface that the tunnels of all devices end
+# netifd protocols. "ikev2": the interface that the tunnels of all devices end
 # in (an xfrm interface). Without a tunnel it lets nothing out: what has no
 # security association is dropped, never sent as it is.
+# "ipsec": the interface of one site-to-site tunnel, with the routes to the
+# networks of the other side. Nothing of the key is here: netifd would hand it
+# over on a command line.
 
 [ -n "$INCLUDE_ONLY" ] || {
 	. /lib/functions.sh
@@ -17,11 +20,10 @@ proto_ikev2_init_config() {
 	proto_config_add_array "addresses"
 }
 
-proto_ikev2_setup() {
-	local config="$1" addresses a m
-	json_get_values addresses addresses
+# the kernel's part is loaded now, not at the start of the router
+ikev2_modules() {
+	local config="$1" m
 	eval "$(/usr/sbin/cortex-ikev2 env)"
-
 	for m in $IKEV2_MODULES; do modprobe -q "$m"; done
 	[ -d /sys/module/xfrm_interface ] || {
 		logger -t ikev2 "this firmware's kernel has no IPsec"
@@ -29,15 +31,25 @@ proto_ikev2_setup() {
 		proto_block_restart "$config"
 		return 1
 	}
+}
 
-	proto_init_update "$config" 1
+ikev2_device() {	# ikev2_device MTU MARK
 	proto_add_tunnel
 	json_add_string mode xfrm
-	json_add_int mtu "$IKEV2_MTU"
+	json_add_int mtu "$1"
 	json_add_object data
-	json_add_int ifid "$IKEV2_IFID"
+	json_add_int ifid "$2"
 	json_close_object
 	proto_close_tunnel
+}
+
+proto_ikev2_setup() {
+	local config="$1" addresses a
+	json_get_values addresses addresses
+	ikev2_modules "$config" || return 1
+
+	proto_init_update "$config" 1
+	ikev2_device "$IKEV2_MTU" "$IKEV2_IFID"
 	for a in $addresses; do
 		case "$a" in
 			*:*) proto_add_ipv6_address "${a%%/*}" "${a##*/}" ;;
@@ -52,4 +64,43 @@ proto_ikev2_teardown() {
 	proto_send_update "$1"
 }
 
-[ -n "$INCLUDE_ONLY" ] || add_protocol ikev2
+proto_ipsec_init_config() {
+	no_device=1
+	available=1
+	no_proto_task=1
+
+	# only what changes the interface: the daemon takes the rest without it
+	proto_config_add_array "local_nets"
+	proto_config_add_array "remote_nets"
+	proto_config_add_int "mtu"
+}
+
+proto_ipsec_setup() {
+	local config="$1" site r net source
+	ikev2_modules "$config" || return 1
+	site=$(/usr/sbin/cortex-ikev2 site "$config") || {
+		proto_notify_error "$config" INVALID_SETTINGS
+		proto_block_restart "$config"
+		return 1
+	}
+	eval "$site"
+
+	proto_init_update "$config" 1
+	ikev2_device "$SITE_MTU" "$SITE_IFID"
+	for r in $SITE_ROUTES; do
+		net=${r%%,*} source=
+		[ "$net" = "$r" ] || source=${r#*,}
+		case "$net" in
+			*:*) proto_add_ipv6_route "${net%%/*}" "${net##*/}" ;;
+			# the router itself talks to the other side with its address in our network
+			*) proto_add_ipv4_route "${net%%/*}" "${net##*/}" "" "$source" ;;
+		esac
+	done
+	proto_send_update "$config"
+}
+
+proto_ipsec_teardown() {
+	proto_ikev2_teardown "$1"
+}
+
+[ -n "$INCLUDE_ONLY" ] || { add_protocol ikev2; add_protocol ipsec; }
