@@ -36,8 +36,7 @@ const FILTERS = [ 'status', 'search', 'addrs', 'since', 'before', 'direction', '
 const declare = (method, params) => rpc.declare({ object: 'cortex.flows', method, params, expect: { '': {} }, reject: true });
 const CALL = {
 	history: declare('query', FILTERS.concat('offset', 'limit', 'counts', 'watch', 'from')),
-	live: declare('live', FILTERS.concat('offset', 'limit', 'counts', 'watch', 'from')),
-	setMode: declare('set_mode', [ 'mode' ])
+	live: declare('live', FILTERS.concat('offset', 'limit', 'counts', 'watch', 'from'))
 };
 const ask = (method, f, ...more) => CALL[method](...FILTERS.map((k) => f[k]), ...more);
 
@@ -69,7 +68,6 @@ const SERVICES = {
 };
 const DIRECTION = { incoming: _('Incoming'), outgoing: _('Outgoing'), internal: _('Internal') };
 const ARROW = { incoming: 'arrow-down', outgoing: 'arrow-up', internal: 'move-horizontal' };
-const MODE = { off: _('Off'), blocked: _('Blocked Only'), all: _('All Traffic') };
 
 /* The filters of the side column, in its order. col: the recorder's count with
  * its values; param: what the filter is called there, when not like here */
@@ -1223,18 +1221,17 @@ const Flows = baseclass.extend({
 		if (!st)
 			return [ E('div', { 'class': 'u-fl-note' }, [ st == null ? _('Asking the router…') : _('Could not be read.') ]) ];
 
-		return Object.keys(MODE).map((m) => E('label', { 'class': 'u-check' }, [
+		return Object.keys(drive.MODE).map((m) => E('label', { 'class': 'u-check' }, [
 			E('input', { 'type': 'radio', 'name': 'fl-mode', 'value': m, 'checked': st.mode == m ? '' : null, 'change': (ev) => {
 				ev.target.closest('.u-fgrp-body').inert = true;
-				CALL.setMode(m).catch((e) => {
+				drive.setMode(m).catch((e) => {
 					console.warn('cortex.flows:', e);
 					ui.addNotification(null, E('p', {}, [ _('The recording mode could not be changed.') ]), 'danger');
 				}).then(() => this.refresh()).then(() => {
 					/* the recorder starts: so can the stream */
 					if (this.alone) window.setTimeout(() => { if (this.on && this.alone && !this.interval) { net.feed('flows', null); net.feed('flows', this.news); } }, 2000);
 				});
-			} }), E('span', {}, [ MODE[m] ]) ])).concat(E('div', { 'class': 'u-fl-note' }, [
-				_('Kept in the router\'s memory only, until it restarts or the space is used up. Name lookups (DNS), address requests (DHCP) and traffic between devices on the same network are not recorded.') ]));
+			} }), E('span', {}, [ drive.MODE[m] ]) ])).concat(E('div', { 'class': 'u-fl-note' }, [ drive.MODE_NOTE ]));
 	},
 
 	/* -- map -------------------------------------------------------------- */

@@ -13,4 +13,6 @@ set.put('network', brd, 'igmp_snooping', '0');
 [ _('Active Clients'), () => 0 ]
 exec('/usr/bin/rrdtool', [ 'fetch', f ])
 st['flow-control'].negotiated.length
+const setMode = rpc.declare({ object: 'cortex.flows', method: 'set_mode', params: [ 'mode' ] });
+const M = { off: _('Off'), blocked: _('Blocked Only') };
 E('div', { 'class': 'u-sc', 'role': 'tablist' }, tabs)

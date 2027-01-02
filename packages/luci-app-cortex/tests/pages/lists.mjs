@@ -425,4 +425,30 @@ test('settings: the VPN page opens on the card of its address', 'g2425g', 'admin
 	is(/\*Site-to-Site VPN/.test(await cards(p)), 'Site-to-Site', await cards(p));
 }, home);
 
+test('settings: domains that are blocked and allowed', 'g2425g', 'admin/settings/cybersecure#filter', async (p, is, s) => {
+	const l = sent(s), box = '.u-split-b textarea[aria-label="Blocked Domains"]';
+	await p.until(() => document.querySelector('.u-split-b textarea'), 'the lists');
+	is(await p.eval((b) => document.querySelector(b).value, box) == 'ads.example.net', 'what is blocked now');
+	const type = (v) => p.eval((b, v) => { const t = document.querySelector(b); t.value = v; t.dispatchEvent(new Event('input', { bubbles: true })); }, box, v);
+	await type('not a domain!');
+	await press(p, '.u-split-b .u-ebar button', 'Apply Changes');
+	await sleep(300);
+	is(!l.length && await p.eval(() => document.querySelector('.u-split-b').textContent.includes('Enter domains')), 'no domain: said, and nothing sent', l);
+	await type('ads.example.net\ntrack.example.org');
+	await press(p, '.u-split-b .u-ebar button', 'Apply Changes');
+	for (let i = 0; i < 40 && !l.length; i++) await sleep(100);
+	await sleep(300);
+	const v = Object.assign({}, ...l.map((x) => x[3]));
+	is(l.every((x) => x[1] == 'adblock-fast') && String(v.blocked_domain) == 'ads.example.net,track.example.org' && !('allowed_domain' in v), 'only the list that changed', l);
+}, home);
+
+test('settings: what Flows records', 'g2425g', 'admin/settings/cybersecure#logging', async (p, is, s) => {
+	const asked = [];
+	s.router.answers['cortex.flows.set_mode'] = (q) => { asked.push(q.mode); s.router.answers['cortex.flows.status'] = { mode: q.mode, running: true }; return { mode: q.mode }; };
+	await p.until(() => document.querySelector('input[name=cs-mode]:checked'), 'the choice');
+	is(await p.eval(() => document.querySelector('input[name=cs-mode]:checked').value) == 'all', 'as it is');
+	await p.eval(() => document.querySelector('input[name=cs-mode][value=blocked]').click());
+	is(await p.until(() => { const c = document.querySelector('input[name=cs-mode]:checked'); return c?.value == 'blocked' && !c.closest('[inert]'); }, 'the new one', 5000).catch(() => false) && asked.join() == 'blocked', 'asked once, and shown', asked);
+}, home);
+
 await run();

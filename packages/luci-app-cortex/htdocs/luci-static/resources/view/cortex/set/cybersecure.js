@@ -7,13 +7,16 @@
 'require cortex.data as data';
 'require cortex.renew as renew';
 'require cortex.ui as cui';
+'require cortex.modal as ui';
+'require cortex.flowdrive as drive';
 'require cortex.e as E';
 
 /*
- * Settings > CyberSecure (UniFi Network 11.1): Threat Management, Content
- * Filter and Traffic Logging. Ad Blocking is adblock-fast (switch staged as
- * UCI, status from its rpcd plugin); features this router has no package
- * for say so and why. Licensed to the public under the Apache License 2.0.
+ * Settings > CyberSecure: Encrypted DNS (https-dns-proxy), Content Filter
+ * (adblock-fast; the switch is staged as UCI, its status comes from its rpcd
+ * plugin) and Traffic Logging (what Insights > Flows records). What this router
+ * has no software for is not listed. Licensed to the public under the Apache
+ * License 2.0.
  */
 
 const callStatus = rpc.declare({ object: 'luci.adblock-fast', method: 'getInitStatus', params: [ 'name' ], expect: { 'adblock-fast': {} } });
@@ -49,26 +52,24 @@ const STATUS = {
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.loadOpt([ 'adblock-fast', 'firewall', 'https-dns-proxy', 'cortex' ]), set.quiet(callStatus('adblock-fast'), {}), null,
-			null, set.quiet(callDoh('https-dns-proxy'), null) ]);
+		return Promise.all([ set.useStyles(), set.loadOpt([ 'adblock-fast', 'firewall', 'https-dns-proxy', 'cortex' ]), set.quiet(callStatus('adblock-fast'), {}),
+			set.quiet(callDoh('https-dns-proxy'), null), set.quiet(drive.status(), null) ]);
 	},
 
-	render([ , , st, , , doh ]) {
+	render([ , , st, doh, flows ]) {
 		this.st = st || {};
 		this.doh = doh;
+		this.flows = flows;
+		this.tab = [ 'filter', 'logging' ].find((t) => location.hash == `#${t}`) ?? 'dns';
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 		renew.page(this, { on: 'services', feed: 'adblock', draw: this.draw, uci: [ 'adblock-fast', 'firewall', 'https-dns-proxy', 'cortex' ],
-			load: () => Promise.all([ set.quiet(callStatus('adblock-fast'), this.st), set.quiet(callDoh('https-dns-proxy'), this.doh) ]).then(([ s, d ]) => {
+			load: () => Promise.all([ set.quiet(callStatus('adblock-fast'), this.st), set.quiet(callDoh('https-dns-proxy'), this.doh), set.quiet(drive.status(), this.flows) ]).then(([ s, d, flows ]) => {
 				this.st = s || {};
-				this.doh = d;
+				Object.assign(this, { doh: d, flows });
 			}) });
 
 		return this.root;
-	},
-
-	na(text, why) {
-		return E('div', {}, [ set.chip(text, 'off'), E('div', { 'class': 'u-fhelp' }, [ why ]) ]);
 	},
 
 	/* resolver sections of https-dns-proxy */
@@ -83,7 +84,7 @@ return view.extend({
 		const redir = uci.get('firewall', 'cortex_dns_redirect');
 		const redirect = (f) => {
 			if (!redir) return;
-			f.check('redirect', _('Redirect DNS'), redir.enabled == '1', _('Answer every device\'s DNS from the router'), { toggle: true,
+			f.check('redirect', _('Redirect DNS'), redir.enabled == '1', _('Answer every device\'s DNS from the router'), { helpPopover: true,
 				help: _('Devices with a hard-coded DNS server (8.8.8.8, say) are answered by the router instead, over IPv4 and IPv6, so Encrypted DNS and Ad Blocking cover them too. DNS over TLS (port 853) is blocked so they fall back to normal DNS. Apps that use DNS over HTTPS are not affected.') });
 		};
 		const saveRedirect = (v) => {
@@ -95,9 +96,9 @@ return view.extend({
 
 		if (!uci.get('https-dns-proxy', 'config')) {
 			const f = new set.Form();
-			f.text(_('Encrypted DNS'), this.na(_('Not installed'), _('Needs https-dns-proxy (with libcares and libev, about 0.15 MB more in the image).')));
 			redirect(f);
-			return [ redir ? set.editor({ flat: true, form: f, back: () => this.reload(), saved: () => this.reload(), save: saveRedirect }) : f.node ];
+			return [ set.info(_('This router\'s firmware has no encrypted DNS (package https-dns-proxy).')),
+				redir ? set.editor({ flat: true, form: f, back: () => this.reload(), saved: () => this.reload(), save: saveRedirect }) : '' ];
 		}
 
 		const on = uci.get('cortex', 'doh', 'enabled') != '0';
@@ -106,7 +107,7 @@ return view.extend({
 		const up = all.filter((i) => i.running).length;
 		const f = new set.Form();
 
-		f.check('doh', _('Encrypted DNS'), on, _('Send DNS lookups over HTTPS'), { toggle: true,
+		f.check('doh', _('Encrypted DNS'), on, _('Send DNS lookups over HTTPS'), { helpPopover: true,
 			help: _('The router answers every device\'s DNS queries and forwards them encrypted (DNS over HTTPS), over IPv4 and IPv6, so the ISP cannot read or change them. Off: lookups go in plain text to the DNS servers the ISP hands out.') });
 		f.text(_('Status'), set.status(on && up > 0, !on ? _('Off') : up == 0 ? _('Stopped') :
 			up < all.length ? _('Active (%d of %d servers)').format(up, all.length) : _('Active')));
@@ -127,17 +128,17 @@ return view.extend({
 					saveRedirect(v);
 				}
 			}),
-			E('div', { 'class': 'u-doh-list' }, [
+			set.row(_('Servers'), [
 				set.table([
-					[ _('DoH Server'), (s) => E('span', {}, [ E('strong', {}, [ nameOf(s.resolver_url) ]), E('div', { 'class': 'u-muted' }, [ s.resolver_url || '-' ]) ]) ],
+					[ _('Name'), (s) => E('span', { 'class': 'u-two' }, [ E('strong', {}, [ nameOf(s.resolver_url) ]), E('small', { 'class': 'u-muted' }, [ s.resolver_url || '-' ]) ]) ],
 					[ _('Bootstrap DNS'), (s) => E('span', { 'class': 'u-addrs' }, data.splitList(s.bootstrap_dns).map((a) => E('span', {}, [ a ]))) ],
 					[ _('Status'), (s) => {
 						const i = all.filter((x) => (x.command || []).indexOf(s.resolver_url) >= 0)[0];
 						return set.status(!!i?.running, !on ? _('Off') : i?.running ? _('Running') : _('Stopped'));
 					} ]
 				], servers, (s) => this.editServer(s), _('No DoH servers.')),
-				E('button', { 'type': 'button', 'class': 'btn u-doh-add', 'click': () => this.editServer(null) }, [ _('Add DoH Server') ])
-			])
+				set.links([ [ _('Create New'), () => this.editServer(null) ] ])
+			], _('Lookups are shared out among them; one that does not answer is left out.'), 'widest')
 		];
 	},
 
@@ -200,15 +201,6 @@ return view.extend({
 			.then(([ , , , doh ]) => { this.doh = doh; this.draw(); });
 	},
 
-	threats() {
-		const f = new set.Form();
-
-		f.text(_('Region Blocking'), this.na(_('Not installed'), _('Needs banIP with GeoIP country sets (packages banip, gawk, libreadline8; about 0.4 MB more in the image, plus the country lists in RAM).')));
-		f.text(_('Intrusion Prevention'), this.na(_('Unavailable'), _('This router has no intrusion detection engine. Snort 3 alone needs about 8 MB of flash and far more memory than this router has.')));
-
-		return f.node;
-	},
-
 	content() {
 		const cfg = uci.get('adblock-fast', 'config');
 
@@ -221,15 +213,20 @@ return view.extend({
 		const st = this.st;
 		const f = new set.Form();
 
-		f.check('adblock', _('Ad Blocking'), on, _('Block ads and trackers for every device'), { toggle: true,
-			help: _('Answers DNS queries for listed domains with nothing, through the router\'s DNS server. Devices with their own DNS server bypass it unless Redirect DNS (under DNS) is on.') });
+		f.check('adblock', _('Ad Blocking'), on, _('Block ads and trackers for every device'), { helpPopover: true,
+			help: _('Answers DNS queries for listed domains with nothing, through the router\'s DNS server. Devices with their own DNS server bypass it unless Redirect DNS (under Encrypted DNS) is on.') });
 		f.text(_('Status'), E('span', {}, [
 			set.status(st.status == 'statusSuccess', STATUS[st.status] || (st.status ? st.status : _('Unknown'))),
-			+st.entries ? ` · ${_('%d blocked domains').format(+st.entries)}` : ''
+			+st.entries ? ` · ${_('%s blocked domains').format(data.fmtCount(+st.entries))}` : ''
 		]));
-		f.text(_('Blocklists'), E('span', {}, [ _('%d of %d enabled').format(used, lists.length) ]));
-		f.text(_('Allowed Domains'), E('span', {}, [ String(L.toArray(cfg.allowed_domain).length) ]));
-		f.text(_('Blocked Domains'), E('span', {}, [ String(L.toArray(cfg.blocked_domain).length) ]));
+		f.text(_('Blocklists'), E('span', {}, [ _('%d of %d enabled').format(used, lists.length), ' ', E('a', { 'href': L.url('admin/services/adblock-fast') }, [ _('Manage') ]) ]));
+		const names = (key, opt, label, help) => {
+			const ctl = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 4, 'aria-label': label, 'placeholder': 'example.com', 'spellcheck': 'false', 'input': () => f.changed() }, [ L.toArray(cfg[opt]).join('\n') ]);
+
+			return f.add({ key, ctl, help, helpPopover: true, get: () => ctl.value.trim(), validate: (v) => data.splitList(v).every(data.isDomain) ? null : _('Enter domains, such as example.com, one in each line.') }, label);
+		};
+		names('block', 'blocked_domain', _('Blocked Domains'), _('Blocked with everything below them, also when no list has them.'));
+		names('allow', 'allowed_domain', _('Allowed Domains'), _('Never blocked, also when a list has them.'));
 		if (!used)
 			f.text('', set.info(_('No blocklist is enabled yet: turn one on under Manage, or Ad Blocking has nothing to block.')));
 		if (st.status != 'statusSuccess')
@@ -240,30 +237,45 @@ return view.extend({
 			form: f,
 			back: () => { uci.unload('adblock-fast'); uci.load('adblock-fast').then(() => this.draw()); },
 			saved: () => this.draw(),
-			save: (v) => set.put('adblock-fast', 'config', 'enabled', v.adblock ? '1' : '0')
+			save: (v) => {
+				set.put('adblock-fast', 'config', 'enabled', v.adblock ? '1' : '0');
+				for (const [ opt, text ] of [ [ 'blocked_domain', v.block ], [ 'allowed_domain', v.allow ] ])
+					if (data.splitList(text).join() != L.toArray(cfg[opt]).join()) set.put('adblock-fast', 'config', opt, data.splitList(text));
+			}
 		}) ];
 	},
 
-	draw() {
-		const installed = !!uci.get('adblock-fast', 'config');
+	/* what Insights > Flows records; changed at once, like there */
+	logging() {
+		const st = this.flows, h = st?.history;
 
-		dom.content(this.root, [
-			set.box(_('Threat Management'), 'shield', [
-				E('p', { 'class': 'u-muted' }, [ _('Threat detection, Region Blocking and Intrusion Prevention.') ]),
-				this.threats()
-			]),
-			set.box(_('DNS'), 'lock', [
-				E('p', { 'class': 'u-muted' }, [ _('Encrypted DNS (DNS over HTTPS) for the router and every device, and DNS redirection for devices with their own DNS server.') ]),
-				...this.encDns()
-			]),
-			set.box(_('Content Filter'), 'ban', [
-				E('p', { 'class': 'u-muted' }, [ _('Block domains with DNS-level lists and Ad Blocking.') ]),
-				...this.content()
-			], installed ? [ [ _('Manage'), L.url('admin/services/adblock-fast') ] ] : null),
-			set.box(_('Traffic Logging'), 'scroll-text', [
-				E('p', { 'class': 'u-muted' }, [ _('Traffic per device and application, and the router\'s event log.') ])
-			], [ [ _('Insights'), L.url('admin/insights') ], [ _('Logs'), L.url('admin/status/logs/events') ] ])
-		]);
+		if (!st?.mode)
+			return [ set.info(_('The router did not answer. Reload this page to try again.')) ];
+
+		const rec = E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': _('Record'), 'data-own': '' }, Object.entries(drive.MODE).map(([ m, t ]) => E('label', { 'class': 'u-fcheck' }, [
+			E('input', { 'type': 'radio', 'name': 'cs-mode', 'value': m, 'checked': st.mode == m ? '' : null, 'change': () => {
+				rec.inert = true;
+				drive.setMode(m).catch((e) => { console.warn(e); ui.addNotification(null, E('p', {}, [ _('The recording mode could not be changed.') ]), 'danger'); })
+					.then(() => set.quiet(drive.status(), st)).then((now) => { this.flows = now; this.draw(); });
+			} }), E('span', {}, [ t ]) ])));
+
+		return [ E('div', { 'class': 'u-form' }, [
+			set.row(_('Record Flows'), [ rec, E('div', { 'class': 'u-fhelp' }, [ drive.MODE_NOTE ]) ], _('Every connection to or from the Internet: who, where to, and whether it was blocked.'), 'wide'),
+			h ? set.row(_('Keep on USB Drive'), [ E('div', { 'class': 'u-fstatic' }, [ set.status(h.on && !drive.problem(h), !h.on ? _('Off') : drive.problem(h) ?? _('On')) ]),
+				set.links([ [ _('Manage'), L.url('admin/settings/storage') ] ]) ], null, 'wide') : '',
+			set.row(_('Activity Logs'), set.links([ [ _('Flows'), () => { cui.store('cortex.ins.view', 'flows'); location.href = L.url('admin/insights'); } ], [ _('Activity'), () => { cui.store('cortex.ins.view', 'activity'); location.href = L.url('admin/insights'); } ], [ _('Logs'), L.url('admin/status/logs/events') ] ]), null, 'wide')
+		]) ];
+	},
+
+	draw() {
+		const cards = [
+			{ id: 'dns', label: _('Encrypted DNS'), icon: 'lock', text: _('Look up names so that nobody on the way can read or change them.') },
+			{ id: 'filter', label: _('Content Filter'), icon: 'ban', text: _('Block ads, trackers and domains of your choice for every device.') },
+			{ id: 'logging', label: _('Traffic Logging'), icon: 'scroll-text', text: _('Record connections, and keep them on a USB drive.') }
+		];
+
+		dom.content(this.root, [ set.cards(cards, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); },
+			this.tab == 'dns' ? this.encDns() : this.tab == 'filter' ? this.content() : this.logging()) ]);
 	},
 
 	handleSave: null,

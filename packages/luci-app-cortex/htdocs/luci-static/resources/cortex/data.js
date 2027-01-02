@@ -471,6 +471,8 @@ function guessKind(name, wireless) {
 const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
 const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
 const HOSTNAME = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+/* a whole name of such labels: example.com */
+const isDomain = (v) => v.length <= 253 && v.split('.').every((l) => HOSTNAME.test(l));
 
 /* "192.0.2.1" -> 3221225985, or null: the one IPv4 parser */
 function ip2n(ip) {
@@ -883,7 +885,7 @@ const blockOf = (mac) => uci.sections('firewall', 'rule').find((r) => sameMac(r,
 return baseclass.extend({
 	hostOf, blockOf,
 	/* shared facts and helpers (see the block above) */
-	pausing, IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
+	pausing, IP4, isIp6, isIp, MAC, HOSTNAME, isDomain, MAC_RE: MAC,
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,

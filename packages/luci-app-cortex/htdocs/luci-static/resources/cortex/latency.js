@@ -184,7 +184,7 @@ function vHost(v) {
 	const labels = h.split('.');
 
 	if (labels.length < 2) return _('Enter a full name, like example.com.');
-	if (!labels.every((l) => data.HOSTNAME.test(l)) || /^\d+$/.test(labels[labels.length - 1]))
+	if (!data.isDomain(h) || /^\d+$/.test(labels[labels.length - 1]))
 		return _('Use letters, digits, dots and hyphens only.');
 
 	return null;
