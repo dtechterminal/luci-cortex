@@ -27,8 +27,7 @@ ip link set lan0 up
 ip link set lo up
 link() { # NAMESPACE DEVICE MAC ADDRESS6 ADDRESS GATEWAY6 GATEWAY
 	ip link add "$2" type veth peer name "p$2" address "$3"
-	ns "$1" sleep 9 & sleep 0.2
-	ip link set "p$2" netns $!
+	ip link set "p$2" netns "$w/ns.$1"
 	ns "$1" ip link set "p$2" name eth0
 	ip link set "$2" up
 	ns "$1" ip link set lo up
