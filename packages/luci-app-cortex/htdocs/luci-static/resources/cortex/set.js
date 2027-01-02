@@ -529,6 +529,22 @@ return baseclass.extend({
 
 	chip: data.chip,
 
+	/*
+	 * A setting that is made elsewhere, or that this router does not have: its
+	 * label with the reason as a tip, and the control as it stands, switched off.
+	 */
+	row(label, ctl, tip, cls) {
+		return E('div', { 'class': `u-frow${cls ? ` ${cls}` : ''}` }, [
+			E('div', { 'class': 'u-flabel' }, [ label, tip ? E('button', { 'type': 'button', 'class': 'u-help-trigger', 'data-tip': tip, 'aria-label': _('Help for %s').format(label) }, [ data.icon('info') ]) : '' ]),
+			E('div', { 'class': 'u-fctl' }, [].concat(ctl)) ]);
+	},
+
+	radio: (items, cur) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
+		E('label', { 'class': 'u-fcheck u-fdis' }, [ E('input', { 'type': 'radio', 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ]))),
+
+	check: (on, text, tip) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip || null }, [
+		E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on ? '' : null }), text ? E('span', {}, [ text ]) : '' ]),
+
 	status(on, txt) {
 		return E('span', { 'class': 'u-stat' }, [ E('span', { 'class': `u-dot${on ? ' ok' : ''}` }), ' ', txt || (on ? _('Enabled') : _('Disabled')) ]);
 	},

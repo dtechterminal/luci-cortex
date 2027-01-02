@@ -566,7 +566,7 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 #modemenu { display: none !important; }
 
 /* settings navigation */
-.u-snav { padding: 8px 8px 0; }
+.u-snav { padding: 16px 8px 0; }
 
 .u-snav-list { flex: 1 0 auto; margin: 8px 0 0; list-style: none; }
 
@@ -2574,26 +2574,29 @@ body.cx-blank {
 
 	body.u-k-set.u-side-open #u-scrim { opacity: 1; visibility: visible; }
 
-	/* 48 x 48 menu button over the content's top-left corner */
+	/* the menu button with the page's name, under the strip of the main pages */
 	.u-setbar {
-		position: fixed;
-		top: calc(var(--u-head-h) + var(--u-strip-h) + 16px);
-		left: 0;
+		position: sticky;
+		top: calc(var(--u-head-h) + var(--u-strip-h));
 		z-index: 440;
-		display: grid;
-		place-items: center;
-		width: 48px;
-		height: 48px;
-		padding: 0;
-		border: 1px solid var(--u-div);
-		border-left: 0;
-		border-radius: 0 4px 4px 0;
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		gap: 12px;
+		width: calc(100% + 24px);
+		height: 44px;
+		margin: -12px -12px 12px;
+		padding: 0 16px;
+		border: 0;
+		border-bottom: 1px solid var(--u-div);
+		border-radius: 0;
 		background: var(--u-page);
-		color: var(--u-n07);
+		color: var(--u-t1);
+		font-size: 14px;
+		font-weight: 600;
 	}
 
-	.u-setbar .cx-icon { width: 16px; height: 16px; }
-	body.u-k-set #maincontent { padding-left: 16px; }
+	.u-setbar .cx-icon { width: 16px; height: 16px; color: var(--u-n07); }
 
 	.cbi-page-actions { margin: 16px -12px -24px; padding: 8px 12px; }
 	.cbi-page-actions > * { flex: 1 1 auto; }

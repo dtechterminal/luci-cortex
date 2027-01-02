@@ -1166,30 +1166,25 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-ipsum:empty, .u-frow:has(> .u-fctl > .u-ipsum:empty) { display: none; }
 .u-ipsum > div { display: flex; justify-content: space-between; gap: 12px; }
 .u-ipsum > div > span:first-child { color: var(--u-t3); }
-.u-nw-glob { margin-top: 24px; }
+.u-nw-glob { margin-top: 8px; }
 .u-nw-glob .u-fradios { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.u-nw-sub { display: inline-block; margin-top: 4px; font-size: 12px; }
-.u-nw-none { padding: 8px 0 0; text-align: left; }
-/* B03: phone list columns keep their width and the table scrolls */
-@media (max-width: 768px) {
-	.u-stbl:has(> thead .u-nwc-n) { width: max-content; }
-	.u-nwc-n { width: 128px; } .u-nwc-v { width: 90px; } .u-nwc-a { width: 100px; } .u-nwc-r { width: 150px; } .u-nwc-s { width: 115px; }
-	.u-nwc-6 { width: 200px; } .u-nwc-d { width: 64px; } .u-nwc-l { width: 125px; }
-}
-/* B01: Overview tables reach 4 px past the box padding */
-.u-ov .u-stbl-wrap { margin: 0 -4px; }
-
 /* Settings › WiFi (WF02): Channel Plan grids and the page-wide AP rows */
-.u-cp-sub { margin: -6px 0 16px; font-size: 11px; line-height: 16px; }
+.u-cp-sub { margin: 0 0 16px; font-size: 11px; line-height: 16px; }
 .u-cp { display: grid; grid-template-columns: minmax(0, 378px) minmax(0, 1fr); gap: 24px 32px; }
 .u-cp-h { display: flex; align-items: center; gap: 12px; height: 16px; margin-bottom: 8px; font-size: 11px; line-height: 16px; }
-.u-cp-grid { display: grid; gap: 6px 4px; align-items: center; font-size: 10px; }
+.u-cp-b { --b-fg: var(--u-t1); min-width: 52px; color: var(--u-t1); text-align: left; }
+.u-cp-grid { display: grid; gap: 6px; align-items: center; font-size: 10px; }
 .u-cp-w { grid-column: 1; color: var(--u-t2); font-size: 11px; line-height: 16px; white-space: nowrap; }
 .u-cp-n { color: var(--u-t3); text-align: center; font-family: var(--u-mono); }
 .u-cp-c, .u-cp-legend i { height: 16px; border: 1px solid var(--u-div); border-radius: 2px; background: var(--u-tint); }
-.u-cp-c.u-cp-na, .u-cp-legend i.u-cp-na { border-color: rgba(var(--u-orange-rgb), .5); background: rgba(var(--u-orange-rgb), .35); }
-.u-cp-c.u-cp-use, .u-cp-legend i.u-cp-use { border-color: var(--u-green); background: var(--u-green); }
-.u-cp-c.u-cp-dfs, .u-cp-legend i.u-cp-dfs { border-color: rgba(var(--u-blue-rgb), .45); background: rgba(var(--u-blue-rgb), .12); }
+.u-cp-c, .u-cp-legend i { border-color: var(--u-t4); background-color: var(--u-n02); }
+.u-cp-c.u-cp-na, .u-cp-legend i.u-cp-na { border-color: rgba(var(--u-orange-rgb), .5); background-color: rgba(var(--u-orange-rgb), .2); }
+.u-cp-c.u-cp-off, .u-cp-legend i.u-cp-off { border-color: rgba(var(--u-red-rgb), .6); background-color: rgba(var(--u-red-rgb), .25); }
+.u-cp-c.u-cp-use, .u-cp-legend i.u-cp-use { border-color: var(--u-green); background-color: var(--u-green); }
+/* DFS: hatched, whatever its state */
+.u-cp-dfs { background-image: repeating-linear-gradient(135deg, transparent 0 3px, rgba(0, 0, 0, .35) 3px 4px); }
+.u-cp-cc { display: flex; align-items: center; gap: 16px; margin-top: 16px; font-size: 13px; }
+.u-cp-cc select { width: 200px; height: 32px; }
 .u-cp-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
 .u-cp-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .u-cp-legend i { display: inline-block; width: 8px; height: 8px; }
@@ -1204,27 +1199,18 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-wf-w.on { border-color: var(--u-blue); color: var(--u-blue); }
 /* the bands sit side by side (5 GHz at a fixed origin) only while the content is wider than ~1067 px, as in the reference */
 @media (max-width: 1419px) { .u-cp { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 768px) { .u-cp { overflow-x: auto; } .u-cp-grid { min-width: 560px; } }
+@media (max-width: 768px) { .u-cp { overflow-x: auto; } }
 /* editable plan: channel numbers toggle a channel in or out (chanlist) */
 .u-cp-tog { justify-self: center; min-width: 16px; height: 16px; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--u-t2); font: 10px var(--u-mono); cursor: pointer; }
 .u-cp-tog:hover { background: var(--u-tint-2); color: var(--u-blue); }
 .u-cp-tog:focus-visible { outline: 1px solid var(--u-focus); outline-offset: 0; }
 .u-cp-tog.off { color: var(--u-t4); text-decoration: line-through; }
-.u-cp-c.u-cp-off, .u-cp-legend i.u-cp-off { border-style: dashed; border-color: var(--u-t4); background: none; }
 .u-cp-notes { margin: 8px 0 0; padding: 0; list-style: none; color: var(--u-t3); font-size: 11px; line-height: 16px; }
 .u-cp-notes li + li { margin-top: 2px; }
 .u-cp-msg { font-size: 12px; }
 .u-slinks .u-link[disabled] { color: var(--u-t4); cursor: default; }
 /* WF03/B07: width chips in the radio drawer hug their number */
 .u-wf-wch .u-chips button { min-width: 0; padding: 0 8px; }
-/* G04/C12: phone list keeps its column widths (the table scrolls), band chips on one line */
-.u-wfc-b .u-chips-ro { flex-wrap: nowrap; }
-@media (max-width: 768px) {
-	/* fixed layout: the columns keep these widths, a longer header runs into the next cell's padding */
-	.u-stbl:has(> thead .u-wfc-n) { width: 0; table-layout: fixed; }
-	.u-wfc-n { width: 128px; } .u-wfc-net { width: 90px; } .u-wfc-ap { width: 110px; } .u-wfc-b { width: 120px; } .u-wfc-c { width: 90px; } .u-wfc-s { width: 80px; }
-}
-
 /* Settings › WiFi › Channel AI (view/cortex/set/chanai.js) */
 .u-ai-reason { margin: 0 0 12px; color: var(--u-t1); font-size: 13px; line-height: 20px; }
 .u-ai-chans { gap: 6px; }

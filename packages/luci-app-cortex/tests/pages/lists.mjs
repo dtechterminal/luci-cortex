@@ -339,4 +339,32 @@ test('logs: what happened, in words', 'g2425g', 'admin/status/logs/events', asyn
 	is(await tick(p, "Anna's Phone") && (await said(p)).length > 3 && (await said(p)).every((t) => /Anna's Phone/.test(t)), 'one client', await said(p));
 }, home);
 
+/* ---- Settings */
+const box = (p, title) => p.eval((t) => [ ...document.querySelectorAll('.u-sbox') ].filter((b) => b.querySelector('.u-sbox-h span')?.textContent == t).map((b) => [ ...b.querySelectorAll('tr') ].map((r) => [ ...r.cells ].map((c) => c.textContent.trim()).join(' | ')))[0], title);
+
+test('settings: the overview has every area', 'g2425g', 'admin/settings/overview', async (p, is) => {
+	await p.until(() => (document.querySelector('#view').textContent.match(/↑ \d+%\d+ ms/g) ?? []).length == 2, 'latency and peak use');
+	const net = await box(p, 'Internet');
+	is(net[0] == 'Name | Interface | ISP | IPv4 Address | IPv6 Address | Uptime | Peak Util. | Latency' && net.length == 3, 'the connections', net);
+	is(/^Example Net \| Fibre \| Example Net \| 203\.0\.113\.20 \| 2001:db8:1::\/56 \| .* \| ↓ \d+%↑ \d+% \| \d+ ms$/.test(net[1]), 'what is known of one', net);
+	is(/^Home \| LAN \| This router \| 2\.4 GHz5 GHz \| \d+ \| WPA2$/.test((await box(p, 'WiFi'))[1]), 'a WiFi network', await box(p, 'WiFi'));
+	for (const t of [ 'Networks', 'VPN Server', 'Content Filter', 'Network Lists' ]) is(await box(p, t), t, t);
+}, home);
+
+test('settings: a line that is passed on is a connection too', 'rh821', 'admin/settings/overview', async (p, is) => {
+	await p.until(() => /\d+ ms/.test(document.querySelector('#view').textContent), 'latency');
+	const net = await box(p, 'Internet');
+	is(net.length == 3 && / \| - \| - \| [^|]+ \| - \| -$/.test(net[1]), 'its address, peak use and latency are the other router\'s', net);
+}, first);
+
+test('settings: excluding a channel and another country wait for Save', 'g2425g', 'admin/settings/wifi', async (p, is) => {
+	const links = () => p.eval(() => [ ...document.querySelectorAll('#u-plan .u-slinks button') ].map((b) => b.textContent));
+	await p.until(() => document.querySelector('.u-cp-tog'), 'the plan');
+	is(!(await links()).includes('Save Channel Plan'), 'nothing to save', await links());
+	await p.eval(() => document.querySelector('.u-cp-tog').click());
+	is((await links()).includes('Save Channel Plan') && await p.eval(() => document.querySelectorAll('.u-cp-grid .u-cp-off').length) > 0, 'an excluded channel', await links());
+	await press(p, '#u-plan .u-slinks button', 'Discard');
+	is(!(await links()).includes('Save Channel Plan') && await p.eval(() => document.querySelector('.u-cp-cc select').value) == 'IN', 'discarded', await links());
+}, home);
+
 await run();

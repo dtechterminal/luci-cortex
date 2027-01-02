@@ -104,6 +104,16 @@ Filters by event and client, Similarity Grouping. Ours:
 - Push Notification Settings and Export to SIEM Server are gone: the first had nothing behind it. "Send to a Log Server" leads to the setting OpenWrt has.
 - Links to the plain logs, the ones saved on the flash and a download are extra.
 
+**Settings > Overview, WiFi, Networks** (`view/cortex/set/overview.js`,
+`wifi.js`, `networks.js`; their tables `cortex/settables.js`,
+`cortex/wancells.js`). One grid of columns from card to card, every area of
+UniFi's Overview. Ours:
+- The uptime of a connection is the time since it came up, not a share of the month: that takes a record of each interruption in the store.
+- "Interface" of a VPN server is "All": WireGuard listens on every connection.
+- The one content filter is Ad Blocking, for every network; no Safe Search.
+- No mesh and no speed limit per WiFi; no RADIUS, 802.1X or Rogue DHCP Detection. Those rows stay, switched off, with the reason as a tip.
+- On a phone every settings page has a bar with its name and the menu, which used to lie over the page.
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup

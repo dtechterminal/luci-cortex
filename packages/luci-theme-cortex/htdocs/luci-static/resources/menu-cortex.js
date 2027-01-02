@@ -677,9 +677,8 @@ return baseclass.extend({
 		if (query)
 			query.oninput = () => draw(query.value);
 
-		/* Phone (10.6 web at 412 px): no bar above the page; a 48 px menu
-		   button in the content's top-left corner opens the navigation as
-		   a sheet over the page. */
+		/* Phone: a bar with the menu button and the page's name; it stays in
+		   view and opens the navigation as a sheet over the page. */
 		if (main) {
 			const crumbs = current ? [ current.group.title ].concat(current.page && current.group.pages.length > 1 ? [ current.page.title ] : []) : [];
 
@@ -690,7 +689,7 @@ return baseclass.extend({
 				'aria-expanded': 'false',
 				'aria-label': crumbs.length ? `${_('Settings')} › ${crumbs.join(' › ')}` : _('Settings'),
 				'click': () => this.setSideOpen(true)
-			}, [ icon('menu') ]), main.firstChild);
+			}, [ icon('menu'), E('span', {}, [ crumbs.at(-1) ?? _('Settings') ]) ]), main.firstChild);
 		}
 
 		window.onresize = () => {

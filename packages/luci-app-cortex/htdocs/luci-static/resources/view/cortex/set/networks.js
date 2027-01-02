@@ -8,6 +8,7 @@
 'require cortex.renew as renew';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
+'require cortex.settables as tables';
 'require cortex.ui as cui';
 'require cortex.e as E';
 
@@ -20,9 +21,6 @@
  */
 
 const label = (n) => data.netLabel(n);
-
-/* the network device tailscaled creates (cortex-tailscale: tailscale0) */
-const TAILSCALE_DEV = 'tailscale';
 
 return view.extend({
 	/* cortex/net.js: opens with the last answers */
@@ -54,7 +52,7 @@ return view.extend({
 
 	render([ , , ...state ]) {
 		this.take(...state);
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set u-grid' });
 		this.list();
 		renew.page(this, { on: 'net clients', draw: this.list, uci: [ 'network', 'dhcp', 'firewall', 'system' ],
 			load: () => Promise.all([ set.ifaces(), set.leases(), data.netDevices() ]).then((r) => this.take(...r)) });
@@ -97,58 +95,14 @@ return view.extend({
 		return { ip: m[1], bits, net, cidr: `${set.n2ip(net)}/${bits}` };
 	},
 
-	/* a Tailscale network: the tailnet's range (cortex/data.js), with this
-	   router's own address in it as the tip (tailscaled sets it, so it
-	   comes from the device, not from netifd) */
-	tail(s, fam) {
-		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
-
-		/* a VPN tunnel (WireGuard, AmneziaWG…): this router's own address on
-		   it, live from netifd, else as configured (option addresses, not
-		   ipaddr, so sub() finds nothing) */
-		if (set.VPN_PROTO.test(s.proto || '')) {
-			const v6 = (x) => data.isIp6(String(x).split('/')[0]);
-			const live = this.live[s['.name']]?.[fam == 4 ? 'ipv4-address' : 'ipv6-address'] || [];
-			const own = live.length ? live.map((x) => `${x.address}/${x.mask}`) :
-				L.toArray(s.addresses).filter((x) => fam == 4 ? !v6(x) : v6(x));
-
-			return own.length ? E('span', { 'data-tip': _('This router\'s address on the tunnel') }, [ own.join(', ') ]) : null;
-		}
-		if (String(dev || '').indexOf(TAILSCALE_DEV) != 0) return null;
-		const a = ((this.devs[dev] || {})[fam == 4 ? 'ipaddrs' : 'ip6addrs'] || []).map((x) => x.address).filter((x) => !data.isLinkLocal(x))[0];
-
-		return E('span', { 'data-tip': a ? _('This router: %s').format(a) : null }, [ fam == 4 ? data.TAILNET4 : data.TAILNET6 ]);
-	},
-
-	pool(s, d) {
-		const sb = this.sub(s);
-
-		if (!sb || !set.dhcpOn(d)) return null;
-
-		const { first, size } = set.dhcpPool(sb.net, d);
-		const used = this.leases.filter((l) => { const n = set.ip2n(l.ipaddr); return n >= first && n < first + size; }).length;
-
-		return { start: first, size, used };
-	},
-
 	list() {
 		history.replaceState(null, '', location.pathname);
-		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const vm = this.vm = vlan.model(vui.io);
 		const vids = vm ? vm.nets.filter((n) => !n.def).length : 0;
 
 		dom.content(this.root, [
-			set.box(null, null, set.table([
-				[ _('Name'), (s) => E('span', {}, [ set.status(this.live[s['.name']]?.up, label(s['.name'])) ]), 'u-nwc-n' ],
-				/* UniFi shows the VLAN ID column once a second VLAN exists */
-				vids ? [ _('VLAN ID'), (s) => { const v = vm.vidOfNet(s['.name']); return v != null ? E('span', { 'class': 'u-vid' }, [ String(v) ]) : null; }, 'u-nwc-v' ] : null,
-				[ _('Router'), () => host, 'u-nwc-r' ],
-				[ _('Subnet'), (s) => this.sub(s)?.cidr || this.tail(s, 4), 'u-nwc-s' ],
-				[ _('IPv6 Subnet'), (s) => { const p = (this.live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : this.tail(s, 6); }, 'u-nwc-6' ],
-				[ _('DHCP'), (s) => set.dhcpOn(set.dhcpOf(s['.name'])) ? _('Server') : _('None'), 'u-nwc-d' ],
-				[ _('IP Leases'), (s) => { const p = this.pool(s, set.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; }, 'u-nwc-l' ],
-				[ _('Available'), (s) => { const p = this.pool(s, set.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
-			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
+			set.box(null, null, set.table(tables.networks(this), this.nets(), (s) => this.edit(s), _('No local networks.')),
+				[ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
 			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
 			this.globals(),
 			set.links([
@@ -172,34 +126,29 @@ return view.extend({
 		const posture = lanz ? (lanz.forward == 'ACCEPT' && lanz.input == 'ACCEPT' ? 'allow' : 'block') : 'allow';
 		const br = vlan.lanBridge(vui.io) || {};
 		const stp = br.stp == '1' ? 'stp' : 'off';
+		const { row, radio, check } = set;
 		const dis = (t) => ({ 'disabled': '', 'data-tip': t });
-		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
-			E('label', Object.assign({ 'class': 'u-fcheck u-fdis' }, tip ? { 'data-tip': tip } : {}), [
-				E('input', { 'type': 'radio', 'name': name, 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ])));
-		const check = (on, tip, text) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
-			E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on ? '' : null }), text ? E('span', { 'class': 'u-muted' }, [ text ]) : '' ]);
-		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
 		const link = (t, href, tip) => href ? E('a', { 'href': href }, [ t ]) : E('button', Object.assign({ 'type': 'button', 'class': 'u-link' }, dis(tip)), [ t ]);
 
+		const lists = uci.sections('firewall', 'ipset'), objects = L.url('admin/settings/policy/objects');
+
 		return E('div', { 'class': 'u-form u-nw-glob' }, [
-			row(_('Default Security Posture'), E('div', {}, [ radio('nw-posture', [ [ 'allow', _('Allow All') ], [ 'block', _('Block All') ] ], posture,
-				_('Set by the LAN zone policies; change it in Zones.')), E('a', { 'class': 'u-nw-sub', 'href': L.url('admin/settings/policy/zones') }, [ _('Zones') ]) ])),
-			row(_('Gateway mDNS Proxy'), radio('nw-mdns', [ [ 'auto', _('Auto') ], [ 'off', _('Off') ], [ 'custom', _('Custom') ] ], 'off',
-				_('mDNS reflection between networks is not installed in this firmware.'))),
-			row(_('IGMP Snooping'), check(br.igmp_snooping == '1', _('Change it in the LAN network editor, under Advanced.'),
-				br.igmp_snooping == '1' ? _('On for the LAN bridge') : _('Off for the LAN bridge'))),
-			row(_('Network Lists'), link(_('Create New'), null, _('Network lists are not available; use firewall IP sets in Advanced (LuCI).'))),
-			row(_('RADIUS Servers'), E('div', {}, [
-				set.table([ [ _('Name'), () => '-' ], [ _('Authentication'), () => '-' ], [ _('Accounting'), () => '-' ] ], []),
-				E('div', { 'class': 'u-sempty u-nw-none' }, [ _('No RADIUS servers. This firmware has no RADIUS service.') ]),
-				E('div', { 'class': 'u-slinks' }, [ link(_('Create New'), null, _('This firmware has no RADIUS service.')), link(_('Local Credentials'), null, _('This firmware has no RADIUS service.')) ]) ])),
+			row(_('Default Security Posture'), [ radio([ [ 'allow', _('Allow All') ], [ 'block', _('Block All') ] ], posture), link(_('Zones'), L.url('admin/settings/policy/zones')) ],
+				_('Set by the LAN zone policies; change it in Zones.')),
+			row(_('Gateway mDNS Proxy'), radio([ [ 'auto', _('Auto') ], [ 'off', _('Off') ], [ 'custom', _('Custom') ] ], 'off'),
+				_('mDNS reflection between networks is not installed in this firmware.')),
+			row(_('IGMP Snooping'), check(br.igmp_snooping == '1'), _('Change it in the LAN network editor, under Advanced.')),
+			row(_('Network Lists'), [ lists.length ? set.table(tables.netlists(this, 2), lists, () => { location.href = objects; }) : '',
+				set.links([ [ _('Create New'), `${objects}#new` ], lists.length ? [ _('Manage'), objects ] : null ]) ],
+				_('Named groups of devices, addresses or networks, which a policy can match.'), 'wide'),
 			E('div', { 'class': 'u-fhead' }, [ _('Global Switch Settings') ]),
-			row(_('Spanning Tree Protocol'), radio('nw-stp', [ [ 'stp', _('STP') ], [ 'rstp', _('RSTP') ], [ 'off', _('Disabled') ] ], stp,
-				_('Spanning tree is a property of the LAN bridge device; change it in Advanced (LuCI) › Interfaces › Devices.'))),
-			row(_('Rogue DHCP Server Detection'), check(false, _('Rogue DHCP detection is not available in this firmware.'))),
-			row(_('Jumbo Frames'), check(+(br.mtu || 1500) > 1500, _('Set the LAN bridge MTU on Devices › Settings.'), br.mtu ? `MTU ${br.mtu}` : 'MTU 1500')),
-			row(_('802.1X Control'), check(false, _('802.1X port authentication is not available in this firmware.'))),
-			row(_('Port Profiles'), link(_('Create New'), L.url('admin/ports') + '#tab=settings'))
+			row(_('Port Profiles'), link(_('Create New'), `${L.url('admin/ports')}#tab=settings`)),
+			row(_('Spanning Tree Protocol'), radio([ [ 'stp', _('STP') ], [ 'rstp', _('RSTP') ], [ 'off', _('Disabled') ] ], stp),
+				_('Spanning tree is a property of the LAN bridge device; change it in Advanced (LuCI) › Interfaces › Devices.')),
+			row(_('Rogue DHCP Server Detection'), check(false), _('Rogue DHCP detection is not available in this firmware.')),
+			row(_('Jumbo Frames'), check(+(br.mtu || 1500) > 1500, `MTU ${br.mtu || 1500}`), _('Set the LAN bridge MTU on Devices › Settings.')),
+			row(_('802.1X Control'), check(false), _('802.1X port authentication is not available in this firmware.')),
+			row(_('RADIUS Servers'), E('span', { 'class': 'u-muted' }, [ _('None') ]), _('This firmware has no RADIUS service.'))
 		]);
 	},
 

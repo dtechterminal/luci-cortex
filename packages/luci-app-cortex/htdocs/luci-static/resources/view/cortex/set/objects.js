@@ -6,6 +6,7 @@
 'require cortex.renew as renew';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.netlists as lists';
 'require cortex.e as E';
 
 /*
@@ -19,15 +20,11 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const KINDS = [ [ 'mac', _('Devices') ], [ 'ip', _('IP Addresses') ], [ 'net', _('Networks') ] ];
-const KNAME = Object.fromEntries(KINDS);
+const { KINDS, KNAME, kindOf } = lists;
 const list = data.splitList;
 /* members: a MAC, an IPv4 address or an IPv4 network (prefix 0-32) */
 const NET = { test: (v) => /^[^/]+\/([0-9]|[12][0-9]|3[0-2])$/.test(v) && data.IP4.test(v.split('/')[0]) };
 const MEMBER = { mac: data.MAC, ip: data.IP4, net: NET };
-
-/* the set's kind from its first match: "src_mac" -> mac */
-const kindOf = (s) => (/(mac|net|ip)$/.exec(L.toArray(s.match)[0] || '') || [ , 'ip' ])[1];
 
 return view.extend({
 	load() {
@@ -41,6 +38,7 @@ return view.extend({
 		this.root = E('div', { 'class': 'u-set' });
 		this.list();
 		renew.page(this, { on: 'clients', draw: this.list, uci: [ 'firewall', 'network' ], load: () => set.leases().then(take) });
+		if (location.hash == '#new') this.edit(null);
 
 		return this.root;
 	},
@@ -52,7 +50,6 @@ return view.extend({
 
 	list() {
 		const sets = uci.sections('firewall', 'ipset');
-		const host = (mac) => this.leases.filter((l) => l.macaddr.toLowerCase() == mac.toLowerCase())[0]?.hostname;
 
 		dom.content(this.root, [
 			set.box(null, null, [
@@ -60,12 +57,7 @@ return view.extend({
 				set.table([
 					[ _('Name'), (s) => E('strong', {}, [ s.name || s['.name'] ]) ],
 					[ _('Type'), (s) => KNAME[kindOf(s)] ],
-					[ _('Members'), (s) => {
-						const e = list(s.entry);
-						const t = e.slice(0, 3).map((x) => kindOf(s) == 'mac' && host(x) ? `${host(x)} (${x})` : x);
-
-						return s.loadfile ? _('From file %s').format(s.loadfile) : e.length > 3 ? `${t.join(', ')} +${e.length - 3}` : t.join(', ') || '-';
-					} ],
+					[ _('Members'), (s) => lists.values(s, this.leases, 3) ],
 					[ _('Used By'), (s) => { const u = this.users(s.name); return u.length ? u.map((r) => r.name || r['.name']).join(', ') : '-'; } ],
 					[ _('Status'), (s) => set.status(s.enabled != '0') ]
 				], sets, (s) => this.edit(s), _('No objects yet.')),
