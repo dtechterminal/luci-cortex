@@ -292,4 +292,35 @@ test('a dot says what it means', 'g2425g', 'admin/clients', async (p, is) => {
 	is(await p.until((m) => document.querySelector(`#view tr[data-key="${m}"] [role=img]`)?.ariaLabel == 'Blocked', 'who is blocked', 5000, BLOCKED).then(() => true, () => false), 'blocked, in words');
 }, home);
 
+/* ---- Insights > Activity */
+const sums = (p) => p.eval(() => [ ...document.querySelectorAll('#view .u-tbl tbody tr') ].map((r) => r.textContent));
+const about = (p) => p.eval(() => document.querySelector('.u-ins-metric').textContent);
+
+test('activity: applications, and who used them', 'g2425g', 'admin/insights', async (p, is) => {
+	await some(p);
+	is((await rows(p))[0] == 'all' && /^All Traffic/.test((await sums(p))[0]), 'the sum of all on top', await sums(p));
+	is(/^Doorbell ?[\d.]+ [GM]B \([\d.]+%\)$/.test(await cell(p, 'HTTPS', 'Top Client')), 'who used it most, and how much', await cell(p, 'HTTPS', 'Top Client'));
+	await p.until(() => /Internet Activity.*B$/.test(document.querySelector('.u-ins-metric').textContent), 'the chart');
+	const before = (await sums(p))[0];
+	is(await tick(p, 'Anna\'s Phone') && await p.until(() => /^Anna's Phone/.test(document.querySelector('.u-ins-metric').textContent), 'its chart', 4000).then(() => true, () => false), 'one client: its own chart', await about(p));
+	is((await sums(p))[0] != before && /Anna's Phone.*\(100\.0%\)/.test((await sums(p))[0]), 'and its own sums', await sums(p));
+	await press(p, '.u-sidep-in button', 'Clear Filters');
+	is((await sums(p))[0] == before && /^Internet/.test(await about(p)), 'cleared');
+	await press(p, '.u-sidep-in button', 'Customize Columns');
+	await p.eval(() => [ ...document.querySelectorAll('.u-colpick label') ].find((l) => l.textContent == 'Connections').querySelector('input').click());
+	is(+await cell(p, 'all', 'Connections') > 100, 'more columns');
+}, home);
+
+test('activity: clients of one application', 'g2425g', 'admin/insights', async (p, is) => {
+	await some(p);
+	await p.eval(() => [ ...document.querySelectorAll('input[name="ins-anchor"]') ][0].click());
+	is(await cell(p, PHONE, 'Client') != null && /^Anna's Phone/.test(await cell(p, PHONE, 'Client')), 'the table shows clients', await rows(p));
+	is(await tick(p, 'SSH') && (await rows(p)).length > 2 && (await sums(p)).slice(1).every((t) => /SSH/.test(t)), 'who used it', await sums(p));
+}, home);
+
+test('activity: a line that is passed on', 'rh821', 'admin/insights', async (p, is) => {
+	is(await p.until(() => /The router behind counts/.test(document.querySelector('#view').textContent), 'the words', 5000).then(() => true, () => false), 'says who counts');
+	is(!/No Internet connection/.test(await p.eval(() => document.querySelector('#view').textContent)) && /B$/.test(await about(p)), 'the chart is of the line', await about(p));
+}, first);
+
 await run();

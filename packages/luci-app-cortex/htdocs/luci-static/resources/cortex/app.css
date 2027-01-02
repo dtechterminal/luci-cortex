@@ -853,27 +853,33 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
    (toggle + Internet Activity metric), the range capsule and Anchor by;
    chart and table share one bordered 8 px card. Flows: below. */
 .u-ins-page { display: flex; flex-direction: column; }
-.u-ins.u-card { margin: 4px 0 16px; padding: 16px; border: 1px solid var(--u-div); }
+.u-ins.u-card { flex: 1 0 auto; margin: 4px 0 16px; padding: 16px; border: 1px solid var(--u-div); background: none; }
+.u-ins .u-chart { outline: 1px solid var(--u-div); outline-offset: -1px; }
+.u-ins-page { min-height: calc(100vh - var(--u-head-h, 0px)); }
 .u-ins[hidden], .u-fl[hidden] { display: none; }
 .u-ins-chart { margin-bottom: 10px; }
-.u-ins .u-tbl th { height: 32px; padding-block: 0; line-height: 16px; }
+.u-ins .u-tbl :is(th, td) { height: 32px; padding-block: 0; line-height: 16px; }
+.u-ins .u-name-t .u-sub { display: none; }
 .u-ins-chart:empty { display: none; }
+.u-tbl tr.pin td { background: var(--u-tint); }
+.u-ins-top { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.u-ins-top > a { overflow: hidden; text-overflow: ellipsis; }
 .u-ins-src { margin: 0 0 8px; font-size: 11px; }
 .u-ins-stats { margin-bottom: 8px; padding: 4px 8px 8px; border: 1px solid var(--u-div); border-radius: 8px; }
 .u-ins-stats > .u-tgl-row { padding-inline: 0; }
 .u-ins-metric { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 12px; border-radius: 4px; background: var(--u-tint); color: var(--u-t1); }
-.u-ins-metric-v { margin-left: auto; color: var(--u-t3); font-size: 11px; }
+.u-ins-metric-v { color: var(--u-t2); font-size: 12px; }
 .u-ins-sw { width: 8px; height: 8px; border-radius: 2px; background: linear-gradient(var(--u-down) 50%, var(--u-up) 50%); }
-.u-ins-ranges { margin-bottom: 8px; padding: 4px; border: 1px solid var(--u-div); border-radius: 8px; }
+.u-ins-ranges { margin-bottom: 8px; border: 1px solid var(--u-div); border-radius: 8px; }
 .u-ins-ranges > .u-cap { display: flex; background: none; }
-.u-ins-ranges > .u-cap > * { flex: 1; }
+.u-ins-ranges > .u-cap > * { flex: 1; height: 24px; padding: 0; border-radius: 0; background: none; font-size: 13px; }
+.u-ins-ranges > .u-cap > * + * { border-left: 1px solid var(--u-div); }
 .u-ins-pnote { margin: 4px 0 0; font-size: 11px; line-height: 16px; }
 .u-ins-side > .u-search { margin-bottom: 8px; }
 .u-ins-side .u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
 @media (max-width: 768px) {
-	/* G11: the content card keeps its desktop width and scrolls sideways */
-	.u-ins-page { overflow-x: auto; }
-	.u-ins.u-card { min-width: 640px; }
+	.u-ins.u-card { padding: 8px 0; border: 0; }
+	.u-ins .u-tbl .u-c-name { width: 150px !important; min-width: 150px !important; max-width: 150px !important; }
 }
 
 /* Insights > Flows (cortex/flows.js, cortex/flowui.js), measured against UniFi

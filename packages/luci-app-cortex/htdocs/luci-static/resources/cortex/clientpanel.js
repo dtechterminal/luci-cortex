@@ -1,6 +1,5 @@
 'use strict';
 'require baseclass';
-'require rpc';
 'require fs';
 'require cortex.dom as dom';
 'require cortex.data as data';
@@ -22,8 +21,6 @@ const CLASS_NAME = data.CLASS_NAME;
 
 /* the last 3 minutes of a client's live rates */
 const LIVE = 180000;
-
-const callHistory = rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
 
 /* host: { snap(), changed(snap): a newer one, find(mac) -> client or nothing, draw(),
  * picked(mac or null): mark it on the page, observe(mac): the Observability tab,
@@ -215,21 +212,11 @@ class ClientPanel {
 			series: chart.UPDOWN,
 			fmt: (v) => data.fmtRate(v),
 			empty: [ _('Needs More Data'), _('Sampled every 30 seconds from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
-			load: (range) => L.resolveDefault(callHistory(c.mac, range), null).then((h) => {
+			load: (range) => chart.client(c.mac, range).then((h) => {
 				/* a week and a month: with a USB drive that keeps them */
-				node.ranges([ '1h', '1d', ...(h?.longer || []) ]);
+				node.ranges([ '1h', '1d', ...h.longer ]);
 
-				if (!h || h.start == null || !Array.isArray(h.rx))
-					return null;
-
-				const n = h.rx.length;
-				const span = (i) => (i == n - 1 && h.span > 0 && h.span < h.step) ? h.span : h.step;
-				const rate = (a) => a.map((v, i) => v == null ? null : v * 8 / span(i));
-
-				return {
-					times: h.rx.map((v, i) => (h.start + i * h.step + span(i)) * 1000),
-					values: [ rate(h.rx), rate(h.tx) ]
-				};
+				return h.data;
 			})
 		});
 

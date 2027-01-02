@@ -8,6 +8,8 @@
 'require cortex.apps as apps';
 'require cortex.nlbw as nlbw';
 'require cortex.net as net';
+'require cortex.filterbox as fb';
+'require cortex.wans as wans';
 'require rpc';
 'require cortex.e as E';
 
@@ -17,10 +19,11 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-function share(n, total) {
-	var pct = total ? n / total * 100 : 0;
-	return E('span', { 'class': 'u-share' }, [ E('span', { 'class': 'u-bar' }, [ E('i', { 'style': 'width:' + pct.toFixed(1) + '%' }) ]), pct.toFixed(pct < 10 ? 1 : 0) + ' %' ]);
-}
+/* of a whole: "9.62 GB (13.9%)" */
+const part = (n, all) => `${data.fmtBytes(n)} (${data.fmtShare(all ? n / all : 0)})`;
+const share = (n, all) => E('span', { 'class': 'u-share' }, [ E('span', { 'class': 'u-bar' }, [ E('i', { 'style': `width:${data.fmtShare(all ? n / all : 0)}` }) ]), data.fmtShare(all ? n / all : 0) ]);
+const NOBODY = '00:00:00:00:00:00';	/* where nlbwmon books what it cannot tie to a host */
+const SUM = 8;		/* clients whose charts are added up */
 
 /* nlbwmon knows a port, not an application: the picture is of its kind */
 const appTag = (name) => E('span', { 'class': 'u-fl-side' }, [ name == apps.OTHER ? apps.icon(name) : apps.kind(name), E('span', { 'title': name }, [ name ]) ]);
@@ -47,12 +50,13 @@ return view.extend({
 		this.range = cui.store('cortex.ins.range') || '1d';
 		this.query = '';
 		this.filters = {};
+		this.picked = [];
 		this.names = protos;
 
 		this.periods = (periods && Array.isArray(periods.periods)) ? periods.periods.slice().sort().reverse() : [];
 		this.groupsBox = E('div');
 		this.sideBox = E('div', { 'class': 'u-ins-side' });
-		this.search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
+		this.search = cui.search(_('Search the table'), (q) => { this.query = q; this.draw(); });
 
 		const phonebar = cui.side([
 			cui.cap([ { id: 'flows', label: _('Flows'), icon: 'arrow-down-up' }, { id: 'activity', label: _('Activity'), icon: 'chart-column' } ], this.view, (v) => {
@@ -104,7 +108,7 @@ return view.extend({
 		dom.content(this.sideBox, [
 			E('div', { 'class': 'u-ins-stats' }, [
 				cui.toggle(_('Stats'), this.stats, (on) => { this.stats = on; cui.store('cortex.ins.stats', on); this.drawChart(); }),
-				E('div', { 'class': 'u-ins-metric' }, [ E('i', { 'class': 'u-ins-sw' }), E('span', {}, [ _('Internet Activity') ]), this.metric ])
+				E('div', { 'class': 'u-ins-metric' }, [ E('i', { 'class': 'u-ins-sw' }), this.of = E('span'), this.metric ])
 			]),
 			E('div', { 'class': 'u-ins-ranges' }, [ cui.cap([ [ '1h', '30m' ], [ '1h', '1h' ], [ '1d', '1D' ], [ '1w', '1W' ], [ '1m', '1M' ] ]
 				.map(([ id, label ], i) => ({ id: i ? id : '30m', label })), this.range, (id) => {
@@ -112,79 +116,89 @@ return view.extend({
 					cui.store('cortex.ins.range', this.range);
 					this.drawChart(id == '30m');
 				}, 'u-cap-sm') ]),
-			cui.group('ins.anchor', _('Anchor by'), [ E('div', { 'class': 'u-fradios' }, [ [ 'apps', _('Applications') ], [ 'clients', _('Clients') ] ].map(([ id, label ]) =>
+			/* whom the list beside it is about; the table shows the others */
+			cui.group('ins.anchor', _('Anchor by'), [ E('div', { 'class': 'u-fradios' }, [ [ 'clients', _('Applications') ], [ 'apps', _('Clients') ] ].map(([ id, label ]) =>
 				E('label', { 'class': 'u-fcheck' }, [ E('input', { 'type': 'radio', 'name': 'ins-anchor', 'checked': this.mode == id ? '' : null, 'change': () => {
 					this.mode = id;
 					this.filters = {};
+					this.picked = [];
+					this.box = null;
 					cui.store('cortex.ins.mode', id);
 					this.draw();
+					this.drawChart();
 				} }), E('span', {}, [ label ]) ]))) ]),
 			this.groupsBox,
 			cui.group('ins.period', _('Accounting Period'), [ E('div', { 'class': 'u-fgrp-sel' }, [ sel ]),
 				E('p', { 'class': 'u-muted u-ins-pnote' }, [ _('Totals cover the bandwidth monitor accounting period, not the chart range.') ]) ]),
 			this.search,
-			cui.links([
-				[ _('Clear Filters'), () => { this.filters = {}; this.search.querySelector('input').value = ''; this.query = ''; this.draw(); } ],
-				[ _('Customize Columns'), () => this.table.customize() ],
-				[ _('Download activity CSV'), () => this.download() ],
-				[ _('Bandwidth Monitor Settings'), () => location.href = L.url('admin/services/nlbw/config') ]
-			])
+			this.linkBox = E('div', { 'class': 'u-contents' })
 		]);
 		this.drawChart();
 	},
 
 	/* -- Activity -------------------------------------------------------- */
 
+	/* the line to the Internet, or the clients that were picked */
 	drawChart(half) {
-		var host = this.snap.board?.hostname;
-		var wan = this.snap.wans.filter((w) => w.up)[0];
-		var dev = wan ? (wan.l3_device || wan.device) : (this.snap.lan?.l3_device || this.snap.lan?.device);
-		var R = chart.RANGES[this.range];
+		const s = this.snap, host = s.board?.hostname, lan = s.lan?.l3_device || s.lan?.device, R = chart.RANGES[this.range];
+		/* a line that is passed on carries the home's traffic; else every connection that is up */
+		const lines = wans.connections(s), line = lines.find((w) => w.passed), up = [ ...new Set((line ? [ line ] : lines.filter((w) => w.up)).map(wans.wanDev).filter(Boolean)) ];
+		const who = this.mode == 'apps' && this.picked.length <= SUM ? this.picked.filter((m) => m != NOBODY) : [];
+		const none = (text) => dom.content(this.chartBox, cui.empty('chart-no-axes-column', _('Needs More Data'), text));
+		const req = this.chartReq = (this.chartReq || 0) + 1;
 
-		if (!this.stats) {
-			dom.content(this.chartBox, '');
-			return;
-		}
+		dom.content(this.of, [ !who.length ? _('Internet Activity') : who.length == 1 ? this.known?.[who[0]]?.display ?? who[0] : _('%d Clients').format(who.length) ]);
+		this.metric.textContent = '';
+		if (!this.stats)
+			return dom.content(this.chartBox, '');
 
-		this.chart ??= chart.create({ title: _('Internet Activity'), height: 280, fmt: (v) => data.fmtRate(v),
-			series: chart.UPDOWN });
+		this.chart ??= chart.create({ title: _('Internet Activity'), height: innerWidth < 768 ? 240 : 440, vgrid: true, fmt: (v) => data.fmtRate(v), series: chart.UPDOWN });
+		if (!who.length && (!host || !(up.length || lan)))
+			return none(_('The router has no interface with traffic counters.'));
 
-		var req = this.chartReq = (this.chartReq || 0) + 1;
+		/* the LAN's own counter sees the home from the other side */
+		const read = (dev) => chart.rrd(data.rrdPath(host, dev), this.range).then((d) => {
+			const c = (d?.cols || []).map((a) => a.map((v) => v == null ? null : v * 8));
 
-		if (!host || !dev) {
-			dom.content(this.chartBox, cui.empty('chart-no-axes-column', _('Needs More Data'), _('The router has no interface with traffic counters.')));
-			return;
-		}
+			return { data: d ? { times: d.times || [], values: up.length ? [ c[0] || [], c[1] || [] ] : [ c[1] || [], c[0] || [] ] } : null };
+		});
 
-		chart.rrd(data.rrdPath(host, dev), this.range).then((d) => {
+		return Promise.all(who.length ? who.map((m) => chart.client(m, this.range)) : (up.length ? up : [ lan ]).map(read)).then((l) => this.addUp(l)).then(({ times, values }) => {
 			if (req != this.chartReq)
 				return;
 
-			var times = d?.times || [];
-			var cols = d?.cols || [];
-
 			if (half && times.length) {
-				var cut = times.findIndex((t) => t >= Date.now() - 1800000);
-				times = times.slice(Math.max(0, cut));
-				cols = cols.map((c) => c.slice(Math.max(0, cut)));
+				const cut = Math.max(0, times.findIndex((t) => t >= Date.now() - 1800000));
+
+				times = times.slice(cut);
+				values = values.map((v) => v.slice(cut));
 			}
 
-			var bits = (a) => (a || []).map((v) => v == null ? null : v * 8);
-			var values = wan ? [ bits(cols[0]), bits(cols[1]) ] : [ bits(cols[1]), bits(cols[0]) ];
-			var total = (a) => a.reduce((n, v, i) => n + (v || 0) / 8 * (i ? (times[i] - times[i - 1]) / 1000 : 0), 0);
+			const total = (a) => a.reduce((n, v, i) => n + (v || 0) / 8 * (i ? (times[i] - times[i - 1]) / 1000 : 0), 0);
 
-			if (this.metric)
-				this.metric.textContent = data.fmtBytes(total(values[0]) + total(values[1]));
+			this.metric.textContent = data.fmtBytes(total(values[0]) + total(values[1]));
+			if (values[0].filter((v) => v != null).length < 3)
+				return none(who.length ? _('The router keeps the traffic of each client for a day, and starts again after a restart.') : _('The statistics service keeps available history in RAM and starts again after each reboot.'));
 
-			if (values[0].filter((v) => v != null).length < 3) {
-				dom.content(this.chartBox, cui.empty('chart-no-axes-column', _('Needs More Data'),
-					_('The statistics service keeps available history in RAM and starts again after each reboot.')));
-				return;
-			}
-
-			this.chart.update({ times, values, labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
-			dom.content(this.chartBox, [ wan ? '' : E('p', { 'class': 'u-muted u-ins-src' }, [ _('No Internet connection is configured; showing the LAN bridge.') ]), this.chart.node ]);
+			this.chart.update({ times, values, labels: chart.labels(times, this.range == '1d' && innerWidth > 1400 ? R.every / 2 : R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
+			dom.content(this.chartBox, [ up.length || who.length ? '' : E('p', { 'class': 'u-muted u-ins-src' }, [ _('No Internet connection is configured; showing the LAN bridge.') ]), this.chart.node ]);
 		});
+	},
+
+	/* several charts as one: they are sampled at the same times */
+	addUp(list) {
+		const at = new Map();
+
+		list.forEach(({ data: d }) => d?.times.forEach((t, i) => {
+			const v = at.get(t) ?? [ null, null ];
+
+			[ 0, 1 ].forEach((k) => { if (d.values[k][i] != null) v[k] = (v[k] ?? 0) + d.values[k][i]; });
+			at.set(t, v);
+		}));
+
+		const times = Array.from(at.keys()).sort((a, b) => a - b);
+
+		return { times, values: [ 0, 1 ].map((k) => times.map((t) => at.get(t)[k])) };
 	},
 
 	/* live totals: only of the current period, and only while they show */
@@ -242,7 +256,7 @@ return view.extend({
 		var period = KEPT[this.period] || this.period || _('Current period');
 		var subject = this.mode == 'clients' ? _('Client') : _('Application');
 		var columns = [ subject, _('Period'), _('Download bytes'), _('Upload bytes'), _('Connections') ];
-		var rows = (this.table.rows || []).map((row) => [ row.name, period, row.rx, row.tx, row.conns ]);
+		var rows = (this.table.rows || []).filter((row) => !row.pin).map((row) => [ row.name, period, row.rx, row.tx, row.conns ]);
 		cui.downloadCSV('cortex-activity.csv', [ columns, ...rows ]);
 	},
 
@@ -258,38 +272,46 @@ return view.extend({
 
 		this.known = clients;
 
+		const other = new Map();
+
 		((net.fed('usage') && this.now?.rows()) || this.raw || []).forEach((r) => {
-			/* nlbwmon books traffic it cannot tie to a host to 00:00:00:00:00:00 */
 			const c = clients[r.mac];
 			const app = this.appName(r.proto, r.port);
-			const k = this.mode == 'clients' ? r.mac : app;
+			const k = this.mode == 'clients' ? r.mac : app, o = this.mode == 'clients' ? app : r.mac;
+
+			other.set(o, (other.get(o) || 0) + r.rx + r.tx);
+			if (this.picked.length && !this.picked.includes(o))
+				return;
+
 			const e = by[k] ??= this.mode == 'clients' ?
-				{ id: k, mac: r.mac, name: c ? c.display : (r.mac == '00:00:00:00:00:00' ? _('Unattributed') : r.mac), kind: c ? c.kind : 'generic', dev: c?.dev,
+				{ id: k, mac: r.mac, name: c ? c.display : (r.mac == NOBODY ? _('Unattributed') : r.mac), kind: c ? c.kind : 'generic', dev: c?.dev,
 				  ip: c?.ip, vendor: c?.vendor || data.vendorHint(r.mac), apps: {}, conns: 0, rx: 0, tx: 0 } :
 				{ id: k, name: app, proto: String(r.proto), port: r.port, apps: {}, conns: 0, rx: 0, tx: 0 };
 
 			e.conns += r.conns;
 			e.rx += r.rx;
 			e.tx += r.tx;
-			e.apps[this.mode == 'clients' ? app : r.mac] = (e.apps[this.mode == 'clients' ? app : r.mac] || 0) + r.rx + r.tx;
+			e.apps[o] = (e.apps[o] || 0) + r.rx + r.tx;
 		});
+
+		this.other = Array.from(other).sort((a, b) => b[1] - a[1]).map(([ k ]) => k);
 
 		return Object.values(by).map((e) => Object.assign(e, { total: e.rx + e.tx, n: Object.keys(e.apps).length }));
 	},
 
 	columns(total) {
-		var byApp = this.mode != 'clients';
-		var pct = (r) => total ? r.total / total * 100 : 0;
+		const byApp = this.mode != 'clients', down = (r) => E('span', { 'class': 'u-down' }, [ data.fmtBytes(r.rx) ]), up = (r) => E('span', { 'class': 'u-up' }, [ data.fmtBytes(r.tx) ]);
+		const all = () => E('span', { 'class': 'u-fl-side' }, [ data.icon('layers'), E('span', {}, [ _('All Traffic') ]) ]);
 
 		return [
-			byApp ? { key: 'name', title: _('Application'), fixed: true, phone: true, cls: 'u-c-name', render: (r) => appTag(r.name) } :
-				{ key: 'name', title: _('Client'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (r) => E('span', { 'class': 'u-name' }, [ cui.client(r, 20),
+			byApp ? { key: 'name', w: 300, title: _('Application'), fixed: true, phone: true, cls: 'u-c-name', render: (r) => r.pin ? all() : appTag(r.name) } :
+				{ key: 'name', w: 300, title: _('Client'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (r) => r.pin ? all() : E('span', { 'class': 'u-name' }, [ cui.client(r, 20),
 					E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ r.name ]), E('span', { 'class': 'u-sub' }, [ r.ip || r.mac ]) ]) ]) },
-			{ key: 'total', title: _('Total Data (Traffic %)'), live: true, render: (r) => `${data.fmtBytes(r.total)} (${pct(r).toFixed(pct(r) < 10 ? 1 : 0)}%)` },
-			{ key: 'rx', title: _('Download'), phone: true, live: true, render: (r) => data.fmtBytes(r.rx) },
-			{ key: 'tx', title: _('Upload'), live: true, render: (r) => data.fmtBytes(r.tx) },
-			{ key: 'topname', title: byApp ? _('Top Client') : _('Top Application'), live: true, value: (r) => this.top(r) },
-			{ key: 'n', title: byApp ? _('Clients') : _('Applications'), live: true },
+			{ key: 'total', w: 216, title: _('Total Data (Traffic %)'), live: true, render: (r) => r.pin ? data.fmtBytes(r.total) : part(r.total, total) },
+			{ key: 'rx', w: 150, title: _('Download'), phone: true, live: true, render: down },
+			{ key: 'tx', w: 150, title: _('Upload'), live: true, render: up },
+			{ key: 'topname', w: 266, title: byApp ? _('Top Client') : _('Top Application'), live: true, value: (r) => this.top(r)?.name, render: (r) => this.topCell(r) },
+			{ key: 'n', w: 110, title: byApp ? _('Clients') : _('Applications'), live: true },
 			{ key: 'share', title: _('Share'), hidden: true, live: true, value: (r) => r.total, render: (r) => share(r.total, total) },
 			byApp ? { key: 'proto', title: _('Protocol'), hidden: true } : { key: 'ip', title: _('IP Address'), hidden: true },
 			byApp ? { key: 'port', title: _('Port'), hidden: true, render: (r) => r.port ? String(r.port) : '-' } : { key: 'vendor', title: _('Vendor'), hidden: true },
@@ -297,10 +319,47 @@ return view.extend({
 		];
 	},
 
+	/* who or what moved most of it: { key, name, n } */
 	top(r) {
-		var keys = Object.keys(r.apps).sort((a, b) => r.apps[b] - r.apps[a]);
-		if (!keys.length) return null;
-		return this.mode == 'clients' ? keys[0] : (this.known?.[keys[0]]?.display || (keys[0] == '00:00:00:00:00:00' ? _('Unattributed') : keys[0]));
+		const key = Object.keys(r.apps).reduce((a, b) => a == null || r.apps[b] > r.apps[a] ? b : a, null);
+
+		return key == null ? null : { key, n: r.apps[key], name: this.mode == 'clients' ? key : this.nameOf(key) };
+	},
+
+	nameOf(mac) { return this.known?.[mac]?.display || (mac == NOBODY ? _('Unattributed') : mac); },
+
+	topCell(r) {
+		const t = this.top(r);
+
+		if (!t)
+			return null;
+		if (this.mode == 'clients')
+			return E('span', { 'class': 'u-ins-top' }, [ appTag(t.name), E('span', {}, [ part(t.n, r.total) ]) ]);
+
+		const c = this.known?.[t.key];
+
+		return E('span', { 'class': 'u-ins-top' }, [ c ? cui.client(c, 20) : '', c?.mac ? E('a', { 'href': data.clientUrl(t.key) }, [ t.name ]) : E('span', {}, [ t.name ]), E('span', {}, [ part(t.n, r.total) ]) ]);
+	},
+
+	/* the row above all others */
+	sum(rows) {
+		const apps = Object.create(null), of = (k) => rows.reduce((n, r) => n + r[k], 0);
+
+		rows.forEach((r) => Object.entries(r.apps).forEach(([ k, v ]) => apps[k] = (apps[k] || 0) + v));
+
+		return { id: 'all', pin: true, name: _('All Traffic'), apps, n: Object.keys(apps).length, rx: of('rx'), tx: of('tx'), total: of('total'), conns: of('conns') };
+	},
+
+	/* whom the table is about: a list with a search, the busiest first */
+	pickBox() {
+		const byApp = this.mode != 'clients';
+
+		this.box ??= new fb.FilterBox({ title: byApp ? _('Clients') : _('Applications'), values: () => this.picked,
+			options: () => this.other.map((k) => ({ value: k, label: this.mode == 'clients' ? k : this.nameOf(k), node: () => this.mode == 'clients' ? appTag(k) : E('span', { 'class': 'u-fl-side' }, [ cui.client(this.known[k] ?? { kind: 'generic' }, 20), E('span', { 'title': this.nameOf(k) }, [ this.nameOf(k) ]) ]) })),
+			pick: (v, on) => { this.picked = on ? [ ...new Set([ ...this.picked, ...v ]) ] : this.picked.filter((x) => !v.includes(x)); this.draw(); this.drawChart(); } });
+		this.box.draw();
+
+		return cui.group('ins.pick', byApp ? _('Clients') : _('Applications'), [ this.box.node ]);
 	},
 
 	/* live: only the numbers changed */
@@ -308,41 +367,46 @@ return view.extend({
 		if (this.view == 'flows')
 			return;
 
-		var groups = this.mode == 'clients' ?
-			[ [ 'client', _('Clients'), (r) => r.name ], [ 'vendor', _('Vendor'), (r) => r.vendor ] ] :
-			[ [ 'app', _('Applications'), (r) => r.name ], [ 'proto', _('Protocol'), (r) => r.proto ] ];
-		var q = this.query;
-		var all = this.rows();
-		var searched = all.filter((r) => !q || [ r.name, r.ip, r.mac, r.proto, r.port ].some((v) => v != null && String(v).toLowerCase().indexOf(q) >= 0));
-		var rows = searched.filter((r) => groups.every(([ id, , fn ]) => !this.filters[id] || this.filters[id].indexOf(fn(r)) >= 0));
-		var sum = (k) => rows.reduce((n, r) => n + r[k], 0);
-		var total = sum('total');
+		const [ id, title, fn ] = this.mode == 'clients' ? [ 'vendor', _('Vendor'), (r) => r.vendor ] : [ 'proto', _('Protocol'), (r) => r.proto ];
+		const q = this.query, all = this.rows();
+		const searched = all.filter((r) => !q || [ r.name, r.ip, r.mac, r.proto, r.port ].some((v) => v != null && String(v).toLowerCase().includes(q)));
+		const rows = searched.filter((r) => !this.filters[id] || this.filters[id].includes(fn(r)));
+		const total = rows.reduce((n, r) => n + r.total, 0);
 
+		if (rows.length)
+			rows.unshift(this.sum(rows));
 		if (live && this.table.rows) {
 			this.table.cols = this.columns(total);
 			this.table.live(rows);
 			return;
 		}
 
-		dom.content(this.groupsBox, groups.map(([ id, title, fn ]) => {
-			var counts = {};
-			searched.forEach((r) => { var v = fn(r); if (v != null) counts[v] = (counts[v] || 0) + 1; });
-			var keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b)).slice(0, 12);
+		const counts = {};
 
-			return keys.length ? cui.group('ins.' + id, title, keys.map((k) => cui.check(id == 'app' ? appTag(k) : k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
-				var f = (this.filters[id] || []).filter((x) => x != k);
-				if (on) f.push(k);
-				if (f.length) this.filters[id] = f; else delete this.filters[id];
-				this.draw();
-			}))) : '';
-		}));
+		searched.forEach((r) => { const v = fn(r); if (v != null) counts[v] = (counts[v] || 0) + 1; });
+
+		const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b)).slice(0, 12);
+
+		dom.content(this.groupsBox, [ this.other.length ? this.pickBox() : '', keys.length > 1 ? cui.group('ins.' + id, title, keys.map((k) => cui.check(k, counts[k], (this.filters[id] || []).includes(k), (on) => {
+			const f = (this.filters[id] || []).filter((x) => x != k).concat(on ? k : []);
+
+			if (f.length) this.filters[id] = f; else delete this.filters[id];
+			this.draw();
+		}))) : '' ]);
+
+		dom.content(this.linkBox, cui.links([
+			[ _('Clear Filters'), () => { this.filters = {}; this.picked = []; this.search.querySelector('input').value = ''; this.query = ''; this.draw(); this.drawChart(); }, !q && !this.picked.length && !this.filters[id] ],
+			[ _('Customize Columns'), () => this.table.customize() ],
+			[ _('Download activity CSV'), () => this.download() ],
+			[ _('Bandwidth Monitor Settings'), () => location.href = L.url('admin/services/nlbw/config') ]
+		]));
 
 		this.table.cols = this.columns(total);
 		this.table.opts = {
 			id: 'ins-' + this.mode, rowKey: 'id', noun: this.mode == 'clients' ? _('Clients') : _('Applications'),
 			onclick: this.mode == 'clients' ? (r) => { location.href = data.clientUrl(r.mac); } : null,
-			canOpen: (r) => r.mac != '00:00:00:00:00:00',
-			noData: [ _('There is no traffic on this network.'), '' ],
+			canOpen: (r) => r.mac && r.mac != NOBODY,
+			noData: wans.connections(this.snap).some((w) => w.passed) ? [ _('No traffic of its own'), _('The line is passed on. The router behind counts what each device uses.') ] : [ _('There is no traffic on this network.'), '' ],
 			unavailable: () => this.raw == null ? [ _('Activity unavailable'),
 				KEPT[this.period] ? _('The USB drive does not answer.') : _('The bandwidth monitor (nlbwmon) is not running or returned no data.') ] : null
 		};
@@ -352,7 +416,7 @@ return view.extend({
 			this.table.sort = { key: 'total', dir: -1 };
 
 		this.table.shown = cui.store('cortex.cols.ins-' + this.mode);
-		this.table.update(rows, q || Object.keys(this.filters).length);
+		this.table.update(rows, q || this.picked.length || Object.keys(this.filters).length);
 	},
 
 	handleSave: null,
