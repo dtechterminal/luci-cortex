@@ -127,7 +127,7 @@ const view = { extend: (o) => o };
 const deps = { view, baseclass: base, uci, rpc, set, country, dom: { content() {} },
 	cui: new Proxy({ drawer: (t, fn) => fn(() => {}) }, { get: (t, k) => t[k] ?? any }) };
 const pages = {
-	'Settings > System': () => { const p = Object.assign(Object.create(load('view/cortex/set/management.js', deps)), { root: any, zones: {}, memory: () => any }); p.draw(); },
+	'Settings > System': () => { const p = Object.assign(Object.create(load('view/cortex/set/management.js', deps)), { root: any, zones: {}, memory: () => any, advanced: () => any, backups: () => any, controls: () => any }); p.draw(); },
 	'radio editor': async () => {
 		const p = Object.assign(Object.create(load('view/cortex/set/wifi.js', Object.assign({ chanai: new Proxy({ blocks: () => ({}), default2g: () => [], edge: () => null, isDfs: () => false, dfsOk: () => true }, { get: (t, k) => t[k] ?? any }) }, deps))),
 			{ rinfo: {}, uplinkNote: () => null, fam: () => 'HE', widths: () => [ '80' ], aiRadio: () => null, caps: () => null, devices: () => uci.sections('wireless', 'wifi-device') });
