@@ -8,6 +8,7 @@
 import * as fs from 'fs';
 import * as ai from 'cortex.chanai';
 import * as sys from 'cortex.chanai.sys';
+import { phy_by_config } from 'cortex.common';
 import * as stub from 'stub';
 import { connect } from 'ubus';
 
@@ -120,8 +121,8 @@ eq(map(radios, (r) => [ r.name, r.up ]), [ [ 'radio0', false ], [ 'radio1', true
 eq(r1.ifnames, [ IF ], 'AP interfaces');
 eq(r1.phy, 'phy1', 'phy name from hostapd get_status');
 eq(filter(radios, (r) => r.name == 'radio0')[0].phy, 'phy0', 'a radio that is off: phy found from its device path');
-eq(sys.phy_by_config({ path: PATH1 }, SYSFS), 'phy1', 'phy by path');
-eq(sys.phy_by_config({ path: 'platform/other' }, SYSFS), null, 'unknown path: no phy');
+eq(phy_by_config({ path: PATH1 }, SYSFS), 'phy1', 'phy by path');
+eq(phy_by_config({ path: 'platform/other' }, SYSFS), null, 'unknown path: no phy');
 eq(r1.plan, [ 36, 40, 44, 48, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161 ], 'plan from "channels" (alias wins over chanlist)');
 
 const p = env.phy(r1);

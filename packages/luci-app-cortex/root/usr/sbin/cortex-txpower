@@ -1,0 +1,32 @@
+#!/usr/bin/ucode -S
+// cortex-txpower: keeps a radio at Medium or Low (cortex.wifipower), worked out
+// from what it may use now. OpenWrt knows only numbers, and sets the full level
+// whenever WiFi starts. Runs only while a radio has such a choice
+// (/etc/init.d/cortex-txpower); "needed" answers that.
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import * as uloop from 'uloop';
+import { cursor } from 'uci';
+import { keep, kept, release } from 'cortex.wifipower';
+
+const EVERY = 15;	// s between two looks: two netlink questions, no fork
+
+if (ARGV[0] == 'needed') {
+	let n = 0;
+
+	cursor().foreach('wireless', 'wifi-device', (cfg) => { if (kept(cfg)) n++; });
+	exit(n ? 0 : 1);
+}
+
+const done = {};
+
+uloop.init();
+for (let s in [ 'TERM', 'INT' ])
+	uloop.signal(s, () => uloop.end());
+
+keep(done);
+uloop.interval(EVERY * 1000, () => keep(done));
+
+uloop.run();
+release(done);

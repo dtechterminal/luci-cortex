@@ -1,0 +1,5 @@
+# transmit power: what a radio may use and its choices
+medium: *6, *low: *12|STEPS? *= *\{ *high	High, Medium and Low in dB below the most: cortex.wifipower STEPS (sent in cortex.wifi status as levels)	root/usr/share/ucode/cortex/wifipower.uc	all	const STEP = { high: 0, medium: 6, low: 12 };
+NL80211_CMD_SET_WIPHY|set txpower	who sets a radio's power: OpenWrt itself, and cortex.wifipower below that	root/usr/share/ucode/cortex/wifipower.uc	all	system(`iw phy ${p} set txpower fixed 2000`);
+put\('txpower', *[^p]|object: 'cortex\.wifi'	a radio's power on the pages: cortex/radio.js powerOf(), power()	cortex/radio.js	ui	put('txpower', String(level(powers, tx)));
+function phy_by_config\(	the phy of a wifi-device: cortex.common phy_by_config()	cortex-common/files/lib/cortex/common.uc	all	export function phy_by_config(cfg, sysfs) {

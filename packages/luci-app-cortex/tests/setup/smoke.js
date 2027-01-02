@@ -165,7 +165,7 @@ const chanai = Object.assign(Object.create(Object.getPrototypeOf(chanaiReal)), c
 	setSettings: (o) => { tasks.push([ 'chanai', o ]); return Promise.resolve({ ok: true }); }
 });
 const wan = load('cortex/wan.js', { baseclass: Base, uci: uciProxy, set, vlan, vui });
-const radio = load('cortex/radio.js', { baseclass: Base, uci: uciProxy, data, set, chanai });
+const radio = load('cortex/radio.js', { rpc, baseclass: Base, uci: uciProxy, data, set, chanai });
 const tzc = load('cortex/tzcountry.js', { baseclass: Base });
 const country = load('cortex/country.js', { baseclass: Base, uci: uciProxy, rpc, set, tzc });
 const tones = load('cortex/tones.js', { baseclass: Base, voice, country });

@@ -22,7 +22,7 @@
 import * as fs from 'fs';
 import * as nl80211 from 'nl80211';
 import { cursor } from 'uci';
-import { router_seed } from 'cortex.common';
+import { phy_by_config, router_seed } from 'cortex.common';
 import * as ai from 'cortex.chanai';
 import { news } from 'cortex.news';
 
@@ -76,43 +76,6 @@ export function seed() {
  * this feed, and ucode's require() cannot load an ES module (one that
  * uses export), so a guarded require would always fall back to this. */
 const ASTERISK_BIN = '/usr/sbin/asterisk';
-
-/*
- * The phy of a wifi-device from its config, read-only, the way wifi-scripts'
- * find_phy() matches it (path, then macaddr, then the phy option), but
- * without renaming anything. Works while the radio is off. sysfs: the
- * /sys/class/ieee80211 directory (tests pass a fixture).
- */
-export function phy_by_config(cfg, sysfs) {
-	sysfs ??= '/sys/class/ieee80211';
-
-	const phys = fs.lsdir(sysfs) ?? [];
-	const idx = (p) => +trim(fs.readfile(`${sysfs}/${p}/index`) ?? '0');
-
-	for (let path in (type(cfg?.path) == 'array' ? cfg.path : [ cfg?.path ])) {
-		if (!path) continue;
-
-		const parts = split(path, '+');
-		let m = filter(phys, (p) => {
-			const rp = fs.realpath(`${sysfs}/${p}/device`) ?? '';
-
-			return rp != '' && substr(rp, -length(parts[0])) == parts[0];
-		});
-
-		m = sort(m, (a, b) => idx(a) - idx(b));
-
-		if (m[+(parts[1] ?? 0)]) return m[+(parts[1] ?? 0)];
-	}
-
-	if (cfg?.macaddr)
-		for (let p in phys)
-			if (trim(fs.readfile(`${sysfs}/${p}/macaddress`) ?? '') == lc(cfg.macaddr)) return p;
-
-	if (cfg?.phy && cfg.phy in phys)
-		return cfg.phy;
-
-	return null;
-}
 
 /*
  * nl80211 radar and channel-switch events, in-process (the mlme multicast

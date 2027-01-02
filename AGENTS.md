@@ -46,6 +46,7 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | The first page: the router's address, the sign-in and the logo lead to the dashboard, the first entry of the menu. LuCI's own overview opens from its links only | `root/usr/share/ucode/luci/controller/cortex/home.uc`, for every theme; menu entry `zz-cortex-home.json`. Test: `tests/home` |
 | Theme colours | the tokens in `luci-theme-cortex/.../cascade.css`; JS and app CSS use `var(--u-...)` |
 | The router's country, its default (saved, else the browser's time zone), the one field for it and the tone region's | `cortex/country.js`, `cortex/tones.js` (the firmware: `voice.uc` `COUNTRY_UCI`, `94-g2425g-country`) |
+| A radio's transmit power: High, Medium and Low (saved as the choice, `txpower_choice`, worked out from what the radio may use now), what counts as far too weak, how a missing calibration shows. A number in `txpower` is one that a person typed: it wins, and nothing changes it | `root/usr/share/ucode/cortex/wifipower.uc` (`cortex.wifi status`); `cortex-txpower` keeps Medium and Low, and runs only for them; the pages: `cortex/radio.js` |
 | WireGuard IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell) and `cortex/wg.js`, checked against each other |
 
 The guard rules are the complete index:
@@ -117,7 +118,7 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts pagereports hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in brand wifipower checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts pagereports hw relay live pages home; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 sh packages/luci-app-cortex/tests/setup/run.sh   # 17 known failures; compare, do not add
 ```

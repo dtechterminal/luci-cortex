@@ -97,11 +97,12 @@ return view.extend({
 
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall', 'cortex' ]), set.radios(), data.load(),
-			chanai.status(), chanai.available(), country.load() ]).then((r) =>
+			chanai.status(), chanai.available(), country.load(), radio.power() ]).then((r) =>
 			Promise.all(uci.sections('wireless', 'wifi-device').map((d) => set.freqs(d['.name']))).then((f) => r.concat([ f ])));
 	},
 
-	render([ , , radios, snap, aiStatus, aiPage, , freqs ]) {
+	render([ , , radios, snap, aiStatus, aiPage, , power, freqs ]) {
+		this.power = power;
 		this.rinfo = radios || {};
 		this.ai = aiStatus;
 		this.aiPage = aiPage;
@@ -117,7 +118,7 @@ return view.extend({
 		/* the editors open in the drawer over the list (deep links too) */
 		this.list();
 		renew.page(this, { on: 'net clients chanai', draw: this.list, uci: [ 'wireless', 'network', 'firewall', 'cortex' ],
-			load: () => Promise.all([ data.load(true, { bandwidth: false }), chanai.status() ]).then(([ s, ai ]) => { this.snap = s; this.ai = ai ?? this.ai; }) });
+			load: () => Promise.all([ data.load(true, { bandwidth: false }), chanai.status(), radio.power() ]).then(([ s, ai, power ]) => { this.snap = s; this.ai = ai ?? this.ai; this.power = power; }) });
 		if (m) this.editRadio(m[1]); else if (hash == '#new') this.edit(null);
 
 		if (hash == '#plan')
@@ -212,6 +213,8 @@ return view.extend({
 		/* Channel AI is reached from the Channel Plan (its own page keeps the
 		   way back), so the list starts at the top like the other settings */
 		dom.content(this.root, [
+			/* a radio that is far weaker than it could be says so first */
+			...devs.map((d) => radio.trouble(d, this.power)).filter(Boolean).map((t) => set.info(t)),
 			set.box(null, null, set.table([
 				[ _('Name'), (g) => E('strong', {}, [ g.ssid ]), 'u-wfc-n' ],
 				[ _('Network'), (g) => L.toArray(g.ifaces[0].network).map((n) => this.netName(n)).join(', '), 'u-wfc-net' ],
@@ -706,7 +709,7 @@ return view.extend({
 		const edge = chanai.edge(ai, d.country);
 		const plan = planOf(d);
 
-		return Promise.all([ set.freqs(name), set.powers(name) ]).then(([ freqs, powers ]) => {
+		return Promise.all([ set.freqs(name), set.powers(name), radio.power() ]).then(([ freqs, powers, power ]) => {
 			const f = new set.Form();
 			const fl = freqs.filter((c) => c.channel);
 			const isDfs = (ch) => d.band == '5g' && fl.some((c) => c.channel == ch && chanai.isDfs(ai, c.channel, c.mhz));
@@ -766,7 +769,12 @@ return view.extend({
 				f.text(_('DFS Channels'), caps.dfs.text);
 				f.text(_('160 MHz'), caps.w160.text);
 			}
-			f.select('txpower', _('Transmit Power'), d.txpower || '', [ [ '', _('Auto') ] ].concat(powers.map((p) => [ String(p.dbm), `${p.dbm} dBm (${p.mw} mW)` ])));
+			/* a choice is saved as such, a number as a number (cortex/radio.js) */
+			const txs = radio.powerChoices(power, name).concat(powers.map((p) => [ String(p.dbm), `${p.dbm} dBm (${p.mw} mW)` ]));
+			const tx = d.txpower || radio.powerOf(d.txpower_choice).txpower_choice || '';
+			if (!txs.some(([ v ]) => v == tx)) txs.push([ tx, `${tx} dBm` ]);
+			f.select('txpower', _('Transmit Power'), tx, txs);
+			radio.beside(f, power, name, (v) => radio.powerOf(v.txpower).txpower);
 			/* OpenWrt's cell density: the lowest basic and supported rate */
 			f.select('density', _('Minimum Data Rate'), [ '2', '3' ].indexOf(String(d.cell_density)) >= 0 ? String(d.cell_density) : '', [
 				[ '', _('Auto (6 Mbps)') ], [ '2', _('12 Mbps') ], [ '3', _('24 Mbps') ] ], {
@@ -785,7 +793,7 @@ return view.extend({
 					put('disabled', v.enabled ? (d.disabled == '0' ? '0' : null) : '1');
 					put('channel', v.channel);
 					put('htmode', v.wifi4 ? 'HT20' : v.width == curW && d.htmode != 'HT20' ? d.htmode : `${fam}${v.width}`);
-					put('txpower', v.txpower);
+					Object.entries(radio.powerOf(v.txpower)).forEach(([ k, val ]) => put(k, val));
 					put('cell_density', v.density || null);
 					country.put(v.country);
 				}

@@ -179,6 +179,7 @@ export function router(id) {
 		'cortex.report.status': { state: 'idle', phase: null, ready: false, busy: false, repo: 'dtechterminal/g2425g-openwrt', file: '/tmp/cortex-report/report.txt', sip_trace_seconds: 60 },
 		'cortex.tailscale.status': { installed: true, version: '1.90', latest: '1.90', running: true, enabled: true, job: null, api_key: false, backend: { BackendState: 'Running', Self: { HostName: 'router', DNSName: 'router.example.net.', TailscaleIPs: [ '198.51.100.9' ], Online: true }, Peer: {} }, prefs: {}, formats: {} },
 		'cortex.awg.status': { installed: true, version: '1', name_re: '^[a-z0-9]{1,15}$', tunnels: {} },
+		'cortex.wifi.status': { far: 6, radios: Object.fromEntries(Object.entries(radios).map(([ n, r ]) => [ n, { band: r.config.band, country: 'IN', up: true, channel: +r.config.channel || 36, max: 27, top: 27, now: 27, choice: null, levels: { high: 27, medium: 21, low: 15 }, saved: null, uncalibrated: false } ])) },
 		'cortex.wan.certs': { certs: [], dir: '/etc/ssl/acme' },
 		'cortex.hw.gpon': { ri: { partition: 'ri', readable: true, checksum: true, vendor_id: 'XXXX', model: R.model }, pon: { supported: !!R.pon } },
 		'cortex.hw.offload': { software: true, hardware: true, hardware_driver: true, flows: { total: 300, software: 20, hardware: 180 } },
