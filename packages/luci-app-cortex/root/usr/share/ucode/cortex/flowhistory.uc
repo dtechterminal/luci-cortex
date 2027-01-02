@@ -66,10 +66,16 @@ export const COLS = {
 	src_port: 'sport', src_country: 'src_cc', dst_country: 'dst_cc', in: 'in', out: 'out', app: 'app', client: 'client', hostname: 'host'
 };
 
+/* The start of some is not known, only that they were open at a time ("before"):
+ * that time is their start here, and their end is below zero, or 0 while it is
+ * not known. The table has no column of its own for it: a drive that is in use
+ * keeps its records. */
+const end_of = (flow) => flow.before == null ? flow.end ?? null : -(flow.end ?? 0);
+
 /* flow: an entry of the recorder's list; more: its values in the other columns */
 export function to_row(flow, more, shift) {
 	return {
-		id: flow.i + shift, start: flow.start, end: flow.end ?? null,
+		id: flow.i + shift, start: flow.start ?? flow.before, end: end_of(flow),
 		src: flow.src, dst: flow.dst, sport: flow.sport, dport: flow.dport, proto: flow.proto, result: flow.result, dir: flow.dir ?? null,
 		src_mac: flow.src_mac ?? null, dst_mac: flow.dst_mac ?? null, host: flow.hostname ?? null, policy: flow.rule ?? null, app: flow.app ?? null,
 		cc: flow.country ?? 'unknown', in: flow.in ?? '-', out: flow.out ?? '-',
@@ -79,15 +85,14 @@ export function to_row(flow, more, shift) {
 };
 
 export function to_flow(r, shift) {
+	const older = r.end != null && r.end <= 0;
 	const f = {
-		src: r.src, dst: r.dst, sport: r.sport, dport: r.dport, proto: r.proto, result: r.result, start: r.start,
+		src: r.src, dst: r.dst, sport: r.sport, dport: r.dport, proto: r.proto, result: r.result, [older ? 'before' : 'start']: r.start,
 		family: index(r.src, ':') >= 0 ? 'ipv6' : 'ipv4', i: r.id - shift
 	};
 
-	if (r.end != null) {
-		f.end = r.end;
-		f.dur = r.end - r.start;
-	}
+	if (r.end) f.end = older ? -r.end : r.end;
+	if (r.end > 0) f.dur = r.end - r.start;
 	for (let k, col in { rule: 'policy', hostname: 'host', app: 'app', src_mac: 'src_mac', dst_mac: 'dst_mac', dir: 'dir' })
 		if (r[col] != null) f[k] = r[col];
 	if (r.cc != null && r.cc != 'unknown') f.country = r.cc;
@@ -247,7 +252,7 @@ function write(a) {
 
 			const rows = [];
 			for (let j = 0; j < length(r.flows); j += 2) {
-				if (r.flows[j].start) push(rows, to_row(r.flows[j], r.flows[j + 1], at.shift));
+				if (r.flows[j].start ?? r.flows[j].before) push(rows, to_row(r.flows[j], r.flows[j + 1], at.shift));
 				if (r.flows[j].end == null) open[r.flows[j].i] = true;
 				at.upto = r.flows[j].i;
 			}

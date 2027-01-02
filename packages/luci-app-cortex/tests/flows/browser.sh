@@ -1,6 +1,6 @@
 #!/bin/sh
 # The recorder's filters against its counts (filters.py), its news against its
-# answers (news.py), then the Flows page in
+# answers (news.py), what it knows of a start (starts.py), then the Flows page in
 # a real browser (browser.mjs), with its own servers on free ports of 127.0.0.1.
 # About half a minute. CORTEX_ROOT: the unpacked packages (the theme's
 # too), to test what was built instead of the source tree; then a file the
@@ -33,9 +33,11 @@ done
 python3 "$here/filters.py" "$work/w"
 # what the recorder tells the open pages, against its own answers
 python3 "$here/news.py" "$work/w"
+# when each connection began, or before when
+python3 "$here/starts.py" "$work/w"
 # the history on a drive, against the recorder's own answers
 mkdir -p "$work/drive"
-BENCH=$here/bench BENCH_STATE=$work/w BENCH_DRIVE=$work/drive RECORDER=$work/w/recorder FLOWS_MODE=all FLOWS_EPOCH=$(date +%s) \
+BENCH=$here/bench BENCH_STATE=$work/w BENCH_DRIVE=$work/drive RECORDER=$work/w/recorder FLOWS_MODE=all FLOWS_FOUND=1 FLOWS_EPOCH=$(date +%s) \
 	"$UCODE" -L "$here/bench/drive/*.uc" -L "$here/bench/rpcd/*.uc" -L "$top/packages/luci-app-cortex/root/usr/share/ucode/*.uc" \
 	-L "$top/packages/cortex-nas/files/lib/*.uc" -L "$top/packages/cortex-common/files/lib/*.uc" -L "$top/packages/cortex-latency/files/lib/*.uc" -L "$work/w/real/*.so" -L "$here/bench/mods/*.uc" -L "$UCODE_SO/*.so" "$here/history.uc" 120
 

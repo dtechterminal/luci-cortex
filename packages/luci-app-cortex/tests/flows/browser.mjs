@@ -570,13 +570,83 @@ for (const view of [ 'live', 'history' ])
 		await look('at the end');
 	}, { bench: { names: EVIL } });
 
-test('no start known', 'live', async (p, is) => {
-	const r = await rows(p);
-	is(r.length == LIVE.length && r.every((x) => !('start' in x)), 'without one known start there is no Date / Time column', Object.keys(r[0]));
+/* Connections that were there before anybody looked: when they began is not
+   known, only before when. Never an empty field, never a time as if it were known */
+const BEFORE = /^Before (.+ at )?\d\d?:\d\d:\d\d( [AP]M)?$/, AT = /^Today at \d\d?:\d\d:\d\d( [AP]M)?$|^[\w ]{5,6} at \d/;
+const older = (r) => r.filter((x) => BEFORE.test(x.start)), timed = (r) => r.every((x) => BEFORE.test(x.start) || AT.test(x.start));
+
+test('open before the page, Live', 'live', async (p, is, s) => {
+	let r = await rows(p);
+	is(r.length == LIVE.length && older(r).length == r.length, 'each one says before when it began', r.map((x) => x.start).slice(0, 5));
+	const was = r[0].start;
+
 	await p.click(`${TABLE}:nth-child(3)`);
 	const t = await p.until(() => document.querySelector('.u-pnl-title')?.textContent, 'the panel\'s title');
-	is(/^Seen \d\d?:\d\d:\d\d( [AP]M)?$/.test(t), 'the panel says when it was seen', t);
-}, { bench: { nostart: true } });
+	is(/^Before .*\d{4} at \d/.test(t) && await line(p, 'Session Started') == t, 'the panel too', [ t, await line(p, 'Session Started') ]);
+
+	await sleep(1500);
+	await s.set({ do: [ { open: [ 'tcp', '192.0.2.10', '45001', '198.51.100.11', '443' ] }, { read: true } ] });
+	await p.until((t, n) => document.querySelectorAll(t).length == n, 'the new one', 8000, TABLE, LIVE.length + 1);
+	r = await rows(p);
+	is(AT.test(r[0].start) && r[0].key.includes('45001') && older(r).length == LIVE.length, 'a new one has its time, over the others', r.map((x) => x.start).slice(0, 3));
+	is(r[1].start == was, 'and those keep theirs', [ was, r[1].start ]);
+	is(/^At least \d+s$/.test(await line(p, 'Duration')), 'how long at least', await line(p, 'Duration'));
+
+	await p.eval(() => { const was = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => window.csv = t); return was.call(URL, b); }; });
+	await p.click('.u-side-links button, .u-side-links a', 'Download');
+	const csv = (await p.until(() => window.csv, 'the file')).trim().split(/\r?\n/).slice(1);
+	is(csv.length == LIVE.length + 1 && csv.filter((l) => /^"?Before \d{4}-\d\d-\d\d \d\d:\d\d:\d\d/.test(l)).length == LIVE.length, 'the file says so too', csv.slice(0, 2));
+}, { bench: { mode: 'blocked', stream: true } });
+
+test('open before the page, without the stream', 'live', async (p, is) => {
+	const a = await rows(p);
+	is(a.length == LIVE.length && older(a).length == a.length, 'each one says before when it began', a.map((x) => x.start).slice(0, 5));
+	await sleep(1200);
+	await after(p, () => p.eval(() => document.dispatchEvent(new Event('visibilitychange'))), 'live').catch(() => {});
+	const b = await rows(p);
+	is(same(a.map((x) => x.start), b.map((x) => x.start)), 'the next answer does not make it later', [ a[0].start, b[0].start ]);
+}, { bench: { nostart: true }, store: { 'cortex.ins.every': 10 } });
+
+test('open before the recorder', 'history', async (p, is, s) => {
+	const D = LINES.filter((l) => l[0] == 'D').map((l) => flow(l[4], l[5], l[6], l[7])), all = PAST.length + D.length + 150;
+	const get = async () => { const o = new Map(); for (let n = 0; ; n++) {
+		(await rows(p)).forEach((x) => o.set(x.key, x));
+		if (await p.eval(() => document.querySelector('.u-fl-foot [aria-label="Next"]').disabled)) return [ ...o.values() ];
+		await p.click('.u-fl-foot [aria-label="Next"]');
+		await p.until((t) => document.querySelector('.u-fl-more').textContent.startsWith(t) && !document.querySelector('.u-fl.busy'), `page ${n + 2}`, 8000, `${(n + 1) * 100 + 1}-`);
+		await sleep(300);
+	} };
+	const r = await get(), o = older(r);
+	is(r.length == all && timed(r), 'further pages: every one has its time', [ r.length, all, r.find((x) => !timed([ x ])) ]);
+	is(o.length == D.length + 150 && D.every((f) => keys(o).includes(key(f))), 'those that the recorder found as it started: before then', o.length);
+	is(r.slice(-o.length).every((x) => BEFORE.test(x.start)), 'the list stays in its order');
+	await p.click(`${TABLE}:last-child`);
+	await p.until(() => document.querySelector('.u-pnl-title')?.textContent, 'the panel');
+	is(/^Before /.test(await line(p, 'Session Started')), 'the panel too', await line(p, 'Session Started'));
+}, { bench: { found: true, extra: 150 } });
+
+test('open before the recorder, on a drive', 'history', async (p, is) => {
+	await p.eval(async () => (await L.require('cortex.flowdrive')).set(true, '1234-ABCD', 'Stick', 1024));
+	await after(p, () => p.click('.u-fl-seg button', '1M'));
+	await p.eval(() => { const e = document.querySelector('.u-fl-size select'); e.value = '200'; e.dispatchEvent(new Event('change')); });
+	await sleep(500); await settled(p);
+	await p.click('.u-fl-foot [aria-label="Next"]');
+	await p.until(() => document.querySelector('.u-fl-more').textContent.startsWith('201-') && document.querySelectorAll('.u-fl-t tbody tr').length > 100, 'the next page').catch(async (e) => { throw new Error(`${e.message} ${await more(p)} ${await count(p)}`); });
+	const r = await rows(p);
+	is(timed(r) && older(r).length > 0 && older(r).length < r.length, 'from the drive: with a time, or before when', [ older(r).length, r.length, r.find((x) => !timed([ x ])) ]);
+}, { bench: { found: true, drive: true } });
+
+test('the router learns the time', 'history', async (p, is, s) => {
+	/* the newest one began seconds ago; nobody knows that while the clock is behind */
+	const right = () => p.eval((t) => {
+		const text = [ ...document.querySelectorAll(t) ].find((r) => r.dataset.key.includes(' 40001 ')).lastElementChild.textContent, now = Date.now();
+		return Array.from({ length: 90 }, (x, i) => new Date(now - i * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })).some((c) => text.endsWith(c));
+	}, TABLE);
+	is(!await right() && await count(p) > 50, 'recorded while its clock was behind');
+	await s.set({ do: [ { day: 5 * 3600 }, { open: [ 'tcp', '192.0.2.10', '45002', '198.51.100.11', '443' ] }, { read: true } ] });
+	for (const end = Date.now() + 20000; !await right() && Date.now() < end; await sleep(200));
+	is(await right() && timed(await rows(p)), 'the right time, also on those that were there', (await rows(p)).slice(0, 3).map((x) => x.start));
+}, { bench: { stream: true, do: [ { day: -5 * 3600 } ] } });
 
 test('more than a page', 'live', async (p, is, s) => {
 	const all = LIVE.length + 900;

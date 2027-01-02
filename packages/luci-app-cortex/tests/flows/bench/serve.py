@@ -6,7 +6,7 @@ rpcd plugin and the real recorder (recorder.c) on made-up connections.
 
 prepare.sh fills the work dir, browser.mjs starts this. 127.0.0.1 only. POST /bench
 changes the bench: {"mode": "off"}, {"hide": "40001,40002"}, {"reverse": true},
-{"down": true}, {"extra": 600}, {"nostart": true}, {"slow": {"query": 800}}, {"fail": ["live"]},
+{"down": true}, {"extra": 600}, {"nostart": true}, {"found": true}, {"slow": {"query": 800}}, {"fail": ["live"]},
 {"names": {"Printer": "<b>"}}: what the router's answers say instead of a word. {"drive": true}:
 a USB port with a drive, {"trouble": "gone"}: what is wrong with it.
 
@@ -36,7 +36,7 @@ def environment():
     env = dict(os.environ, BENCH=str(BENCH), BENCH_STATE=str(WORK), RECORDER=str(WORK / 'recorder'), FLOWS_EPOCH=EPOCH,
                DOCUMENT_ROOT=str(WWW), THEME_TEMPLATES=str(ROOT / 'usr/share/ucode/luci/template/themes/cortex'),
                FLOWS_MODE=(WORK / 'mode').read_text().strip(), FLOWS_HIDE=state.get('hide', ''), ASAN_OPTIONS='detect_leaks=0')
-    for k in ('reverse', 'down', 'nostart', 'extra'):
+    for k in ('reverse', 'down', 'nostart', 'found', 'extra'):
         if state.get(k):
             env['FLOWS_' + k.upper()] = str(int(state[k]))
     if state.get('drive'):
@@ -251,10 +251,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if 'mode' in body:
                 (WORK / 'mode').write_text(body['mode'])
             state.clear() if body == {} else state.update(body)
-            if 'do' in body:
-                with live.lock:
-                    for o in body['do']:
-                        live.put(o)
             if 'cut' in body or body.get('stream') is False or live and 'mode' in body:
                 state['ends'] = state.get('ends', 0) + 1
             if 'stream' in body or live and 'mode' in body:
@@ -262,6 +258,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     live.stop()
                 live = None
                 live = Live() if state.get('stream') else None
+            if 'do' in body:
+                with live.lock:
+                    for o in body['do']:
+                        live.put(o)
             return self.send('{}')
         if '/ubus' not in self.path:
             return self.send('{}', code=404)

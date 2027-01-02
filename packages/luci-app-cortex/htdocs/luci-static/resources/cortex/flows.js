@@ -128,6 +128,11 @@ const day = (t, year) => data.fmtDateTime(t, { format: { month: 'short', day: 'n
 const stamp = (t) => _('%s at %s').format(day(t, true), clock(t));
 /* "Today at 4:21:35 PM" */
 const since = (t) => _('%s at %s').format(new Date(t * 1000).toDateString() == new Date().toDateString() ? _('Today') : day(t), clock(t));
+/* when it began. Of one that was open before the router knew of it: before when.
+   year: with the year, as in the panel */
+const began = (r, year) => r.start ? (year ? stamp : since)(r.start) : !r.before ? null :
+	_('Before %s').format(year || new Date(r.before * 1000).toDateString() != new Date().toDateString() ? (year ? stamp : since)(r.before) : clock(r.before));
+const lasted = (r) => r.dur != null ? data.fmtDuration(r.dur) : r.least ? _('At least %s').format(data.fmtDuration(r.least)) : null;
 const amount = (n) => Number(n || 0).toLocaleString();
 const pct = (n, all) => !all ? '0%' : n && n / all < .001 ? '<0.1%' : `${(n / all * 100).toFixed(1).replace(/^(0|100)\.0$/, '$1')}%`;
 const now = () => Math.floor(Date.now() / 1000);
@@ -515,6 +520,13 @@ const Flows = baseclass.extend({
 			if (r.reason) console.warn('cortex.flows:', r.reason);
 
 			const pages = r.value || [], old = this.rows, first = pages[0] || {};
+			/* what was open by then was open before every later answer, too; unless the router's clock was set */
+			const was = this.status?.now, step = first.status?.now - was - (this.asked - this.heard) / 1000;
+			if (live && Math.abs(step) < 10) {
+				const key = (e) => `${e.i} ${e.src} ${e.sport}`, by = new Map(old.map((r) => [ key(r.e), r.before ]));
+				pages.forEach((page) => page.flows?.forEach((e) => { if (e.before > by.get(key(e))) e.before = by.get(key(e)); }));
+			}
+			this.heard = this.asked;
 			this.status = first.status || false;
 			this.counts = first.counts || null;
 			this.failed = !r.value;
@@ -592,7 +604,7 @@ const Flows = baseclass.extend({
 
 		for (let i = 0; i < (ev.ends || []).length; i += 2) {
 			const r = by.get(ev.ends[i]);
-			if (r) by.set(r.e.i, this.row(Object.assign({}, r.e, { dur: ev.ends[i + 1], end: r.e.start + ev.ends[i + 1] })));
+			if (r) by.set(r.e.i, this.row(Object.assign({}, r.e, r.before ? { end: r.before + ev.ends[i + 1] } : { dur: ev.ends[i + 1], end: r.e.start + ev.ends[i + 1] })));
 		}
 		ev.flows.forEach((e) => { if (live || e.i >= low) by.set(e.i, this.row(e)); });
 		this.rows = Array.from(by.values()).filter((r) => !gone.has(r.e.i) && (live || ev.first == null || r.e.i >= ev.first));
@@ -674,7 +686,7 @@ const Flows = baseclass.extend({
 
 	/* the newest first. The kernel's list has no order: by what does not change then */
 	before(a, b) {
-		return this.mode == 'live' ? (b.start || 0) - (a.start || 0) || (a.id < b.id ? -1 : 1) : b.e.i - a.e.i;
+		return this.mode == 'live' ? (b.start || b.before || 0) - (a.start || a.before || 0) || (a.id < b.id ? -1 : 1) : b.e.i - a.e.i;
 	},
 
 	order() { this.rows.sort((a, b) => this.before(a, b)); },
@@ -785,7 +797,9 @@ const Flows = baseclass.extend({
 			action: e.result == 'blocked' ? _('Block') : _('Allow'), blocked: e.result == 'blocked', app: e.app || this.app(e.hostname)?.a,
 			from: place(src, e['in']), to: place(dst, e.out),
 			service: service(e.dport, e.proto), rule: e.rule, direction: DIRECTION[e.dir], dir: e.dir,
-			start, get dur() { return e.dur ?? (live && start ? Math.max(0, now() - start) : null); },
+			start, before: e.before, get dur() { return e.dur ?? (live && start ? Math.max(0, now() - start) : null); },
+			/* where the start is not known */
+			get least() { return e.before ? Math.max(0, (e.end ?? (live ? now() : e.before)) - e.before) : null; },
 			country: e.country, host: e.hostname, proto: String(e.proto || '').toUpperCase(), family: e.family == 'ipv6' ? 'IPv6' : 'IPv4'
 		};
 	},
@@ -821,10 +835,10 @@ const Flows = baseclass.extend({
 			{ key: 'action', title: _('Action'), w: 82, menu: this.mode == 'history' ? 'status' : null },
 			hide('category', _('Category'), 130, (r) => this.category(r.app), null),
 			hide('family', _('IP Version'), 90, null, null),
-			hide('dur', _('Duration'), 90, (r) => r.dur == null ? null : data.fmtDuration(r.dur), null),
-			{ key: 'start', title: _('Date / Time'), w: 160, render: (r) => r.start ? since(r.start) : null }
-		/* without one known start the column would be a row of dashes */
-		].filter((c) => c.key != 'start' || this.mode == 'history' || this.rows.some((r) => r.start));
+			hide('dur', _('Duration'), 90, lasted, null),
+			{ key: 'start', title: _('Date / Time'), w: 160, render: (r) => r.start ? began(r) : r.before ? E('span', { 'title': _('It was open before the router began to watch it.') }, [ began(r) ]) : null }
+		/* a recorder from before "before": without one known start it would be a row of dashes */
+		].filter((c) => c.key != 'start' || this.mode == 'history' || this.rows.some((r) => r.start || r.before));
 	},
 
 	category(app) { return app && this.apps.find((r) => r.a == app)?.c; },
@@ -1336,7 +1350,7 @@ const Flows = baseclass.extend({
 		this.panel.open(this.title(), [ { id: 'flow', render: () => this.detail() } ]);
 	},
 
-	title() { return this.open.r.start ? stamp(this.open.r.start) : _('Seen %s').format(clock(this.open.seen)); },
+	title() { return began(this.open.r, true) || _('Seen %s').format(clock(this.open.seen)); },
 
 	/* after an answer or news: the panel stays with its connection, wherever
 	   its row is now, and says so when it is over */
@@ -1381,8 +1395,8 @@ const Flows = baseclass.extend({
 			side(_('Source'), r.src, 'fl.src'), side(_('Destination'), r.dst, 'fl.dst'),
 			cui.section(_('Traffic Info'), cui.kv([
 				[ _('Protocol'), r.proto ], [ _('IP Version'), r.family ],
-				[ _('Duration'), r.dur == null || r.blocked ? null : data.fmtDuration(r.dur) ],
-				[ _('Session Started'), r.start ? stamp(r.start) : null ], [ _('Session Ended'), r.e.end && !r.blocked ? stamp(r.e.end) : null ]
+				[ _('Duration'), r.blocked ? null : lasted(r) ],
+				[ _('Session Started'), began(r, true) ], [ _('Session Ended'), r.e.end && !r.blocked ? stamp(r.e.end) : null ]
 			]), { id: 'fl.info' })
 		];
 	},
@@ -1401,7 +1415,7 @@ const Flows = baseclass.extend({
 			_('Service'), _('Protocol'), _('Application'), _('Policy'), _('Direction'), _('Region'), _('In'), _('Out'), _('Duration (s)') ];
 
 		return page(0, 0).then(() => cui.downloadCSV(live ? 'cortex-flows-live.csv' : 'cortex-flows.csv', [ head ].concat(rows.map((r) => [
-			time(r.start), r.action, r.src.name || r.src.host || '', r.src.addr, r.src.port || '', r.dst.name || r.dst.host || '', r.dst.addr, r.dst.port || '',
+			r.before ? _('Before %s').format(time(r.before)) : time(r.start), r.action, r.src.name || r.src.host || '', r.src.addr, r.src.port || '', r.dst.name || r.dst.host || '', r.dst.addr, r.dst.port || '',
 			r.service, r.proto, r.app || '', r.rule || '', r.direction || '', r.country || '', r.from || '', r.to || '', r.dur ?? '' ]))), (e) => {
 			console.warn('cortex.flows:', e);
 			ui.addNotification(null, E('p', {}, [ _('The flows could not be downloaded.') ]), 'danger');

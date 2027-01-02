@@ -86,7 +86,8 @@ class Page:
         ends = e.get('ends', [])
         for i, dur in zip(ends[::2], ends[1::2]):
             if i in self.rows:
-                self.rows[i].update(dur=dur, end=self.rows[i]['start'] + dur)
+                f = self.rows[i]
+                f.update({'dur': dur, 'end': f['start'] + dur} if 'start' in f else {'end': f['before'] + dur})
         if not self.live:
             self.rows = {i: f for i, f in self.rows.items() if i >= e['first']}
         self.total += e.get('total', 0)

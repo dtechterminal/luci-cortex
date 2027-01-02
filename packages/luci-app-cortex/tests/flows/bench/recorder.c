@@ -14,7 +14,8 @@
  * FLOWS_HIDE (source ports of connections that are gone),
  * FLOWS_REVERSE=1 (the kernel lists them the other way round),
  * FLOWS_EXTRA (so many more connections), FLOWS_NOSTART=1 (all connections are
- * older than the recorder).
+ * older than the recorder), FLOWS_FOUND=1 (it finds those as it starts, as on a router
+ * that records all traffic).
  */
 #include <time.h>
 #include <unistd.h>
@@ -267,6 +268,7 @@ static void event(int type, int i)
  * {"read": true}	the recorder reads what the kernel has told
  * {"lose": true}	the kernel could not tell everything
  * {"meanwhile": [commands]}	happens during the next look at all connections
+ * {"day": n}	the router's time of day is set, so many seconds later than it was
  * {"ms": n}		time goes by; news come as {"flows": ...} before {"now": s}
  */
 static void command(json_object *o)
@@ -307,6 +309,8 @@ static void command(json_object *o)
 			overrun = ct_nl;
 		} else if (!strcmp(k, "meanwhile")) {
 			meanwhile = json_object_get(v);
+		} else if (!strcmp(k, "day")) {
+			fake_day += json_object_get_int64(v);
 		} else if (!strcmp(k, "ms")) {
 			long end = fake_now * 1000 + fake_ms + json_object_get_int64(v), t = end;
 			if (timer && timer->pending && timer->at <= end) {
@@ -389,6 +393,10 @@ int main(int argc, char **argv)
 			dns_cache_put(a, six ? AF_INET6 : AF_INET, dns_host_intern(l->w[1], strlen(l->w[1])));
 		}
 	}
+	ct_dumping = true;
+	for (int i = 0; i < n_lines && getenv("FLOWS_FOUND"); i++)
+		if (lines[i].kind == 'D') ct_data_cb(ct_msg(buf, IPCTNL_MSG_CT_NEW, i), NULL);
+	ct_dumping = false;
 	for (int i = 0; i < n_lines; i++) {
 		struct line *l = &lines[i];
 		if (!strchr("LHB", l->kind)) continue;
