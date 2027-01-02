@@ -2,7 +2,8 @@
  * What a router answers is shown as it is written: names of devices, networks
  * and servers, log lines, notes and error texts all have a piece of markup in
  * them here, on every page, its rows, tabs, menus, drawers and dialogs. No
- * element may come of it, and no link with a scheme of its own.
+ * element may come of it, and no link with a scheme of its own. Nor is there
+ * anything the browser would block (the theme's report-only header).
  *   node text.mjs <chromium> [part of a path]
  */
 import { launch, sleep } from './cdp.mjs';
@@ -46,12 +47,13 @@ const watch = (link) => {
 	new MutationObserver((l) => l.forEach((m) => m.type == 'attributes' ? look(m.target) : m.addedNodes.forEach(look))).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: [ 'href', 'src', 'action' ] });
 };
 
-const [ , , CHROMIUM, PART ] = process.argv, browser = await launch(CHROMIUM), bad = new Set(), faults = [];
+const [ , , CHROMIUM, PART ] = process.argv, browser = await launch(CHROMIUM), bad = new Set(), blocked = new Set(), faults = [];
 const jobs = [ 'g2425g', 'rh821' ].flatMap((id) => PAGES.filter((p) => !PART || p.includes(PART)).map((p) => [ id, p ]));
 let pages = 0, clicks = 0, shown = 0;
 
 async function visit([ id, path ]) {
 	const s = await serve(id, change), p = await browser.page({ width: 1600, height: 1000, store: { 'cortex.ins.view': 'activity' } });
+	const note = s.hooks['cortex.pagereports.add'] = (a) => { a.reports.forEach((x) => blocked.add(`${path}: ${x.rule} ${x.blocked} ${x.source}:${x.line} ${x.sample}`)); return { kept: a.reports.length }; };
 	try {
 		await p.goto(s.at(path));
 		await p.until(() => document.querySelector('#view > *') && !document.querySelector('#view > .spinning'), `${path} opens`, 12000);
@@ -65,11 +67,18 @@ async function visit([ id, path ]) {
 			await sleep(50);
 			if (await p.eval('const n = asHtml.size; asHtml.clear(); n') != 2) faults.push('self-test: planted markup was not found');
 			await p.eval(`document.querySelector('#view').lastChild.remove()`);
+			/* and is what would be blocked sent to the router? */
+			const told = new Promise((ok) => { s.hooks['cortex.pagereports.add'] = (a) => { ok(a.reports); return { kept: a.reports.length }; }; });
+			await p.eval(() => { const e = document.createElement('script'); e.textContent = 'window.planted = 1'; document.body.append(e); e.remove(); });
+			const r = await Promise.race([ told, sleep(5000) ]);
+			if (r?.length != 1 || r[0].rule != 'script-src-elem' || r[0].blocked != 'inline' || !r[0].sample.startsWith('window.planted')) faults.push(`self-test: a planted script was reported as ${JSON.stringify(r)}`);
+			s.hooks['cortex.pagereports.add'] = note;
 		}
 		/* what is found here is the markup as text: it did arrive on the page */
 		const r = await p.eval(`(${crawl})('as-html', 120)`);
 		clicks += r.clicks;
 		shown += r.found.length;
+		(await p.eval('if (!window.cxBlocked) throw new Error("no report-only header"); cxBlocked')).forEach((x) => blocked.add(`${path}: ${x.effectiveDirective} ${x.blockedURI} ${x.sourceFile}:${x.lineNumber} ${x.sample}`));
 		(await p.eval('[ ...asHtml ]')).forEach((f) => bad.add(`${path}: ${f}`));
 	}
 	catch (e) { faults.push(`${id} ${path}: ${e.message.slice(0, 200)} ${p.errors.slice(0, 2).join(' | ').slice(0, 400)}`); }
@@ -80,6 +89,7 @@ await Promise.all(Array.from({ length: 6 }, async () => { for (let j; (j = jobs.
 await browser.close();
 if (!PART && shown < 50) faults.push(`only ${shown} texts with markup were seen: the pages do not get them any more`);
 [ ...bad ].sort().forEach((t) => console.log(`FAILED ${t}`));
+[ ...blocked ].sort().forEach((t) => console.log(`FAILED would be blocked: ${t}`));
 faults.sort().forEach((f) => console.log(`FAILED ${f}`));
-console.log(`text: ${pages} pages, ${clicks} clicks, ${shown} texts with markup, ${bad.size} read as HTML, ${faults.length} faults`);
-process.exit(bad.size || faults.length || !pages ? 1 : 0);
+console.log(`text: ${pages} pages, ${clicks} clicks, ${shown} texts with markup, ${bad.size} read as HTML, ${blocked.size} would be blocked, ${faults.length} faults`);
+process.exit(bad.size || blocked.size || faults.length || !pages ? 1 : 0);

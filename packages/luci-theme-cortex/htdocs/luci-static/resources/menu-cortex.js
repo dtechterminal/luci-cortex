@@ -132,6 +132,12 @@ return baseclass.extend({
 	__init__() {
 		this.bindChrome();
 		this.quietApply();
+		/* what the browser would have blocked on this page (header.ut) */
+		const blocked = window.cxBlocked;
+		if (blocked) {
+			blocked.told = () => L.require('cortex.pagereports').then((r) => r.start(blocked)).catch(() => {});
+			if (blocked.length) blocked.told();
+		}
 		const menu = ui.menu.load().then((tree) => { this.render(tree); return tree; });
 
 		/* luci-app-cortex; without it every page is loaded */
