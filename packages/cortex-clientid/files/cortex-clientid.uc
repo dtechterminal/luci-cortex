@@ -27,6 +27,10 @@
 // 1 min, 24 h at 5 min, 64 clients), served by the ubus method history.
 // The same samples give each client's live rate (RUNDIR/rates.json),
 // which rpcd "list" hands to the UI as "rates".
+//
+// WiFi: once a minute the stations of each access point are read from the
+// kernel, for the last 24 hours of each client's signal (cortex.clientid.air),
+// served by the ubus method air.
 'use strict';
 
 import * as uloop from 'uloop';
@@ -42,6 +46,7 @@ import * as mdns from 'cortex.clientid.mdns';
 import * as oui from 'cortex.clientid.oui';
 import { identify } from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
+import * as air from 'cortex.clientid.air';
 import * as fp from 'cortex.clientid.fingerprint';
 import * as presence from 'cortex.clientid.presence';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
@@ -1247,6 +1252,36 @@ function sample_traffic() {
 		fs.rename(RATES + '.new', RATES);
 }
 
+/* ------------------------------------------------------------ WiFi */
+
+const radio = air.create({ max_clients: 64 });
+let nl = null;
+
+function sample_air() {
+	if (nl == null) {
+		// not in every image: then there is no WiFi to ask about either
+		try { nl = require('nl80211'); }
+		catch (e) { nl = false; }
+	}
+	if (!nl)
+		return;
+
+	const K = nl.const, all = [];
+
+	for (let i in nl.request(K.NL80211_CMD_GET_INTERFACE, K.NLM_F_DUMP) ?? []) {
+		const dev = i.dev ?? i.ifname;
+
+		if (!dev || i.iftype != K.NL80211_IFTYPE_AP)
+			continue;
+		for (let s in nl.request(K.NL80211_CMD_GET_STATION, K.NLM_F_DUMP, { dev }) ?? []) {
+			const t = s.sta_info;
+
+			push(all, { mac: normmac(s.mac), ap: dev, signal: t?.signal_avg ?? t?.signal, packets: t?.tx_packets, retries: t?.tx_retries });
+		}
+	}
+	air.sample(radio, time(), all);
+}
+
 function publish() {
 	ubus = connect();
 
@@ -1269,6 +1304,14 @@ function publish() {
 				return q ? { mac: mac, range: req.args?.range ?? '1h', ...q } : { error: 'invalid arguments' };
 			}
 		},
+		air: {
+			args: { mac: '' },
+			call: (req) => {
+				const mac = normmac(req.args?.mac);
+
+				return mac ? air.query(radio, mac) : { error: 'invalid arguments' };
+			}
+		},
 		/* for the history on a drive (cortex.charthistory) */
 		hours: {
 			args: { after: 0 },
@@ -1281,7 +1324,7 @@ function publish() {
 		status: {
 			call: (req) => ({
 				...counts(), stats: stats, cpu_ms: prof,
-				fingerprint: { enabled: cfg.fingerprint, ready: fp_ok, answers: length(fp_answers), pending: length(fp_wanted) }, history: { clients: length(traffic.rings), bytes: hist.size(traffic), last: traffic.last }, oui_ready: oui_stamp != null, device: net.dev, address: net.ip,
+				fingerprint: { enabled: cfg.fingerprint, ready: fp_ok, answers: length(fp_answers), pending: length(fp_wanted) }, history: { clients: length(traffic.rings), bytes: hist.size(traffic), last: traffic.last }, air: { clients: length(radio.rings), bytes: air.size(radio) }, oui_ready: oui_stamp != null, device: net.dev, address: net.ip,
 				gateway: net.gw, dns: net.dns, rss_kb: +(match(fs.readfile('/proc/self/status') ?? '', /VmRSS:\s+(\d+)/)?.[1] ?? 0)
 			})
 		}
@@ -1470,6 +1513,8 @@ if (fs.access(NLBW, 'x')) {
 
 uloop.interval(60000, timed('neigh', () => { poll_neigh(); ask_quiet(); }));
 uloop.interval(60000, check_net);
+uloop.timer(10000, timed('air', sample_air));
+uloop.interval(air.EVERY * 1000, timed('air', sample_air));
 uloop.interval(60000, () => { prune_services(); persist(false); });
 
 uloop.timer(15000, fp_step);

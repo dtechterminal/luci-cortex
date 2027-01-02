@@ -18,8 +18,10 @@
 const Observe = baseclass.extend({
 	__init__(opts) {
 		this.opts = opts;
+		this.airs = {};
 		this.way = E('div', { 'class': 'u-obs-way' });
 		this.traffic = E('div', { 'class': 'u-obs-card' });
+		this.air = E('div', { 'class': 'u-obs-card' });
 		this.site = E('div', { 'class': 'u-obs-card' });
 		this.logs = E('div', { 'class': 'u-obs-logs' });
 		this.timeline = new cui.Timeline({
@@ -28,7 +30,7 @@ const Observe = baseclass.extend({
 			event: (e) => this.event(e),
 			onload: (list) => this.drawLogs(list)
 		});
-		this.main = E('div', { 'class': 'u-obs-main' }, [ this.way, this.traffic, this.site, this.logs ]);
+		this.main = E('div', { 'class': 'u-obs-main' }, [ this.way, this.traffic, this.air, this.site, this.logs ]);
 	},
 
 	/* a line about the client itself, or about the link of the port it is on */
@@ -86,6 +88,15 @@ const Observe = baseclass.extend({
 		if (other) {
 			dom.content(this.traffic, this.opts.history(c));
 			this.timeline.events = [];
+			this.air.hidden = !c.wireless;
+			if (c.wireless)
+				L.require('cortex.air').then((m) => {
+					const air = this.airs[c.mac] ??= m.of(c.mac, this.opts.snap);
+
+					air.card.resume();
+					if (this.mac == c.mac)
+						dom.content(this.air, [ air.strip, air.card ]);
+				});
 		}
 		if (!this.site.firstChild)
 			dom.content(this.site, this.delay = latency.card({ key: 'observe' }));

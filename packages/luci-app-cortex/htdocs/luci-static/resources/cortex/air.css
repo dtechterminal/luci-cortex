@@ -1,0 +1,20 @@
+/* How well a WiFi client was connected (cortex/air.js). Licensed to the public under the Apache License 2.0. */
+.u-air { margin-bottom: 12px; }
+.u-air-bar { position: relative; height: 8px; border-radius: 2px; background: var(--u-n03); overflow: hidden; }
+.u-air-bar > i { position: absolute; top: 0; height: 100%; background: var(--u-okbar, var(--u-green)); }
+.u-air-bar > i.warn { background: var(--u-orange); }
+.u-air-bar > i.bad { background: var(--u-red); }
+.u-air-t { display: flex; justify-content: space-between; margin-top: 2px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-sw.retry, .u-line.retry { --c: var(--u-red); }
+.u-line.retry { stroke-dasharray: 3 2; }
+.u-air-card :is(.u-area, .u-cap:empty) { display: none; }
+.u-cx-dot.retry { background: var(--u-red); }
+.u-cx-sw.retry, .u-cx-v.retry { --u-down: #ee6368; }
+.u-air-radios { display: flex; align-items: center; gap: 16px; }
+.u-air-ring { position: relative; flex: none; width: 96px; height: 96px; }
+.u-air-ring circle { fill: none; stroke-width: 8; transform: rotate(-90deg); transform-origin: 50% 50%; }
+.u-air-ring > span { position: absolute; inset: 0; display: grid; place-items: center; color: var(--u-t1); font-weight: 600; }
+.u-air-list { flex: 1; min-width: 0; }
+.u-air-list > div { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--u-t1); }
+.u-air-list i { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.u-air-list span:last-child { margin-left: auto; color: var(--u-t2); }

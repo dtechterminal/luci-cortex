@@ -15,7 +15,7 @@ const MODEL = { 1: 'Sample TV 55', 3: 'Acme Phone 15', 4: 'Acme Tablet 11', 7: '
 export function lists(r) {
 	busy(r);
 
-	const a = r.answers, uci = a['uci.get'], list = a['cortex.clientid.list'], assoc = a['iwinfo.assoclist'], exec = a['file.exec'];
+	const a = r.answers, uci = a['uci.get'], list = a['cortex.clientid.list'], assoc = a['iwinfo.assoclist'], exec = a['file.exec'], air = a['cortex.clientid.air'];
 	const sec = (type, name, o) => ({ [name]: { '.name': name, '.type': type, '.anonymous': true, ...o } });
 	const more = {
 		dhcp: { ...sec('host', 'cfg_nas', { mac: mac(2), ip: '192.0.2.12', name: 'nas' }), ...sec('host', 'cfg_printer', { mac: mac(8), ip: '192.0.2.18' }), ...sec('host', 'cfg_away', { mac: AWAY, ip: '192.0.2.70', name: 'holiday-laptop' }) },
@@ -45,6 +45,7 @@ export function lists(r) {
 	Object.assign(a, {
 		'uci.get': (q) => { const v = typeof uci == 'function' ? uci(q) : uci; return more[q.config] && v?.values ? { values: { ...v.values, ...more[q.config] } } : v; },
 		'cortex.clientid.list': { ...list, clients: ids, uncounted: 'some', day: { since: Math.floor(Date.now() / 1000) - 86000, clients: Object.fromEntries(Object.entries(list.rates).slice(0, -2).map(([ m, r ], i) => [ m, [ Math.round(r.rx / (4 + i % 3)), Math.round(r.tx / (4 + i % 3)) ] ])) } },
+		'cortex.clientid.air': (q) => air({ ...q, on: [ 'phy0-ap0', 'phy0-ap1', 'phy1-ap0' ].find((d) => assoc({ device: d }).results.some((s) => s.mac == q.mac)) }),
 		'iwinfo.assoclist': (q) => ({ results: assoc(q).results.map((s, i) => { const n = s.mac == mac(12) || s.mac == mac(15) ? 1 : 2; const as = (r) => /^phy0/.test(q.device) ? { ...r, he: false, vht: false, ht: true, mhz: 20, mcs: n * 8 - 1 } : { ...r, he: false, nss: n };
 
 			return { ...s, rx: as(s.rx), tx: as(s.tx) }; }) }),

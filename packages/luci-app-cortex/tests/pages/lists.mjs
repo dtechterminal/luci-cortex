@@ -572,6 +572,26 @@ test('settings: USB on a phone, every action in sight', 'g2425g', 'admin/setting
 /* the rows of a form: { label: value } */
 const fields = (p) => p.eval(() => Object.fromEntries([ ...document.querySelectorAll('#view .u-frow') ].filter((r) => r.getClientRects().length).map((r) => [ r.querySelector('.u-flabel')?.firstChild?.textContent ?? '', r.lastChild.innerText.trim() ])));
 
+test('clients: how well one was connected in 24 hours', 'g2425g', `admin/clients#client=${PHONE}`, async (p, is, s) => {
+	const line = (ago, t) => `${((d) => `${d[0]} ${d[1]} ${String(+d[2]).padStart(2)} ${d[4]} ${d[3]}`)(new Date(Date.now() - ago * 1000).toString().split(' '))} daemon.notice hostapd: ${t} ${PHONE.toLowerCase()}\n`, was = s.router.answers['file.exec'];
+	s.router.answers['file.exec'] = (a) => /logread/.test(a.command) ? { code: 0, stdout: [ line(9000, 'phy1-ap0: AP-STA-CONNECTED'), line(5000, 'phy0-ap0: AP-STA-CONNECTED'), line(4700, 'phy1-ap0: AP-STA-DISCONNECTED'), line(1900, 'phy0-ap0: AP-STA-DISCONNECTED'), line(900, 'phy1-ap0: AP-STA-CONNECTED') ].join('') } : was(a);
+	await p.until(() => document.querySelectorAll('.u-pnl [role=tab]').length > 1, 'the panel');
+	await p.eval(() => document.querySelectorAll('.u-pnl [role=tab]')[1].click());
+	await p.until(() => document.querySelector('.u-air-bar i') && document.querySelector('.u-pevs li'), 'the strip and the log');
+	const r = await p.eval(() => { const b = [ ...document.querySelectorAll('.u-air-bar i') ]; return { tones: [ ...new Set(b.map((x) => x.className)) ].sort().join(), wide: b.reduce((a, x) => a + parseFloat(x.style.width), 0), lines: document.querySelectorAll('.u-pnl .u-line.up, .u-pnl .u-line.retry').length, axis: [ ...document.querySelectorAll('.u-pnl .u-chart-y span') ].some((x) => x.textContent == '100%'), list: [ ...document.querySelectorAll('.u-air-list > div') ].map((x) => x.textContent), ring: document.querySelector('.u-air-ring').textContent, log: [ ...document.querySelectorAll('.u-pevs li') ].map((x) => x.textContent) }; });
+	is(r.tones == 'ok,warn' && r.wide > 90 && r.wide < 95, 'good and fair times, and gaps while it was away', r);
+	is(r.lines >= 2 && r.axis, 'signal and retries on a scale to 100%', r);
+	is(r.ring == '2 radios' && /^2\.4 GHz20h/.test(r.list[0]) && /^5 GHz2h/.test(r.list[1]), 'how long on which radio', r.list);
+	is(/^Connected to Home \(5 GHz\)-\d+ dBm/.test(r.log[0]) && /^Moved to Home \(2\.4 GHz\)-\d+ dBm/.test(r.log[3]) && /^Connected to/.test(r.log[4]), 'moved, or came back after a while; with the signal then', r.log);
+}, home);
+
+test('clients: a wired one has no signal', 'g2425g', `admin/clients#client=${mac(0)}`, async (p, is) => {
+	await p.until(() => document.querySelectorAll('.u-pnl [role=tab]').length > 1, 'the panel');
+	await p.eval(() => document.querySelectorAll('.u-pnl [role=tab]')[1].click());
+	await p.until(() => document.querySelector('.u-pnl .u-psec-chart'), 'its insights');
+	is(await p.eval(() => !document.querySelector('.u-air') && !/Session Time|Signal Strength/.test(document.querySelector('.u-pnl').textContent)), 'nothing about WiFi');
+}, home);
+
 test('clients: what each used in 24 hours', 'g2425g', 'admin/clients', async (p, is) => {
 	await p.until(() => document.querySelectorAll('#view tbody tr').length > 5, 'the list');
 	const r = await p.eval(() => { const t = document.querySelector('#view table'), i = [ ...t.querySelectorAll('th') ].findIndex((h) => h.textContent.trim() == '24h Usage'); const c = [ ...t.querySelectorAll('tbody tr') ].map((x) => x.children[i]); return { i, have: c.filter((x) => /B$/.test(x.textContent.trim())).length, none: c.filter((x) => !/\d/.test(x.textContent)).length, tip: c.map((x) => x.querySelector('[data-tip]')?.dataset.tip).find(Boolean), total: [ ...t.querySelectorAll('th') ].some((h) => h.textContent.trim() == 'Total Usage') }; });
