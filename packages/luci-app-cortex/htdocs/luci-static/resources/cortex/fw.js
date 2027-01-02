@@ -412,7 +412,7 @@ return baseclass.extend({
 	},
 
 	/*
-	 * Policy table. o: { pair: [s, d] | null, match(row), f: { v4, v6, builtin, custom },
+	 * Policy table. o: { pair: [s, d] | null, match(row), f: { v4, v6, builtin, custom, q },
 	 * order: [rule sid...] while reordering, pg: { size, page }, edit(row), redraw() }.
 	 * B24: moves only change o.order; reorder() stages it on Done, so Cancel
 	 * drops them. G05: past 25 rows a pager with Rows per page follows.
@@ -420,7 +420,9 @@ return baseclass.extend({
 	table(m, o) {
 		const f = o.f || {};
 		const pos = (p) => o.order.indexOf(p.sid);
+		const q = (f.q || '').trim().toLowerCase();
 		let rows = m.policies().filter((p) =>
+			(!q || [ p.name, m.label(p.src), m.label(p.dest), p.protoText, ...p.srcAddr, ...p.srcPort, ...p.destAddr, ...p.destPort ].join(' ').toLowerCase().includes(q)) &&
 			(o.match ? o.match(p) : !o.pair || m.hit([ p.src, p.dest ], o.pair[0], o.pair[1])) &&
 			(p.kind == 'builtin' ? f.builtin !== false : f.custom !== false) &&
 			((p.fam == 'any') || (p.fam == 'ipv4' ? f.v4 !== false : f.v6 !== false)));
@@ -466,8 +468,6 @@ return baseclass.extend({
 			[ _('Dst. Zone'), (p) => this.zoneChip(m, p.dest) ],
 			[ _('Dst.'), (p) => addr(p.destAddr) ],
 			[ _('Dst. Port'), (p) => addr(p.destPort) ],
-			[ _('Hits'), () => '—' ],
-			[ _('Last Hit'), () => '—' ],
 			[ _('ID'), (p) => p.id ? String(p.id) : '' ]
 		].filter(Boolean);
 
@@ -531,12 +531,13 @@ return baseclass.extend({
 		return this.stage();
 	},
 
-	/* IPv4 / IPv6 / Built-In / Custom checkboxes */
+	/* IPv4 / IPv6 / Built-In / Custom checkboxes, and a search */
 	filters(f, redraw) {
 		const box = (k, t) => E('label', { 'class': 'u-fcheck' }, [
 			E('input', { 'type': 'checkbox', 'checked': f[k] !== false ? '' : null, 'change': (ev) => { f[k] = ev.target.checked; redraw(); } }), E('span', {}, [ t ]) ]);
 
-		return E('div', { 'class': 'u-pfilt' }, [ box('v4', 'IPv4'), box('v6', 'IPv6'), box('builtin', _('Built-In')), box('custom', _('Custom')) ]);
+		return E('div', { 'class': 'u-pfilt' }, [ box('v4', 'IPv4'), box('v6', 'IPv6'), box('builtin', _('Built-In')), box('custom', _('Custom')),
+			E('input', { 'type': 'search', 'class': 'u-psearch', 'placeholder': _('Search'), 'aria-label': _('Search policies'), 'value': f.q || '', 'input': (ev) => { f.q = ev.target.value; redraw(); } }) ]);
 	},
 
 	/*

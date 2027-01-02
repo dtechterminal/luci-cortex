@@ -135,6 +135,31 @@ them, WAN Mode, Flow Control and the speed test as rows. Ours:
 - Flow Control is one switch for all sockets; beside it stands on how many it is in use.
 - No SLA per connection, no dynamic failover by load: cortex-multiwan pings its targets.
 
+**Settings > VPN** (`view/cortex/set/vpn.js`, cards: `set.cards()`). The kinds of
+VPN as cards at the left, each with what it is for. Ours:
+- Tailscale and AmneziaWG are cards too; UniFi has neither.
+- Site Magic and One-Click VPN are gone: they need the maker's cloud.
+
+**Settings > CyberSecure** (`view/cortex/set/cybersecure.js`). Encrypted DNS,
+Content Filter and Traffic Logging as cards. Ours:
+- The domains to block and to allow are lists on the page; the block lists themselves stay in LuCI's page of adblock-fast.
+- Traffic Logging sets what Flows records, at once, as the Flows page does.
+
+**Policy Engine > Zones** (`view/cortex/set/zones.js`, `cortex/fw.js`). The whole
+width; Allow Return is blue; a search over the policies. Ours:
+- The default policy of a pair can be changed under the matrix.
+- No order of the zones and no "Manage" for several at once.
+
+Left out of these three, and what each would take:
+
+| UniFi has | Needs |
+|---|---|
+| Region Blocking | `banip` with `gawk` and `libreadline` in the image (about 0.4 MB), and the address lists of the countries in memory |
+| Intrusion Prevention | Snort 3: about 8 MB of flash and more memory than these routers have; all traffic past hardware NAT |
+| Honeypot | A small program that listens on an unused address and writes to the log |
+| Block Page | A web server that answers for every blocked name; HTTPS pages would show a certificate error all the same |
+| Hits and Last Hit of a policy | fw4 counts hits already, so an rpcd method can read them. The last hit takes a look at the counters now and then |
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup

@@ -27,7 +27,7 @@ return view.extend({
 		this.f = {};
 		this.pg = {};
 		this.order = null;
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set u-full' });
 		this.list();
 		/* not while the policies are put in order */
 		renew.page(this, { draw: this.list, keep: () => !!this.order, uci: [ 'firewall', 'network' ], load: () => fw.load().then((m) => { this.m = m; }) });
@@ -72,10 +72,10 @@ return view.extend({
 		main.forEach((n, i) => items.push(i ? E('span', { 'class': 'u-zd-l', 'aria-hidden': 'true' }) : '', group(n)));
 		rest.forEach((n) => items.push(E('span', { 'class': 'u-zd-gap' }), group(n)));
 
-		return set.box(null, null, [
-			E('div', { 'class': 'u-zd', 'role': 'img', 'aria-label': _('Zones: %s').format(main.concat(rest).map((n) => m.label(n)).join(', ')) }, items),
-			E('p', { 'class': 'u-zd-t' }, [ _('A zone groups networks, so one policy can cover a whole area instead of many single rules. Pick a pair in the zone matrix to see and change what may pass between two zones.') ])
-		]);
+		return set.box(_('Zone Based Firewall'), null, [
+			E('p', { 'class': 'u-zd-t' }, [ _('A zone groups networks, so one policy can cover a whole area instead of many single rules. Pick a pair in the zone matrix to see and change what may pass between two zones.') ]),
+			E('div', { 'class': 'u-zd', 'role': 'img', 'aria-label': _('Zones: %s').format(main.concat(rest).map((n) => m.label(n)).join(', ')) }, items)
+		], null, 'zones-about');
 	},
 
 	list() {
@@ -83,23 +83,24 @@ return view.extend({
 		const rows = m.order().map((n) => n == fw.GW ? { gw: true, name: n } : m.zone(n));
 
 		this.order = null;
-		this.matrixBox = E('div');
-		this.pairBox = E('div');
-		this.tableBox = E('div');
+		const about = { lan: _('Your own networks: they reach the Internet and one another.'), wan: _('The Internet: what comes from there is refused unless a policy or a port forward lets it in.') };
+		const tip = (z) => z.gw ? _('The router itself; set by the global defaults') : about[z.name] ?? (m.isVpn(z) ? _('Clients and sites that come in through a VPN.') : null);
+		const part = (name) => E('div', { 'data-part': name });
 
 		dom.content(this.root, [
 			this.diagram(),
 			E('div', { 'class': 'u-zbox' }, set.box(null, null, [
-				set.table([
-					[ _('Zone Name'), (z) => E('strong', {}, [ m.label(z.name), z.gw || m.builtin(z.name) ?
-						E('span', { 'class': 'u-lock', 'data-tip': z.gw ? _('The router itself; set by the global defaults') : _('Built-in zone') }, [ data.icon('lock') ]) : '' ]) ],
-					[ _('Networks / Interfaces'), (z) => z.gw ? '-' : (m.nets(z).length ? E('span', { 'class': 'u-chips-ro' }, m.nets(z).map((n) => set.chip(data.netLabel(n), 'off'))) : '-') ]
-				], rows, (z) => z.gw ? null : fw.editZone(this.root, m, z, () => this.list())),
+				E('div', { 'class': 'u-zlist' }, set.table([
+					[ _('Zone Name'), (z) => E('strong', {}, [ m.label(z.name), z.gw || m.builtin(z.name) ? E('span', { 'class': 'u-lock', 'data-tip': _('Built-in zone') }, [ data.icon('lock') ]) : '',
+						tip(z) ? E('span', { 'class': 'u-lock u-about', 'data-tip': tip(z) }, [ data.icon('info') ]) : '' ]) ],
+					[ _('Networks / Interfaces'), (z) => z.gw ? '-' : (m.nets(z).length ? E('span', { 'class': 'u-chips-ro' }, [ ...new Set(m.nets(z).map(data.netLabel)) ].map((n) => set.chip(n, 'plain'))) : '-') ]
+				], rows, (z) => z.gw ? null : fw.editZone(this.root, m, z, () => this.list()))),
 				set.links([ [ _('Create Zone'), () => fw.editZone(this.root, m, null, () => this.list()) ] ]),
-				E('div', { 'class': 'u-zm-title' }, [ data.icon('grid-2x2'), E('span', {}, [ E('strong', {}, [ _('Zone Matrix') ]), ' ', E('span', { 'class': 'u-muted' }, [ _('(Click on any zone pair to filter the firewall policies below)') ]) ]) ]),
-				this.matrixBox,
-				this.pairBox,
-				this.tableBox
+				E('div', { 'class': 'u-zm-title' }, [ data.icon('grid-2x2'), E('span', {}, [ E('strong', {}, [ _('Zone Matrix (Click on any zone pair to filter the firewall policies below)') ]) ]) ]),
+				part('matrix'),
+				part('pair'),
+				fw.filters(this.f, () => this.draw()),
+				part('table')
 			])),
 			set.links([ [ _('Zones (LuCI)'), L.url('admin/network/firewall/zones') ], [ _('Traffic Rules (LuCI)'), L.url('admin/network/firewall/rules') ] ])
 		]);
@@ -110,11 +111,13 @@ return view.extend({
 	draw() {
 		const m = this.m;
 		const p = this.pair;
+		/* looked up each time: a page that is renewed keeps some of its nodes (cortex/renew.js) */
+		const put = (name, what) => dom.content(this.root.querySelector(`[data-part=${name}]`), what);
 		const reo = !!this.order;
 		const inPair = p ? m.policies().filter((r) => r.kind == 'rule' && m.hit([ r.src, r.dest ], p[0], p[1])).length : 0;
 
-		dom.content(this.matrixBox, fw.matrix(m, { sel: p, pick: (s, d) => this.pick(s, d) }));
-		dom.content(this.pairBox, p ? E('div', { 'class': 'u-pairh' }, [
+		put('matrix', fw.matrix(m, { sel: p, pick: (s, d) => this.pick(s, d) }));
+		put('pair', p ? E('div', { 'class': 'u-pairh' }, [
 			E('strong', {}, [ `${m.label(p[0])} → ${m.label(p[1])}` ]),
 			set.links([ [ _('Clear zone filter'), () => this.pick(null, null) ] ]),
 			E('details', { 'class': 'u-hw-details' }, [ E('summary', {}, [ _('Default policy for new connections') ]),
@@ -138,8 +141,7 @@ return view.extend({
 			last.setAttribute('data-tip', p ? _('This pair has fewer than two policies.') : _('Pick a zone pair in the matrix to reorder its policies.'));
 		}
 
-		dom.content(this.tableBox, [
-			fw.filters(this.f, () => this.draw()),
+		put('table', [
 			fw.table(m, { pair: p, f: this.f, order: this.order, pg: this.pg, redraw: () => this.draw(), edit: (r) => this.edit(r) }),
 			links
 		]);
@@ -153,7 +155,7 @@ return view.extend({
 			return location.href = L.url('admin/settings/policy/table');
 
 		this.pick(r.src, r.dest);
-		this.pairBox.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		this.root.querySelector('[data-part=pair]').scrollIntoView({ block: 'center', behavior: 'smooth' });
 	},
 
 	handleSave: null,
