@@ -48,7 +48,9 @@ restore() {
 	local H tmp=$ROOT/tmp/charts.$$ f to step
 	[ -s "$TAR" ] || return 0
 	H=$(host); mkdir -p "$tmp"
-	tar xzf "$TAR" -C "$tmp" 2>/dev/null || echo "the charts' data is damaged: what can be read is used"
+	# the file that the damage is in is not whole: the last one that tar names
+	tar xvzf "$TAR" -C "$tmp" > "$tmp.list" 2>/dev/null || { echo "the charts' data is damaged: what can be read is used"; f=$(tail -n 1 "$tmp.list"); [ -f "$tmp/$f" ] && rm -f "$tmp/$f"; }
+	rm -f "$tmp.list"
 	for f in day hist; do
 		[ -d "$tmp/$LAT/$f" ] && [ ! -e "$ROOT/tmp/$LAT/$f" ] && mkdir -p "$ROOT/tmp/$LAT" && mv "$tmp/$LAT/$f" "$ROOT/tmp/$LAT/$f"
 	done

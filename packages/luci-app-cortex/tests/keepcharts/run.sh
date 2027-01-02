@@ -54,6 +54,13 @@ go; want "at most 400 KB" "$([ "$(wc -c < "$ROOT/etc/cortex/charts.tgz")" -le 40
 want "the Internet first" "$(tar tzf "$ROOT/etc/cortex/charts.tgz" | grep -c interface-pon0)" 1
 boot; head -c 2000 "$ROOT/etc/cortex/charts.tgz" > "$ROOT/t" && mv "$ROOT/t" "$ROOT/etc/cortex/charts.tgz"
 want "a damaged one: it says so" "$(go restore 2>&1)" "the charts' data is damaged: what can be read is used"
+# the damage is within one of several files: those before it come back whole, and of that one nothing
+boot; for i in pon0 br-lan lan1 lan2; do rrd New-Name/interface-$i/if_octets.rrd; head -c 50000 /dev/urandom | base64 >> "$ROOT/tmp/rrd/New-Name/interface-$i/if_octets.rrd"; done; go
+sums() { (cd "$ROOT/tmp/rrd" 2>/dev/null && find . -name '*.rrd' | sort | xargs -r cksum); }
+sums > "$ROOT/had"; n=$(wc -c < "$ROOT/etc/cortex/charts.tgz"); head -c $((n * 5 / 8)) "$ROOT/etc/cortex/charts.tgz" > "$ROOT/t" && mv "$ROOT/t" "$ROOT/etc/cortex/charts.tgz"; boot; go restore >/dev/null
+want "damaged in the third of four: two come back" "$(sums | wc -l | tr -d ' ')" 2
+want "and both are whole" "$(sums | grep -vxFc -f "$ROOT/had")" 0
+want "nothing is left of the unpacking" "$(ls "$ROOT/tmp" | tr '\n' ' ')" "rrd "
 boot; rrd New-Name/interface-pon0/if_octets.rrd; rm "$ROOT/etc/cortex/charts.tgz"
 BACKUP=1 go; want "LuCI keeps collectd's files itself" "$([ -e "$ROOT/etc/cortex/charts.tgz" ] && echo yes || echo no)" no
 DATADIR=/mnt/rrd go; want "files outside of the memory need nothing" "$([ -e "$ROOT/etc/cortex/charts.tgz" ] && echo yes || echo no)" no
