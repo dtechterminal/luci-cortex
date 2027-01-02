@@ -47,6 +47,7 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | Theme colours | the tokens in `luci-theme-cortex/.../cascade.css`; JS and app CSS use `var(--u-...)` |
 | The router's country, its default (saved, else the browser's time zone), the one field for it and the tone region's | `cortex/country.js`, `cortex/tones.js` (the firmware: `voice.uc` `COUNTRY_UCI`, `94-g2425g-country`) |
 | A radio's transmit power: High, Medium and Low (saved as the choice, `txpower_choice`, worked out from what the radio may use now), what counts as far too weak, how a missing calibration shows. A number in `txpower` is one that a person typed: it wins, and nothing changes it | `root/usr/share/ucode/cortex/wifipower.uc` (`cortex.wifi status`); `cortex-txpower` keeps Medium and Low, and runs only for them; the pages: `cortex/radio.js` |
+| Which WiFi chips passed a 160 MHz test, and so may use it: the router's firmware, `/lib/cortex/wifi-tested` (a child's `device/files`). No file, no 160 MHz | read only by `packages/cortex-chanai/files/lib/cortex/chanai.uc` (`TESTED`), sent in `cortex.chanai status` (`width160`). Every page's words for it, for DFS channels and for the check for radar: `cortex/chanai.js` (`caps()`, `dfsOk()`, `cacNode()`, `radarText()`). Test: `tests/pages/wifi160.mjs` |
 | WireGuard IPv6 address plan | `root/usr/share/cortex/ip6plan.sh` (shell) and `cortex/wg.js`, checked against each other |
 
 The guard rules are the complete index:

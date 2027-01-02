@@ -233,7 +233,11 @@ return view.extend({
 		}
 		data.follow(() => this.loadCalls(), 60, { on: 'calls', rest: 60 });
 		if (this.chanai)
-			data.follow(() => dashw.layout().includes('channels') ? chanai.status().then((r) => { this.chanai = r ?? this.chanai; dashw.draw(this); }) : Promise.resolve(), 60, { on: 'chanai', rest: 300 });
+			data.follow(() => chanai.status().then((r) => {
+				this.chanai = r ?? this.chanai;
+				this.draw();
+				if (dashw.layout().includes('channels')) dashw.draw(this);
+			}), 60, { on: 'chanai', rest: 300 });
 		data.follow(() => Promise.all([ L.resolveDefault(upd.rawStatus(), this.upd), data.isp(this.isp) ]).then(([ u, isp ]) => {
 			this.upd = u;
 			this.isp = isp;
@@ -810,14 +814,17 @@ return view.extend({
 		const widths = (r) => {
 			const cur = String(radio.widthOf(r.htmode) || '');
 			const five = !/^2/.test(r.band);
-			const w160 = chanai.w160Ok(chanai.radio(this.chanai, r.name));
-			const dfs = chanai.dfsOk(chanai.radio(this.chanai, r.name));
-
-			return E('div', { 'class': 'u-wspeed' }, [ E('span', { 'class': 'u-wspeed-b' }, [ r.band.replace(/\s*GHz/, ' GHz') ]),
+			const ai = chanai.radio(this.chanai, r.name);
+			/* what 160 MHz and the DFS channels are to this radio, and why */
+			const caps = five ? chanai.caps(ai, { htmodes: r.htmodes }, '5g', !!this.chanai) : null;
+			const cac = chanai.cacNode(ai);
+			const row = E('div', { 'class': 'u-wspeed' }, [ E('span', { 'class': 'u-wspeed-b' }, [ r.band.replace(/\s*GHz/, ' GHz') ]),
 				...(five ? [ '20', '40', '80', '160' ] : [ '20', '40' ]).map((w) => E('span', {
-					'class': `u-wspeed-w${w == cur ? ' on' : ''}${dashw.radioOn(r) ? '' : ' off'}${w == '160' && !w160 ? ' na' : ''}`,
-					'data-tip': w == '160' && !w160 ? _('160 MHz is not available on this radio') : null }, [ w ])),
-				five ? E('span', { 'class': `u-wspeed-w dfs${dfs ? '' : ' na'}`, 'data-tip': dfs ? _('DFS channels in use') : _('DFS channels are not available on this radio') }, [ 'DFS' ]) : '' ]);
+					'class': `u-wspeed-w${w == cur ? ' on' : ''}${dashw.radioOn(r) ? '' : ' off'}${w == '160' && !caps.w160.available ? ' na' : ''}`,
+					'data-tip': w == '160' ? caps.w160.text : null }, [ w ])),
+				five ? E('span', { 'class': `u-wspeed-w dfs${caps.dfs.available ? '' : ' na'}`, 'data-tip': caps.dfs.text }, [ 'DFS' ]) : '' ]);
+
+			return cac ? E('div', {}, [ row, cac ]) : row;
 		};
 
 		dom.content(this.console, [

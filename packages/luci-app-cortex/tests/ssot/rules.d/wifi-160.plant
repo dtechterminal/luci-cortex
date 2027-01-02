@@ -1,0 +1,2 @@
+const TESTED_CHIPS = '/lib/cortex/wifi-tested';
+help: _('160 MHz is not available here.')

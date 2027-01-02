@@ -80,6 +80,18 @@ const field = (o) => { const f = new Form(); country.field(f, 'Country', o); ret
 	router({ browser: 'Asia/Tokyo', list: [] }); eq([ country.value(), country.choices().length > 200 ], [ 'JP', true ], 'no list from the driver: every country');
 }
 
+/* ---- 160 MHz does not outlive a change of the country: it may not be allowed there ---- */
+{
+	const r5 = () => [ db.wireless.radio1.htmode, db.wireless.radio1.channel ?? null, db.wireless.radio0.htmode ];
+	for (const [ ch, cc, want, what ] of [ [ '36', 'US', [ 'HE80', '36', 'HT20' ], 'back to 80 MHz' ], [ '100', 'US', [ 'HE80', 'auto', 'HT20' ], 'and off a channel with radar' ],
+		[ '100', 'IN', [ 'HE160', '100', 'HT20' ], 'the same country: nothing changes' ] ]) {
+		router({ home: 'IN', radios: [ 'IN', 'IN' ] });
+		Object.assign(db.wireless.radio1, { htmode: 'HE160', channel: ch });
+		country.put(cc);
+		eq(r5(), want, `160 MHz: ${what}`);
+	}
+}
+
 /* ---- what the firmware brings is no choice ---- */
 {
 	router({ radios: [ 'IN', 'IN' ], image: 'IN', browser: 'Europe/Berlin' });

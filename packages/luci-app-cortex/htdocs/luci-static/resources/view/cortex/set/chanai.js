@@ -178,6 +178,8 @@ return view.extend({
 
 		if (!r || !r.up)
 			what = _('Channel AI starts on this radio when the radio is turned on.');
+		else if (r.cac)
+			what = chanai.cacNode(r);
 		else if (state == 'off')
 			what = _('Channel AI is off, so this radio keeps its channel.');
 		else if (state == 'stopped')
@@ -231,6 +233,8 @@ return view.extend({
 				row(_('Status'), [ set.status(r?.up && state != 'excluded' && !stale, chanai.STATE[state] || state), what ? E('div', { 'class': 'u-fhelp' }, [ what ]) : '' ]),
 				row(_('Current'), cur || (r?.up ? '-' : _('Radio off'))),
 				row(_('Airtime'), air),
+				chanai.radarText(r) ? row(_('Radar'), chanai.radarText(r)) : '',
+				r?.scan?.reason == 'radar_channel' ? row(_('Scanning'), chanai.error('radar_channel')) :
 				r?.scan?.supported === false ? row(_('Scanning'), _('Not possible on this radio: its driver cannot scan other channels while the radio broadcasts. Channel AI keeps watching this channel but cannot compare it with others.')) : '',
 				row(_('Last Scan'), last),
 				row(_('Schedule'), night),
@@ -257,7 +261,8 @@ return view.extend({
 		if (!r.enabled_ai) return _('This radio is left out of Channel AI.');
 		if (STALE[r.state]) return _('Channel AI is not running yet.');
 		if (busy(r) || (this.pending && this.pending.radio == r.name)) return _('Channel AI is busy with this radio. Wait for it to finish.');
-		if (r.scan?.supported === false) return chanai.error('scan_unsupported');
+		if (r.cac) return chanai.error('radar_wait');
+		if (r.scan?.supported === false) return chanai.error(r.scan.reason == 'radar_channel' ? 'radar_channel' : 'scan_unsupported');
 		/* the daemon checks the line only before a scan or a switch: an old
 		   reading must not keep the button disabled */
 		if (st.call?.active && (st.updated || 0) - (st.call.t || 0) < 120) return _('A phone call is in progress. Try again after the call.');
@@ -437,7 +442,7 @@ return view.extend({
 		f.check('overlap_2g', _('Overlapping 2.4 GHz Channels'), !!c.overlap_2g, _('Also use 2.4 GHz channels between %s').format(std), { show: (v) => v.enabled,
 			help: _('Off: on 2.4 GHz Channel AI uses only %s (those left on in the channel plan), which do not overlap. Leaving channels out never widens this.').format(std) });
 		f.text(_('Skip While Busy'), lock(_('Always on: Channel AI waits while a phone call is active or devices are busy, also before switching back.')));
-		f.text(_('DFS Channels'), lock(c.dfs_locked ? _('Off: not offered on this firmware.') : _('Off')));
+		f.text(_('DFS Channels'), lock(_('Channel AI never moves a radio to one. WiFi uses them only at 160 MHz, where the radio can do that.')));
 		f.fold();
 		f.input('min_gain', _('Minimum Improvement (%)'), p100(c.min_gain), { adv: true, validate: intIn('min_gain', 100),
 			help: _('A move is proposed only when the new channel scores at least this much better.') });
@@ -512,7 +517,8 @@ return view.extend({
 		const detail = (e) => {
 			const parts = [];
 
-			if (e.reason) parts.push(chanai.REASON[e.reason] ? sentence(chanai.REASON[e.reason]) : sentence(e.reason));
+			if (e.channels && e.result == 'detected') parts.push(_('Heard on channel %s').format(e.channels));
+			else if (e.reason) parts.push(chanai.REASON[e.reason] ? sentence(chanai.REASON[e.reason]) : sentence(e.reason));
 			if (e.score != null && e.proposed_score != null) parts.push(_('score %s → %s').format(score(e.score), score(e.proposed_score)));
 
 			return parts.join(' · ') || '-';

@@ -1,0 +1,7 @@
+# topic wifi-160: which WiFi chip may use 160 MHz is a fact of its router, and
+# when channels with radar detection may be used is decided once.
+wifi-tested|wifi-trial	the file with the WiFi chips that passed a 160 MHz test: lib/cortex/chanai.uc TESTED, TRIAL	lib/cortex/chanai.uc	all	const PASSED = '/lib/cortex/wifi-tested';
+VERIFIED_160|14c3[:,]|0x7906	which chip passed a 160 MHz test: the router's firmware, /lib/cortex/wifi-tested	-	all	if (chip == '14c3:7906') return true;
+160 MHz is not available|DFS channels are not	why a radio has no 160 MHz or no DFS channels: cortex/chanai.js caps()	cortex/chanai.js	ui	_('160 MHz is not available on this radio')
+width160\??\.available|dfs\??\.available *=	may this radio use 160 MHz, or a DFS channel at a width: cortex/chanai.js w160Ok(), dfsOk(), caps()	cortex/chanai.js	ui	if (r.width160?.available) offer();
+cac_(seconds|elapsed)|\.cac\??\.left	how long WiFi still listens for radar: cortex.chanai status radios[].cac; on a page chanai.js cacNode()	cortex/chanai.js,lib/cortex/chanai/sys.uc,lib/cortex/chanai/engine.uc,rpcd/ucode/cortex-chanai.uc,rpcd-cortex-chanai.uc	all	const s = r.cac.left;

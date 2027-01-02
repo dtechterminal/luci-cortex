@@ -102,6 +102,8 @@
 .u-console .u-wspeed-w.dfs { color: var(--u-up); }
 .u-console .u-wspeed-w.dfs.na { color: var(--u-t4); }
 
+.u-console .u-cac { display: block; color: var(--u-t2); font-size: 11px; line-height: 16px; white-space: nowrap; }
+
 /* chart card: the row of choices */
 .u-dash .u-chart-card { padding: 12px; }
 .u-chart-card .u-chart-bar { flex-wrap: nowrap; gap: 8px; margin-bottom: 12px; overflow-x: auto; scrollbar-width: none; }
