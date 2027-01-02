@@ -21,8 +21,8 @@
 //
 // Progress goes to /tmp/cortex-speedtest/status.json (rewritten every 250
 // ms while a test runs; rpcd's cortex.speedtest status only reads it).
-// Results are appended to /etc/cortex/speedtest.jsonl (last 100, one write
-// per test). Only one test runs at a time.
+// Results go to the store "speedtest" of cortex.store (last 100, one write
+// per test); --history: the file they were in before. Only one test runs at a time.
 //
 // Engines: "kernel" hands the connected sockets to kmod-cortex-speedtest,
 // which moves the data without copies to userspace (loaded on demand);
@@ -35,6 +35,7 @@
 
 import * as fs from 'fs';
 import * as st from 'cortex.speedtest';
+import * as history from 'cortex.speedhistory';
 import { news } from 'cortex.news';
 
 const CONF = 'cortex-speedtest';
@@ -45,7 +46,7 @@ const CPU_FULL = 90;	/* % of the router's CPUs, or of one by this process; above
 
 let RUN = st.RUN_DIR;
 let KDEV = null;	/* --kdev: the module's device elsewhere, for tests */
-let HISTORY = st.HISTORY;
+let HISTORY_OLD = st.HISTORY_OLD;
 
 function opts(args) {
 	const o = { _: [] };
@@ -262,12 +263,14 @@ function cmd_run(o) {
 		S.finished = time();
 
 		if (state == 'done' || (state == 'failed' && S.phase != 'select') || (state == 'failed' && S.trigger == 'schedule')) {
-			st.history_append(HISTORY, {
+			const why = history.append({
 				id: S.job, time: S.started, trigger: S.trigger,
 				down: S.down, up: S.up, latency: S.latency, jitter: S.jitter,
 				server: S.server, servers: S.servers, iface: S.iface, gateway: S.gateway, src: S.src,
 				streams: S.streams, bytes: S.bytes, engine: S.engine, engines: S.engines, nic: S.nic, cpu: S.cpu, error: err
-			}, st.HISTORY_MAX);
+			}, HISTORY_OLD);
+
+			if (why) warn(`cortex-speedtest: the result was not kept: ${why}\n`);
 		}
 
 		write_status(S);
@@ -485,7 +488,7 @@ const o = opts(slice(ARGV, 0));
 const cmd = o._[0];
 
 if (o.state) RUN = o.state;
-if (o.history) HISTORY = o.history;
+if (o.history) HISTORY_OLD = o.history;
 if (o.kdev) KDEV = o.kdev;
 
 if (cmd == 'start') {

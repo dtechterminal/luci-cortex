@@ -11,8 +11,8 @@
 //   DOWNLOAD <n>       -> n bytes ("DOWNLOAD ..." filler, ends in "\n")
 //   UPLOAD <n> 0\n...  -> n bytes in total sent by us -> OK <n> <ms>
 //
-// The pure helpers (statistics, cron line, history file, server list) need
-// only the fs module and are unit-tested on the build host.
+// The helpers (statistics, cron line, server list) are unit-tested on
+// the build host.
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -165,7 +165,7 @@ const STEP_MS = 500, GAIN = 1.05, STALL_MS = 2000, ADD = 2;
    over sysupgrade: cortex-speedtest.keep, checked by the tests) */
 export const RUN_DIR = '/tmp/cortex-speedtest';
 export const SERVERS = 'servers.json';	/* in RUN_DIR: the last server list */
-export const HISTORY = '/etc/cortex/speedtest.jsonl';
+export const HISTORY_OLD = '/etc/cortex/speedtest.jsonl';
 export const HISTORY_MAX = 100;
 
 /* the per-router seed, spread and HH:MM: cortex.common's, one copy for
@@ -246,44 +246,6 @@ export function crontab_merge(text, line) {
  */
 export function crontab_update(line, path, install, lockdir) {
 	return common.crontab_update(line, TAG, path, install, lockdir);
-}
-
-/* ---------------------------------------------------------------------
- * history: JSON lines, newest last, at most `max` entries
- * ------------------------------------------------------------------ */
-
-export function history_read(path, limit) {
-	const out = [];
-	const text = fs.readfile(path);
-
-	for (let l in split(text ?? '', '\n')) {
-		if (l == '') continue;
-
-		let r;
-
-		try { r = json(l); } catch (e) { r = null; }
-		if (type(r) == 'object') push(out, r);
-	}
-
-	return limit ? slice(out, -limit) : out;
-}
-
-export function history_append(path, rec, cap) {
-	const all = history_read(path);
-
-	push(all, rec);
-
-	const keep = slice(all, -(cap ?? HISTORY_MAX));
-	const dir = replace(path, /\/[^\/]*$/, '');
-
-	if (dir != path) fs.mkdir(dir);
-
-	const tmp = `${path}.tmp`;
-
-	if (!fs.writefile(tmp, join('\n', map(keep, (r) => sprintf('%J', r))) + '\n'))
-		return false;
-
-	return fs.rename(tmp, path);
 }
 
 /* ---------------------------------------------------------------------
