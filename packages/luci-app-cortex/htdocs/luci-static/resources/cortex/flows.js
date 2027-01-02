@@ -1372,7 +1372,7 @@ const Flows = baseclass.extend({
 		const { r, gone } = this.open, far = (s) => s.client?.kind != 'gateway' && s.net ? netName(s.net) : null;
 		const chip = (t) => t ? data.chip(t, 'off') : null;
 		const who = (s) => !s.name ? null : s.client?.mac ?
-			E('a', { 'class': 'u-fl-who', 'href': `${L.url('admin/clients')}#client=${s.client.mac}` }, [ cui.client(s.client, 16), E('span', {}, [ s.name ]) ]) :
+			E('a', { 'class': 'u-fl-who', 'href': data.clientUrl(s.client.mac) }, [ cui.client(s.client, 16), E('span', {}, [ s.name ]) ]) :
 			E('span', { 'class': 'u-fl-who' }, [ s.client?.kind ? cui.client(s.client, 16) : '', E('span', {}, [ s.name ]) ]);
 		const side = (title, s, id) => cui.section(title, cui.kv([
 			[ s.client?.kind == 'gateway' ? _('Device') : _('Client'), who(s) ], [ _('IP Address'), s.addr ], [ _('MAC Address'), s.mac?.toLowerCase() ], [ _('Hostname'), s.host ],
