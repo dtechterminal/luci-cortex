@@ -4,11 +4,14 @@
 'require cortex.data as data';
 
 /*
- * The history of Insights > Flows on a USB drive, in words: for the Flows page
- * and Settings > USB. What it can be and is comes from the router
- * (cortex.flows status, history). Licensed to the public under the Apache
- * License 2.0.
+ * What Insights > Flows records, and its history on a USB drive, in words: for
+ * the Flows page and the settings (CyberSecure, USB). What the history can
+ * be and is comes from the router (cortex.flows status, history). Licensed to
+ * the public under the Apache License 2.0.
  */
+
+const MODE = { off: _('Off'), blocked: _('Blocked Only'), all: _('All Traffic') };
+const MODE_NOTE = _('Kept in the router\'s memory only, until it restarts or the space is used up. Name lookups (DNS), address requests (DHCP) and traffic between devices on the same network are not recorded.');
 
 const MEMORY = _('The newest connections are kept in the router\'s memory meanwhile.');
 const WRONG = {
@@ -26,6 +29,8 @@ const WRONG = {
 };
 
 return baseclass.extend({
+	MODE, MODE_NOTE,
+	setMode: rpc.declare({ object: 'cortex.flows', method: 'set_mode', params: [ 'mode' ], expect: { '': {} }, reject: true }),
 	status: rpc.declare({ object: 'cortex.flows', method: 'status', expect: { '': {} } }),
 	set: rpc.declare({ object: 'cortex.flows', method: 'set_history', params: [ 'on', 'drive', 'name', 'size' ], expect: { '': {} } }),
 	clear: rpc.declare({ object: 'cortex.flows', method: 'clear_history', expect: { '': {} } }),

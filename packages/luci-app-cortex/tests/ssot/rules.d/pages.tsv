@@ -16,4 +16,6 @@ hwmodes(_text)?[^;]*\.(split|includes|match)\(	the WiFi generation of a radio: c
 _\('Active Clients'\)	the table of VPN servers: cortex/wg.js serverTable()	cortex/wg.js	ui	[ _('Active Clients'), (s) => String(wg.peers(s['.name']).length) ]
 /usr/bin/rrdtool	what collectd wrote down: cortex/rrd.js read()	cortex/rrd.js,cortex/net.js,acl.d/luci-app-cortex.json	ui	data.exec('/usr/bin/rrdtool', [ 'fetch', file ])
 \['flow-control'\]	does a port use pause frames: cortex/data.js pausing()	cortex/data.js	ui	ds['flow-control'].autoneg ? _('Auto') : _('Off')
+object: 'cortex\.flows', method: 'set_mode'|declare\('set_mode'	what Flows records and how it is changed: cortex/flowdrive.js MODE, MODE_NOTE, setMode()	cortex/flowdrive.js	ui	setMode: declare('set_mode', [ 'mode' ])
+_\('Blocked Only'\)	the names of what Flows records: cortex/flowdrive.js MODE	cortex/flowdrive.js	ui	blocked: _('Blocked Only')
 'u-sc'|'u-split'	the cards at the left of a settings page: cortex/set.js cards()	cortex/set.js	ui	E('div', { 'class': 'u-split' }, [ tabs, body ])

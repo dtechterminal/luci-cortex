@@ -202,6 +202,7 @@ export function router(id) {
 		sec('redirect', 'r1', { name: 'NAS web', src: 'wan', dest: 'lan', proto: 'tcp', src_dport: '8443', dest_ip: ip(2), dest_port: '443', target: 'DNAT' }),
 		sec('rule', 'rule1', { name: 'Block TV', src: 'lan', dest: 'wan', src_mac: TV, proto: 'all', target: 'REJECT' }),
 		sec('rule', 'rule2', { name: 'Mark voice', src: 'lan', device: 'br-lan', direction: 'in', proto: 'udp', target: 'MARK', set_mark: '1' }),
+		sec('redirect', 'cortex_dns_redirect', { name: 'DNS to this router', src: 'lan', proto: 'tcp udp', src_dport: '53', dest_port: '53', target: 'DNAT', enabled: '1' }),
 		sec('nat', 'nat1', { name: 'Static out', src: 'wan', device: l3, target: 'SNAT', snat_ip: '203.0.113.20' }));
 	const wireless = conf(...[ 0, 1 ].map((n) => sec('wifi-device', `radio${n}`, { type: 'mac80211', band: n ? '5g' : '2g', channel: n ? '36' : '6', htmode: ht(n), country: 'IN' })),
 		sec('wifi-iface', 'ap00', { device: 'radio0', mode: 'ap', network: 'lan', ssid: 'Home', encryption: 'psk2', key: 'x' }),
@@ -287,7 +288,7 @@ export function router(id) {
 		'cortex.gpon.status': R.pon ? gpon : null,
 		'g2425g.reset.status': { possible: true, dhcp: true, wifi: true, address: '192.0.2.1' },
 		'g2425g.slot.status': { slot: 'A', active: 'A', other: 'B', trial: false, healthy: true },
-		'service.list': (a) => a?.name ? { [a.name]: { instances: { i: { running: true } } } } : {},
+		'service.list': (a) => a?.name == 'https-dns-proxy' ? { [a.name]: { instances: { a: { running: true, command: [ '/usr/sbin/https-dns-proxy', '-r', 'https://cloudflare-dns.com/dns-query' ] }, b: { running: true, command: [ '/usr/sbin/https-dns-proxy', '-r', 'https://dns.example.net/dns-query' ] } } } } : a?.name ? { [a.name]: { instances: { i: { running: true } } } } : {},
 		'session.access': { access: true }, 'uci.changes': { changes: {} },
 		'file.read': (a) => a.path in files ? { data: files[a.path] } : null,
 		'file.list': (a) => a.path == '/sys/class/net/br-lan/brif' ? { entries: lanPorts.map((name) => ({ name, type: 'directory' })) } : a.path == '/sys/class/net' ? { entries: Object.keys(ports).map((name) => ({ name, type: 'symlink' })) } : { entries: [] },
@@ -305,7 +306,10 @@ export function router(id) {
 		'uci.get': (a) => ({ network, firewall, wireless, system: conf(sec('system', 'system', { hostname: 'Router', zonename: 'UTC', timezone: 'UTC' })),
 			dhcp: conf(sec('dnsmasq', 'dnsmasq', { domain: 'lan' }), sec('dhcp', 'lan', { interface: 'lan', start: '10', limit: '150', leasetime: '12h' }), sec('dhcp', 'guest', { interface: 'guest', start: '10', limit: '50' }), sec('host', 'h1', { name: 'NAS', mac: NAS, ip: ip(2) })),
 			sqm: conf(sec('queue', 'q1', { enabled: '1', interface: l3, download: '400000', upload: '380000', qdisc: 'cake' })), cortex: conf(sec('setup', 'setup', { done: '1' })), ddns: conf(), upnpd: conf(sec('upnpd', 'config', { enabled: '1' })),
-			dropbear: conf(sec('dropbear', 'main', { Port: '22', Interface: 'lan' })), 'adblock-fast': conf(sec('adblock-fast', 'config', { enabled: '1' })), 'g2425g-voice': conf(), acme: conf(), 'cortex-latency': conf() })[a.config] ?? null
+			dropbear: conf(sec('dropbear', 'main', { Port: '22', Interface: 'lan' })), 'adblock-fast': conf(sec('adblock-fast', 'config', { enabled: '1', blocked_domain: [ 'ads.example.net' ], allowed_domain: [ 'shop.example.com', 'news.example.org' ] }),
+				sec('file_url', 'list1', { name: 'Example list', url: 'https://lists.example.net/ads', enabled: '1' }), sec('file_url', 'list2', { name: 'Another list', url: 'https://lists.example.net/all', enabled: '0' })),
+			'https-dns-proxy': conf(sec('main', 'config', {}), sec('https-dns-proxy', 'doh1', { resolver_url: 'https://cloudflare-dns.com/dns-query', bootstrap_dns: '1.1.1.1,1.0.0.1', listen_port: '5053' }),
+				sec('https-dns-proxy', 'doh2', { resolver_url: 'https://dns.example.net/dns-query', bootstrap_dns: '192.0.2.53', listen_port: '5054' })), 'g2425g-voice': conf(), acme: conf(), 'cortex-latency': conf() })[a.config] ?? null
 	};
 
 	answers['cortex.update.check'] = answers['cortex.update.status'];

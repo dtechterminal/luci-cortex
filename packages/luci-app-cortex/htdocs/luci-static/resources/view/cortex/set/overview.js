@@ -92,8 +92,8 @@ return view.extend({
 				[ _('Filter Scope'), () => set.chip(_('Ads and trackers'), 'plain'), W.xl ],
 				[ _('Safe Search'), () => null, W.m ],
 				[ _('Schedule'), () => _('Always'), W.l ]
-			], filters, to(S('cybersecure')), filter ? _('Ad Blocking is off.') : _('No content filter is installed.')),
-			[ [ _('Manage'), S('cybersecure') ] ], 'ov-filter'),
+			], filters, to(`${S('cybersecure')}#filter`), filter ? _('Ad Blocking is off.') : _('No content filter is installed.')),
+			[ [ _('Manage'), `${S('cybersecure')}#filter` ] ], 'ov-filter'),
 
 			set.box(_('Network Lists'), 'list', set.table([
 				...tables.netlists(this),
