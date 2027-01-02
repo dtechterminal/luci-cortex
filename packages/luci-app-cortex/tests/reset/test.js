@@ -14,7 +14,7 @@ let now = 1e12, modal = null, ran = [], waited = null, notes = [], timers = [], 
 Date.now = () => now;
 const rpc = { declare: (o) => (...a) => {
 	if (o.method == 'run') { ran.push(a[0]); return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer); }
-	return reply == null ? Promise.reject(new Error('Object not found')) : Promise.resolve({ ...reply });
+	return reply == null ? Promise.reject(new Error('Object not found')) : Promise.resolve(typeof reply == 'object' ? { ...reply } : reply);
 } };
 const ui = { showModal: (title, kids) => { modal = E('div', {}, [ E('h4', {}, title), ...kids ]); }, hideModal() { modal = null; },
 	addNotification: (t, n) => notes.push(text(n)), awaitReconnect: (...h) => { waited = h; } };
@@ -35,6 +35,12 @@ const S = (o) => ({ possible: true, wait: false, address: '192.0.2.7', dhcp: tru
 (async () => {
 	reply = null;
 	ok(await reset.status() === null, 'firmware without it: nothing to show');
+	for (const code of [ 0, 4, 7 ]) {
+		reply = code;
+		ok(await reset.status().catch((e) => e.message) === null, `an error number instead of an answer: nothing to show (${code})`);
+	}
+	reply = S({ possible: false });
+	ok((await reset.status())?.possible === false, 'nothing to erase is an answer');
 
 	reply = S();
 	await reset.open({ focus() { focused = 'opener'; } });

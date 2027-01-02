@@ -25,7 +25,8 @@ const p = (...kids) => E('p', {}, kids);
 const failedText = (why) => _('Nothing restarted, because the settings could not be erased: %s').format(why);
 
 return baseclass.extend({
-	status: () => L.resolveDefault(callStatus(), null).then((s) => s && 'possible' in s ? s : null),
+	/* null also for an answer that is only an error number (ubus: timed out, no data) */
+	status: () => L.resolveDefault(callStatus(), null).then((s) => s?.possible == null ? null : s),
 
 	/* what the router is like afterwards, in words */
 	after(s) {
