@@ -10,6 +10,7 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$here")
+sh "$here/upgrade.sh" "$pkg/files/cortex-store.upgrade"
 . "$here/build.sh"
 UCODE=${UCODE:-$H/bin/ucode}
 skip() { if [ -n "$CI" ]; then echo "FAIL cortex.store cannot be tested: $1"; exit 1; fi; echo "skip cortex.store: $1"; exit 0; }
