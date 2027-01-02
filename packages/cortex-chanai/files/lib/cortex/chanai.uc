@@ -30,6 +30,12 @@ export function parse_time(t) {
 /* scorer weights (lower cost is better); starting values, not UniFi's */
 export const W_EXT = 0.45, W_NEIGH = 0.25, W_NOISE = 0.15, W_CAP = 0.10, W_RADAR = 0.05;
 
+/* A channel where the radio may send only weaker than on the best one of the
+ * choice: 12 dB less counts W_POWER, which is as much as two thirds of the airtime
+ * taken by others, and fewer dB in proportion. Germany allows 23 dBm on 36-48
+ * and 14 on 149-165: 9 dB, so 149 has to be far quieter. India allows the same on both. */
+export const W_POWER = 0.30, POWER_SPAN = 12;
+
 export const DEFAULTS = {
 	enabled: true,
 	nightly: true,
@@ -626,9 +632,34 @@ export function noise_floor(survey) {
 }
 
 /*
+ * What the radio may send in dBm on each primary channel of these blocks, and
+ * the most of them: { of: { freq: dBm }, top }. freqs: the phy's, with max_power
+ * (the country's limit and the calibration in one). set: a number that a person
+ * typed for the radio's power, which no channel gets above.
+ */
+export function power_map(blocks, freqs, set) {
+	const of = {}, out = {};
+	let top = null;
+
+	for (let f in freqs ?? [])
+		if (f.max_power != null)
+			of['' + f.freq] = set > 0 && f.max_power > set ? set : f.max_power;
+
+	for (let b in blocks) {
+		const p = of['' + b?.freq];
+
+		if (p == null) continue;
+		out['' + b.freq] = p;
+		if (top == null || p > top) top = p;
+	}
+
+	return { of: out, top: top };
+}
+
+/*
  * Cost of a block (lower is better):
  *   0.45 ext_busy + 0.25 neighbours + 0.15 noise + 0.10 client caps
- *   + 0.05 radar history (DFS blocks only)
+ *   + 0.05 radar history (DFS blocks only) + 0.30 power it lacks
  * ext_busy: mean over the 20 MHz pieces, the primary counted twice; a
  * piece without survey data takes the band mean. neighbours: sum of
  * rssi_weight * overlap, saturated as x / (x + 2). noise: dB above the
@@ -636,7 +667,7 @@ export function noise_floor(survey) {
  * use the block (0..1, given by the caller). radar: decayed radar events.
  * input: { survey: {freq: {ext, noise}}, neighbours: [{freq, width,
  * center1, signal}], floor, caps: {chan: share}, radar: {chan: weight},
- * dfs: bool }
+ * dfs: bool, power: power_map() }
  */
 export function score(b, input) {
 	const sv = input.survey ?? {};
@@ -690,13 +721,15 @@ export function score(b, input) {
 	}
 
 	const dfs = input.dfs ?? false;
-	const cost = W_EXT * ext + W_NEIGH * nterm + W_NOISE * zterm + W_CAP * cap + (dfs ? W_RADAR * min(1, radar) : 0);
+	const power = input.power?.of?.['' + b.freq];
+	const weak = power != null ? clamp((input.power.top - power) / (POWER_SPAN * 1.0), 0, 1) : 0;
+	const cost = W_EXT * ext + W_NEIGH * nterm + W_NOISE * zterm + W_CAP * cap + (dfs ? W_RADAR * min(1, radar) : 0) + W_POWER * weak;
 
 	return {
 		channel: b.primary, freq: b.freq, width: b.width, center_freq1: b.center_freq1,
 		cost: cost, ext_busy: ext, neighbours: ncount, cochannel: cochan,
-		noise: noise, unknown: unknown,
-		terms: { ext: ext, neighbours: nterm, noise: zterm, caps: cap, radar: dfs ? radar : 0 }
+		noise: noise, unknown: unknown, power: power,
+		terms: { ext: ext, neighbours: nterm, noise: zterm, caps: cap, radar: dfs ? radar : 0, power: weak }
 	};
 }
 
@@ -704,7 +737,7 @@ function pub(s) {
 	return s ? {
 		channel: s.channel, freq: s.freq, width: s.width, center_freq1: s.center_freq1,
 		score: round2(s.cost), ext_busy: round2(s.ext_busy), neighbours: s.neighbours,
-		cochannel: s.cochannel, noise: s.noise != null ? int(s.noise) : null
+		cochannel: s.cochannel, noise: s.noise != null ? int(s.noise) : null, power: s.power
 	} : null;
 }
 
@@ -719,20 +752,39 @@ export function reason_line(cur, best) {
 	if (cur.noise != null && best.noise != null && cur.noise - best.noise >= 2)
 		push(bits, `${int(cur.noise - best.noise)} dB less noise`);
 
+	const dp = (best.power ?? 0) - (cur.power ?? best.power ?? 0);
+	const but = dp < 0 ? ` It is that much better although this router may send only ${best.power} dBm there, ${-dp} dB less than on ch ${cur.channel}.` : '';
+
+	if (dp > 0) push(bits, `${dp} dB more power allowed`);
+
 	if (!length(bits))
-		return `Ch ${best.channel} scores ${int((1 - best.cost / max(cur.cost, 0.0001)) * 100 + 0.5)}% better overall.`;
+		return `Ch ${best.channel} scores ${int((1 - best.cost / max(cur.cost, 0.0001)) * 100 + 0.5)}% better overall.${but}`;
 
 	const last = pop(bits);
 
-	return `Ch ${best.channel} has ${length(bits) ? join(', ', bits) + ' and ' : ''}${last}.`;
+	return `Ch ${best.channel} has ${length(bits) ? join(', ', bits) + ' and ' : ''}${last}.${but}`;
+}
+
+/* A quieter channel that only its lower power rules out: why the radio stays,
+ * or null. pays(a, b): is cost a worth a move from cost b? */
+function held_line(cur, ranked, pays) {
+	const bare = (s) => s.cost - W_POWER * s.terms.power;
+	let q = null;
+
+	for (let r in ranked)
+		if (r.channel != cur.channel && (!q || bare(r) < bare(q))) q = r;
+
+	if (!q || q.power == null || cur.power == null || q.power >= cur.power || !pays(bare(q), bare(cur))) return null;
+
+	return `Ch ${q.channel} is quieter, but this router may send only ${q.power} dBm there, ${cur.power - q.power} dB less than on ch ${cur.channel}, so it would not reach as far.`;
 }
 
 /*
  * Plan one radio. input: { blocks (candidates().blocks), current: block of
  * the running channel, survey, neighbours, floor?, caps?, radar?, dfs_of:
- * {chan: true}, min_gain, stay_bonus }.
+ * {chan: true}, power? (power_map()), min_gain, stay_bonus }.
  * -> { current, best, proposed (block or null), gain, reason, forced,
- *      ranked: [ pub score ] }
+ *      held (why a quieter channel is not proposed, or null), ranked: [ pub score ] }
  * The current channel counts stay_bonus cheaper. A move is proposed only
  * when the best block costs less than (1 - min_gain) times that, or when
  * the current channel is no longer allowed (forced). The width is the
@@ -744,7 +796,7 @@ export function plan(input) {
 	const mg = num(input.min_gain, DEFAULTS.min_gain), sb = num(input.stay_bonus, DEFAULTS.stay_bonus);
 	const sc = (b) => score(b, {
 		survey: input.survey, neighbours: input.neighbours, floor: floor,
-		caps: input.caps, radar: input.radar, dfs: !!input.dfs_of?.['' + b.primary]
+		caps: input.caps, radar: input.radar, dfs: !!input.dfs_of?.['' + b.primary], power: input.power
 	});
 	const cur = sc(curb);
 	const ranked = [];
@@ -781,6 +833,7 @@ export function plan(input) {
 		proposed_score: proposed,
 		gain: proposed ? (eff > 0 ? 1 - proposed.cost / eff : 1) : 0,
 		forced: forced, allowed: allowed,
+		held: proposed || !allowed ? null : held_line(cur, ranked, (a, b) => a < (1 - mg) * b * (1 - sb)),
 		reason: proposed ? (forced ? `Ch ${curb.primary} is no longer allowed; ch ${proposed.channel} is the best allowed channel.` : reason_line(cur, proposed)) : null,
 		ranked: map(slice(ranked, 0, 12), pub),
 		pub_current: pub(cur), pub_proposed: pub(proposed), pub_best: pub(best)
@@ -809,7 +862,7 @@ export function confirm_samples(input, pl, samples) {
 
 		sv[input.current.freq] = { ext: s.ext, noise: s.noise ?? sv[input.current.freq]?.noise };
 
-		const c = score(input.current, { survey: sv, neighbours: input.neighbours, floor: input.floor ?? noise_floor(sv), caps: input.caps });
+		const c = score(input.current, { survey: sv, neighbours: input.neighbours, floor: input.floor ?? noise_floor(sv), caps: input.caps, power: input.power });
 
 		if (pl.proposed_score.cost < (1 - mg) * c.cost * (1 - sb)) n++;
 		else break;

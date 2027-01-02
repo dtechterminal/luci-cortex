@@ -197,6 +197,7 @@ export function create(opts) {
 					uci_channel: c.get('wireless', name, 'channel') ?? d.config?.channel,
 					htmode: c.get('wireless', name, 'htmode') ?? d.config?.htmode,
 					country: c.get('wireless', name, 'country') ?? d.config?.country,
+					txpower: +(c.get('wireless', name, 'txpower') ?? 0) || null,
 					plan: ai.plan_from_uci(dev)
 				});
 			}
@@ -226,7 +227,8 @@ export function create(opts) {
 					push(freqs, {
 						freq: f.freq, disabled: !!f.disabled, no_ir: !!f.no_ir, radar: !!f.radar,
 						no_ht40_minus: !!f.no_ht40_minus, no_ht40_plus: !!f.no_ht40_plus,
-						no_80mhz: !!f.no_80mhz, no_160mhz: !!f.no_160mhz, dfs_state: f.dfs_state
+						no_80mhz: !!f.no_80mhz, no_160mhz: !!f.no_160mhz, dfs_state: f.dfs_state,
+						max_power: f.max_tx_power == null ? null : int(f.max_tx_power / 100)	/* mBm */
 					});
 
 			let reg = nl80211.request(NL.NL80211_CMD_GET_REG, 0, { wiphy: w.wiphy });

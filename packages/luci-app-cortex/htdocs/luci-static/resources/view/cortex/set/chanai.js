@@ -334,8 +334,9 @@ return view.extend({
 			[ _('Overlapping Networks'), String(a.neighbours ?? '-'), String(b.neighbours ?? '-') ],
 			[ _('On the Same Channel'), String(a.cochannel ?? '-'), String(b.cochannel ?? '-') ],
 			[ _('Noise'), dbm(a.noise), dbm(b.noise) ],
+			a.power != null && b.power != null ? [ _('Most Power'), dbm(a.power), dbm(b.power) ] : null,
 			[ _('Score (lower is better)'), score(a.score), score(b.score) ]
-		];
+		].filter(Boolean);
 		const working = busy(r) || (this.pending && this.pending.radio == r.name);
 		const meta = [
 			chanai.TRIGGER[p.trigger] || p.trigger, when(p.created),
