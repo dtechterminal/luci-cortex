@@ -9,7 +9,7 @@ const NOW = () => Math.floor(Date.now() / 1000);
 
 /* uplink: how this one reaches the Internet */
 export const ROUTERS = {
-	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, ike: true, uncounted: 'some', optics: 'ux3320' },
+	g2425g: { board: 'nokia,g-2425g', model: 'Nokia G-2425G', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], pon: true, phone: true, uplink: 'fibre', usb: true, wg: true, ike: true, sites: true, uncounted: 'some', optics: 'ux3320' },
 	mt41p: { board: 'gxgroup,mt41p', model: 'GX Group MT41P', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'port', wg: true, ike: 'shared', uncounted: 'all' },
 	h660: { board: 'dasan,h660gm-a-airtel', model: 'DASAN H660GM-A', ports: [ 'lan1', 'lan2', 'lan3', 'lan4' ], uplink: 'dhcp', ike: 'new', uncounted: 'some' },
 	rh821: { board: 'richerlink,rh821gwv-dg', model: 'Richerlink RH821GWV-DG', ports: [ 'lan1', 'lan2' ], pon: true, uplink: 'passthrough', uncounted: 'some', optics: 'en7571' }
@@ -32,7 +32,18 @@ export function router(id) {
 	const ike = ikeUp ? [ sec('interface', 'ikev2', { proto: 'ikev2', addresses: [ '198.51.100.129/25' ], cortex_ip6share: '1', ...R.ike == 'shared' ? {} : { cortex_endpoint: 'home.example.net' } }),
 		sec('ikev2_ikev2', 'ikev2_phone_0a1b', { description: 'Phone', type: 'apple', address: '198.51.100.130', cortex_v6_id: '1' }),
 		sec('ikev2_ikev2', 'ikev2_laptop_2c3d', { description: 'Laptop', type: 'windows', address: '198.51.100.131', cortex_v6_id: '2' }) ] : [];
+	/* site-to-site tunnels with IPsec: one that is up, one with another key, one that waits */
+	const site = (n, o) => sec('interface', `ipsec${n}`, { proto: 'ipsec', cortex_key: '00112233445566aa', local_nets: [ '192.0.2.0/24' ], ...o });
+	const sites = R.sites ? [ site(1, { cortex_name: 'Office', cortex_remote: 'office.example.net', remote_nets: [ '203.0.113.128/26', '2001:db8:20::/48' ] }),
+		site(2, { cortex_name: '<b>Shop</b>', cortex_remote: '203.0.113.90', remote_nets: [ '203.0.113.192/27' ], cortex_manual: '1', cortex_ike_enc: 'aes256', cortex_ike_hash: 'sha256', cortex_ike_dh: 'modp2048', cortex_esp_enc: 'aes256gcm16', cortex_esp_hash: 'sha256', cortex_esp_dh: 'none' }),
+		site(3, { cortex_name: 'Farm', cortex_remote_id: 'farm', remote_nets: [ '203.0.113.224/27' ] }) ] : [];
+	const ipsec = { chip: R.board == 'gxgroup,mt41p' ? null : { name: 'EIP-93', esp: [ [ 'aes128', 'sha256' ], [ 'aes256', 'sha256' ] ] },
+		enc: [ [ 'aes128', 'AES-128' ], [ 'aes256', 'AES-256' ], [ 'aes128gcm16', 'AES-128-GCM' ], [ 'aes256gcm16', 'AES-256-GCM' ] ], hash: [ [ 'sha256', 'SHA-256' ], [ 'sha384', 'SHA-384' ], [ 'sha512', 'SHA-512' ] ],
+		dh: [ [ 'modp2048', '14 (2048 bit)' ], [ 'modp3072', '15 (3072 bit)' ], [ 'ecp256', '19 (ECP 256)' ], [ 'x25519', '31 (Curve25519)' ] ],
+		defaults: { ike_enc: 'aes256', ike_hash: 'sha256', ike_dh: 'modp2048', esp_enc: 'aes128', esp_hash: 'sha256', esp_dh: 'modp2048', ike_life: 28800, esp_life: 3600, dpd: 30, mtu: 1380 },
+		max: 16, id_re: '^[A-Za-z0-9._@:-]+$', id_max: 128, key_re: '^[!-~]([ -~]*[!-~])?$', key_min: 8, key_max: 128, life: [ 300, 86400 ], dpd: [ 5, 3600 ], mtu: [ 1280, 1438 ] };
 	const network = conf(
+		...sites,
 		sec('interface', 'loopback', { device: 'lo', proto: 'static', ipaddr: '127.0.0.1' }),
 		sec('globals', 'globals', { ula_prefix: 'fd00:db8::/48' }),
 		sec('device', 'brlan', { name: 'br-lan', type: 'bridge', ports: lanPorts }),
@@ -61,6 +72,7 @@ export function router(id) {
 	if (l3 != wanDev) dev(l3, 'ppp', { link: {} });
 	if (R.wg) dev('wg0', 'wireguard', { link: {} });
 	if (ikeUp) dev('ikev2', 'xfrm', { link: {} });
+	sites.forEach((s, i) => dev(`ipsec${i + 1}`, 'xfrm', { link: {} }));
 	[ 'phy0-ap0', 'phy0-ap1', 'phy1-ap0' ].forEach((n) => dev(n, 'wlan', { wireless: true }));
 
 	const v4 = (address, mask) => [ { address, mask } ];
@@ -75,7 +87,8 @@ export function router(id) {
 		...voip ? [ { interface: 'voip', up: true, uptime: 70000, device: 'pon0.830', l3_device: 'pon0.830', proto: 'dhcp', 'ipv4-address': v4('198.51.100.200', 24), route: gate } ] : [],
 		...R.usb ? [ { interface: 'usb', up: true, uptime: 600, device: 'usbwan', l3_device: 'usbwan', proto: 'dhcp', metric: 30, 'ipv4-address': v4('203.0.113.90', 24), route: [ { ...gate[0], metric: 30 } ] } ] : [],
 		...R.wg ? [ { interface: 'wg0', up: true, uptime: 70000, device: 'wg0', l3_device: 'wg0', proto: 'wireguard', 'ipv4-address': v4('198.51.100.1', 24), route: [] } ] : [],
-		...ikeUp ? [ { interface: 'ikev2', up: true, uptime: 70000, device: 'ikev2', l3_device: 'ikev2', proto: 'ikev2', 'ipv4-address': v4('198.51.100.129', 25), route: [] } ] : []
+		...ikeUp ? [ { interface: 'ikev2', up: true, uptime: 70000, device: 'ikev2', l3_device: 'ikev2', proto: 'ikev2', 'ipv4-address': v4('198.51.100.129', 25), route: [] } ] : [],
+		...sites.map((s, i) => ({ interface: `ipsec${i + 1}`, up: true, uptime: 70000, device: `ipsec${i + 1}`, l3_device: `ipsec${i + 1}`, proto: 'ipsec', 'ipv4-address': [], route: [] }))
 	];
 
 	const wifi = (n, band, channel, ssids) => ({ up: true, disabled: false, config: { band, channel, htmode: band == '5g' ? 'HE80' : 'HE20', country: 'IN' },
@@ -117,6 +130,8 @@ export function router(id) {
 		sec('zone', 'zguest', { name: 'guest', network: [ 'guest' ], input: 'REJECT', output: 'ACCEPT', forward: 'REJECT' }),
 		sec('zone', 'zwan', { name: 'wan', network: wans.map((w) => w.interface).concat('wan'), input: 'REJECT', output: 'ACCEPT', forward: 'DROP', masq: '1' }),
 		...R.wg ? [ sec('zone', 'zvpn', { name: 'vpn', network: [ 'wg0' ], input: 'ACCEPT', output: 'ACCEPT', forward: 'ACCEPT' }), sec('forwarding', 'f2', { src: 'vpn', dest: 'lan' }) ] : [],
+		...sites.flatMap((s, i) => [ sec('zone', `zsite${i + 1}`, { name: `ipsec${i + 1}`, network: [ `ipsec${i + 1}` ], input: 'REJECT', output: 'ACCEPT', forward: 'REJECT', mtu_fix: '1' }),
+			sec('forwarding', `fa${i + 1}`, { src: 'lan', dest: `ipsec${i + 1}` }), sec('forwarding', `fb${i + 1}`, { src: `ipsec${i + 1}`, dest: 'lan' }) ]),
 		sec('forwarding', 'f1', { src: 'lan', dest: 'wan' }),
 		sec('redirect', 'r1', { name: 'NAS web', src: 'wan', dest: 'lan', proto: 'tcp', src_dport: '8443', dest_ip: ip(2), dest_port: '443', target: 'DNAT' }),
 		sec('rule', 'rule1', { name: 'Block TV', src: 'lan', dest: 'wan', src_mac: TV, proto: 'all', target: 'REJECT' }),
@@ -185,10 +200,12 @@ export function router(id) {
 		'cortex.nas.status': { enabled: true, access: 'password', username: 'share', password: 'x', readonly: false, running: true, hostname: 'router', address: '192.0.2.1', disks: [ { device: '/dev/sda1', label: 'USB', type: 'ext4', mount: '/mnt/sda1', ro: false, size: 64 * GIB, used: 30 * GIB, avail: 34 * GIB, share: 'usb' } ] },
 		'cortex.report.status': { state: 'idle', phase: null, ready: false, busy: false, repo: 'dtechterminal/g2425g-openwrt', file: '/tmp/cortex-report/report.txt', sip_trace_seconds: 60 },
 		'cortex.tailscale.status': { installed: true, version: '1.90', latest: '1.90', running: true, enabled: true, job: null, api_key: false, backend: { BackendState: 'Running', Self: { HostName: 'router', DNSName: 'router.example.net.', TailscaleIPs: [ '198.51.100.9' ], Online: true }, Peer: {} }, prefs: {}, formats: {} },
-		'cortex.ikev2.status': () => R.ike ? { installed: true, types: [ 'apple', 'windows', 'android', 'other' ], max: 32, ports: [ 500, 4500 ], running: ikeUp, ready: ikeUp, error: null, shared: R.ike != true, server: R.ike == true ? '203.0.113.20' : null,
-			devices: !ikeUp ? {} : { ikev2_phone_0a1b: { profile: true, making: false, made: false, since: 4200, from: '203.0.113.78', rx: 3e7, tx: 4e8, cipher: 'AES_CBC 256 HMAC_SHA2_256_128', address: [ '198.51.100.130' ] }, ikev2_laptop_2c3d: { profile: true, making: false, made: false },
+		'cortex.ikev2.status': () => R.ike ? { installed: true, types: [ 'apple', 'windows', 'android', 'other' ], max: 32, ports: [ 500, 4500 ], running: ikeUp, ready: ikeUp, error: null, shared: R.ike != true, server: R.ike == true ? '203.0.113.20' : null, ipsec,
+			sites: R.sites ? { ipsec1: { problem: null, since: 266400, from: '203.0.113.77', rx: 5.2e9, tx: 1.1e9, cipher: 'AES_CBC 128 HMAC_SHA2_256_128' }, ipsec2: { problem: null, why: 'key' }, ipsec3: { problem: null, why: null } } : {},
+			devices: !ikeUp ? {} : { ikev2_phone_0a1b: { profile: true, making: false, made: false, since: 4200, from: '203.0.113.78', rx: 3e7, tx: 4e8, cipher: 'AES_CBC 128 HMAC_SHA2_256_128', address: [ '198.51.100.130' ] }, ikev2_laptop_2c3d: { profile: true, making: false, made: false },
 				...Object.fromEntries(Object.keys(made).map((sid) => [ sid, { profile: true, making: false, made: true } ])) } } : { installed: false, devices: {} },
 		'cortex.ikev2.make': (a) => { made[a.sid] = a.type; return { ok: true }; },
+		'cortex.ikev2.key': () => ({ ok: true }),
 		'cortex.ikev2.take': (a) => ({ profile: { type: made[a.sid], ext: { apple: 'mobileconfig', windows: 'ps1' }[made[a.sid]] ?? 'p12', mime: 'text/plain', data: 'eA==', server: 'home.example.net', id: 'phone.vpn-0a1b2c.internal', router: 'vpn-0a1b2c.internal', ...made[a.sid] in { apple: 1, windows: 1 } ? {} : { password: '0123456789abcdef' } } }),
 		'cortex.awg.status': { installed: true, version: '1', name_re: '^[a-z0-9]{1,15}$', tunnels: {} },
 		'cortex.wifi.status': { far: 6, radios: Object.fromEntries(Object.entries(radios).map(([ n, r ]) => [ n, { band: r.config.band, country: 'IN', up: true, channel: +r.config.channel || 36, max: 27, top: 27, now: 27, choice: null, levels: { high: 27, medium: 21, low: 15 }, saved: null, uncalibrated: false } ])) },

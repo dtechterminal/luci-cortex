@@ -28,7 +28,7 @@ const eq = (a, b, w) => { if (a !== b) { bad++; console.log(`FAIL ${w}: "${a}", 
 		'pppoe-wan': 'Internet (PPPoE over fibre)', 'pppoept-wan': 'Internet (PPPoE over fibre)', 'pppoe-wanb': 'WANB (PPPoE over LAN 4)', 'pppoe-second': 'second (PPPoE over LAN 3)', 'pppoe-gone': 'GONE (PPPoE)', ppp0: 'Internet (PPPoE)',
 		eth0: 'Ethernet', eth1: 'Ethernet 2', 'eth0.7': 'Ethernet, VLAN 7', usb0: 'USB tethering', usbwan: 'USB tethering', wwan0: 'Mobile modem',
 		'phy0-ap0': 'Home (WiFi 2.4 GHz)', 'phy1-ap0': 'Home (WiFi 5 GHz)', 'phy0-sta0': 'WiFi uplink Upstairs (WiFi 2.4 GHz)', ra0: 'WiFi 5 GHz', wlan0: 'WiFi', 'phy9-ap3': 'WiFi',
-		wg0: 'WireGuard VPN', wg1: 'WireGuard VPN 2', awg0: 'AmneziaWG VPN', ikev2: 'IKEv2 VPN', tailscale0: 'Tailscale', office: 'office network', ifb4eth0: 'Smart Queues', 'ifb4pppoe-wan': 'Smart Queues', lo: 'This router', zz9: 'Another device', '': ''
+		wg0: 'WireGuard VPN', wg1: 'WireGuard VPN 2', awg0: 'AmneziaWG VPN', ikev2: 'IKEv2 VPN', ipsec1: 'Site-to-Site VPN', ipsec2: 'Site-to-Site VPN 2', tailscale0: 'Tailscale', office: 'office network', ifb4eth0: 'Smart Queues', 'ifb4pppoe-wan': 'Smart Queues', lo: 'This router', zz9: 'Another device', '': ''
 	})) eq(d.devName(dev), want, `devName ${dev}`);
 	eq(d.devName(null), '', 'nothing');
 	eq(d.wayName('lan4'), 'Internet over LAN 4', 'a LAN socket that carries the Internet');

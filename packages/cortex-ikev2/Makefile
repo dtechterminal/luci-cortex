@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-ikev2
 PKG_VERSION:=1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=Apache-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -23,7 +23,7 @@ define Package/cortex-ikev2
   CATEGORY:=Network
   SUBMENU:=VPN
   TITLE:=IKEv2 VPN for the Cortex UI
-  DEPENDS:=+cortex-common +libopenssl +rpcd +rpcd-mod-ucode +ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci
+  DEPENDS:=+cortex-common +libopenssl +rpcd +rpcd-mod-ucode +ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uci
 endef
 
 define Package/cortex-ikev2/description
@@ -59,6 +59,8 @@ define Package/cortex-ikev2/install
 	$(INSTALL_BIN) ./files/ikev2.hotplug $(1)/etc/hotplug.d/iface/70-cortex-ikev2
 	$(INSTALL_BIN) ./files/ikev2.proto $(1)/lib/netifd/proto/ikev2.sh
 	$(INSTALL_DATA) ./files/lib/cortex/ikev2.uc $(1)/usr/share/ucode/cortex/ikev2.uc
+	$(INSTALL_DATA) ./files/lib/cortex/ipsec.uc $(1)/usr/share/ucode/cortex/ipsec.uc
+	$(INSTALL_DATA) ./files/lib/cortex/vici.uc $(1)/usr/share/ucode/cortex/vici.uc
 	$(INSTALL_DATA) ./files/rpcd-cortex-ikev2.uc $(1)/usr/share/rpcd/ucode/cortex-ikev2.uc
 	$(INSTALL_DATA) ./files/acl-cortex-ikev2.json $(1)/usr/share/rpcd/acl.d/cortex-ikev2.json
 endef

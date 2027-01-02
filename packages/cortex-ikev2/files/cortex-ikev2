@@ -9,6 +9,8 @@
 //   weekly            reload, and certificates of removed devices go
 //   make SID TYPE     a device's key and profile
 //   expire SID        a profile that nobody fetched goes
+//   watch             beside the daemon: why a tunnel between sites is down
+//   site NAME         what netifd needs for such a tunnel's interface
 //   off               the VPN is off or gone: nothing of it stays behind but the keys
 //   env               the facts that the shell scripts need
 'use strict';
@@ -44,6 +46,7 @@ case 'prepare':
 case 'off':
 	ikev2.weekly(false);
 	ikev2.off();
+	ikev2.clean();
 	exit(0);
 case 'load':
 	exit(load());
@@ -56,9 +59,20 @@ case 'make':
 case 'expire':
 	ikev2.expire(ARGV[1]);
 	exit(0);
+case 'watch':
+	for (let i = 0; i < 600 && !ikev2.running(); i++)
+		sleep(100);
+	exit(ikev2.watch() ? 0 : 1);
+case 'site':
+	const s = ikev2.site(ARGV[1]);
+
+	if (!s)
+		exit(1);
+	print(`SITE_IFID='${s.ifid}'\nSITE_MTU='${s.mtu}'\nSITE_ROUTES='${join(' ', map(s.routes, (r) => join(',', filter(r, length))))}'\n`);
+	exit(0);
 case 'env':
 	print(`IKEV2_PROTO='${ikev2.PROTO}'\nIKEV2_IFACE='${ikev2.IFACE}'\nIKEV2_IFID='${ikev2.IFID}'\nIKEV2_MTU='${ikev2.MTU}'\nIKEV2_RUN='${ikev2.RUN}'\nIKEV2_CHARON='${ikev2.CHARON}'\nIKEV2_MODULES='${join(' ', ikev2.MODULES)}'\n`);
 	exit(0);
 }
-warn('cortex-ikev2: prepare | load | reload | weekly | make SID TYPE | expire SID | off | env\n');
+warn('cortex-ikev2: prepare | load | reload | weekly | make SID TYPE | expire SID | watch | site NAME | off | env\n');
 exit(1);

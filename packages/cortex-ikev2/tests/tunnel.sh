@@ -68,7 +68,7 @@ table ip n {
 N
 
 # the router
-ln -s "$pkg/files/lib/cortex/ikev2.uc" /run/lib/cortex/ikev2.uc
+for m in ikev2 ipsec vici; do ln -s "$pkg/files/lib/cortex/$m.uc" /run/lib/cortex/$m.uc; done
 cat > /run/lib/cortex/common.uc <<C
 export function crontab_update() { return { ok: true }; };
 export function router_seed() { return 'x'; };
@@ -194,21 +194,21 @@ if command -v python3 >/dev/null; then t "iPhone: the profile can be read" pytho
 import plistlib,sys; p = plistlib.load(open('/run/phone.xml','rb')); v = p['PayloadContent'][2]; i = v['IKEv2']
 assert v['PayloadType'] == 'com.apple.vpn.managed' and i['RemoteAddress'] == '198.51.100.1' and i['RemoteIdentifier'] == '$RID' and i['LocalIdentifier'] == 'phone.$RID'
 assert i['PayloadCertificateUUID'] == p['PayloadContent'][1]['PayloadUUID'] and i['ExtendedAuthEnabled'] == 0"; fi
-t "iPhone: connects" conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256
-inside iPhone 2 "ikev2_phone|AES_CBC 256 HMAC_SHA2_256_128"
-t "iPhone: connects again" conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256
+t "iPhone: connects" conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256
+inside iPhone 2 "ikev2_phone|AES_CBC 128 HMAC_SHA2_256_128"
+t "iPhone: connects again" conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256
 t "iPhone: has the same address" ping4 dev 192.168.1.2 192.168.8.2
 t "iPhone: new keys for the connection" ctl --rekey --ike v
 t "iPhone: new keys for the data" ctl --rekey --child v
 sleep 1
 t "iPhone: still reaches the LAN" ping4 dev 192.168.1.2 192.168.8.2
 ip -n dev -6 route replace 2001:db8:5::/64 via 2001:db8:6::1
-t "iPhone: connects over IPv6" conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256 2001:db8:5::1
+t "iPhone: connects over IPv6" conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256 2001:db8:5::1
 t "iPhone: reaches the LAN then" ping4 dev 192.168.1.2 192.168.8.2
 LOST=1
-t "iPhone: lost the connection, comes back over IPv4" conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256
+t "iPhone: lost the connection, comes back over IPv4" conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256
 t "iPhone: reaches the LAN at once" ping4 dev 192.168.1.2 192.168.8.2
-t "iPhone: lost it again, comes back over IPv6" conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256 2001:db8:5::1
+t "iPhone: lost it again, comes back over IPv6" conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256 2001:db8:5::1
 t "iPhone: reaches the LAN at once then, too" ping4 dev 192.168.1.2 192.168.8.2
 LOST=
 # the lost ones end: what the living one uses stays
@@ -217,13 +217,13 @@ for i in $(rctl --list-sas --raw | sed -n 's/.*uniqueid=\([0-9]*\).*/\1/p'); do 
 t "iPhone: still does when the lost one has ended" ping4 dev 192.168.1.2 192.168.8.2
 
 use pc
-t "Windows: connects" conn "" %any aes256-sha256-ecp256 aes256-sha256-ecp256
-inside Windows 3 "ikev2_pc|AES_CBC 256 HMAC_SHA2_256_128"
+t "Windows: connects" conn "" %any aes256-sha256-ecp256 aes128-sha256-ecp256
+inside Windows 3 "ikev2_pc|AES_CBC 128 HMAC_SHA2_256_128"
 
 use droid
 t "Android: connects" conn droid.$RID 198.51.100.1 aes256ctr-aes256-aes128ctr-aes128-sha512-sha384-sha256-prfsha512-prfsha256-modp4096-x25519-modp3072-modp2048,chacha20poly1305-aes256gcm16-aes128gcm16-prfsha512-prfsha256-modp4096-x25519 \
 	aes256ctr-aes256-aes192-aes128-sha512-sha384-sha256,chacha20poly1305-aes256gcm16-aes128gcm16
-inside Android 4 "ikev2_droid|AES_CBC 256 HMAC_SHA2_256_128"
+inside Android 4 "ikev2_droid|AES_CBC 128 HMAC_SHA2_256_128"
 t "a device with AES-GCM only: connects" conn droid.$RID 198.51.100.1 aes256gcm16-prfsha256-x25519 aes256gcm16
 t "a device with AES-GCM only: reaches the LAN" ping4 dev 192.168.1.2 192.168.8.4
 
@@ -245,27 +245,27 @@ t "nor as nobody in particular" not conn droid.$RID %any aes256-sha256-x25519 ae
 
 # another IPv6 prefix while a device is connected, and another device goes at the same time
 use pc
-t "Windows: connects once more" conn "" %any aes256-sha256-ecp256 aes256-sha256-ecp256
+t "Windows: connects once more" conn "" %any aes256-sha256-ecp256 aes128-sha256-ecp256
 sed -i 's/2001:db8:1:2:/2001:db8:1:7:/g' /run/net.json
 settings 1 '/ikev2_\(droid\|phone\)/s/"type"/"disabled": "1", "type"/'
 t "a new IPv6 prefix: the settings are taken" ip netns exec router /run/prog reload
 o=$(rctl --list-conns; rctl --list-pools); case "$o" in *ikev2_phone*) bad "the other device is out" "$o" ;; *2001:db8:1:7:*f:2:2*) ok "the other device is out, the new address is there" ;; *) bad "the new address" "$o" ;; esac
-t "Windows: connects with the new prefix" conn "" %any aes256-sha256-ecp256 aes256-sha256-ecp256
+t "Windows: connects with the new prefix" conn "" %any aes256-sha256-ecp256 aes128-sha256-ecp256
 sed -i 's/2001:db8:1:7:/2001:db8:1:2:/g' /run/net.json
 settings 1 '/ikev2_droid/s/"type"/"disabled": "1", "type"/'
 t "and the old prefix again" ip netns exec router /run/prog reload
 
 use phone
-t "the others still do" conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256
+t "the others still do" conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256
 t "a new profile for iPhone" ip netns exec router /run/prog make ikev2_phone apple
 t "ends the tunnel of the old one" not ping4 dev 192.168.1.2 192.168.8.2
-t "and the old one does not connect any more" not conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256
+t "and the old one does not connect any more" not conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256
 
 # only the LAN through the VPN
 settings 0
 t "only the home network: new settings" ip netns exec router /run/prog reload
 cp "$R/out/ikev2_phone" /run/phone.json; use phone
-t "only the home network: connects" conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256
+t "only the home network: connects" conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256
 t "only the home network: reaches the LAN" ping4 dev 192.168.1.2 192.168.8.2
 o=$(ctl --list-sas); case "$o" in *"192.168.1.0/24 192.168.8.0/24"*) ok "only the home network goes through it" ;; *) bad "only the home network" "$o" ;; esac
 
@@ -275,7 +275,7 @@ END=vpn.example.net settings 1
 t "another public name: new server certificate" ip netns exec router /run/prog reload
 openssl x509 -in /run/r/etc/ikev2/server.crt -noout -ext subjectAltName | grep -q vpn.example.net && ok "it holds the new name" || bad "the new name"
 [ "$old" = "$(openssl x509 -in /run/r/etc/ikev2/ca.crt -noout -fingerprint)" ] && ok "the CA is the same" || bad "another CA"
-t "the profile still connects" conn phone.$RID $RID aes256-sha256-ecp256 aes256-sha256-ecp256
+t "the profile still connects" conn phone.$RID $RID aes256-sha256-ecp256 aes128-sha256-ecp256
 
 # a long name in letters of three bytes each
 settings 1 's/"description": "[^"]*<[^"]*"/"description": "a मेरा मोबाइल फोन घर का नया है और यह"/'

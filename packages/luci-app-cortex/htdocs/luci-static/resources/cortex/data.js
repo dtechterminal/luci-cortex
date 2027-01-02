@@ -157,7 +157,7 @@ function netLabel(n) {
  * DEVICES: the names the routers' kernels use -> what it is, n: the number in
  * the name. A router with other names gets a line here.
  */
-const VPN_DEV = /^(wg|awg|ikev|tailscale|tun|tap|zt|vpn)[0-9]*$/i;
+const VPN_DEV = /^(wg|awg|ikev|ipsec|tailscale|tun|tap|zt|vpn)[0-9]*$/i;
 const numbered = (name) => (n) => +n > 0 ? `${name} ${+n + 1}` : name;
 const DEVICES = [
 	[ /^lan([0-9]+)$/i, (n) => _('LAN %s').format(n) ],
@@ -172,6 +172,8 @@ const DEVICES = [
 	[ /^wg([0-9]*)$/, numbered(_('WireGuard VPN')) ],
 	[ /^awg([0-9]*)$/, numbered(_('AmneziaWG VPN')) ],
 	[ /^ikev2$/, () => _('IKEv2 VPN') ],
+	/* counted from 1 */
+	[ /^ipsec([0-9]*)$/, (n) => +n > 1 ? _('Site-to-Site VPN %s').format(n) : _('Site-to-Site VPN') ],
 	[ /^tailscale[0-9]*$/, () => 'Tailscale' ],
 	[ /^(?:tun|tap|zt|vpn)([0-9]*)[a-z0-9]*$/, numbered(_('VPN')) ],
 	[ /^ppp[0-9]+$/, () => _('Internet (PPPoE)') ],
@@ -181,7 +183,7 @@ const DEVICES = [
 	[ /^br-lan$/, () => _('Home network') ]
 ];
 /* such names inside a text; "wan" and "lan" alone are words */
-const IN_TEXT = /(?<![\w-])(?:pppoe(?:pt)?-[\w-]+|br-[\w-]+(?:\.\d+)?|phy\d+(?:\.\d+)?-\w+|(?:lan|wan|pon|eth|usb|wlan|rai?|wg|awg|tailscale|wwan|ppp|tun|tap)\d+(?:\.\d+)?|usbwan|ifb4?[\w-]*|apcli\w+)(?![\w-])/g;
+const IN_TEXT = /(?<![\w-])(?:pppoe(?:pt)?-[\w-]+|br-[\w-]+(?:\.\d+)?|phy\d+(?:\.\d+)?-\w+|(?:lan|wan|pon|eth|usb|wlan|rai?|wg|awg|ipsec|tailscale|wwan|ppp|tun|tap)\d+(?:\.\d+)?|usbwan|ifb4?[\w-]*|apcli\w+)(?![\w-])/g;
 
 /* what the pages have read: the network configuration, the interfaces, the WiFi networks */
 const known = { net: null, ifaces: [], wifi: {} };

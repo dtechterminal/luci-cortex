@@ -2,3 +2,4 @@
 const CRT = '/etc/ikev2/server.crt';
 	proposals: 'aes256-sha256-modp2048',
 	uci.sections('firewall', 'rule').filter((r) => r.name == 'Allow-IKEv2');
+	const PROTO = 'ipsec';

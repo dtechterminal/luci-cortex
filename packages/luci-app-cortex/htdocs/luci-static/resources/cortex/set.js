@@ -41,7 +41,7 @@ let nextHelpId = 0;
  * networks. Unencrypted tunnels count as tunnels, not VPNs, for now.
  */
 const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
-const VPN_PROTO = /^(wireguard|amneziawg|openvpn|l2tp|pptp|vpnc|openconnect|strongswan|ikev2)$/;
+const VPN_PROTO = /^(wireguard|amneziawg|openvpn|l2tp|pptp|vpnc|openconnect|strongswan|ikev2|ipsec)$/;
 const TUNNEL_PROTO = /^(6in4|6to4|6rd|dslite|map|gre|vxlan)$/;
 const isLocalProto = (p) => p == 'static' || !(p == data.PASSTHROUGH_PROTO || WAN_PROTO.test(p || '') || VPN_PROTO.test(p || '') || TUNNEL_PROTO.test(p || ''));
 

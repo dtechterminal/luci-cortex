@@ -10,12 +10,14 @@
 'require cortex.tailscale as tailscale';
 'require cortex.awg as awg';
 'require cortex.ikev2 as ikev2';
+'require cortex.ipsec as ipsec';
 'require cortex.e as E';
 
 /*
  * Settings > VPN (UniFi Network 11.1): VPN Server (WireGuard servers on
  * this router and their clients), IKEv2 (cortex/ikev2.js), VPN Client and
- * Site-to-Site (WireGuard tunnels this router dials, listed). A server is a network interface with
+ * Site-to-Site (cortex/ipsec.js, and the WireGuard
+ * tunnels this router dials, listed). A server is a network interface with
  * proto wireguard in the LAN zone plus a rule opening its UDP port from the
  * WAN; each client is a wireguard_<iface> peer. Edits are staged as UCI.
  * Licensed to the public under the Apache License 2.0.
@@ -49,10 +51,10 @@ return view.extend({
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 		/* the state of the tunnels on the tab that shows: each has its own feed */
-		renew.page(this, { on: 'net', every: 30, feed: () => ({ tailscale: 'tailscaled', amnezia: 'awg', ikev2: 'ikev2' })[this.tab] || 'wg', uci: [ 'network', 'firewall' ],
-			load: () => this.tab == 'tailscale' ? tailscale.refresh() : this.tab == 'amnezia' ? awg.renew() : this.tab == 'ikev2' ? ikev2.renew() :
+		renew.page(this, { on: 'net', every: 30, feed: () => ({ tailscale: 'tailscaled', amnezia: 'awg', ikev2: 'ikev2', s2s: ipsec.all().length && 'ikev2' })[this.tab] || 'wg', uci: [ 'network', 'firewall' ],
+			load: () => this.tab == 'tailscale' ? tailscale.refresh() : this.tab == 'amnezia' ? awg.renew() : this.tab == 'ikev2' ? ikev2.renew() : this.tab == 's2s' ? ipsec.renew() :
 				Promise.all([ wg.instances(), set.ifaces() ]).then((r) => this.take(...r)),
-			draw: this.draw, keep: () => [ 'tailscale', 'amnezia', 'ikev2' ].indexOf(this.tab) >= 0 });
+			draw: this.draw, keep: () => [ 'tailscale', 'amnezia', 'ikev2', 's2s' ].indexOf(this.tab) >= 0 });
 
 		return this.root;
 	},
@@ -65,7 +67,7 @@ return view.extend({
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); this.refeed?.(); }, 'u-stabs'),
 			...(this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
-				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'ikev2' ? ikev2.render(this) : this.tunnelTab(this.tab == 'client'))
+				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'ikev2' ? ikev2.render(this) : this.tab == 's2s' ? ipsec.render(this, this.wire()) : this.clientTab())
 		]);
 	},
 
@@ -103,19 +105,28 @@ return view.extend({
 		];
 	},
 
-	/* VPN Client: a tunnel whose peer takes all traffic; Site-to-Site: one routing remote subnets */
-	tunnelTab(client) {
-		const rows = wg.tunnels().filter((s) => wg.peers(s['.name']).some(full) == client);
-		const peer = (s) => wg.peers(s['.name'])[0] || {};
+	/* VPN Client: WireGuard tunnels whose peer takes all traffic; Site-to-Site: those that route remote subnets */
+	tunnels: (client) => wg.tunnels().filter((s) => wg.peers(s['.name']).some(full) == client),
+	peerOf: (s) => wg.peers(s['.name'])[0] || {},
+	nameOf(s) { return set.status(s.disabled != '1' && !!this.live[s['.name']], data.netLabel(s['.name'])); },
+	serverOf(s) { const p = this.peerOf(s); return p.endpoint_host ? `${p.endpoint_host}:${p.endpoint_port || wg.PORT}` : '-'; },
 
-		return [ set.box(client ? _('VPN Client') : _('Site-to-Site VPN'), client ? 'globe' : 'waypoints', [
-			E('p', { 'class': 'u-muted' }, [ client ? _('Route traffic through an external provider.') : _('Exchange network access with a 3rd party gateway.') ]),
+	/* the WireGuard rows of the Site-to-Site tab (cortex/ipsec.js) */
+	wire() {
+		return { rows: () => this.tunnels(false), name: (s) => this.nameOf(s), server: (s) => this.serverOf(s),
+			nets: (s) => L.toArray(this.peerOf(s).allowed_ips).join(', ') || '-',
+			renew: () => Promise.all([ wg.instances(), set.ifaces() ]).then((r) => this.take(...r)) };
+	},
+
+	clientTab() {
+		return [ set.box(_('VPN Client'), 'globe', [
+			E('p', { 'class': 'u-muted' }, [ _('Route traffic through an external provider.') ]),
 			set.table([
-				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], data.netLabel(s['.name'])) ],
+				[ _('Name'), (s) => this.nameOf(s) ],
 				[ _('VPN Type'), () => 'WireGuard' ],
-				[ _('Server'), (s) => peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || wg.PORT}` : '-' ],
-				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ]
-			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.')),
+				[ _('Server'), (s) => this.serverOf(s) ],
+				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ]
+			], this.tunnels(true), (s) => location.href = L.url('admin/network/network'), _('None configured.')),
 			set.info(_('This page lists these tunnels; create and edit them under Network > Interfaces with the WireGuard protocol.'))
 		], [ [ _('Manage'), L.url('admin/network/network') ] ]) ];
 	},

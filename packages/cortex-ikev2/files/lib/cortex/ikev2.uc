@@ -1,4 +1,5 @@
-// cortex.ikev2: the IKEv2 VPN of Settings > VPN. All its facts are here: paths,
+// cortex.ikev2: the IKEv2 VPN of Settings > VPN, and the daemon that it shares with
+// the site-to-site tunnels (cortex.ipsec). All its facts are here: paths,
 // names, ports, the proposals, what a device gets. The program
 // (/usr/sbin/cortex-ikev2), the rpcd object (cortex.ikev2) and the tests import
 // it; shell scripts ask "cortex-ikev2 env".
@@ -15,20 +16,23 @@ import { access, chmod, lsdir, mkdir, open, popen, readfile, readlink, rename, r
 import * as ubus from 'ubus';
 import * as uci from 'uci';
 import * as common from 'cortex.common';
+import * as ipsec from 'cortex.ipsec';
+import { listen } from 'cortex.vici';
 
 const ROOT = getenv('IKEV2_ROOT') ?? '';	// tests
 
 export const PROTO = 'ikev2', IFACE = 'ikev2';
 export const DIR = ROOT + '/etc/ikev2', RUN = ROOT + '/var/run/ikev2';
+// the pre-shared keys of the site-to-site tunnels, a file for each
+export const KEYDIR = DIR + '/psk';
 const LOCK = ROOT + '/var/lock/cortex-ikev2.lock';
 export const PROGRAM = getenv('IKEV2_PROGRAM') ?? '/usr/sbin/cortex-ikev2';
 export const KEYS = getenv('IKEV2_KEYS') ?? '/usr/libexec/ikev2-keys';
 export const CHARON = getenv('IKEV2_CHARON') ?? '/usr/lib/ipsec/charon', SWANCTL = getenv('IKEV2_SWANCTL') ?? '/usr/sbin/swanctl';
-// the mark that ties the tunnels to the interface (xfrm if_id)
+// the mark that ties the tunnels to the interface (xfrm if_id); a site-to-site tunnel's is its number more
 export const IFID = 4500;
 const IP6SHARE = getenv('IKEV2_IP6SHARE') ?? '/usr/sbin/cortex-ip6share';
-// what a packet of an Internet line with PPPoE has left inside ESP in UDP over IPv6
-export const MTU = 1380;
+export const MTU = ipsec.MTU;
 export const PORTS = [ 500, 4500 ];
 export const MODULES = [ 'xfrm_interface', 'xfrm_user', 'esp4', 'esp6', 'authenc', 'echainiv' ];
 export const TYPES = [ 'apple', 'windows', 'android', 'other' ];
@@ -38,11 +42,12 @@ export const KEEP = 600;
 const SID = /^[a-z0-9_]{1,32}$/;
 
 // AES-CBC with SHA-256 first: what the crypto chip (EIP-93) does in one go,
-// and what iPhone, Mac, Windows (set by our script) and Android all have.
+// and what iPhone, Mac, Windows (set by our script) and Android all have. AES-128
+// for the data: the chip does 492 Mbit/s with it and 366 with AES-256 (1,424 bytes)
 // The key exchange of a renewal is the device's choice (none at the end)
 const IKE = [ 'aes256-sha256-ecp256-x25519-modp3072-modp2048', 'aes256gcm16-prfsha256-ecp256-x25519-modp3072' ];
-const ESP = [ 'aes256-sha256-ecp256-x25519-modp3072-modp2048-modpnone', 'aes256gcm16-ecp256-x25519-modp3072-modpnone',
-	'aes128-sha256-ecp256-x25519-modp3072-modpnone' ];
+const ESP = [ 'aes128-sha256-ecp256-x25519-modp3072-modp2048-modpnone', 'aes256-sha256-ecp256-x25519-modp3072-modp2048-modpnone',
+	'aes256gcm16-ecp256-x25519-modp3072-modpnone' ];
 
 function quote(s) {
 	return `'${replace(`${s}`, "'", "'\\''")}'`;
@@ -94,17 +99,15 @@ function alone(fn) {
 	return r;
 }
 
-function words(v) {
-	return type(v) == 'array' ? v : filter(split(v ?? '', /[ \t,]+/), length);
-}
-
 const B64 = /^[A-Za-z0-9+\/=]+$/;
+
+const in_hex = (s) => join('', map(split(s, ''), (c) => sprintf('%02x', ord(c))));
 
 function hex(n) {
 	const f = open('/dev/urandom', 'r'), b = f.read(n);
 
 	f.close();
-	return join('', map(split(b, ''), (c) => sprintf('%02x', ord(c))));
+	return in_hex(b);
 }
 
 // --- the settings -----------------------------------------------------------
@@ -132,15 +135,15 @@ const ca_name = () => `Router VPN ${substr(router_id(), 4, 6)}`;
 // { server, devices } as saved; server is null when there is none
 export function settings() {
 	const c = uci.cursor(getenv('IKEV2_UCI') ?? null), s = c.get_all('network', IFACE);
-	const r = { server: null, devices: [] };
+	const r = { server: null, devices: [], sites: ipsec.read(c) };
 
 	if (s?.proto != PROTO)
 		return r;
 
-	const a = match(filter(words(s.addresses), (x) => index(x, ':') < 0)[0] ?? '', /^([0-9.]+)\/([0-9]+)$/);
+	const a = match(filter(ipsec.words(s.addresses), (x) => index(x, ':') < 0)[0] ?? '', /^([0-9.]+)\/([0-9]+)$/);
 
 	r.server = { on: s.disabled != '1' && s.auto != '0', address: a?.[1], bits: +a?.[2], endpoint: s.cortex_endpoint ?? '',
-		dns: words(s.cortex_dns), all: s.cortex_all != '0', ip6: s.cortex_ip6share == '1' };
+		dns: ipsec.words(s.cortex_dns), all: s.cortex_all != '0', ip6: s.cortex_ip6share == '1' };
 	c.foreach('network', `${PROTO}_${IFACE}`, (d) => {
 		if (match(d['.name'], SID) && length(r.devices) < DEVICES_MAX)
 			push(r.devices, { sid: d['.name'], on: d.disabled != '1', name: d.description ?? '', type: d.type ?? 'other',
@@ -151,16 +154,7 @@ export function settings() {
 };
 
 export function network(address, bits) {
-	const b = iptoarr(address);
-	let left = bits;
-
-	for (let i = 0; i < length(b); i++) {
-		const n = left >= 8 ? 8 : left > 0 ? left : 0;
-
-		b[i] &= 0xff & (0xff << (8 - n));
-		left -= 8;
-	}
-	return `${arrtoip(b)}/${bits}`;
+	return ipsec.net(`${address}/${bits}`).text;
 };
 
 // "2001:db8:1:2" of an address; cortex-ip6share writes prefixes the same way
@@ -172,12 +166,21 @@ export function prefix64(address) {
 
 // what the router's networks say now: the addresses of the Internet side, the LAN's subnets and IPv6 prefix
 export function around() {
-	const r = { wan: [], lan: [], prefix: null, home: null };
+	const r = { wan: [], lan: [], prefix: null, home: null, own: [], down: [] };
 	const list = ubus.connect()?.call('network.interface', 'dump')?.interface ?? [];
 
 	for (let i in list) {
+		if (i.proto == ipsec.PROTO && !i.up && !i.pending)
+			push(r.down, i.interface);
 		if (!i.up)
 			continue;
+		if (i.proto != ipsec.PROTO && i.interface != 'loopback') {
+			for (let a in [ ...(i['ipv4-address'] ?? []), ...(i['ipv6-address'] ?? []) ])
+				push(r.own, [ `${a.address}/${a.mask}`, i.interface ]);
+			for (let p in i['ipv6-prefix-assignment'] ?? [])
+				if (p['local-address'])
+					push(r.own, [ `${p['local-address'].address}/${p['local-address'].mask}`, i.interface ]);
+		}
 		if (i.interface in [ 'wan', 'wan6', 'wan_6', 'wwan' ] || length(filter(i.route ?? [], (x) => x.target == '0.0.0.0' && x.mask == 0)))
 			for (let a in [ ...(i['ipv4-address'] ?? []), ...(i['ipv6-address'] ?? []) ])
 				if (!(a.address in r.wan))
@@ -267,6 +270,9 @@ const device6 = (s, net, d) => s.ip6 && s.all ? address6(net.prefix, d.v6) : nul
    Windows for none. Only the device's own certificate opens its connection,
    and so each device has its address. */
 export function connections(c, net, have) {
+	if (!c.server?.address)
+		return '# written by cortex-ikev2\n';
+
 	const s = c.server, out = [], pools = [];
 	const list = filter(c.devices, (d) => s.on && d.on && d.address && have(d));
 	const ids = [ router_id(), ...names(s, net) ];
@@ -333,12 +339,46 @@ authorities {
 `;
 };
 
+// the Internet side has an IPv4 address, and nobody can reach it
+const is_shared = (net) => length(filter(net.wan, (a) => index(a, ':') < 0)) > 0 && !length(filter(net.wan, (a) => index(a, ':') < 0 && reachable(a)));
+
+// a tunnel's pre-shared key in hex, null without one
+function psk(t) {
+	const k = match(t.key, /^[0-9a-f]{16}$/) ? readfile(`${KEYDIR}/${t.key}`) : null;
+
+	return length(k) ? in_hex(k) : null;
+}
+
+const problem = (c, net, t) => ipsec.problem(t, c.sites, net, is_shared(net), psk(t));
+
+/* The site-to-site tunnels that are on and have nothing wrong: { text, want },
+   want: name -> what it was made of, so a change of any of it makes the tunnel anew */
+function sites(c, net) {
+	const conns = [], secrets = [], want = {};
+
+	for (let t in c.sites)
+		if (t.on && !problem(c, net, t)) {
+			const r = ipsec.connection(t, IFID + ipsec.number_of(t.name), psk(t));
+
+			push(conns, r.connection);
+			push(secrets, r.secret);
+			want[t.name] = { key: `${r.connection}${t.key}`, parts: ipsec.children(t), starts: t.starts && t.remote != '' };
+		}
+	return { want, text: length(conns) ? `connections {
+${join('\n', conns)}
+}
+secrets {
+${join('\n', secrets)}
+}
+` : '' };
+}
+
 const has_cert = (d) => !!access(`${DIR}/devices/${d.sid}.crt`);
 
 /* What each device may have: another certificate or address ends its tunnel.
    v6: the devices that cortex-ip6share has to make a way for */
 function wanted(c, net) {
-	const r = { devices: {}, v6: [] };
+	const r = { devices: {}, v6: [], sites: {} };
 
 	for (let d in c.devices) {
 		const f = c.server.on && d.on ? stat(`${DIR}/devices/${d.sid}.crt`) : null;
@@ -356,8 +396,8 @@ const saved = (file) => json(readfile(`${RUN}/${file}`) || '{}');
 function prepare_now() {
 	const c = settings();
 
-	if (!c.server?.address)
-		return 'There is no IKEv2 server in the settings.';
+	if (!c.server?.address && !length(c.sites))
+		return 'There is no IKEv2 VPN in the settings.';
 	folder(DIR);
 	folder(`${DIR}/devices`);
 	folder(RUN);
@@ -365,20 +405,26 @@ function prepare_now() {
 
 	const net = around();
 
-	for (let job in [ [ 'ca', DIR, ca_name() ], [ 'server', DIR, router_id(), ...names(c.server, net) ] ]) {
+	for (let job in !c.server?.address ? [] : [ [ 'ca', DIR, ca_name() ], [ 'server', DIR, router_id(), ...names(c.server, net) ] ]) {
 		const r = run([ KEYS, ...job ]);
 
 		if (r.code != 0 && r.code != 3)
 			return trim(r.out);
 	}
 
-	const now = wanted(c, net), was = saved('wanted').v6;
+	const now = wanted(c, net), was = saved('wanted').v6, site = sites(c, net);
+
+	now.sites = site.want;
+	// netifd does not try again what was refused once
+	for (let name in net.down)
+		if (site.want[name])
+			system([ getenv('IKEV2_IFUP') ?? '/sbin/ifup', name ]);
 
 	// a new device is no news for the networks, so nobody else tells cortex-ip6share
 	if (was && `${was}` != `${now.v6}` && access(IP6SHARE))
 		system([ IP6SHARE, 'apply' ]);
-	return put(`${RUN}/wanted`, `${now}`) && put(`${RUN}/private/server.key`, readfile(`${DIR}/server.key`)) && put(`${RUN}/strongswan.conf`, daemon_conf()) &&
-		put(`${RUN}/swanctl.conf`, connections(c, net, has_cert)) ? null : 'The settings could not be written.';
+	return put(`${RUN}/wanted`, `${now}`) && (!c.server?.address || put(`${RUN}/private/server.key`, readfile(`${DIR}/server.key`))) && put(`${RUN}/strongswan.conf`, daemon_conf()) &&
+		put(`${RUN}/swanctl.conf`, connections(c, net, has_cert) + site.text) ? null : 'The settings could not be written.';
 }
 
 // keys and settings for the daemon; null or what went wrong
@@ -432,10 +478,12 @@ export function sas() {
 	for (let o in parse_raw(swanctl('--list-sas', '--raw').out))
 		for (let name, s in o) {
 			const t = { id: s.uniqueid, sid: replace(name, /-[0-9]+$/, ''), up: s.state == 'ESTABLISHED', since: +s.established,
-				from: s['remote-host'], rx: 0, tx: 0, cipher: null, address: s['remote-vips'] ?? [] };
+				from: s['remote-host'], rx: 0, tx: 0, parts: 0, names: [], cipher: null, address: s['remote-vips'] ?? [] };
 
 			for (let n, k in s['child-sas'] ?? {})
 				if (k.state == 'INSTALLED') {
+					t.parts++;
+					push(t.names, k.name);
 					t.rx += +k['bytes-in'];
 					t.tx += +k['bytes-out'];
 					t.cipher = join(' ', filter([ k['encr-alg'], k['encr-keysize'], k['integ-alg'] ], length));
@@ -449,7 +497,7 @@ export function sas() {
    right to one or have another address. First who may connect, then the tunnels,
    then the addresses: an address in use cannot be changed. */
 function load_now() {
-	const now = saved('wanted').devices ?? {}, was = saved('loaded'), bad = [];
+	const all = saved('wanted'), now = all.devices ?? {}, before = saved('loaded'), was = before.devices ?? {}, bad = [];
 	const give = (what) => {
 		const r = swanctl(`--load-${what}`, ...(what == 'creds' ? [ '--noprompt' ] : []), '--file', `${RUN}/swanctl.conf`);
 
@@ -465,10 +513,22 @@ function load_now() {
 				swanctl('--terminate', '--ike-id', t.id, '--force', '--timeout', '2');
 	push(bad, give('pools'));
 
+	/* a tunnel between sites that is new or not as it was: the old one ends, and
+	   the new one starts. The daemon's own start does not see a new key */
+	const nows = all.sites ?? {}, wass = before.sites ?? {};
+
+	for (let name in keys({ ...wass, ...nows }))
+		if (wass[name] && nows[name]?.key != wass[name].key)
+			swanctl('--terminate', '--ike', name, '--force', '--timeout', '2');
+	for (let name, s in nows)
+		if (before.sites && s.starts && s.key != wass[name]?.key)
+			for (let part in s.parts)
+				swanctl('--initiate', '--child', part, '--timeout', '1');
+
 	const err = filter(bad, length)[0] ?? null;
 
 	// after a failure the next run ends them again
-	put(`${RUN}/loaded`, `${err ? { ...now, ...was } : now}`);
+	put(`${RUN}/loaded`, `${{ devices: err ? { ...now, ...was } : now, sites: err ? { ...nows, ...wass } : nows }}`);
 	return err;
 }
 
@@ -481,21 +541,121 @@ export function reload() {
 	return alone(() => prepare_now() || load_now());
 };
 
-// certificates of devices that are not in the settings any more
+// certificates and keys of devices and tunnels that are not in the settings any more
 export function clean() {
 	const have = map(settings().devices, (d) => `${d.sid}.crt`);
 
 	for (let f in lsdir(`${DIR}/devices`) ?? [])
 		if (!(f in have))
 			unlink(`${DIR}/devices/${f}`);
+
+	const used = map(settings().sites, (t) => t.key);
+
+	// a day for a key that waits for Apply, or comes back with the rollback of one
+	for (let f in lsdir(KEYDIR) ?? [])
+		if (!(f in used) && (stat(`${KEYDIR}/${f}`)?.mtime ?? 0) < time() - 86400)
+			unlink(`${KEYDIR}/${f}`);
+	rmdir(KEYDIR);
+};
+
+// keep a pre-shared key under the name that UCI gets; what is wrong with it, or null
+export function keep_key(tag, key) {
+	if (!match(tag ?? '', /^[0-9a-f]{16}$/) || type(key) != 'string')
+		return 'The key could not be saved.';
+	if (length(key) < ipsec.KEY_MIN || length(key) > ipsec.KEY_MAX || !match(key, regexp(ipsec.KEY_RE)))
+		return 'The key has characters that cannot be used, or is too short or too long.';
+	folder(DIR);
+	folder(KEYDIR);
+	return put(`${KEYDIR}/${tag}`, key) ? null : 'The key could not be saved.';
+};
+
+// what netifd needs for a tunnel's interface: { ifid, mtu, routes: [[network, this router's address in it]] }; null while it cannot be used
+export function site(name) {
+	const c = settings(), net = around(), t = filter(c.sites, (x) => x.name == name)[0];
+
+	// the rest keeps the daemon from it, not the interface: netifd hears nothing of it
+	if (!t || problem(c, net, t) in [ 'nets', 'overlap_self', 'overlap_own', 'overlap_other' ])
+		return null;
+
+	const mine = (r) => filter(map(net.own, (o) => split(o[0], '/')[0]), (a) => length(ipsec.net(a).a) == length(r.a) &&
+		length(filter(t.local, (l) => ipsec.overlap(ipsec.net(l), ipsec.net(a)))))[0];
+
+	return { ifid: IFID + ipsec.number_of(name), mtu: t.mtu, routes: map(t.remotes, (r) => [ ipsec.net(r).text, mine(ipsec.net(r)) ]) };
 };
 
 // the VPN is off: what was there for the daemon goes
 export function off() {
 	alone(() => {
-		for (let f in [ 'charon.vici', 'private/server.key', 'swanctl.conf', 'strongswan.conf', 'wanted', 'loaded', 'error' ])
+		for (let f in [ 'charon.vici', 'private/server.key', 'swanctl.conf', 'strongswan.conf', 'wanted', 'loaded', 'error', 'why' ])
 			unlink(`${RUN}/${f}`);
 		rmdir(`${RUN}/private`);
+	});
+};
+
+/* Beside the daemon while there are tunnels between sites: keeps why one is
+   down, for the page, and starts again what ended or what the daemon gave up (it
+   does after a refusal, or when a name had no address). Not the daemon's own
+   close_action: when both sides start at the same moment, each ends the other's
+   connection, and both would start again at once, over and over. So one that
+   ended starts again after a moment that is not the same on both sides.
+   Returns when the daemon is gone. */
+const AGAIN = +(getenv('IKEV2_AGAIN') ?? 60);
+
+export function watch() {
+	const whys = {}, from = {};
+	let due = time() + AGAIN, c = settings(), told = '';
+
+	// the tunnel that a message is about; before it is chosen there is only the address
+	const whose = (m) => {
+		const at = match(m.msg, /^([0-9A-Fa-f.:]+) is initiating an IKE_SA|looking for peer configs matching [^[]*\[[^]]*\]\.\.\.([^[]+)\[([^]]*)\]/);
+
+		if (length(keys(from)) > 200)
+			for (let k in keys(from))
+				delete from[k];
+		if (at)
+			from[m['ikesa-uniqueid']] = { address: at[1] ?? at[2], id: at[3] };
+		if (filter(c.sites, (t) => t.name == m['ikesa-name'])[0])
+			return m['ikesa-name'];
+
+		const who = from[m['ikesa-uniqueid']];
+
+		return who ? filter(c.sites, (t) => t.on && (t.remote == who.address || who.id && (t.remote_id || t.remote) == who.id))[0]?.name : null;
+	};
+	const save = () => {
+		if (`${whys}` != told)
+			put(`${RUN}/why`, told = `${whys}`);
+	};
+
+	save();
+	return listen(`${RUN}/charon.vici`, 'log', (m) => {
+		const name = whose(m), w = name ? ipsec.why(m.msg) : null;
+
+		if (!name)
+			return;
+		if (match(m.msg, /^(inbound )?CHILD_SA .* established/))
+			delete whys[name];
+		else if (w && !(w == 'silent' && whys[name]?.why && whys[name].at > time() - AGAIN))
+			whys[name] = { why: w, at: time() };
+		if (match(m.msg, /^(deleting|closing|received DELETE for) /))
+			due = min(due, time() + 1 + clock()[1] % 5);
+		save();
+	}, () => {
+		if (time() < due)
+			return;
+		due = time() + AGAIN;
+		c = settings();
+
+		const live = sas(), want = saved('wanted').sites ?? {};
+
+		for (let name, s in want) {
+			const mine = filter(live, (x) => x.sid == name);
+
+			// one that is being set up is left alone
+			if (s.starts && !length(filter(mine, (x) => !x.up || x.parts >= length(s.parts))))
+				for (let part in s.parts)
+					if (!length(filter(mine, (x) => part in x.names)))
+						swanctl('--initiate', '--child', part, '--timeout', '1');
+		}
 	});
 };
 
@@ -521,8 +681,8 @@ function making(sid) {
 export function status() {
 	const c = settings(), on = running(), net = around();
 	const r = { installed: !!access(CHARON), types: TYPES, max: DEVICES_MAX, ports: PORTS, running: on, server: names(c.server, net)[0] ?? null,
-		shared: length(filter(net.wan, (a) => index(a, ':') < 0)) > 0 && !length(filter(net.wan, (a) => index(a, ':') < 0 && reachable(a))),
-		ready: !!access(`${DIR}/server.crt`), error: trim(readfile(`${RUN}/error`) ?? '') || null, devices: {} };
+		shared: is_shared(net),
+		ready: !!access(`${DIR}/server.crt`), error: trim(readfile(`${RUN}/error`) ?? '') || null, devices: {}, sites: {} };
 	const live = on ? sas() : [];
 
 	for (let d in c.devices) {
@@ -532,6 +692,17 @@ export function status() {
 		r.devices[d.sid] = { profile: has_cert(d), making: making(d.sid), made: !!access(`${RUN}/out/${d.sid}`),
 			...(t ? { since: t.since, from: t.from, rx: t.rx, tx: t.tx, cipher: t.cipher, address: t.address } : {}) };
 	}
+
+	const told = length(c.sites) ? saved('why') : {};
+
+	for (let t in c.sites) {
+		const up = sort(filter(live, (x) => x.sid == t.name && x.up), (a, b) => b.parts - a.parts || a.since - b.since)[0], wrong = t.on ? problem(c, net, t) : null;
+
+		r.sites[t.name] = { problem: wrong, ...(up?.parts ? { since: up.since, from: up.from, rx: up.rx, tx: up.tx, cipher: up.cipher } :
+			{ why: wrong || !t.on ? null : up ? told[t.name]?.why ?? 'nets' : told[t.name]?.why }) };
+	}
+	r.ipsec = { chip: ipsec.chip(), enc: ipsec.ENC, hash: ipsec.HASH, dh: ipsec.DH, defaults: ipsec.DEFAULTS, max: ipsec.MAX, id_re: ipsec.ID_RE, id_max: ipsec.ID_MAX, key_re: ipsec.KEY_RE, key_min: ipsec.KEY_MIN, key_max: ipsec.KEY_MAX,
+		life: [ ipsec.LIFE_MIN, ipsec.LIFE_MAX ], dpd: [ ipsec.DPD_MIN, ipsec.DPD_MAX ], mtu: [ ipsec.MTU_MIN, ipsec.MTU_MAX ] };
 	return r;
 };
 
@@ -563,7 +734,7 @@ function uuid() {
    same identifiers again, so a new profile takes the place of the old one */
 export function apple(p) {
 	const base = `internal.${substr(p.router, 0, 10)}.${split(p.id, '.')[0]}`, ca = uuid(), cert = uuid();
-	const sa = (min) => ({ EncryptionAlgorithm: 'AES-256', IntegrityAlgorithm: 'SHA2-256', DiffieHellmanGroup: 19, LifeTimeInMinutes: min });
+	const sa = (min, aes) => ({ EncryptionAlgorithm: aes, IntegrityAlgorithm: 'SHA2-256', DiffieHellmanGroup: 19, LifeTimeInMinutes: min });
 	const part = (kind, name, id, more) => ({ PayloadType: kind, PayloadVersion: 1, PayloadIdentifier: `${base}.${name}`, PayloadUUID: id,
 		PayloadDisplayName: p.title, ...more });
 
@@ -579,7 +750,7 @@ export function apple(p) {
 				RemoteAddress: p.server, RemoteIdentifier: p.router, LocalIdentifier: p.id,
 				AuthenticationMethod: 'Certificate', CertificateType: 'RSA', PayloadCertificateUUID: cert,
 				ServerCertificateIssuerCommonName: p.issuer, ExtendedAuthEnabled: 0, EnablePFS: 1, DeadPeerDetectionRate: 'Medium',
-				IKESecurityAssociationParameters: sa(1440), ChildSecurityAssociationParameters: sa(480) },
+				IKESecurityAssociationParameters: sa(1440, 'AES-256'), ChildSecurityAssociationParameters: sa(480, 'AES-128') },
 				...(p.all ? {} : { DNS: { ServerAddresses: p.dns, SupplementalMatchDomains: [ p.domain ] } }) })
 		]
 	})}
@@ -619,7 +790,7 @@ try {
 	}
 	Add-VpnConnection -AllUserConnection -Name $name -ServerAddress ${ps(p.server)} -TunnelType Ikev2 -AuthenticationMethod MachineCertificate -EncryptionLevel Maximum${p.all ? '' : ' -SplitTunneling'} -Force
 	Set-VpnConnection -AllUserConnection -Name $name -MachineCertificateIssuerFilter $ca -Force
-	Set-VpnConnectionIPsecConfiguration -AllUserConnection -ConnectionName $name -EncryptionMethod AES256 -IntegrityCheckMethod SHA256 -DHGroup ECP256 -CipherTransformConstants AES256 -AuthenticationTransformConstants SHA256128 -PfsGroup ECP256 -Force
+	Set-VpnConnectionIPsecConfiguration -AllUserConnection -ConnectionName $name -EncryptionMethod AES256 -IntegrityCheckMethod SHA256 -DHGroup ECP256 -CipherTransformConstants AES128 -AuthenticationTransformConstants SHA256128 -PfsGroup ECP256 -Force
 ${join('', map(p.all ? [] : p.nets, (n) => `	Add-VpnConnectionRoute -AllUserConnection -ConnectionName $name -DestinationPrefix ${ps(n)}\n`))}	Write-Host "Done. Connect with the network symbol next to the clock."
 } catch {
 	Write-Host "This did not work: $_"
