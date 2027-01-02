@@ -282,6 +282,11 @@ run_sync blocked --no-reload
 
 cmp_file "$tmp/etc/firewall" "$data/on1.fw" "on-again round-trip: firewall matches"
 
+# A zone that is gone (a tunnel was deleted) goes from the list, the others stay
+UCIDIR="$tmp/etc" PATH="$tmp/bin:$PATH" "$tmp/bin/uci" add_list cortex.flows.managed_zone=ipsec1
+run_sync blocked --no-reload
+cmp_file "$tmp/etc/cortex" "$data/on1.cx" "a deleted zone leaves the managed_zone list"
+
 # Rename a rule: change "No telnet" to "No FTP"
 cp "$data/on1.fw" "$tmp/etc/firewall"
 cp "$data/on1.cx" "$tmp/etc/cortex"

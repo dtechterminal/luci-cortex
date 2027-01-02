@@ -25,6 +25,7 @@ MARKER='flows '
 LIMIT='10/minute'
 
 changed=0
+zones_seen=
 
 safe_prefix() {
 	local name="$1" target="$2" buf
@@ -123,6 +124,7 @@ _sync_zone() {
 	local name input forward log log_limit managed
 
 	config_get name    "$sid" name
+	zones_seen="$zones_seen $name "
 	config_get input   "$sid" input
 	config_get forward "$sid" forward
 	config_get log     "$sid" log
@@ -166,6 +168,16 @@ _sync_zone() {
 	changed=1
 }
 
+# a zone that is gone takes its name out of our list
+prune_zones() {
+	local z
+	for z in $(uci -q get cortex.flows.managed_zone); do
+		case "$zones_seen" in *" $z "*) continue ;; esac
+		uci del_list "cortex.flows.managed_zone=$z"
+		changed=1
+	done
+}
+
 case "$1" in
 	sync)
 		mode=$(uci -q get cortex.flows.mode)
@@ -174,6 +186,7 @@ case "$1" in
 		changed=0
 		sync_rules "$mode"
 		sync_zones "$mode"
+		prune_zones
 
 		if [ "$changed" = "1" ]; then
 			uci commit firewall
