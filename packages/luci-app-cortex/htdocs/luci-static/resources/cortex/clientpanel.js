@@ -124,6 +124,7 @@ class ClientPanel {
 					[ _('IPv6 Address'), addrs(c.ip6addrs) ],
 					[ _('Network'), c.network ],
 					[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : null ],
+					[ _('24h Usage'), data.usageCell(c.day) ],
 					[ _('Total Usage'), c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null ],
 					[ _('Uptime'), c.uptime ? data.fmtDuration(c.uptime, { long: true }) : null ],
 					[ _('TX Retries'), data.fmtShare(c.retries) ],

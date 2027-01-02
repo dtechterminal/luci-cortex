@@ -42,7 +42,7 @@ return view.extend({
 			{ key: 'power', w: 117, title: _('Tx Power'), render: (r) => r.power == null ? null : `${r.power} dBm` },
 			{ key: 'clients', w: 103, title: _('Clients') },
 			{ key: 'signal', w: 129, title: _('Avg. Signal'), render: (r) => r.signal == null ? null : E('span', { 'class': `u-${data.signalLevel(r.signal).tone}` }, [ `${Math.round(r.signal)} dBm` ]) },
-			{ key: 'usage', w: 117, title: _('Past 24h'), value: (r) => r.usage?.bytes, render: (r) => r.usage ? E('span', { 'data-tip': r.usage.tip }, [ data.fmtBytes(r.usage.bytes) ]) : null },
+			{ key: 'usage', w: 117, title: _('Past 24h'), value: (r) => r.usage?.bytes, render: (r) => data.usageCell(r.usage) },
 			{ key: 'ext', w: 140, title: _('Avg. Interference'), tip: _('How much of the time other networks keep the channel busy: the last hour, as Channel AI measures it.'), render: (r) => share(r.ext) },
 			{ key: 'air', w: 129, title: _('Avg. Airtime'), tip: _('How much of the time the channel is busy, with what this router sends and receives: the last hour, as Channel AI measures it.'), render: (r) => share(r.air) },
 			{ key: 'retries', w: 133, title: _('Avg. TX Retries'), tip: _('Frames sent again, over the devices that are connected.'), render: (r) => share(r.retries) },

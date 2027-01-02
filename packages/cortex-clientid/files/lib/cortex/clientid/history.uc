@@ -49,7 +49,7 @@ export function create(opts) {
 };
 
 function ring(now) {
-	const r = { active: now };
+	const r = { active: now, sum: [ 0, 0 ] };	// sum: of the 24 hours, kept as they are booked
 
 	for (let name, R in RANGES) {
 		const k = R.key, m = int(now / R.step);
@@ -85,6 +85,10 @@ function book(r, now, drx, dtx) {
 			last = m - R.n;
 
 		for (let s = last + 1; s <= m; s++) {
+			if (k == 'c') {
+				r.sum[0] -= rx[s % R.n];
+				r.sum[1] -= tx[s % R.n];
+			}
 			rx[s % R.n] = 0;
 			tx[s % R.n] = 0;
 		}
@@ -93,6 +97,8 @@ function book(r, now, drx, dtx) {
 		tx[m % R.n] += dtx;
 		r[k + 'last'] = max(r[k + 'last'], m);
 	}
+	r.sum[0] += drx;
+	r.sum[1] += dtx;
 }
 
 export function sample(h, now, rows) {
@@ -188,6 +194,26 @@ export function query(h, mac, range) {
 	}
 
 	return out;
+};
+
+/*
+ * What each client moved in the last 24 hours (the slots of '1d'):
+ * { since, clients: { MAC: [ rx, tx ] } }, since: when the sampling began, or 24
+ * hours ago. A client without a ring is not in it. No slot is added up here.
+ */
+export function day(h) {
+	const R = RANGES['1d'], clients = {};
+
+	if (h.last == null)
+		return null;
+	for (let mac, r in h.rings) {
+		// one that is gone: its old slots run out too
+		if (r.clast < int(h.last / R.step))
+			book(r, h.last, 0, 0);
+		clients[mac] = [ r.sum[0], r.sum[1] ];
+	}
+
+	return { since: max(h.first, (int(h.last / R.step) - R.n + 1) * R.step), clients };
 };
 
 /*

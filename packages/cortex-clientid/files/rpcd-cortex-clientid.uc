@@ -193,7 +193,7 @@ const methods = {
 
 			const r = rates();
 
-			return { clients: clients, updated: d?.updated, running: !!d, rates: r?.rates, uncounted: r?.uncounted };
+			return { clients: clients, updated: d?.updated, running: !!d, rates: r?.rates, uncounted: r?.uncounted, day: r?.day };
 		}
 	},
 

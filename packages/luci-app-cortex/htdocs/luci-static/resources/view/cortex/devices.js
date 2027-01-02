@@ -50,7 +50,7 @@ return view.extend({
 			...bands.map((b) => ({ key: `ch${parseInt(b)}`, w: 105, title: _('Ch. %s').format(b) })),
 			{ key: 'clients', w: 99, title: _('Connected') },
 			{ key: 'experience', w: 99, title: _('Experience'), render: (d) => d.experience ? E('span', { 'class': 'u-ok' }, [ d.experience ]) : null },
-			{ key: 'usage', w: 113, title: _('24h Usage'), value: (d) => d.usage?.bytes, render: (d) => d.usage ? E('span', { 'data-tip': d.usage.tip }, [ data.fmtBytes(d.usage.bytes) ]) : null },
+			{ key: 'usage', w: 113, title: _('24h Usage'), value: (d) => d.usage?.bytes, render: (d) => data.usageCell(d.usage) },
 			{ key: 'down', w: 109, title: _('Download'), live: true, render: (d) => data.clientRate(d, 'down', 'u-down', '↓') },
 			{ key: 'up', w: 109, title: _('Upload'), live: true, render: (d) => data.clientRate(d, 'up', 'u-up', '↑') },
 			{ key: 'model', title: _('Model'), hidden: true },
