@@ -451,4 +451,20 @@ test('settings: what Flows records', 'g2425g', 'admin/settings/cybersecure#loggi
 	is(await p.until(() => { const c = document.querySelector('input[name=cs-mode]:checked'); return c?.value == 'blocked' && !c.closest('[inert]'); }, 'the new one', 5000).catch(() => false) && asked.join() == 'blocked', 'asked once, and shown', asked);
 }, home);
 
+test('settings: zones, a pair and the search', 'g2425g', 'admin/settings/policy/zones', async (p, is) => {
+	const names = () => p.eval(() => [ ...document.querySelectorAll('[data-part=table] tbody tr') ].map((r) => r.textContent));
+	const pair = () => p.eval(() => { const c = [ ...document.querySelectorAll('[data-part=matrix] button, [data-part=matrix] td') ].find((e) => e.textContent.startsWith('Allow All') && e.getClientRects().length); (c.querySelector('button') ?? c).click(); });
+	const find = (v) => p.eval((v) => { const i = document.querySelector('.u-psearch'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+	await p.until(() => document.querySelector('[data-part=table] tbody tr'), 'the policies');
+	const all = (await names()).length;
+	is(!await p.eval(() => /Hits/.test(document.querySelector('[data-part=table] thead').textContent)), 'no column that is always empty');
+	await find('nas');
+	is((await names()).length == 1 && /NAS web/.test((await names())[0]), 'the search', await names());
+	await find('');
+	await pair();
+	is((await names()).length < all && await p.eval(() => /→/.test(document.querySelector('[data-part=pair]').textContent)), 'only the policies of a pair', (await names()).length);
+	await press(p, '[data-part=pair] button', 'Clear zone filter');
+	is((await names()).length == all, 'and all again', (await names()).length);
+}, home);
+
 await run();
