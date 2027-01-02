@@ -554,24 +554,27 @@ return view.extend({
 	fibre() {
 		const g = this.gpon;
 		const ri = g?.ri || {};
-		const f = new set.Form();
+		const f = new set.Form(), now = new set.Form();
 		const up = !!g?.pon?.supported;
 		const st = this.gst;
 		const t = hw.gponText(st);
 
 		if (st) {
-			f.head(_('Fibre Link'));
-			f.text(_('Laser'), E('strong', {}, [ t.laser || '—' ]), { help: t.tx ? _('The transmitter is driven by the ONU driver: it is on only while registered with the provider, and held off in hardware (TX_DISABLE) otherwise.')
+			now.tips = f.tips = true;
+			now.text(_('Status'), set.status(t.registered, t.registered ? _('Registered with your provider (O5)') : t.short));
+			now.text(_('Receive Power'), t.rx);
+			if (t.tx)
+				now.text(_('Transmit Power'), t.txpower);
+			now.text(_('Optics Temperature'), t.temp);
+			now.text(_('Laser'), t.laser || '—', { help: t.tx ? _('The transmitter is driven by the ONU driver: it is on only while registered with the provider, and held off in hardware (TX_DISABLE) otherwise.')
 				: _('This firmware only receives: the transmitter is held off in hardware (TX_DISABLE) and nothing is sent to the provider.') });
 			if (t.tx) {
 				f.text(_('ONU-ID'), t.onuId);
-				f.text(_('Transmit Power'), t.txpower);
 				f.text(_('Laser Bias Current'), t.bias);
 				f.text(_('Deactivations'), t.deact, { help: _('How often the provider sent the fibre link back to the start of registration since the fibre service started. A few at the first registration can happen; a steady count points to a problem on the line or with the provider\'s setup.') });
 				f.text(_('Traffic'), t.traffic);
 			}
 			f.text(_('TX Disable'), t.txdis);
-			f.text(_('Receive Power'), t.rx);
 			f.text(_('Signal'), t.los);
 			f.text(_('Downstream Sync'), t.sync);
 			if (t.errors) {
@@ -581,7 +584,6 @@ return view.extend({
 				f.text(_('Lost Frames (LOF)'), t.errors.lof, { help: _('How often the frame sync with the provider was lost. Unplugging the fibre counts too.') });
 			}
 			f.text(_('ONU State'), t.onu);
-			f.text(_('Optics Temperature'), t.temp);
 			f.text(_('Optics Voltage'), t.volt);
 			f.text(_('Drivers Loaded'), t.loaded);
 			if (!t.tx)
@@ -617,13 +619,12 @@ return view.extend({
 		}
 
 		return E('div', { 'id': 'u-fibre' }, set.box(_('Fibre (GPON)'), 'cable', [
-			st && t.laser ? E('div', { 'class': 'u-sinfo u-laser' }, [ data.icon('shield'), E('strong', {}, [ t.laser ]) ]) : '',
 			data.fibreState(st) == 'no-rxinit' ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 				_('The fibre service is waiting: this unit\'s optics are not the ones the built-in receive setup is for (%s). Put this unit\'s bank6.txt and bank3.txt in /root/gpon-rxinit/.').format(st.service.last || _('no details')) ]) ]) :
-			st && t.registered ? E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [
-				bridge.find() ? _('Registered with your provider (O5). Bridge mode passes the fibre to the router behind %s.').format(data.bridgeText(bridge.find())) :
-				ptui.find() ? _('Registered with your provider (O5). Passthrough gives the public address to the router behind: %s.').format(data.passthroughText(ptui.find())) :
-				_('Registered with your provider (O5). To use the fibre for the Internet, put the WAN on the fibre port (Connections tab) or pick Fibre in the setup wizard.') ]) ]) :
+			st && t.registered ? (bridge.find() ? set.info(_('Bridge mode passes the fibre to the router behind %s.').format(data.bridgeText(bridge.find()))) :
+				ptui.find() ? set.info(_('Passthrough gives the public address to the router behind: %s.').format(data.passthroughText(ptui.find()))) :
+				wan.wans().some((w) => data.isPon(w.device)) ? '' :
+				set.info(_('To use the fibre for the Internet, put the WAN on the fibre port (Connections tab) or pick Fibre in the setup wizard.'))) :
 			st && t.tx && /calibrated/.test(st.service?.last ?? '') ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 				_('The laser stays off: the optics hold no transmitter calibration, and the router could not load it from this unit\'s factory data (see the system log for "TX calibration"). Booting the stock firmware once loads it; then come back to OpenWrt.') ]) ]) :
 			st && t.tx ? set.info(data.fibreNote(st)
@@ -637,6 +638,7 @@ return view.extend({
 				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is experimental: it is tested on one provider.')
 					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (Connections tab), or through the LAN gateway.') ])
 			]),
+			now.node,
 			E('details', { 'class': 'u-hw-details' }, [
 				E('summary', {}, [ _('Fibre hardware details') ]),
 				f.node

@@ -66,9 +66,8 @@ return baseclass.extend({
 		return {
 			tx: !!onu,
 			registered: state == 'registered',
-			laser: st?.build == 'rx-only' ? _('Laser: off (receive-only build)') :
-				onu ? (onu.laser ? _('Laser: on (registered with the provider)') : _('Laser: off')) :
-				st?.laser ? _('Laser: %s').format(st.laser) : null,
+			laser: st?.build == 'rx-only' ? _('Off (receive-only build)') :
+				onu ? (onu.laser ? _('On') : _('Off')) : st?.laser || null,
 			txpower: tx != null ? `${tx.toFixed(1)} dBm` : dash,
 			onuId: onu?.onu_id != null ? String(onu.onu_id) : dash,
 			/* laser bias current (µA from the optics) and how often the
