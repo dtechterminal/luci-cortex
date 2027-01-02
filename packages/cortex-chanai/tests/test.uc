@@ -516,6 +516,11 @@ F = fake();
 F.run_until(T0 + 5 * 60);
 ok(F.surveys >= 5 && F.scans == 0, `passive: ${F.surveys} surveys, no scan`);
 ok(F.rs().ext_busy > 0.4, `current channel external busy ${F.rs().ext_busy}`);
+{
+	const last = F.rs().samples[length(F.rs().samples) - 1];
+
+	eq([ length(last), last[4] >= last[1] ], [ 5, true ], 'status: each minute with the airtime, at least that of others');
+}
 eq(F.rs().dfs.reason, 'no_radar_detection', 'status: DFS not available, reason');
 eq(F.rs().width160.available, false, 'status: no 160');
 ok(!length(filter(F.rs().channels, (c) => c.usable && c.dfs)), 'status: no usable DFS chip');

@@ -6,4 +6,6 @@ const ONLINE = _('Online'), OFFLINE = _('Offline');
 [ _('Broadcasting APs'), (l) => 1 ]
 cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.')
 const KINDS = [ [ 'mac', _('Devices') ] ]
+E('td', {}, [ `${r.tx}x${r.rx}` ])
+const six = r.hwmodes.split('/').includes('ax');
 return E('div', { 'class': 'u-pmap', 'role': 'group' }, list)

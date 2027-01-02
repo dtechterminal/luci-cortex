@@ -33,7 +33,7 @@ the router that were looked at.
 | Devices | Name first, Type in words, Status white, 24h Usage, Download, Upload, Experience; only filters that apply | Type is an icon; no traffic; six filters that can never apply; a notice | yes (collectd) |
 | Device panel | Ports, clients with their port, facts, WAN, radios | Ports, facts; no clients | yes |
 | Ports | In Use ticked. Port block without a number, Connection with picture (blue), connected MAC and IP, Native VLAN, profile; Time Machine | STP, PoE "Unavailable", Anomaly always empty; no MAC and IP | No anomaly score, no PoE, no STP state |
-| Radios | Table: band, channel, width, power, clients, signal, 24h, interference, airtime, retries | The rail opens Settings > WiFi; no such page | Band, channel, width, power, clients, signal, interference (Channel AI), retries of the clients |
+| Radios | Table: band, channel, width, power, clients, signal, 24h, interference, airtime, retries, uplink, model, MIMO | The rail opens Settings > WiFi; no such page | Band, channel, width, power, clients, signal, interference and airtime (Channel AI), retries of the clients, streams (nl80211) |
 | Channel AI | Channels as a bar per access point | Settings > WiFi > Channel AI | yes |
 | Insights > Activity | Plot over the whole width; table with app pictures, "All Traffic" first, blue and violet; ranges act on both | Times as bare hours; grey figures; an accounting period beside the range | Apps without a time range: nlbwmon keeps days |
 | Logs | 24 px rows that fill the page, scroll on; events in words; severity; filter by event and client | 25 a page; raw daemon lines and program names ("dispatcher.uc") | yes, needs words for the common lines |
@@ -86,7 +86,9 @@ fibre's socket has a line too (`wans.sockets()`). Ours:
 rail. A radio opens the router's panel on its settings; Channel AI is the
 second tab where it is installed. Ours:
 - Avg. Interference is Channel AI's measurement; without it there is none.
-- Left out: Avg. Airtime (the driver of these radios does not count its own share apart), Roaming (one router), the small Channel Plan in the filters (a link to the one on Settings > WiFi), and MIMO of a radio, which only its clients tell.
+- Left out: Roaming (one router), the small Channel Plan in the filters (a link to the one on Settings > WiFi) and the filter Wired/Meshed.
+- MIMO is the streams the driver names (nl80211, `cortex.hw radios`), no more than the antennas in use. UniFi has the WiFi generation in the panel of an access point only, on the line of each radio; here it is the last column as well. It is the newest standard that the chip has for its band and that is switched on (`data.radioGen()`): a WiFi 6 radio set to VHT80 says WiFi 5.
+- Avg. Airtime is the mean of Channel AI's last 60 minutes, as is Avg. Interference; UniFi's reach back a day.
 
 **Insights > Activity** (`view/cortex/insights.js`; Flows is the dashboard's
 branch). Anchor by Clients lists the clients and the table shows their

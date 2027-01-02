@@ -205,7 +205,7 @@ return baseclass.extend({
 				});
 
 				const colour = (k) => data.WIFI_GEN.find((x) => x[0] == k)[2];
-				const label = (k) => data.WIFI_GEN.find((x) => x[0] == k)[1];
+				const label = (k) => data.genName(k);
 				const rows = Object.values(g).sort((a, b) => b.bytes - a.bytes || b.n - a.n);
 				const most = Math.max(1, ...rows.map((e) => e.bytes));
 				const more = E('a', { 'href': L.url('admin/clients'), 'aria-label': _('All clients') }, [ cui.icon('chevron-right') ]);

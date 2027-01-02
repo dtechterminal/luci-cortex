@@ -31,7 +31,13 @@
 //     flows:    conntrack entries now, and how many are [OFFLOAD] (software
 //               flowtable) or [HW_OFFLOAD] (PPE).
 //
-// Everything here only reads files: /proc/mtd, the first 256 bytes of the
+//   radios      -> { phys: { phy0: [ { mhz, tx, rx } ] } }
+//     what the WiFi drivers say (nl80211, what "iw phy" prints): for each
+//     band of a phy the frequency of its first channel and the streams it
+//     sends and receives with, by the newest standard of the band and no more
+//     than the antennas in use. A band whose driver names none is left out.
+//
+// Everything else here only reads files: /proc/mtd, the first 256 bytes of the
 // "ri" flash partition, /proc/device-tree, /proc/modules, /lib/firmware,
 // /sys/bus/*/drivers, /sys/module, /proc/net/nf_conntrack, /var/run and UCI. Nothing touches GPIOs, I2C, registers or /dev/mem. The ri record also
 // holds the PLOAM password and other per-unit secrets; only the fields named
@@ -178,6 +184,41 @@ function dt_status(path) {
 	return s == null ? 'okay' : rtrim(s, '\x00');
 }
 
+/* the most streams of a band, dir: 'tx' or 'rx'; 0: the driver names none.
+ * HE (WiFi 6, which WiFi 7 has too), else VHT (WiFi 5), else HT (WiFi 4) */
+function streams(b, dir) {
+	let n = 0;
+	const most = (set) => { for (let x in set ?? []) n = max(n, x?.streams ?? 0); };
+
+	for (let t in b.iftype_data ?? [])
+		for (let bw in t?.he_cap_mcs_set ?? [])
+			most(bw?.[`${dir}_mcs_set`]);
+	if (!n)
+		most(b.vht_mcs_set?.[`${dir}_mcs_set`]);
+
+	const ht = b.ht_mcs_set;
+
+	if (!n && ht) {
+		/* 802.11n numbers its rates on: 8 for each stream, up to 31 */
+		for (let i in ht.rx_mcs_indexes ?? [])
+			if (i < 32) n = max(n, int(i / 8) + 1);
+		if (dir == 'tx' && ht.tx_mcs_set_defined && !ht.tx_rx_mcs_set_equal)
+			n = ht.tx_max_spatial_streams ?? n;
+	}
+
+	return n;
+}
+
+/* no more streams than antennas in use (a mask); no mask: not limited */
+function within(n, mask) {
+	let c = 0;
+
+	for (let m = +(mask ?? 0); m > 0; m >>= 1)
+		c += m & 1;
+
+	return c ? min(n, c) : n;
+}
+
 const methods = {
 	gpon: {
 		call: function() {
@@ -279,6 +320,33 @@ const methods = {
 			out.devices = sort(filter(lsdir(substr(dev, 0, rindex(dev, '/'))) ?? [], (n) => index(n, pre) == 0));
 
 			return out;
+		}
+	},
+
+	radios: {
+		call: function() {
+			const phys = {};
+			let nl;
+
+			try { nl = require('nl80211'); }
+			catch (e) { return { phys }; }
+
+			/* a split dump: the module joins the parts of a phy */
+			for (let w in nl.request(nl.const.NL80211_CMD_GET_WIPHY, nl.const.NLM_F_DUMP, { split_wiphy_dump: true }) || []) {
+				if (!w?.wiphy_name) continue;
+
+				for (let b in w.wiphy_bands ?? []) {
+					/* a band the chip has not got */
+					if (!b) continue;
+
+					const mhz = b.freqs?.[0]?.freq, rx = streams(b, 'rx'), tx = streams(b, 'tx');
+
+					if (mhz && rx && tx)
+						push(phys[w.wiphy_name] ??= [], { mhz, tx: within(tx, w.wiphy_antenna_tx), rx: within(rx, w.wiphy_antenna_rx) });
+				}
+			}
+
+			return { phys };
 		}
 	},
 

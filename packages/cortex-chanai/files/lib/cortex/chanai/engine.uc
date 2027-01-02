@@ -201,7 +201,7 @@ export function create(env, saved) {
 
 		const smp = {
 			t: now, freq: st.freq, channel: ai.freq2chan(st.freq),
-			ext: p ? ai.round2(p.ext) : null, noise: p?.noise ?? (cur?.noise ? +cur.noise : null),
+			ext: p ? ai.round2(p.ext) : null, air: p ? ai.round2(p.busy) : null, noise: p?.noise ?? (cur?.noise ? +cur.noise : null),
 			tx: p?.tx, stations: act.stations, busy_sta: act.busy_sta, call_sta: act.call_sta
 		};
 
@@ -970,7 +970,7 @@ export function create(env, saved) {
 			channels: chans,
 			/* the plan as real channels of this radio ("149-161" -> 149 153 157 161) */
 			plan_channels: chans ? filter(map(chans, (c) => c.channel), (c) => c in (info?.plan ?? [])) : (info?.plan ?? []),
-			samples: map(slice(r.samples, -60), (x) => [ x.t, x.ext, x.noise, x.stations ]),
+			samples: map(slice(r.samples, -60), (x) => [ x.t, x.ext, x.noise, x.stations, x.air ]),
 			last_move: aa.last, next_auto_move: aa.next
 		};
 

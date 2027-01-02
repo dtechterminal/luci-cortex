@@ -7,6 +7,7 @@
 'require cortex.pastlog as pastlog';
 'require cortex.wans as wans';
 'require cortex.sockets as sockets';
+'require cortex.hw as hw';
 'require cortex.e as E';
 
 /*
@@ -66,7 +67,7 @@ class DevicePanel {
 
 	overview() {
 		const s = this.snap, b = s.board || {}, k = this.host.know(), list = wans.connections(s), info = s.info || {}, m = info.memory || {};
-		const gw = s.clients.find((c) => c.gateway), up = list.find((w) => w.passed) ?? list.find((w) => wans.isUplink(w, s)) ?? list[0];
+		const gw = s.clients.find((c) => c.gateway), up = wans.main(s);
 		const to = gw && !up?.passed ? E('a', { 'href': data.clientUrl(gw.mac) }, [ gw.display ]) : up ? E('a', { 'href': L.url('admin/settings/internet') }, [ wans.name(up, k) ]) : '-';
 		const lan = s.lan, br = lan ? s.devices[lan.l3_device || lan.device] : null;
 		const ll = (br?.ip6addrs || []).map((a) => a.address ?? a).find((a) => data.isLinkLocal(a));
@@ -74,6 +75,7 @@ class DevicePanel {
 		return [
 			cui.section(null, [
 				cui.ident({ glyph: cui.glyph('gateway'), off: !this.host.online(), title: b.model || b.hostname || '?', sub: null, link: [ _('Connected To'), ' ', to ] }),
+				this.radios(),
 				...this.ports(),
 				E('a', { 'class': 'btn u-pact', 'href': L.url('admin/ports') }, [ _('Port Manager') ])
 			], { cls: 'u-dv-id' }),
@@ -91,14 +93,33 @@ class DevicePanel {
 				[ _('Memory Usage'), m.total ? data.fmtShare(1 - (m.available ?? m.free) / m.total) : null ],
 				[ _('Load Average'), (info.load || []).map(data.fmtLoad).join(' / ') ]
 			])),
-			this.wan(list, up),
-			cui.section(_('Radios'), s.radios.length ? cui.kv(s.radios.map((r) => [
-				r.band, r.disabled ? E('span', { 'class': 'u-muted' }, [ _('Disabled') ]) : data.chanText(r.channel, null, data.widthOf(r.htmode)) || '-'
-			])) : [ cui.note(s.late ? '…' : _('This router has no WiFi radios.')) ], { id: 'device.radios' })
+			this.wan(list, up)
 		];
 	}
 
 	ports() { return sockets.map(this.snap); }
+
+	/* a line for each radio: channel, streams, WiFi generation, who is connected */
+	radios() {
+		const s = this.snap;
+
+		if (!s.radios.length)
+			return '';
+		if (!this.phys)
+			hw.radios().then((p) => { this.phys = p; this.refresh(); });
+
+		return E('div', { 'class': 'u-prad' }, s.radios.map((r) => {
+			const on = r.up && !r.disabled, n = s.clients.filter((c) => c.online && c.wireless?.iface.radio === r).length;
+
+			return E('div', {}, [
+				E('span', { 'class': 'u-prad-ch' }, [ on && r.channel != 'auto' ? E('strong', {}, [ _('Ch. %s').format(r.channel) ]) : '',
+					` (${[ r.band, on && data.widthOf(r.htmode) ? _('%s MHz').format(data.widthOf(r.htmode)) : null ].filter(Boolean).join(', ')})` ]),
+				E('span', {}, [ hw.mimo(r, this.phys) ?? '' ]),
+				E('span', {}, [ data.genName(data.radioGen(r)) ?? '' ]),
+				on ? E('a', { 'href': L.url('admin/clients'), 'data-tip': _('Clients') }, [ data.icon('monitor-smartphone'), E('span', {}, [ n ]) ]) : E('span', { 'class': 'u-muted' }, [ _('Off') ])
+			]);
+		}));
+	}
 
 	/* who is connected, by port */
 	connected() {

@@ -14,7 +14,7 @@ const home = { change: lists }, first = { change: firstDay };
 const rows = (p) => p.eval(() => [ ...document.querySelectorAll('#view .u-tbl tbody tr[data-key]') ].map((r) => r.dataset.key));
 const some = (p) => p.until(() => document.querySelector('#view .u-tbl tbody tr[data-key]'), 'the list');
 /* with the WiFi's answers, which come after the first picture */
-const all = (p) => p.until(() => [ ...document.querySelectorAll('#view .u-tbl tbody tr[data-key] td') ].some((d) => d.textContent == 'WiFi 6, 2x2'), 'the WiFi clients');
+const all = (p) => p.until(() => [ ...document.querySelectorAll('#view .u-tbl tbody tr[data-key] td') ].some((d) => d.textContent == 'WiFi 5, 2x2'), 'the WiFi clients');
 const side = (p) => p.eval(() => document.querySelector('.u-sidep-in').textContent);
 const press = (p, sel, text) => p.eval((sel, text) => { const e = [ ...document.querySelectorAll(sel) ].find((b) => (b.getAttribute('aria-label') || b.textContent).trim() == text); e?.click(); return !!e; }, sel, text);
 /* a client's line, by its address, and the cell under a title */
@@ -33,7 +33,7 @@ test('clients: who is here, the busiest first', 'g2425g', 'admin/clients', async
 
 	is(l.length == 18 && l.includes(BLOCKED), 'all that are online, also who is blocked', l);
 	is(l[0] == mac(17) && l[l.length - 1] == mac(0), 'by their traffic', [ l[0], l[l.length - 1] ]);
-	is(await cell(p, PHONE, 'Technology') == 'WiFi 5, 2x2' && await cell(p, PHONE, 'Channel') == '6 (2.4 GHz, 80 MHz)', 'standard and channel in words', [ await cell(p, PHONE, 'Technology'), await cell(p, PHONE, 'Channel') ]);
+	is(await cell(p, PHONE, 'Technology') == 'WiFi 4, 2x2' && await cell(p, PHONE, 'Channel') == '6 (2.4 GHz, 20 MHz)', 'standard and channel in words', [ await cell(p, PHONE, 'Technology'), await cell(p, PHONE, 'Channel') ]);
 	is(/^Anna's Phone 00:13/.test(await cell(p, PHONE, 'Name')), 'two of one name: the end of the address', await cell(p, PHONE, 'Name'));
 	is(await cell(p, mac(0), 'Connection') == 'LAN 1', 'the port by its name', await cell(p, mac(0), 'Connection'));
 	is(await p.eval(() => document.querySelector('#view .u-tbl-foot').hidden), 'a short list has no pager');
@@ -57,7 +57,7 @@ test('clients: the panel', 'g2425g', 'admin/clients', async (p, is, s) => {
 	await p.until(() => document.querySelector('.u-pnl .u-kv'), 'the panel');
 	const f = await facts(p), head = await p.eval(() => document.querySelector('.u-pnl .u-pid').textContent);
 
-	is(/Acme Phone 15/.test(head) && head.includes('Ch. 6 (2.4 GHz, 80 MHz)') && head.includes(PHONE.toLowerCase()), 'model, address, channel', head);
+	is(/Acme Phone 15/.test(head) && head.includes('Ch. 6 (2.4 GHz, 20 MHz)') && head.includes(PHONE.toLowerCase()), 'model, address, channel', head);
 	is(f['IP Address'] == '192.0.2.13' && f['MIMO Configuration'] == '2x2' && /%$/.test(f['TX Retries']) && f.Vendor == 'Acme Phones' && f.OS == 'Example OS 9', 'one list with all of it', f);
 	for (let i = 0; i < 3; i++) { s.feed('activity', { all: !i, c: { [PHONE]: [ 1e6 * (i + 1), 1e5, 0 ] }, gone: [] }); await sleep(1000); }
 	is(await p.eval(() => /L|C/.test(document.querySelector('.u-plive .u-line.down')?.getAttribute('d') ?? '')), 'its rates are drawn as they come');
@@ -278,6 +278,10 @@ test('radios: each one, and what it does', 'g2425g', 'admin/radios', async (p, i
 	is(/^-\d+ dBm$/.test(await cell(p, 'radio0', 'Avg. Signal')) && +await cell(p, 'radio0', 'Clients') > 0, 'its clients and their signal', await cell(p, 'radio0', 'Avg. Signal'));
 	is(await tick(p, '5 GHz') && (await rows(p)).join() == 'radio1', 'a filter', await rows(p));
 	await press(p, '.u-sidep-in button, .u-sidep-in a', 'Clear Filters');
+	is(await cell(p, 'radio0', 'Avg. Airtime') == '43.0%', 'the airtime of the hour', await cell(p, 'radio0', 'Avg. Airtime'));
+	is([ await cell(p, 'radio0', 'MIMO'), await cell(p, 'radio0', 'WiFi Generation') ].join() == '2x2,WiFi 4', 'streams and generation', [ await cell(p, 'radio0', 'MIMO'), await cell(p, 'radio0', 'WiFi Generation') ]);
+	is(await tick(p, '2x2') && (await rows(p)).length == 2, 'the filter for streams', await rows(p));
+	await press(p, '.u-sidep-in button, .u-sidep-in a', 'Clear Filters');
 	await p.eval(() => document.querySelector('#view tr[data-key="radio0"]').click());
 	is(await p.until(() => /Transmit Power/.test(document.querySelector('.u-pnl')?.textContent), 'the settings', 5000).then(() => true, () => false), 'a radio opens the router\'s settings');
 }, home);
@@ -286,6 +290,17 @@ test('radios: nobody connected', 'rh821', 'admin/radios', async (p, is) => {
 	await some(p);
 	is((await rows(p)).length == 2 && await cell(p, 'radio0', 'Avg. Signal') == '-', 'no signal without clients, and no made-up number', await cell(p, 'radio0', 'Avg. Signal'));
 }, first);
+
+test('radios: WiFi 6, and a router that does not tell its streams', 'mt41p', 'admin/radios', async (p, is) => {
+	await some(p);
+	is([ await cell(p, 'radio1', 'WiFi Generation'), await cell(p, 'radio1', 'MIMO') ].join() == 'WiFi 6,-', 'nothing made up', [ await cell(p, 'radio1', 'WiFi Generation'), await cell(p, 'radio1', 'MIMO') ]);
+}, { change: (r) => { r.answers['cortex.hw.radios'] = { phys: {} }; } });
+
+test('devices: a line for each radio', 'g2425g', 'admin/devices', async (p, is) => {
+	await some(p);
+	await p.eval(() => document.querySelector('#view .u-tbl tbody tr[data-key]').click());
+	is(await p.until(() => /2x2WiFi 4.*2x2WiFi 5/.test(document.querySelector('.u-prad')?.textContent), 'the radios', 5000).then(() => true, () => false), 'channel, streams, generation', await p.eval(() => document.querySelector('.u-prad')?.textContent));
+}, home);
 
 test('a dot says what it means', 'g2425g', 'admin/clients', async (p, is) => {
 	await some(p);

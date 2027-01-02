@@ -626,6 +626,24 @@ function wifiGen(c) {
 	return f('eht') ? 7 : f('he') ? (/^6/.test(c.wireless.iface?.radio?.band) ? '6e' : 6) : f('vht') ? 5 : f('ht') ? 4 : 0;
 }
 
+const genName = (gen) => WIFI_GEN.find((g) => g[0] === gen)?.[1] ?? null;
+
+/* WiFi generation of a radio: the newest standard that its chip has for its band
+   (iwinfo, "ac/ax/n") and that is switched on (htmode); null: nobody says. There
+   is no WiFi 5 at 2.4 GHz, whatever a chip of both bands lists */
+function radioGen(r) {
+	if (!r.hwmodes || !r.htmode)
+		return null;
+
+	const on = { EHT: 7, HE: 6, VHT: 5, HT: 4 }[/^(EHT|HE|VHT|HT)\d/.exec(r.htmode)?.[1]] ?? 0;
+	const gen = Math.max(0, ...r.hwmodes.split('/').map((m) => ({ be: 7, ax: 6, ac: r.bandId == '2g' ? 0 : 5, n: 4 })[m] ?? 0).filter((g) => g <= on));
+
+	return gen == 6 && r.bandId == '6g' ? '6e' : gen;
+}
+
+/* streams sent and received: "2x2" */
+const fmtMimo = (tx, rx) => tx && rx ? `${tx}x${rx}` : null;
+
 /* "VHT80" -> "80" */
 const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
 
@@ -862,7 +880,7 @@ return baseclass.extend({
 	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
 	clientUrl, fmtShare, fmtLoad, SPAN,
 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
-	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, widthOf, chanText,
+	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, genName, radioGen, fmtMimo, widthOf, chanText,
 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
 	HHMM, vHHMM, ago, fmtMs, fmtCallDur, phoneLabel, CALL_DIR, callIcon,
 	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
@@ -1190,7 +1208,8 @@ return baseclass.extend({
 					band: BAND[radioBand(r)],
 					bandId: radioBand(r),
 					channel: r.config?.channel,
-					htmode: r.config?.htmode,
+					htmode: r.config?.htmode ?? r.iwinfo?.htmode,
+					phy: r.iwinfo?.phy ?? null,
 					txpower: r.iwinfo?.txpower ?? null,
 					hwmodes: r.iwinfo?.hwmodes_text ?? null,
 					htmodes: r.iwinfo?.htmodes ?? null,
@@ -1533,7 +1552,7 @@ return baseclass.extend({
 
 			c.vendor = this.vendorOf(id, mac);
 			c.network = nets(c.ip);
-			c.tech = c.wireless ? [ WIFI_GEN.find((g) => g[0] == wifiGen(c))[1], c.streams ? `${c.streams}x${c.streams}` : null ].filter(Boolean).join(', ') : linkSpeed(pdev?.speed);
+			c.tech = c.wireless ? [ genName(wifiGen(c)), fmtMimo(c.streams, c.streams) ].filter(Boolean).join(', ') : linkSpeed(pdev?.speed);
 			c.experience = this.experience(c, pdev);
 			c.rx_bytes = nl ? nl.rx : null;
 			c.tx_bytes = nl ? nl.tx : null;

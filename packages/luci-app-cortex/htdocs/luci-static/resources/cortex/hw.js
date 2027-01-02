@@ -15,6 +15,7 @@ const callGpon = rpc.declare({ object: 'cortex.hw', method: 'gpon', expect: { ''
 const callSerial = rpc.declare({ object: 'cortex.hw', method: 'gpon_serial', expect: { 'serial': '' } });
 const callFxs = rpc.declare({ object: 'cortex.hw', method: 'fxs', expect: { '': {} } });
 const callOffload = rpc.declare({ object: 'cortex.hw', method: 'offload', expect: { '': {} } });
+const callRadios = rpc.declare({ object: 'cortex.hw', method: 'radios', expect: { 'phys': {} } });
 /* receive-only GPON monitor (package g2425g-gpon); absent on other builds */
 const callGponStatus = rpc.declare({ object: 'cortex.gpon', method: 'status', expect: { '': {} } });
 
@@ -28,12 +29,22 @@ function quiet(p) {
 	return Promise.resolve(p).then((r) => r && Object.keys(r).length ? r : null).catch(() => null);
 }
 
+/* what the WiFi chips can do does not change: asked once. {}: a router from before it */
+let phys;
+
 return baseclass.extend({
 	NOTES: NOTES,
 
 	gpon: () => quiet(callGpon()),
 	gponSerial: () => Promise.resolve(callSerial()).then((s) => s || null).catch(() => null),
 	fxs: () => quiet(callFxs()),
+	radios: () => phys ??= Promise.resolve(callRadios()).then((p) => p || {}).catch(() => { phys = null; return {}; }),
+	/* "2x2": the streams a radio sends and receives with; null: its driver does not say */
+	mimo(radio, all) {
+		const b = (all?.[radio.phy] || []).find((x) => data.freqBand(x.mhz) == radio.bandId);
+
+		return b ? data.fmtMimo(b.tx, b.rx) : null;
+	},
 	offload: () => quiet(callOffload()),
 	gponStatus: () => quiet(callGponStatus()),
 

@@ -153,6 +153,18 @@ if (process.argv[3]) {
 }
 
 /* cortex/radio.js widths and cortex/chanai.js fallbacks */
+/* the generation of a radio: its chip, its band, and what is switched on */
+{
+	const gen = (hwmodes, htmode, bandId) => mod.genName(mod.radioGen({ hwmodes, htmode, bandId }));
+
+	eq([ gen('b/g/n', 'HT20', '2g'), gen('ac/n', 'VHT80', '5g'), gen('ac/ax/n', 'HE80', '5g'), gen('ax/b/g/n', 'HE20', '2g'), gen('ax', 'HE160', '6g'), gen('ac/ax/be/n', 'EHT80', '5g') ],
+		[ 'WiFi 4', 'WiFi 5', 'WiFi 6', 'WiFi 6', 'WiFi 6E', 'WiFi 7' ], 'radio: the newest standard');
+	eq([ gen('ac/ax/n', 'VHT80', '5g'), gen('ac/ax/n', 'HT40+', '5g'), gen('ac/ax/n', 'NOHT', '5g'), gen('b/g/n', 'HE20', '2g'), gen('ac/b/g/n', 'VHT20', '2g') ],
+		[ 'WiFi 5', 'WiFi 4', 'Legacy', 'WiFi 4', 'WiFi 4' ], 'radio: set to an older one, or to more than the chip can do');
+	eq([ gen(null, 'HE80', '5g'), gen('ac/n', undefined, '5g') ], [ null, null ], 'radio: nobody says');
+	eq([ mod.fmtMimo(2, 2), mod.fmtMimo(1, 2), mod.fmtMimo(null, null), mod.fmtMimo(0, 2) ], [ '2x2', '1x2', null, null ], 'streams');
+}
+
 if (process.argv[5]) {
 	const B = { extend: (o) => o };
 	const cui = { BAND: mod.BAND, ago: mod.ago, fmtBytes: mod.fmtBytes };
