@@ -9,6 +9,7 @@ import { tsPeer } from './routers.mjs';
 
 export const mac = (i) => `02:00:5E:00:00:${(16 + i).toString(16).toUpperCase().padStart(2, '0')}`;
 export const PHONE = mac(3), BLOCKED = mac(17), AWAY = '02:00:5E:00:00:70';
+export const TABLET = mac(4);
 const MAKERS = [ 'Example Computers', 'Sample Electronics', 'Example Storage', 'Acme Phones', 'Acme Phones', 'Example Computers', 'Sample Electronics', 'Lens and Co.', 'Paperworks', 'Acme Phones', 'Acme Phones', 'Playtime', 'Warmth Ltd.', 'Sample Electronics', 'Other Phones', 'Dustless', 'Lens and Co.', 'Example Computers' ];
 const MODEL = { 1: 'Sample TV 55', 3: 'Acme Phone 15', 4: 'Acme Tablet 11', 7: 'Lens Mini', 9: 'Acme Phone 15', 13: 'Sample TV 32' };
 
@@ -49,7 +50,11 @@ export function lists(r) {
 		'cortex.clientid.air': (q) => air({ ...q, on: [ 'phy0-ap0', 'phy0-ap1', 'phy1-ap0' ].find((d) => assoc({ device: d }).results.some((s) => s.mac == q.mac)) }),
 		'iwinfo.assoclist': (q) => ({ results: assoc(q).results.map((s, i) => { const n = s.mac == mac(12) || s.mac == mac(15) ? 1 : 2; const as = (r) => /^phy0/.test(q.device) ? { ...r, he: false, vht: false, ht: true, mhz: 20, mcs: n * 8 - 1 } : { ...r, he: false, nss: n };
 
-			return { ...s, rx: as(s.rx), tx: as(s.tx) }; }) }),
+			const rx = as(s.rx);
+			/* two that send less than they receive: the phone, and one on 5 GHz with an older standard too */
+			if (s.mac == PHONE) rx.mcs = 7;
+			if (s.mac == TABLET) Object.assign(rx, { vht: false, ht: true, nss: undefined, mcs: 7, mhz: 40 });
+			return { ...s, rx, tx: as(s.tx) }; }) }),
 		'cortex.chanai.status': { running: true, enabled: true, radios: [ { name: 'radio0', band: '2g', channel: 6, state: 'idle', ext_busy: .31, noise: -91, day: { air: .43, ext: .31 }, samples: [ [ 1, .29, -91, 1, .41 ], [ 2, .33, -91, 1, .45 ] ] }, { name: 'radio1', band: '5g', channel: 36, state: 'idle', ext_busy: .08, noise: -95, samples: [ [ 1, .08, -95, 1, .17 ] ] } ] },
 		'file.exec': (q) => { if (/policyhits/.test(q.command)) return { code: 0, stdout: '{ "Kids: No Internet": 1240, "NAS web": 37 }\n' }; const x = typeof exec == 'function' ? exec(q) : exec; if ([ q.command, ...q.params ?? [] ].join(' ').includes('download -g mac,proto,port')) return { code: 0, stdout: JSON.stringify(traffic) }; return /logread/.test([ q.command, ...q.params ?? [] ].join(' ')) ? { code: 0, stdout: (x?.stdout ?? '') + log } : x; }
 	});

@@ -22,6 +22,9 @@ const CLASS_NAME = data.CLASS_NAME;
 /* the last 3 minutes of a client's live rates */
 const LIVE = 180000;
 
+/* the router knows them from the last frames of each direction only */
+const WAY_TIP = _('As of the last frames each way. It changes with the signal and with what the device is doing.');
+
 /* host: { snap(), changed(snap): a newer one, find(mac) -> client or nothing, draw(),
  * picked(mac or null): mark it on the page, observe(mac): the Observability tab,
  * base() -> the page's own #address } */
@@ -96,6 +99,14 @@ class ClientPanel {
 		const model = c.model || c.dev?.name || CLASS_NAME[c.ident?.class] || (c.kind == 'router' ? _('Router') : c.vendor);
 		const fact = (title, value) => value ? E('div', {}, [ E('span', {}, [ title ]), E('span', {}, [ value ]) ]) : '';
 		const via = viaCell(c);
+		/* what the two directions of the link use now */
+		const { down, up } = c.ways ?? {};
+		const differ = (k) => down?.[k] != null && up?.[k] != null && down[k] !== up[k];
+		const way = (k, name) => {
+			const [ d, u ] = [ down, up ].map((w) => w?.[k] == null ? null : name ? name(w[k]) : w[k]), text = data.eachWay(d, u);
+
+			return text ? E('span', { 'data-tip': WAY_TIP }, [ text ]) : null;
+		};
 
 		via?.querySelector('.cx-icon')?.remove();
 
@@ -128,7 +139,9 @@ class ClientPanel {
 					[ _('Total Usage'), c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null ],
 					[ _('Uptime'), c.uptime ? data.fmtDuration(c.uptime, { long: true }) : null ],
 					[ _('TX Retries'), data.fmtShare(c.retries) ],
-					[ _('MIMO Configuration'), data.fmtMimo(c.streams, c.streams) ],
+					[ _('Streams'), way('streams') ],
+					[ _('Standard in Use'), differ('gen') ? way('gen', data.genName) : null ],
+					[ _('Width in Use'), differ('mhz') ? way('mhz', (n) => _('%d MHz').format(n)) : null ],
 					[ _('Noise'), w?.sta.noise ? _('%d dBm').format(w.sta.noise) : null ],
 					[ _('Rx Rate'), w ? data.fmtRate(c.rxrate) : null ],
 					[ _('Tx Rate'), w ? data.fmtRate(c.txrate) : null ],
