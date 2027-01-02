@@ -6,6 +6,7 @@
 'require cortex.clientlist as cl';
 'require cortex.pastlog as pastlog';
 'require cortex.wans as wans';
+'require cortex.sockets as sockets';
 'require cortex.e as E';
 
 /*
@@ -17,7 +18,6 @@
 
 const FIRST = 10;		/* connected devices on show before Show All */
 
-const state = (p) => p.up ? data.linkSpeed(p.speed) || _('Connected') : _('Disconnected');
 const counted = (packets, bytes) => bytes == null ? null : packets == null ? data.fmtBytes(bytes) : `${Number(packets).toLocaleString()} / ${data.fmtBytes(bytes)}`;
 
 /* host: { know() -> { snap, isp, isps } (cortex/wans.js), online(), closed() } */
@@ -98,23 +98,7 @@ class DevicePanel {
 		];
 	}
 
-	/* its sockets, with the colour of their speed, and what the colours mean */
-	ports() {
-		const s = this.snap, all = wans.sockets(s), wan = (p) => p.role == 'wan' || p.device == s.uplink?.port;
-		const tones = [ [ 'fe', data.linkSpeed(100) ], [ 'ge', data.linkSpeed(1000) ], [ 'mg', _('Multi-gigabit') ], [ 'connected', _('Connected') ] ];
-		const seen = new Set([ 'ge', ...all.map((p) => wans.tone(p)) ]);
-
-		return [
-			E('div', { 'class': 'u-pmap', 'role': 'group', 'aria-label': _('Port map') }, all.map((p) => E('a', {
-				'class': `u-port ${wans.tone(p)}`, 'href': `${L.url('admin/ports')}#port=${encodeURIComponent(p.device)}`, 'aria-label': `${p.label}: ${state(p)}`, 'data-tip': `${p.label}: ${state(p)}`
-			}, [ wan(p) ? data.icon('globe') : '' ]))),
-			E('div', { 'class': 'u-legend' }, [
-				...tones.filter(([ t ]) => seen.has(t)).map(([ t, l ]) => E('span', {}, [ E('i', { 'class': `u-port ${t}` }), l ])),
-				E('span', {}, [ E('i', { 'class': 'u-port down' }), _('Disconnected') ]),
-				E('span', {}, [ data.icon('globe'), _('Internet') ])
-			])
-		];
-	}
+	ports() { return sockets.map(this.snap); }
 
 	/* who is connected, by port */
 	connected() {

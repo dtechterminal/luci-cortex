@@ -143,8 +143,7 @@ return view.extend({
 	},
 
 	/*
-	 * The widths offered for a radio: HT on 2.4 GHz, VHT on 5 GHz, as iwinfo
-	 * reports them (neither radio has HE/EHT), up to 80 MHz. 160 MHz only
+	 * The widths offered for a radio: those iwinfo reports for its WiFi standard, up to 80 MHz. 160 MHz only
 	 * when the phy check says it can work (caps().w160.available: a 160 MHz
 	 * block the regdb allows, radar detection for 160 in the nl80211
 	 * interface combinations, since every 160 MHz block in 5 GHz includes DFS
@@ -173,7 +172,7 @@ return view.extend({
 	},
 
 	fam(d) {
-		return radio.famOf(this.htmodes(d));
+		return radio.famOf(this.htmodes(d), d.htmode);
 	},
 
 	/* a radio that carries the WiFi Internet connection (cortex/wifiwan.js)

@@ -114,6 +114,13 @@ UniFi's Overview. Ours:
 - No mesh and no speed limit per WiFi; no RADIUS, 802.1X or Rogue DHCP Detection. Those rows stay, switched off, with the reason as a tip.
 - On a phone every settings page has a bar with its name and the menu, which used to lie over the page.
 
+**Settings > Internet** (`view/cortex/set/internet.js`, `cortex/sockets.js`).
+The connections first, then Gateway Ports as the panel of the router draws
+them, WAN Mode, Flow Control and the speed test as rows. Ours:
+- Bridge mode, Passthrough and the WiFi repeater have a box of their own; UniFi has none of them.
+- Flow Control is only shown: a port and the device at it agree on it by themselves.
+- No SLA per connection, no dynamic failover by load: cortex-multiwan pings its targets.
+
 ## Ours without a counterpart
 
 Storage, Phone, Web Phone, TR-069, Fibre, Tailscale, AmneziaWG, the setup

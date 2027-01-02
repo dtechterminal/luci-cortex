@@ -32,9 +32,12 @@ const RSSI_DEF = -80;
 const callPower = rpc.declare({ object: 'cortex.wifi', method: 'status', expect: { '': {} } });
 const CHOICES = [ [ 'high', _('High') ], [ 'medium', _('Medium') ], [ 'low', _('Low') ] ];
 
-/* the htmode family a radio is configured in: VHT when iwinfo lists it, else HT */
-function famOf(modes) {
-	return [ 'VHT', 'HT' ].filter((p) => modes.some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
+/* the htmode family a radio is configured in, so a new width keeps its WiFi
+   standard; without one that iwinfo lists: the newest it lists */
+function famOf(modes, htmode) {
+	const has = (p) => modes.some((m) => new RegExp(`^${p}\\d+$`).test(m)), now = /^[A-Z]+/.exec(htmode || '')?.[0];
+
+	return now && has(now) ? now : [ 'EHT', 'HE', 'VHT', 'HT' ].find(has) || 'HT';
 }
 
 /*
@@ -44,7 +47,7 @@ function famOf(modes) {
  * silently. -> [ '20', '40', '80' ]
  */
 function widths(modes, htmode, w160) {
-	const fam = famOf(modes);
+	const fam = famOf(modes, htmode);
 	const cur = widthOf(htmode);
 	const out = modes.filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))
 		.filter((w) => +w <= 80 || (w == '160' && w160) || w == cur);
@@ -144,7 +147,7 @@ return baseclass.extend({
 		const k = (x) => `${name}.${x}`;
 		const iw = ctx.rinfo?.[name]?.iwinfo || {};
 		const modes = iw.htmodes || [ 'HT20' ];
-		const fam = famOf(modes);
+		const fam = famOf(modes, d.htmode);
 		const ai = chanai.radio(ctx.ai, name);
 		const caps = chanai.caps(ai, iw, d.band, !!ctx.ai);
 		const dfsOk = chanai.dfsOk(ai);

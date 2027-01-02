@@ -136,7 +136,7 @@ function limits(tag) {
 	]);
 }
 
-const row = (label, node) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('span', {}, [].concat(node)) ]);
+const row = (label, node) => set.row(label, E('div', { 'class': 'u-fstatic' }, [].concat(node)), null, 'wide');
 const muted = (text) => E('span', { 'class': 'u-muted' }, [ ` · ${text}` ]);
 
 /* has the router behind taken the address / the prefix? -> true or false */
