@@ -15,11 +15,8 @@
 import { popen, readfile } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
+import { quote as q } from 'cortex.common';
 import * as nas from 'cortex.nas';
-
-function q(s) {
-	return "'" + replace('' + s, "'", "'\\''") + "'";
-}
 
 function run(cmd) {
 	const p = popen(cmd + ' 2>/dev/null', 'r');
@@ -81,7 +78,7 @@ function set(req) {
 function eject(req) {
 	const d = req.args?.device;
 
-	if (type(d) != 'string' || !match(d, /^\/dev\/sd[a-z]+[0-9]*$/))
+	if (type(d) != 'string' || !match(d, nas.DEVICE_RE))
 		return { ok: false, error: 'not a USB disk partition' };
 	return json(run('/usr/sbin/cortex-nas eject ' + q(d)).out || 'null') ?? { ok: false, error: 'eject failed' };
 }
