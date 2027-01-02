@@ -215,7 +215,7 @@ const Chart = baseclass.extend({
 	update(d) {
 		const t = this.idx != null ? this.d.times[this.idx] : null;
 
-		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [], detail: d.detail, since: d.since };
+		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [], detail: d.detail, since: d.since, said: d.said };
 		this.n = Math.max(2, this.d.times.length, ...this.d.values.map((v) => v.length));
 
 		/* a new data set fades in (150 ms). The class must not stay on: every
