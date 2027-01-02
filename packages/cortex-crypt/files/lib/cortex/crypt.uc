@@ -196,7 +196,10 @@ function close_drive(uuid) {
 function mount_drive(d) {
 	const dev = opened()[d.uuid]?.dev, vol = `/dev/${dev}`, at = `${ROOT}/mnt/${dev}`;
 
-	if (length(filter(mounts(), (m) => m.device == vol)))
+	// OpenWrt mounts what is plugged in by itself, a moment before or after this
+	const there = () => length(filter(mounts(), (m) => m.device == vol)) > 0;
+
+	if (there())
 		return null;
 
 	const p = popen('block info 2>/dev/null', 'r'), info = nas.parse_block_info(p?.read('all') ?? ''), t = info[vol]?.type;
@@ -205,7 +208,7 @@ function mount_drive(d) {
 	if (!t || !match(t, /^[a-z0-9]+$/))
 		return 'filesystem';
 	job.folder(at, 0755);
-	return run('mount', '-t', t == 'ntfs' ? 'ntfs3' : t, '-o', 'noatime', vol, at) ? 'filesystem' : null;
+	return run('mount', '-t', t == 'ntfs' ? 'ntfs3' : t, '-o', 'noatime', vol, at) && !there() ? 'filesystem' : null;
 }
 
 function use(d, key) {

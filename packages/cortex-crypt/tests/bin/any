@@ -3,7 +3,7 @@
 n=$(basename "$0"); echo "$n $*" >> "$CRYPT_ROOT/calls"; m=$CRYPT_ROOT/proc/mounts
 case $n in
 block) [ -e "$CRYPT_ROOT/nofs" ] || echo '/dev/dm-0: UUID="x" LABEL="y" TYPE="ext4"' ;;
-mount) shift 4; echo "$1 $2 ext4 rw 0 0" >> "$m" ;;
+mount) shift 4; echo "$1 $2 ext4 rw 0 0" >> "$m"; [ ! -e "$CRYPT_ROOT/early" ] || exit 32 ;;	# early: somebody else was first
 umount) grep -v " $2 " "$m" > "$m.n"; mv "$m.n" "$m" ;;
 cortex-nas) [ "$1" != eject ] || { [ ! -e "$CRYPT_ROOT/held" ] || exit 1; grep -v "^$2 " "$m" > "$m.n"; mv "$m.n" "$m"; } ;;
 esac

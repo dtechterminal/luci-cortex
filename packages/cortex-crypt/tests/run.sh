@@ -55,6 +55,7 @@ is "a wrong password" "$(job "{\"what\":\"unlock\",\"uuid\":\"$U1\",\"password\"
 touch "$T/big"; is "a drive that asks for too much memory" "$(job "{\"what\":\"unlock\",\"uuid\":\"$U1\",\"password\":\"x\"}")" memory; rm "$T/big"
 touch "$T/nofs"; is "no file system in it" "$(job "{\"what\":\"unlock\",\"uuid\":\"$U1\",\"password\":\"$(j "$PW")\"}")" filesystem; rm "$T/nofs"
 is "it is closed again then" "$(drive)" "My Drive:sda:locked:-:-"
+touch "$T/early"; is "mounted by somebody else in that moment: no fault" "$(job "{\"what\":\"unlock\",\"uuid\":\"$U1\",\"password\":\"$(j "$PW")\"}") $(grep -c '/dm-0 ' "$T/proc/mounts")" "done 1"; rm "$T/early"; job "{\"what\":\"lock\",\"uuid\":\"$U1\"}" > /dev/null
 is "unlocked" "$(job "{\"what\":\"unlock\",\"uuid\":\"$U1\",\"password\":\"$(j "$PW")\"}")" done
 N='a new "one" \ here'
 is "another password, with the old one wrong" "$(job "{\"what\":\"password\",\"uuid\":\"$U1\",\"password\":\"no\",\"new\":\"$(j "$N")\"}")" wrong
