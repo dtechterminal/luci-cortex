@@ -1,14 +1,15 @@
 'use strict';
 'require baseclass';
-'require dom';
+'require cortex.dom as dom';
 'require rpc';
-'require ui';
+'require cortex.modal as ui';
 'require cortex.country as ccountry';
 'require cortex.data as data';
 'require cortex.flowdrive as drive';
 'require cortex.flowui as fui';
 'require cortex.net as net';
 'require cortex.ui as cui';
+'require cortex.e as E';
 
 /*
  * Insights > Flows: the connections the recorder (cortex-flowd) keeps, or
