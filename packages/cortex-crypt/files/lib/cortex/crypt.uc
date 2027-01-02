@@ -274,7 +274,7 @@ const DO = {
 		const d = filter(now.disks, (x) => x.device == a.device)[0];
 
 		/* another drive in the same place is not the one that was meant */
-		if (!d || d.size != a.size)
+		if (!d || `${d.size}` != `${a.size}`)
 			return 'changed';
 		if (d.system)
 			return 'system';

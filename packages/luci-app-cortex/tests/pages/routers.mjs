@@ -44,7 +44,7 @@ function cryptdrives(kind) {
 
 	return {
 		'cortex.crypt.status': () => { if (end && ++looks > 1) { end(); end = null; } return st; },
-		'cortex.crypt.encrypt': job('encrypt', (a) => { st.drives.push({ uuid: U(4), name: a.name, device: a.device, size: a.size, version: 2, remembered: a.auto, listed: true }); open(st.drives.at(-1), true); st.disks.shift(); }),
+		'cortex.crypt.encrypt': job('encrypt', (a) => { st.drives.push({ uuid: U(4), name: a.name, device: a.device, size: +a.size, version: 2, remembered: a.auto, listed: true }); open(st.drives.at(-1), true); st.disks.shift(); }),
 		'cortex.crypt.unlock': job('unlock', (a) => { open(drive(a), true); drive(a).remembered ||= a.auto; }),
 		'cortex.crypt.lock': job('lock', (a) => open(drive(a), false)),
 		'cortex.crypt.password': job('password', () => null),
