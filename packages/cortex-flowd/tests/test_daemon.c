@@ -1831,6 +1831,11 @@ static void test_sides(void)
 	app_hour = h; apps_turn_to(h + 1000);
 	CHECK(DAY_SUM(vid) == 0, "app counts: a long time without any");
 	app_hour = mono_now() / 3600;
+	app_sums[vid][(app_hour + 1) % APP_HOURS] = 2;
+	app_sums[vid][app_hour % APP_HOURS] = 5;
+	o = hq_args(handle_app_hours, (const char *const []){ NULL });
+	CHECK(strstr(o, "first=") && strstr(o, " =2 =0 ") && strstr(o, "=0 =5 ") && !strstr(o, "=5 ="), "app hours: the oldest first, the running one last");
+	memset(app_sums, 0, (app_n + 1u) * sizeof(*app_sums));
 
 	/* many values: nothing is lost while the table grows */
 	ring_reset();

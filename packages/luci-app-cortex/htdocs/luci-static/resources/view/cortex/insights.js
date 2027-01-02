@@ -69,7 +69,8 @@ return view.extend({
 
 		this.table = new cui.Table([], { id: 'ins' });
 		this.chartBox = E('div', { 'class': 'u-ins-chart' });
-		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('p', { 'class': 'u-muted u-ins-src' }, [ data.countNote(snap) ]), E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
+		this.hoursBox = E('div', { 'class': 'u-contents' });
+		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.hoursBox, this.table.node, E('p', { 'class': 'u-muted u-ins-src' }, [ data.countNote(snap) ]), E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 		this.flowsBox = E('div', { 'class': 'u-contents' });
 		this.show();
 		/* the stored totals every 30 s; what moves between two bookings comes with the stream */
@@ -93,6 +94,12 @@ return view.extend({
 		this.flows?.hide();
 		this.drawSide();
 		this.fetch();
+		this.byHour();
+	},
+
+	/* which applications, by the hour: after the rest of the page */
+	byHour() {
+		(this.hoursComing ??= L.require('cortex.apphours').then((m) => { this.hours = new m.AppHours(); dom.content(this.hoursBox, this.hours.node); })).then(() => this.hours.refresh());
 	},
 
 	drawSide() {
@@ -244,6 +251,7 @@ return view.extend({
 			if (now !== this.now || period != this.period)
 				return;
 			this.raw = Array.isArray(j?.columns) ? rows : null;
+			this.hours?.refresh();
 			if (j) now?.read(rows);
 			this.draw();
 		});

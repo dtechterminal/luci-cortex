@@ -28,3 +28,4 @@ const air = rpc.declare({ object: 'cortex.clientid', method: 'air', params: [ 'm
 if (/AP-STA-CONNECTED/.test(l)) up++;
 const n = readfile('/sys/class/net/lan1/statistics/rx_crc_errors');
 const day = rpc.declare({ object: 'cortex.chanai', method: 'day', params: [ 'radio' ] });
+const h = rpc.declare({ object: 'cortex.flows', method: 'app_hours' });

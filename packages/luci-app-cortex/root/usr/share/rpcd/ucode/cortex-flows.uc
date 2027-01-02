@@ -304,6 +304,8 @@ const methods = {
 
 	/* connections per application in the last day, in every recording mode: { since, apps, other }; {}: an older recorder, or it is off */
 	apps: { call: function() { return daemon_call('apps', {}) ?? {}; } },
+	/* the same by the hour: { first, hours: { name: [ 24 numbers ] } } */
+	app_hours: { call: function() { return daemon_call('app_hours', {}) ?? {}; } },
 
 	status: { call: status },
 

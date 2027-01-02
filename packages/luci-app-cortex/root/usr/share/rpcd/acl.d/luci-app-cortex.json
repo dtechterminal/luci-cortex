@@ -17,7 +17,7 @@
 				"uci": [ "get", "changes" ],
 				"cortex.clientid": [ "list", "history", "air", "radio", "links", "get_settings" ],
 				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload", "radios" ],
-				"cortex.flows": [ "query", "status", "live", "counts", "kept", "apps" ],
+				"cortex.flows": [ "query", "status", "live", "counts", "kept", "apps", "app_hours" ],
 				"cortex.brand": [ "logo" ],
 				"cortex.pagereports": [ "add" ],
 				"cortex.health": [ "status" ],
