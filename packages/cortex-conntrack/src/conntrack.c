@@ -24,17 +24,30 @@
  *             bytes, those that changed since the round before, or all; the
  *             first two only grow. Protocol and port as nlbwmon books them, else "0 0"
  *   reset()       frees everything
+ *   end(path, fn) -> how many it ended, null when the file cannot be read or
+ *             the kernel refuses. fn is called with every TCP and UDP connection,
+ *             { proto, from, to, sport, dport } (to: where it really goes, behind a
+ *             port forward), and answers true for each that is to end. Only those
+ *             are taken out of the kernel's table, by its own netlink call; a flow
+ *             of it in the software or hardware fast path ends with it, within
+ *             the second or two in which the kernel looks through its flows
  */
 
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
+
+#include <linux/netfilter/nfnetlink.h>
+#include <linux/netfilter/nfnetlink_conntrack.h>
+#include <linux/netlink.h>
 
 #include <ucode/module.h>
 
@@ -661,6 +674,169 @@ static uc_value_t *uc_who(uc_vm_t *vm, size_t nargs)
 	return ucv_boolean_new(true);
 }
 
+/* ------------------------------------------------- ending connections */
+
+struct msg {
+	struct nlmsghdr h;
+	struct nfgenmsg g;
+	char attrs[160];
+};
+
+static void *attr(struct msg *m, unsigned type, const void *v, size_t n)
+{
+	struct nlattr *a = (void *)((char *)m + NLMSG_ALIGN(m->h.nlmsg_len));
+
+	a->nla_type = type;
+	a->nla_len = NLA_HDRLEN + n;
+	if (n)
+		memcpy((char *)a + NLA_HDRLEN, v, n);
+	m->h.nlmsg_len = NLMSG_ALIGN(m->h.nlmsg_len) + NLA_ALIGN(a->nla_len);
+
+	return a;
+}
+
+static void nest_end(struct msg *m, struct nlattr *a)
+{
+	a->nla_len = (char *)m + m->h.nlmsg_len - (char *)a;
+}
+
+/* 1: ended, 0: it was gone already, -1: refused */
+static int end_one(int fd, uint8_t proto, const struct side *o)
+{
+	static uint32_t seq;
+	struct msg m = { 0 };
+	struct { struct nlmsghdr h; struct nlmsgerr e; char rest[256]; } a;
+	struct nlattr *tuple, *part;
+	bool v4 = is_v4(&o->src);
+	size_t n = v4 ? 4 : 16;
+	uint16_t sport = htons(o->sport), dport = htons(o->dport);
+	ssize_t got;
+
+	m.h.nlmsg_len = NLMSG_LENGTH(sizeof(m.g));
+	m.h.nlmsg_type = NFNL_SUBSYS_CTNETLINK << 8 | IPCTNL_MSG_CT_DELETE;
+	m.h.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+	m.h.nlmsg_seq = ++seq;
+	m.g.nfgen_family = v4 ? AF_INET : AF_INET6;
+	m.g.version = NFNETLINK_V0;
+
+	/* without the tuple the kernel would drop every connection */
+	tuple = attr(&m, CTA_TUPLE_ORIG | NLA_F_NESTED, NULL, 0);
+	part = attr(&m, CTA_TUPLE_IP | NLA_F_NESTED, NULL, 0);
+	attr(&m, v4 ? CTA_IP_V4_SRC : CTA_IP_V6_SRC, v4 ? &o->src.w[3] : o->src.w, n);
+	attr(&m, v4 ? CTA_IP_V4_DST : CTA_IP_V6_DST, v4 ? &o->dst.w[3] : o->dst.w, n);
+	nest_end(&m, part);
+	part = attr(&m, CTA_TUPLE_PROTO | NLA_F_NESTED, NULL, 0);
+	attr(&m, CTA_PROTO_NUM, &proto, 1);
+	attr(&m, CTA_PROTO_SRC_PORT, &sport, 2);
+	attr(&m, CTA_PROTO_DST_PORT, &dport, 2);
+	nest_end(&m, part);
+	nest_end(&m, tuple);
+
+	if (send(fd, &m, m.h.nlmsg_len, 0) < 0)
+		return -1;
+	do
+		got = recv(fd, &a, sizeof(a), 0);
+	while (got >= (ssize_t)sizeof(a.h) && a.h.nlmsg_seq != seq);
+	if (got < (ssize_t)(sizeof(a.h) + sizeof(a.e)) || a.h.nlmsg_type != NLMSG_ERROR)
+		return -1;
+
+	return !a.e.error ? 1 : a.e.error == -ENOENT ? 0 : -1;
+}
+
+static uc_value_t *address_text(uc_vm_t *vm, const struct addr *a)
+{
+	char b[INET6_ADDRSTRLEN];
+	bool v4 = is_v4(a);
+
+	(void)vm;
+	if (!inet_ntop(v4 ? AF_INET : AF_INET6, v4 ? (const void *)&a->w[3] : a->w, b, sizeof(b)))
+		return NULL;
+
+	return ucv_string_new(b);
+}
+
+static uc_value_t *uc_end(uc_vm_t *vm, size_t nargs)
+{
+	uc_value_t *p = uc_fn_arg(0), *fn = uc_fn_arg(1);
+	const char *path = ucv_string_get(p);
+	struct { uint8_t proto; struct side o; } *list = NULL;
+	struct timeval tv = { .tv_sec = 2 };
+	unsigned n = 0, ended = 0, i;
+	bool failed = false;
+	char *l = NULL;
+	size_t cap = 0;
+	ssize_t len;
+	FILE *f;
+	int fd;
+
+	if (!path || !ucv_is_callable(fn) || !(f = fopen(path, "re")))
+		return NULL;
+
+	/* first all that are to end, then end them: the table stays as it is while it is read */
+	while (!failed && n < MAX_CONNS && (len = getline(&l, &cap, f)) > 0) {
+		char family[8], l3[8], name[16];
+		struct side o, b;
+		unsigned proto;
+		const char *e;
+		uc_value_t *c, *yes;
+
+		if (sscanf(l, "%7s %7s %15s %u", family, l3, name, &proto) != 4 || (proto != 6 && proto != 17))
+			continue;
+		e = side(l, l + len, &o);
+		if (!e || !side(e, l + len, &b))
+			continue;
+
+		c = ucv_object_new(vm);
+		ucv_object_add(c, "proto", ucv_string_new(proto == 6 ? "tcp" : "udp"));
+		ucv_object_add(c, "from", address_text(vm, &o.src));
+		ucv_object_add(c, "to", address_text(vm, &b.src));
+		ucv_object_add(c, "sport", ucv_uint64_new(o.sport));
+		ucv_object_add(c, "dport", ucv_uint64_new(b.sport));
+		uc_vm_stack_push(vm, ucv_get(fn));
+		uc_vm_stack_push(vm, c);
+		if (uc_vm_call(vm, false, 1) != EXCEPTION_NONE) {
+			failed = true;
+			break;
+		}
+		yes = uc_vm_stack_pop(vm);
+		if (ucv_is_truish(yes)) {
+			if (!(n & 63)) {
+				void *more = realloc(list, (n + 64) * sizeof(*list));
+
+				if (!more)
+					failed = true;
+				else
+					list = more;
+			}
+			if (!failed) {
+				list[n].proto = proto;
+				list[n++].o = o;
+			}
+		}
+		ucv_put(yes);
+	}
+	free(l);
+	fclose(f);
+
+	if (n && !failed) {
+		fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_NETFILTER);
+		failed = fd < 0;
+		if (!failed) {
+			setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+			for (i = 0; i < n && !failed; i++) {
+				int r = end_one(fd, list[i].proto, &list[i].o);
+
+				failed = r < 0;
+				ended += r > 0;
+			}
+			close(fd);
+		}
+	}
+	free(list);
+
+	return failed ? NULL : ucv_uint64_new(ended);
+}
+
 static uc_value_t *uc_reset(uc_vm_t *vm, size_t nargs)
 {
 	(void)vm;
@@ -675,6 +851,7 @@ static const uc_function_list_t fns[] = {
 	{ "who",	uc_who },
 	{ "round",	uc_round },
 	{ "reset",	uc_reset },
+	{ "end",	uc_end },
 };
 
 void uc_module_init(uc_vm_t *vm, uc_value_t *scope)

@@ -48,6 +48,7 @@ type it out a second time, in JS, ucode, shell, CSS or UI text.
 | The WiFi generations, their names and colours, that of a client and of a radio: `WIFI_GEN`, `genName()`, `wifiGen()`, `radioGen()`; "2x2": `fmtMimo()`. How many streams a radio has: its driver, through `cortex.hw radios` and `hw.mimo()`, never a list of models. Airtime: Channel AI's samples | `cortex/data.js`, `cortex-hw.uc`, `cortex-chanai` |
 | Live traffic per device: which counter counts what, and how sure it is | `packages/luci-app-cortex/root/usr/share/ucode/cortex/activity.uc`; what hardware NAT counts per router: `cortex-common` `cortex.hwnat` |
 | The first page: the router's address, the sign-in and the logo lead to the dashboard, the first entry of the menu. LuCI's own overview opens from its links only | `root/usr/share/ucode/luci/controller/cortex/home.uc`, for every theme; menu entry `zz-cortex-home.json`. Test: `tests/home` |
+| Which open connections end when a rule of the firewall begins to refuse them (Clients > Block, an object's "No Internet", any policy), also by the clock. Each ends by itself, and with it its flow in hardware NAT; the PPE is never reloaded | `root/usr/share/ucode/cortex/refused.uc` says which, `cortex.conntrack` `end()` ends them, `/usr/libexec/cortex-block` and its service say when. Test: `tests/block` |
 | Theme colours | the tokens in `luci-theme-cortex/.../cascade.css`; JS and app CSS use `var(--u-...)` |
 | The router's country, its default (saved, else the browser's time zone), the one field for it and the tone region's | `cortex/country.js`, `cortex/tones.js` (the firmware: `voice.uc` `COUNTRY_UCI`, `94-g2425g-country`) |
 | A radio's transmit power: High, Medium and Low (saved as the choice, `txpower_choice`, worked out from what the radio may use now), what counts as far too weak, how a missing calibration shows. A number in `txpower` is one that a person typed: it wins, and nothing changes it | `root/usr/share/ucode/cortex/wifipower.uc` (`cortex.wifi status`); `cortex-txpower` keeps Medium and Low, and runs only for them; the pages: `cortex/radio.js` |
@@ -127,7 +128,7 @@ Run these before every commit, from the top of the repo:
 ```sh
 H=<openwrt>/staging_dir/hostpkg
 export UCODE=$H/bin/ucode UCODE_HOST=$H LD_LIBRARY_PATH=$H/lib TMPDIR=<a scratch dir you own>
-for t in brand wifipower checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts pagereports hw relay live pages home setup; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
+for t in block brand wifipower checking country reset vlan wan ssot data flows theme net voice vpn health charthistory keepcharts pagereports hw relay live pages home setup; do sh packages/luci-app-cortex/tests/$t/run.sh || echo "FAIL $t"; done
 for t in packages/cortex-*/tests/run.sh; do sh "$t" || echo "FAIL $t"; done
 ```
 
